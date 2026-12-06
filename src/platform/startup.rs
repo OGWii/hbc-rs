@@ -756,6 +756,7 @@ impl WiiStartup {
     /// preferred SD or USB volume once. Missing settings and volumes use the
     /// same empty/default state as HBC.
     pub fn initialize(view_width: u16, view_height: u16) -> Self {
+        use super::wiiload::{BootStage, mark_boot_stage};
         // C HBC resolves its title data directory and reads the installed theme
         // before controls_init()/WPAD_Init(). Keep all synchronous ES/ISFS
         // startup reads ahead of WPAD as well. WPAD can queue IOS work, and a
@@ -792,6 +793,7 @@ impl WiiStartup {
             };
         #[cfg(feature = "startup-diagnostics")]
         super::diagnostics::mark("NAND SETTINGS READY");
+        mark_boot_stage(BootStage::Settings);
         let widescreen = view_width > crate::render::LOGICAL_WIDTH;
         #[cfg(feature = "startup-diagnostics")]
         super::diagnostics::mark("NAND THEME LOAD");
@@ -843,6 +845,7 @@ impl WiiStartup {
         if let Some(theme) = loaded_theme {
             runtime.apply_theme(theme);
         }
+        mark_boot_stage(BootStage::Theme);
         // Reborn finishes theme_init before controls_init. Keep both the NAND
         // read and texture decoding ahead of Wii Remote initialization.
         if input::initialize(view_width, view_height).is_err() {
@@ -851,6 +854,7 @@ impl WiiStartup {
                 crate::app::NoticeKind::Warning,
             );
         }
+        mark_boot_stage(BootStage::ControlsCursors);
         runtime.set_bootmii_available(bootmii_available);
 
         let mut startup = Self {
@@ -879,6 +883,8 @@ impl WiiStartup {
             startup
                 .runtime
                 .show_notice("Could not start storage discovery.");
+        } else {
+            mark_boot_stage(BootStage::AppsThread);
         }
         startup
     }

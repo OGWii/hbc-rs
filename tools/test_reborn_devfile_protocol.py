@@ -46,5 +46,30 @@ class HbcfPacketTests(unittest.TestCase):
             remote.devfile_packet(b"S", "x" * 256)
 
 
+class StartupTimingTests(unittest.TestCase):
+    def setUp(self):
+        self.startup = {key: i * 3 for i, key in enumerate(remote.STARTUP_CHECKPOINTS)}
+
+    def test_accepts_fixed_checkpoints_with_advancing_uptime(self):
+        first = {"startup": self.startup, "uptime_ms": 30}
+        second = {"startup": self.startup.copy(), "uptime_ms": 45}
+        self.assertEqual(remote.validate_rust_startup_timings(first, second),
+                         {"startup_ms": self.startup, "uptime_ms": [30, 45]})
+
+    def test_rejects_missing_reordered_and_changed_timings(self):
+        first = {"startup": self.startup, "uptime_ms": 30}
+        for changed in (
+            {},
+            dict(self.startup, audio=15),
+            dict(self.startup, first_frame=46),
+            dict(self.startup, first_frame=25),
+            dict(self.startup, audio=False),
+        ):
+            with self.subTest(startup=changed), self.assertRaises(RuntimeError):
+                remote.validate_rust_startup_timings(first, {"startup": changed, "uptime_ms": 45})
+            with self.subTest(startup=changed), self.assertRaises(RuntimeError):
+                remote.validate_rust_startup_timings({"startup": changed, "uptime_ms": 30}, first)
+
+
 if __name__ == "__main__":
     unittest.main()

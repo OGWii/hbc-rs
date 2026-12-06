@@ -33,6 +33,8 @@ fn executable_load_notice(error: &hbc_rs::platform::startup::StartupError) -> St
 #[cfg(target_arch = "powerpc")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
+    use hbc_rs::platform::wiiload::{BootStage, mark_boot_stage};
+
     let init_started_at = ogc_lwp::sys::now_ticks();
     hbc_rs::platform::wiiload::set_boot_start_ticks(init_started_at);
     // Seed the libogc-rs arena bounds and initialize runtime services before
@@ -101,6 +103,7 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
     // before HBC sets up video. HBC does not use the console audio stream.
     ogc_audio::stop_dma();
     ogc_audio::register_dma_callback(None);
+    mark_boot_stage(BootStage::Audio);
     ogc_system::report(format_args!(
         "HBC: startup audio DMA enabled={}\n",
         ogc_audio::get_dma_enable_flag()
@@ -213,12 +216,14 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
                 return -2;
             }
         };
+    mark_boot_stage(BootStage::Video);
     hbc_rs::platform::input::initialize_pad();
     video.publish_for_network_screenshot();
     ogc_system::report(format_args!("HBC: video initialized\n"));
     #[cfg(feature = "startup-diagnostics")]
     hbc_rs::platform::diagnostics::mark("GX 2D SETUP");
     video.configure_2d();
+    mark_boot_stage(BootStage::Gfx);
     #[cfg(feature = "startup-diagnostics")]
     hbc_rs::platform::diagnostics::mark("GX 2D READY");
 
@@ -230,6 +235,7 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
 
     ogc_system::report(format_args!("HBC: loading settings and theme\n"));
     let mut startup = hbc_rs::platform::startup::WiiStartup::initialize(view_width, 480);
+    mark_boot_stage(BootStage::Browser);
     ogc_system::report(format_args!("HBC: settings and theme loaded\n"));
     let now = ogc_system::time();
     let now_minutes = now / 60;
@@ -1351,6 +1357,9 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
             ));
         } else {
             video.wait_vsync();
+        }
+        if first_frame {
+            mark_boot_stage(BootStage::FirstFrame);
         }
         // Give the lower-priority storage worker a bounded slice after each
         // visible frame. Sleeping the main thread for 1 ms lets the worker run,

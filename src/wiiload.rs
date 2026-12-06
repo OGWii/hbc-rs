@@ -555,8 +555,90 @@ pub fn stack_high_water_used_bytes(
     high.saturating_sub(untouched)
 }
 
+/// Startup checkpoints published by HBCS. Names shared with Reborn describe
+/// the Rust equivalents, in Rust's initialization order.
+#[cfg(any(target_arch = "powerpc", test))]
+#[repr(usize)]
+#[derive(Clone, Copy)]
+pub enum BootStage {
+    Audio,
+    Video,
+    Gfx,
+    Settings,
+    Theme,
+    ControlsCursors,
+    AppsThread,
+    Browser,
+    FirstFrame,
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+pub(crate) struct StartupTimings([core::sync::atomic::AtomicU32; Self::NAMES.len()]);
+
+#[cfg(any(target_arch = "powerpc", test))]
+impl StartupTimings {
+    const MISSING: u32 = u32::MAX;
+    const NAMES: [&str; BootStage::FirstFrame as usize + 1] = [
+        "audio",
+        "video",
+        "gfx",
+        "settings",
+        "theme",
+        "controls_cursors",
+        "apps_thread",
+        "browser",
+        "first_frame",
+    ];
+
+    pub(crate) const fn new() -> Self {
+        Self([const { core::sync::atomic::AtomicU32::new(Self::MISSING) }; Self::NAMES.len()])
+    }
+
+    pub(crate) fn record(&self, stage: BootStage, ms: u32) {
+        use core::sync::atomic::Ordering;
+        let _ = self.0[stage as usize].compare_exchange(
+            Self::MISSING,
+            ms.min(Self::MISSING - 1),
+            Ordering::Release,
+            Ordering::Relaxed,
+        );
+    }
+
+    pub(crate) fn snapshot(&self) -> StartupSnapshot {
+        use core::sync::atomic::Ordering;
+        // Sample last-to-first so a newly observed later checkpoint cannot
+        // appear without the earlier checkpoints published before it.
+        StartupSnapshot(core::array::from_fn(|i| {
+            self.0[Self::NAMES.len() - 1 - i].load(Ordering::Acquire)
+        }))
+    }
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+pub(crate) struct StartupSnapshot([u32; StartupTimings::NAMES.len()]);
+
+#[cfg(any(target_arch = "powerpc", test))]
+impl StartupSnapshot {
+    fn json(&self) -> alloc::string::String {
+        use core::fmt::Write as _;
+        let mut out = alloc::string::String::from("{");
+        for (name, ms) in StartupTimings::NAMES
+            .into_iter()
+            .zip(self.0.into_iter().rev())
+        {
+            if ms != StartupTimings::MISSING {
+                if out.len() > 1 {
+                    out.push(',');
+                }
+                let _ = write!(out, "\"{name}\":{ms}");
+            }
+        }
+        out.push('}');
+        out
+    }
+}
+
 /// Live HBCS fields that the Rust receiver and system APIs can report.
-/// Storage, startup, and retained-log fields need more production state.
 #[cfg(any(target_arch = "powerpc", test))]
 pub(crate) struct RebornStatusSnapshot<'a> {
     pub version: &'a str,
@@ -577,6 +659,7 @@ pub(crate) struct RebornStatusSnapshot<'a> {
     pub net_starts: u32,
     pub time: u64,
     pub uptime_ms: u32,
+    pub startup: StartupSnapshot,
     pub ip: [u8; 4],
     pub completed: u32,
     pub total: u32,
@@ -609,6 +692,7 @@ pub(crate) fn reborn_status_json(snapshot: RebornStatusSnapshot<'_>) -> alloc::s
         net_starts,
         time,
         uptime_ms,
+        startup,
         ip,
         completed,
         total,
@@ -655,8 +739,9 @@ pub(crate) fn reborn_status_json(snapshot: RebornStatusSnapshot<'_>) -> alloc::s
         inserted.push('"');
     }
     inserted.push(']');
+    let startup = startup.json();
     alloc::format!(
-        "{{\"version\":\"{version}\",\"proto\":6,\"ios\":{ios},\"ios_revision\":{ios_revision},\"ahbprot\":{ahbprot},\"arena1_free\":{arena1_free},\"arena2_free\":{arena2_free},\"heap_free\":{heap_free},\"tcp_stack_used\":{tcp_stack_used},\"tcp_stack_size\":{tcp_stack_size},\"init_ms\":{init_ms},\"scan_ms\":{scan_ms},\"ip\":{ip},\"net_starts\":{net_starts},\"apps\":{apps},\"device\":{device},\"inserted\":{inserted},\"log\":{log},\"lastlog\":{lastlog},\"crash\":{crash},\"upload\":{upload},\"network\":\"{network}\",\"receive\":{{\"completed\":{completed},\"total\":{total}}},\"transfer_style\":\"{transfer_style}\",\"time\":{time},\"uptime_ms\":{uptime_ms}}}"
+        "{{\"version\":\"{version}\",\"proto\":6,\"ios\":{ios},\"ios_revision\":{ios_revision},\"ahbprot\":{ahbprot},\"arena1_free\":{arena1_free},\"arena2_free\":{arena2_free},\"heap_free\":{heap_free},\"tcp_stack_used\":{tcp_stack_used},\"tcp_stack_size\":{tcp_stack_size},\"init_ms\":{init_ms},\"scan_ms\":{scan_ms},\"ip\":{ip},\"net_starts\":{net_starts},\"apps\":{apps},\"device\":{device},\"inserted\":{inserted},\"log\":{log},\"lastlog\":{lastlog},\"crash\":{crash},\"upload\":{upload},\"network\":\"{network}\",\"receive\":{{\"completed\":{completed},\"total\":{total}}},\"transfer_style\":\"{transfer_style}\",\"time\":{time},\"uptime_ms\":{uptime_ms},\"startup\":{startup}}}"
     )
 }
 
@@ -1255,6 +1340,21 @@ mod tests {
 
     #[test]
     fn reborn_status_json_reports_live_receiver_fields_and_zero_ip_when_unavailable() {
+        let startup = StartupTimings::new();
+        for (stage, ms) in [
+            (BootStage::Audio, 0),
+            (BootStage::Video, 12),
+            (BootStage::Gfx, 13),
+            (BootStage::Settings, 20),
+            (BootStage::Theme, 65),
+            (BootStage::ControlsCursors, 66),
+            (BootStage::AppsThread, 67),
+            (BootStage::Browser, 68),
+            (BootStage::FirstFrame, 99),
+        ] {
+            startup.record(stage, ms);
+        }
+        startup.record(BootStage::Audio, 99);
         assert_eq!(
             reborn_status_json(RebornStatusSnapshot {
                 version: "1.2.3",
@@ -1275,6 +1375,7 @@ mod tests {
                 net_starts: 2,
                 time: 1790100000,
                 uptime_ms: 1234,
+                startup: startup.snapshot(),
                 ip: [192, 168, 1, 20],
                 completed: 31,
                 total: 64,
@@ -1290,7 +1391,7 @@ mod tests {
                 crash: Some(String::from("{\"kind\":\"fatal\"}")),
                 upload: None,
             }),
-            r#"{"version":"1.2.3","proto":6,"ios":58,"ios_revision":6432,"ahbprot":true,"arena1_free":4096,"arena2_free":8192,"heap_free":1024,"tcp_stack_used":736,"tcp_stack_size":32768,"init_ms":2510,"scan_ms":82,"ip":"192.168.1.20","net_starts":2,"apps":17,"device":"usb2","inserted":["sd","usb2"],"log":"192.168.1.82:4405","lastlog":{"why":"fatal","bytes":5},"crash":{"kind":"fatal"},"upload":null,"network":"receiving","receive":{"completed":31,"total":64},"transfer_style":"scroll","time":1790100000,"uptime_ms":1234}"#
+            r#"{"version":"1.2.3","proto":6,"ios":58,"ios_revision":6432,"ahbprot":true,"arena1_free":4096,"arena2_free":8192,"heap_free":1024,"tcp_stack_used":736,"tcp_stack_size":32768,"init_ms":2510,"scan_ms":82,"ip":"192.168.1.20","net_starts":2,"apps":17,"device":"usb2","inserted":["sd","usb2"],"log":"192.168.1.82:4405","lastlog":{"why":"fatal","bytes":5},"crash":{"kind":"fatal"},"upload":null,"network":"receiving","receive":{"completed":31,"total":64},"transfer_style":"scroll","time":1790100000,"uptime_ms":1234,"startup":{"audio":0,"video":12,"gfx":13,"settings":20,"theme":65,"controls_cursors":66,"apps_thread":67,"browser":68,"first_frame":99}}"#
         );
         assert_eq!(
             reborn_status_json(RebornStatusSnapshot {
@@ -1312,6 +1413,7 @@ mod tests {
                 net_starts: 0,
                 time: 0,
                 uptime_ms: 0,
+                startup: StartupTimings::new().snapshot(),
                 ip: [0, 0, 0, 0],
                 completed: 0,
                 total: 0,
@@ -1321,7 +1423,7 @@ mod tests {
                 crash: None,
                 upload: None,
             }),
-            r#"{"version":"1.2.3","proto":6,"ios":0,"ios_revision":0,"ahbprot":false,"arena1_free":0,"arena2_free":0,"heap_free":0,"tcp_stack_used":0,"tcp_stack_size":0,"init_ms":0,"scan_ms":0,"ip":"0.0.0.0","net_starts":0,"apps":0,"device":null,"inserted":[],"log":null,"lastlog":null,"crash":null,"upload":null,"network":"network_unavailable","receive":{"completed":0,"total":0},"transfer_style":"none","time":0,"uptime_ms":0}"#
+            r#"{"version":"1.2.3","proto":6,"ios":0,"ios_revision":0,"ahbprot":false,"arena1_free":0,"arena2_free":0,"heap_free":0,"tcp_stack_used":0,"tcp_stack_size":0,"init_ms":0,"scan_ms":0,"ip":"0.0.0.0","net_starts":0,"apps":0,"device":null,"inserted":[],"log":null,"lastlog":null,"crash":null,"upload":null,"network":"network_unavailable","receive":{"completed":0,"total":0},"transfer_style":"none","time":0,"uptime_ms":0,"startup":{}}"#
         );
     }
 
@@ -1352,6 +1454,17 @@ mod tests {
         assert_eq!(
             failure.launch_failed(launch.sequence(), 135, "").json(140),
             failure.json(140)
+        );
+    }
+
+    #[test]
+    fn startup_omits_unreached_checkpoints_and_preserves_zero() {
+        let startup = StartupTimings::new();
+        startup.record(BootStage::Audio, 0);
+        startup.record(BootStage::Browser, u32::MAX);
+        assert_eq!(
+            startup.snapshot().json(),
+            r#"{"audio":0,"browser":4294967294}"#
         );
     }
 

@@ -37,6 +37,7 @@ fn status() -> String {
         net_starts: 0,
         time: 0,
         uptime_ms: 0,
+        startup: crate::wiiload::StartupTimings::new().snapshot(),
         ip: [0; 4],
         completed: 0,
         total: 0,

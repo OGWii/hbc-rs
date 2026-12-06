@@ -79,7 +79,10 @@ persistence remain separate checks. See HBC-CATALOG-BADGES-01.
    [the speaker run record](evidence/2026-12-03-speaker-hbck/README.md).
 3. **Finish the Wiiload and developer protocol comparison.** HBCS now
    reports the sequence, result, error, text, and age for completed
-   uploads. [Matched Dolphin runs](evidence/2026-12-03-wiiload-results/README.md)
+   uploads. HBCS also reports elapsed time at the Rust equivalents of
+   Reborn boot checkpoints and a Rust-only first displayed frame marker.
+   See `HBC-DEVNET-STARTUP-01`.
+   [Matched Dolphin runs](evidence/2026-12-03-wiiload-results/README.md)
    cover themes, decline, install with HBCA Yes, and bad ZIPs. The
    [executable handoff run](evidence/2026-12-03-wiiload-launch-result/README.md)
    confirms Rust records the launch before it closes the listener. C and

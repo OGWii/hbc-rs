@@ -85,6 +85,29 @@ def reborn_status(host):
         return json.loads(read_exact(length))
 
 
+STARTUP_CHECKPOINTS = (
+    "audio", "video", "gfx", "settings", "theme", "controls_cursors",
+    "apps_thread", "browser", "first_frame",
+)
+
+
+def validate_rust_startup_timings(first, second):
+    startup = first.get("startup")
+    if not isinstance(startup, dict) or not all(key in startup for key in STARTUP_CHECKPOINTS):
+        raise RuntimeError(f"missing startup checkpoints: {startup!r}")
+    next_startup = second.get("startup")
+    timings = [startup[key] for key in STARTUP_CHECKPOINTS]
+    uptime1, uptime2 = first.get("uptime_ms"), second.get("uptime_ms")
+    if (any(type(ms) is not int for ms in [*timings, uptime1, uptime2])
+            or not 0 <= timings[0] <= timings[-1] <= uptime1 < uptime2
+            or timings != sorted(timings)
+            or not isinstance(next_startup, dict)
+            or any(type(next_startup.get(key)) is not int for key in STARTUP_CHECKPOINTS)
+            or startup != next_startup):
+        raise RuntimeError(f"invalid startup timing snapshots: {first!r}, {second!r}")
+    return {"startup_ms": startup, "uptime_ms": [uptime1, uptime2]}
+
+
 def send_wiiload(host, data):
     header = b"HAXX\0\x05\0\0" + len(data).to_bytes(4, "big") + bytes(4)
     with socket.create_connection((host, 4299), timeout=5) as connection:
@@ -599,6 +622,8 @@ def main():
     parser.add_argument("--reborn-transfer-style", action="store_true", help="check HBCT style replies and HBCS state")
     parser.add_argument("--reborn-screen", action="store_true", help="check HBCP dimensions and live YUYV framebuffer reply")
     parser.add_argument("--reborn-hardware-info", action="store_true", help="check HBCH page masks and JSON replies")
+    parser.add_argument("--reborn-startup-timing", action="store_true",
+                        help="check Rust startup timings across two HBCS replies")
     parser.add_argument("--reborn-netlog", action="store_true", help="check HBCN target set, HBCS state, and clear")
     parser.add_argument("--reborn-lastlog-empty", action="store_true", help="check HBCS and HBCL when no retained log exists")
     parser.add_argument("--reborn-crash-empty", action="store_true", help="check HBCS and HBCC clear when no crash exists")
@@ -676,7 +701,7 @@ def main():
         while time.monotonic()<deadline:
             if process.poll() is not None:
                 raise RuntimeError("Dolphin exited before the HBC listener became ready")
-            if args.wiiload_metadata_lifetime or args.wiiload_no_args or args.wiiload_receive_results or args.reborn_theme_control or args.reborn_transfer_style or args.reborn_file or args.reborn_screen or args.reborn_hardware_info or args.reborn_netlog or args.reborn_lastlog_empty or args.reborn_crash_empty or args.reborn_netlog_app:
+            if args.reborn_startup_timing or args.wiiload_metadata_lifetime or args.wiiload_no_args or args.wiiload_receive_results or args.reborn_theme_control or args.reborn_transfer_style or args.reborn_file or args.reborn_screen or args.reborn_hardware_info or args.reborn_netlog or args.reborn_lastlog_empty or args.reborn_crash_empty or args.reborn_netlog_app:
                 try:
                     with socket.create_connection((args.host, 4299), timeout=.5) as probe:
                         probe.sendall(b"HBCS".ljust(16, b"\0"))
@@ -693,6 +718,20 @@ def main():
             if "panic" in text.lower(): raise RuntimeError("guest panic during startup")
             time.sleep(.25)
         else: raise RuntimeError("guest listener did not become ready")
+        if args.reborn_startup_timing:
+            while time.monotonic() < deadline:
+                first = reborn_status(args.host)
+                if "first_frame" in first.get("startup", {}):
+                    break
+                time.sleep(.1)
+            else:
+                raise RuntimeError("HBCS did not report first_frame")
+            time.sleep(.15)
+            second = reborn_status(args.host)
+            result.update(validate_rust_startup_timings(first, second))
+            result["cases"] = [{"case": "status-startup-timing", "success": True, "result": 0}]
+            result["success"] = True
+            raise ReferenceComplete
         if args.discovery:
             result["discovery"] = check_discovery(args.host)
             first = reborn_status(args.host).get("uptime_ms")

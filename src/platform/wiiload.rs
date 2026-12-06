@@ -10,7 +10,7 @@ use core::sync::atomic::{
     AtomicBool, AtomicI32, AtomicU8, AtomicU16, AtomicU32, AtomicUsize, Ordering,
 };
 
-pub use crate::wiiload::ReceiverStatus;
+pub use crate::wiiload::{BootStage, ReceiverStatus};
 use crate::wiiload::{
     IndicatorState, RebornUploadMetadata, UploadCompletion, WIILOAD_CLIENT_TIMEOUT_TICKS,
     WIILOAD_HEADER_LEN, WIILOAD_TCP_PORT, WiiloadError, WiiloadHeader, WiiloadPayload,
@@ -362,6 +362,16 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 // Neither a second start nor a stop-for-handoff may claim the stack then.
 static ABORTED_INIT_PENDING: AtomicBool = AtomicBool::new(false);
 static BOOT_START_MS: AtomicU32 = AtomicU32::new(0);
+static STARTUP_TIMINGS: crate::wiiload::StartupTimings = crate::wiiload::StartupTimings::new();
+
+fn boot_elapsed_ms() -> u32 {
+    (remote_now_ms() as u32).wrapping_sub(BOOT_START_MS.load(Ordering::Acquire))
+}
+
+/// Record the first time the main thread reaches a startup checkpoint.
+pub fn mark_boot_stage(stage: BootStage) {
+    STARTUP_TIMINGS.record(stage, boot_elapsed_ms());
+}
 
 pub fn set_boot_start_ticks(ticks: u64) {
     BOOT_START_MS.store(
@@ -2242,6 +2252,7 @@ fn status_json(shared: &Shared) -> alloc::string::String {
     let device = crate::platform::storage::Volume::from_settings_index(
         MENU_DEVICE.load(Ordering::Acquire) as i32,
     );
+    let startup = STARTUP_TIMINGS.snapshot();
     crate::wiiload::reborn_status_json(crate::wiiload::RebornStatusSnapshot {
         version: env!("CARGO_PKG_VERSION"),
         network: status,
@@ -2267,7 +2278,8 @@ fn status_json(shared: &Shared) -> alloc::string::String {
         tcp_stack_used: tcp_stack_used(),
         net_starts: successful_network_starts(),
         time: ogc_system::time(),
-        uptime_ms: (remote_now_ms() as u32).wrapping_sub(BOOT_START_MS.load(Ordering::Acquire)),
+        uptime_ms: boot_elapsed_ms(),
+        startup,
         ip,
         completed,
         total,
