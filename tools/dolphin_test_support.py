@@ -122,13 +122,14 @@ class Debugger:
     def _is_stop_reply(reply):
         return reply.startswith(('T', 'S'))
 
-    def command(self, value):
+    def command(self, value, *, require_reply=False):
         self.send(value)
         reply = self.packet()
         if value == '?':
             return reply
-        while self._is_stop_reply(reply):
-            self.stop_replies.append(reply)
+        while self._is_stop_reply(reply) or (require_reply and not reply):
+            if self._is_stop_reply(reply):
+                self.stop_replies.append(reply)
             reply = self.packet()
         return reply
 
@@ -152,7 +153,9 @@ class Debugger:
     def memory(self, address, length):
         if length > 512:
             return b''.join(self.memory(address + offset, min(512, length - offset)) for offset in range(0, length, 512))
-        reply = self.command(f'm{address:x},{length:x}')
+        # A Dolphin interrupt can enqueue an empty packet after the stop reply.
+        # Read the pending reply before issuing another command.
+        reply = self.command(f'm{address:x},{length:x}', require_reply=True)
         if reply.startswith(('S', 'T')) or (reply.startswith('E') and len(reply) == 3):
             raise RuntimeError(f'Emulator memory read failed: {reply}')
         data = bytes.fromhex(reply)
@@ -164,7 +167,7 @@ class Debugger:
         return int.from_bytes(self.memory(self.names[name], 4), 'big')
 
     def breakpoint(self, address, install=True):
-        reply = self.command(f'{"Z" if install else "z"}0,{address:x},4')
+        reply = self.command(f'{"Z" if install else "z"}0,{address:x},4', require_reply=True)
         if reply != 'OK':
             raise RuntimeError(f'Emulator breakpoint rejected: {reply}')
 

@@ -384,9 +384,13 @@ mod wii {
     static RECOVERY_SCAN_HOLD_STARTED: AtomicBool = AtomicBool::new(false);
     #[cfg(feature = "recovery-scan-validation")]
     static RECOVERY_SCAN_WAIT_REPORTED: AtomicBool = AtomicBool::new(false);
-    /// Debugger evidence: 0=off, 1=armed, 2=loader return requested.
+    /// Debugger evidence: 0=off, 1=armed, 2=watchdog fired, 3=exit called.
     #[unsafe(no_mangle)]
     pub static HBC_RECOVERY_STAGE: AtomicUsize = AtomicUsize::new(0);
+    /// Last stage reached in the shared SDK exit and reset path.
+    #[cfg(feature = "startup-framebuffer-probe")]
+    #[unsafe(no_mangle)]
+    pub static HBC_RECOVERY_RESET_STAGE: AtomicUsize = AtomicUsize::new(0);
     #[repr(align(32))]
     struct RecoveryStack([u8; 32 * 1024]);
     static mut RECOVERY_STACK: RecoveryStack = RecoveryStack([0; 32 * 1024]);
@@ -397,7 +401,12 @@ mod wii {
         let identity = unsafe { core::ptr::addr_of!(REPORT_IDENTITY).read() };
         #[cfg(feature = "recovery-validation")]
         let milliseconds = identity.recovery_reset_ms.unwrap_or(30_000);
-        #[cfg(not(feature = "recovery-validation"))]
+        #[cfg(all(
+            feature = "startup-framebuffer-probe",
+            not(feature = "recovery-validation")
+        ))]
+        let milliseconds = identity.recovery_reset_ms.unwrap_or(60_000);
+        #[cfg(not(any(feature = "recovery-validation", feature = "startup-framebuffer-probe")))]
         let Some(milliseconds) = identity.recovery_reset_ms else {
             return Ok(());
         };
@@ -503,16 +512,22 @@ mod wii {
         }
     }
 
+    #[cfg(all(
+        feature = "startup-framebuffer-probe",
+        not(feature = "recovery-validation")
+    ))]
+    unsafe fn record_recovery_reset_stage(stage: u32, _: u32, _: i32) {
+        HBC_RECOVERY_RESET_STAGE.store(stage as usize, Ordering::Release);
+    }
+
     unsafe extern "C" fn recovery_worker(argument: *mut c_void) -> *mut c_void {
-        let timeout_us = (argument as usize as u64) * 1_000;
-        let started = ogc_core::powerpc::read_timebase();
-        let clock = ogc_video::timer_clock_hz();
+        use ogc_lwp::sys::{TICKS_PER_SECOND, now_ticks, sleep_ticks};
+
+        let timeout_ticks = (argument as usize as u64) * (TICKS_PER_SECOND / 1_000);
+        let started = now_ticks();
         loop {
-            let elapsed = ogc_video::ticks_to_microseconds(
-                ogc_core::powerpc::read_timebase().wrapping_sub(started),
-                clock,
-            );
-            if RECOVERY_REQUESTED.load(Ordering::Acquire) || elapsed >= timeout_us {
+            let elapsed = now_ticks().wrapping_sub(started);
+            if RECOVERY_REQUESTED.load(Ordering::Acquire) || elapsed >= timeout_ticks {
                 HBC_RECOVERY_STAGE.store(2, Ordering::Release);
                 #[cfg(feature = "recovery-validation")]
                 {
@@ -525,17 +540,22 @@ mod wii {
                     }
                     show("SYSTEM MENU RETURN FAILED", true);
                     loop {
-                        ogc_lwp::sys::sleep_ticks(clock / 20);
+                        sleep_ticks(TICKS_PER_SECOND / 20);
                     }
                 }
                 #[cfg(not(feature = "recovery-validation"))]
                 {
-                    // Normal recovery uses the HBC reload-stub exit route.
+                    #[cfg(not(feature = "startup-framebuffer-probe"))]
                     show("RECOVERY RETURN TO LOADER", true);
+                    #[cfg(feature = "startup-framebuffer-probe")]
+                    // Keep the last frame visible. Recovery must not use VI or
+                    // allocate memory after a possible video or heap stall.
+                    ogc_system::sys::set_reset_debug_hook(Some(record_recovery_reset_stage));
+                    HBC_RECOVERY_STAGE.store(3, Ordering::Release);
                     ogc_system::exit(0);
                 }
             }
-            ogc_lwp::sys::sleep_ticks(clock / 50);
+            sleep_ticks((timeout_ticks - elapsed).min(TICKS_PER_SECOND / 50));
         }
     }
 
@@ -701,6 +721,27 @@ mod wii {
         }
     }
 
+    /// Stream the completed GX XFB after the CPU diagnostic framebuffer capture.
+    pub fn capture_gx_framebuffer(label: &str) {
+        if !network_reporting_enabled() || REPORT_SENT.load(Ordering::Acquire) {
+            return;
+        }
+        record_stage(label, false);
+        send_progress(label);
+        CAPTURE_GX_FRAMEBUFFER.store(true, Ordering::Release);
+        capture_stage();
+        CAPTURE_GX_FRAMEBUFFER.store(false, Ordering::Release);
+    }
+
+    #[cfg(feature = "startup-framebuffer-probe")]
+    pub fn hold_for_framebuffer_probe() {
+        show("CPU XFB HELD", false);
+        let clock = ogc_video::timer_clock_hz();
+        loop {
+            ogc_lwp::sys::sleep_ticks(clock / 20);
+        }
+    }
+
     /// Record a one-time main-loop marker without replacing the GX display.
     pub fn runtime_stage(bit: usize, label: &str) {
         super::emit_runtime_stage(
@@ -780,6 +821,7 @@ mod wii {
     static REPORT_ERROR: AtomicUsize = AtomicUsize::new(0);
     static REPORT_LAST_NETWORK_ERROR: core::sync::atomic::AtomicI32 =
         core::sync::atomic::AtomicI32::new(0);
+    static CAPTURE_GX_FRAMEBUFFER: AtomicBool = AtomicBool::new(false);
     static REPORT_NETWORK_READY: AtomicBool = AtomicBool::new(false);
     static PROGRESS_ENABLED: AtomicBool = AtomicBool::new(false);
     static PROGRESS_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
@@ -903,8 +945,11 @@ mod wii {
                 | "NETWORK WORKER START"
                 | "PAD SCAN DONE"
                 | "WPAD SCAN DONE"
-                | "GX XFB HAS IMAGE"
-        )
+        ) || if cfg!(feature = "startup-framebuffer-probe") {
+            matches!(label, "GX COPY START" | "GX XFB COPIED; CPU SCANOUT HELD")
+        } else {
+            label == "GX XFB HAS IMAGE"
+        }
     }
 
     fn capture_stage() {
@@ -928,7 +973,8 @@ mod wii {
         }
         REPORT_ERROR.store(REPORT_ERROR_NONE, Ordering::Release);
         let identity = unsafe { core::ptr::addr_of!(REPORT_IDENTITY).read() };
-        let use_gx = (!checkpoint || STARTUP_COMPLETE.load(Ordering::Acquire))
+        let use_gx = (CAPTURE_GX_FRAMEBUFFER.load(Ordering::Acquire)
+            || (!checkpoint || STARTUP_COMPLETE.load(Ordering::Acquire)))
             && GX_FRAMEBUFFER.load(Ordering::Acquire) != 0;
         let framebuffer = if use_gx {
             ogc_core::mem_k0_to_k1(GX_FRAMEBUFFER.load(Ordering::Acquire))
@@ -1234,10 +1280,13 @@ pub fn mark_fp_value(msr: u32, enabled: &'static str, disabled: &'static str) {
 
 #[cfg(target_arch = "powerpc")]
 pub use wii::{
-    arm_recovery, begin_reporting, begin_runtime_trace, complete, event, fail, hold, initialize,
-    local_marker, mark, recover, runtime_stage, sample_frame, set_gx_framebuffer_info,
-    startup_checkpoint,
+    arm_recovery, begin_reporting, begin_runtime_trace, capture_gx_framebuffer, complete, event,
+    fail, hold, initialize, local_marker, mark, recover, runtime_stage, sample_frame,
+    set_gx_framebuffer_info, startup_checkpoint,
 };
+
+#[cfg(all(target_arch = "powerpc", feature = "startup-framebuffer-probe"))]
+pub use wii::hold_for_framebuffer_probe;
 
 #[cfg(all(target_arch = "powerpc", feature = "recovery-validation"))]
 pub use wii::hold_for_recovery_validation;

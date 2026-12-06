@@ -1,19 +1,26 @@
-import json, pathlib, socket, subprocess, time
+import argparse, json, pathlib, socket, subprocess, time
 from dolphin_capture_config import configure_capture_profile
 from dolphin_test_support import Debugger
+from capture_startup_frames import yuyv_png
 
 root = pathlib.Path(__file__).resolve().parents[1]
-user_dir = root / 'target/dolphin-startup-profile'
+parser = argparse.ArgumentParser()
+parser.add_argument('--dol', type=pathlib.Path, default=root / 'target/hbc-rs-startup.dol')
+parser.add_argument('--elf', type=pathlib.Path, default=root / 'target/powerpc-nintendo-none/release/hbc-rs')
+parser.add_argument('--output', type=pathlib.Path, default=root / 'target')
+args = parser.parse_args()
+args.output.mkdir(parents=True, exist_ok=True)
+user_dir = args.output / 'dolphin-profile'
 user_dir.mkdir(parents=True, exist_ok=True)
 configure_capture_profile(user_dir)
 port = 55264
-log = open(root / 'target/hbc-startup-dolphin.log', 'w')
-proc = subprocess.Popen(['/Applications/Dolphin.app/Contents/MacOS/Dolphin', '-b', '-u', str(user_dir), '-e', str(root / 'target/hbc-rs-startup.dol'), '-C', f'Dolphin.General.GDBPort={port}'], stdout=log, stderr=log)
+log = open(args.output / 'dolphin.log', 'w')
+proc = subprocess.Popen(['/Applications/Dolphin.app/Contents/MacOS/Dolphin', '-b', '-u', str(user_dir), '-e', str(args.dol), '-C', f'Dolphin.General.GDBPort={port}'], stdout=log, stderr=log)
 s = None
 debugger = None
 
 symbols = subprocess.check_output(
-    ['/opt/homebrew/opt/llvm/bin/llvm-nm', '-nC', str(root/'target/powerpc-nintendo-none/release/hbc-rs')],
+    ['/opt/homebrew/opt/llvm/bin/llvm-nm', '-nC', str(args.elf)],
     text=True,
 )
 addresses = {}
@@ -37,13 +44,16 @@ try:
         raise RuntimeError('Dolphin debugger port did not open')
     s.settimeout(10)
     debugger = Debugger(s, addresses)
+    print('symbols', {name: hex(address) for name, address in addresses.items()}, flush=True)
     print('initial', debugger.command('?'), flush=True)
     debugger.send('c')
     time.sleep(8)
     s.sendall(b'\x03')
     stop = debugger.stopped()
     print('stop', stop, flush=True)
-    pointer = int.from_bytes(debugger.memory(addresses['FRAMEBUFFER'], 4), 'big')
+    first_read = debugger.command(f"m{addresses['FRAMEBUFFER']:x},4")
+    print('framebuffer symbol read', repr(first_read), flush=True)
+    pointer = int.from_bytes(bytes.fromhex(first_read), 'big')
     gx_pointer = int.from_bytes(debugger.memory(addresses['GX_FRAMEBUFFER'], 4), 'big')
     width = int.from_bytes(debugger.memory(addresses['WIDTH'], 4), 'big')
     height = int.from_bytes(debugger.memory(addresses['HEIGHT'], 4), 'big')
@@ -53,14 +63,16 @@ try:
         content = bytearray()
         for offset in range(0, length, 4096):
             content.extend(debugger.memory(pointer+offset, min(4096,length-offset)))
-        (root/'target/hbc-startup-framebuffer.xfb').write_bytes(content)
+        (args.output/'cpu-framebuffer.yuyv').write_bytes(content)
+        (args.output/'cpu-framebuffer.png').write_bytes(yuyv_png(width, height, content))
     if gx_pointer and 0 < width <= 1024 and 0 < height <= 1024:
         length = ((width+15)&~15) * height * 2
         content = bytearray()
         for offset in range(0, length, 4096):
             content.extend(debugger.memory(gx_pointer+offset, min(4096,length-offset)))
-        (root/'target/hbc-gx-framebuffer.xfb').write_bytes(content)
-    (root/'target/hbc-startup-capture.json').write_text(json.dumps({'stop':stop, 'framebuffer':pointer, 'gx_framebuffer':gx_pointer, 'width':width,'height':height},indent=2))
+        (args.output/'gx-framebuffer.yuyv').write_bytes(content)
+        (args.output/'gx-framebuffer.png').write_bytes(yuyv_png(width, height, content))
+    (args.output/'capture.json').write_text(json.dumps({'stop':stop, 'framebuffer':pointer, 'gx_framebuffer':gx_pointer, 'width':width,'height':height},indent=2))
 finally:
     if s:
         s.close()

@@ -21,6 +21,7 @@ from dolphin_test_support import (
     write_dolphin_config,
 )
 from dolphin_capture_config import configure_capture_profile
+from capture_startup_frames import yuyv_png
 from test_channel_wad_dolphin import capture_screenshot
 from test_hbc_ui_dolphin import (
     RemotePipe, configure_profile, make_sd_fixture, parse_events, run_network_settings,
@@ -39,6 +40,32 @@ def sha256_file(path):
         for chunk in iter(lambda: source.read(1024 * 1024), b''):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def capture_startup_xfbs(args, debug, connection):
+    connection.sendall(b'\x03')
+    stop = debug.stopped(10)
+    stride = ((args.xfb_width + 15) & ~15) * 2
+    byte_len = stride * args.xfb_height
+    result = {'stop': stop, 'width': args.xfb_width, 'height': args.xfb_height}
+
+    for name, address in (
+        ('cpu', args.xfb_pointer_address),
+        ('gx', args.gx_framebuffer_pointer_address),
+    ):
+        pointer = int.from_bytes(debug.memory(address, 4), 'big')
+        read_address = (pointer & 0x3fffffff) | 0x80000000
+        if not 0x80000000 <= read_address <= 0x94000000 - byte_len:
+            raise RuntimeError(f'{name} framebuffer pointer is invalid: {pointer:#010x}')
+        framebuffer = debug.memory(read_address, byte_len)
+        (args.output / f'{name}-framebuffer.yuyv').write_bytes(framebuffer)
+        (args.output / f'{name}-framebuffer.png').write_bytes(
+            yuyv_png(args.xfb_width, args.xfb_height, framebuffer))
+        result[name] = {
+            'pointer': hex(pointer), 'read_address': hex(read_address),
+            'bytes': byte_len, 'sha256': hashlib.sha256(framebuffer).hexdigest(),
+        }
+    return result
 
 
 def capture_transfer_styles(host, theme, capture):
@@ -134,6 +161,8 @@ def main():
     parser.add_argument('--startup-breakpoint', type=lambda value: int(value, 0),
                         action='append', default=[], metavar='ADDRESS',
                         help='Verify a breakpoint after the entry checks; repeat in execution order')
+    parser.add_argument('--startup-breakpoint-timeout', type=float, default=30,
+                        help='Seconds to wait for each startup breakpoint')
     parser.add_argument('--invalid-startup-argv', action='store_true',
                         help='Use Dolphin GDB to give Rust an argument range crossing the MEM1 limit')
     parser.add_argument('--debug-port', type=int, default=55287)
@@ -141,9 +170,31 @@ def main():
                         help='Enable Dolphin MMU emulation to match an MMU-enabled user profile')
     parser.add_argument('--xfb-pointer-address', type=lambda value: int(value, 0),
                         help='Matching ELF address of a 640x480 MEM1 framebuffer pointer; inspect on capture failure')
+    parser.add_argument('--capture-startup-xfbs', action='store_true',
+                        help='Read the CPU and GX XFB bytes from the loaded DOL and save PNG screenshots')
+    parser.add_argument('--gx-framebuffer-pointer-address', type=lambda value: int(value, 0),
+                        help='Matching ELF address of the GX XFB pointer used with --capture-startup-xfbs')
+    parser.add_argument('--xfb-width', type=int, default=640)
+    parser.add_argument('--xfb-height', type=int, default=480)
+    parser.add_argument('--verify-startup-watchdog-return', action='store_true',
+                        help='Wait for the diagnostic watchdog to return to C HBC, then capture its screen')
+    parser.add_argument('--recovery-stage-address', type=lambda value: int(value, 0),
+                        help='Matching ELF address of HBC_RECOVERY_STAGE')
+    parser.add_argument('--recovery-reset-stage-address', type=lambda value: int(value, 0),
+                        help='Matching ELF address of HBC_RECOVERY_RESET_STAGE')
+    parser.add_argument('--recovery-reset-hook', type=lambda value: int(value, 0),
+                        help='Trace SDK reset events at the matching ELF reset hook')
+    parser.add_argument('--recovery-stub-breakpoint', type=lambda value: int(value, 0),
+                        action='append', default=[], help='Trace an address in the installed return stub')
+    parser.add_argument('--step-stub-entry-branch', action='store_true',
+                        help='Apply the stub entry branch in the debugger to bypass Dolphin HBReload')
     args = parser.parse_args()
     if args.startup_breakpoint and not args.verify_app_entry:
         parser.error('--startup-breakpoint requires --verify-app-entry')
+    if args.recovery_reset_hook is not None and not args.verify_startup_watchdog_return:
+        parser.error('--recovery-reset-hook requires --verify-startup-watchdog-return')
+    if (args.recovery_stub_breakpoint or args.step_stub_entry_branch) and args.recovery_reset_hook is None:
+        parser.error('Stub tracing options require --recovery-reset-hook')
     if args.home_close and (not args.home_overlay or not args.home_framebuffer_host):
         parser.error('--home-close requires --home-overlay and --home-framebuffer-host')
     if args.home_close and args.controller_dashboard:
@@ -219,6 +270,14 @@ def main():
         parser.error('--load-focus-left requires --app-dir')
     if args.xfb_pointer_address is not None and not args.verify_app_entry:
         parser.error('--xfb-pointer-address requires --verify-app-entry')
+    if args.capture_startup_xfbs and (
+        args.xfb_pointer_address is None or args.gx_framebuffer_pointer_address is None
+    ):
+        parser.error('--capture-startup-xfbs requires both framebuffer pointer addresses')
+    if args.verify_startup_watchdog_return and (not args.verify_app_entry or args.app_dir is None):
+        parser.error('--verify-startup-watchdog-return requires --verify-app-entry and --app-dir')
+    if args.verify_startup_watchdog_return and args.capture_startup_xfbs:
+        parser.error('run framebuffer capture and watchdog return as separate Dolphin runs')
     app_identity = None
     if app_dir is not None:
         dol = app_dir / 'boot.dol'
@@ -238,7 +297,7 @@ def main():
             app_identity['build_manifest'] = manifest
     args.output.mkdir(parents=True, exist_ok=False)
     result = {
-        'image': str(image), 'sha256': hashlib.sha256(image.read_bytes()).hexdigest(),
+        'image': str(image), 'sha256': sha256_file(image),
         'temp_root': str(temp_root),
         'dolphin_arch': args.dolphin_arch or 'default',
         'physical_wii_tested': False, 'capture_complete': False,
@@ -347,8 +406,8 @@ def main():
                         raise TimeoutError('Dolphin debugger did not start')
                     debug = Debugger(connection, {})
                     initial = debug.command('?')
-                    parent_entry = int.from_bytes(image.read_bytes()[0xe0:0xe4], 'big')
                     entry, entry_offset = dol_entry_offset(payload)
+                    parent_entry, _ = dol_entry_offset(image.read_bytes())
                     debug.breakpoint(parent_entry)
                     if f'40:{parent_entry:08x};' not in initial:
                         debug.send('c')
@@ -474,14 +533,98 @@ def main():
                             for address in args.startup_breakpoint:
                                 debug.breakpoint(address)
                                 debug.send('c')
-                                stop = debug.stopped_at(address, 30)
+                                stop = debug.stopped_at(address, args.startup_breakpoint_timeout)
                                 result['startup_breakpoints'].append({
                                     'address': hex(address), 'stop': stop,
+                                    'r3': int(debug.command('p03'), 16),
                                 })
                                 debug.breakpoint(address, False)
                                 print(f'Startup breakpoint reached at {address:#010x}', flush=True)
+                        if args.recovery_reset_hook is not None:
+                            address = args.recovery_reset_hook
+                            result['reset_events'] = []
+                            debug.breakpoint(address)
+                            debug.send('c')
+                            debug.stopped_at(address, args.startup_breakpoint_timeout)
+                            for _ in range(64):
+                                event, subject, status = (
+                                    int(debug.command(f'p{register:02x}'), 16)
+                                    for register in (3, 4, 5)
+                                )
+                                result['reset_events'].append([event, subject, status])
+                                print(f'SDK reset event {event} subject {subject} status {status:#x}', flush=True)
+                                debug.breakpoint(address, False)
+                                if event == 25:  # SDK SYS_RESET_TRACE_RELOAD_STUB
+                                    stub = debug.memory(0x80001800, 32)
+                                    result['loader_stub_entry'] = stub.hex()
+                                    result['loader_stub_config'] = debug.memory(0x80002f00, 16).hex()
+                                    break
+                                debug.send('s')
+                                debug.stopped()
+                                debug.breakpoint(address)
+                                debug.send('c')
+                                debug.stopped_at(address, 10)
+                            else:
+                                raise RuntimeError('SDK reset trace exceeded 64 events')
+                            result['loader_handoff_steps'] = []
+                            for _ in range(24):
+                                debug.send('s')
+                                stop = debug.stopped()
+                                result['loader_handoff_steps'].append(stop)
+                                if '40:80001800;' in stop:
+                                    result['loader_stub_stop'] = stop
+                                    break
+                            else:
+                                raise RuntimeError('SDK handoff did not reach the loader stub')
+                            if args.step_stub_entry_branch:
+                                entry = int.from_bytes(stub[:4], 'big')
+                                displacement = entry & 0x03fffffc
+                                if entry & 0xfc000003 != 0x48000000 or not 0x10 <= displacement < 0x1800:
+                                    raise RuntimeError(f'Invalid loader stub entry: {entry:#010x}')
+                                destination = 0x80001800 + displacement
+                                if debug.command(f'P40={destination:08x}') != 'OK':
+                                    raise RuntimeError('Dolphin rejected the stub entry branch destination')
+                                result['debugger_stub_branch_destination'] = hex(destination)
+                            result['loader_stub_breakpoints'] = []
+                            for address in args.recovery_stub_breakpoint:
+                                if address < 0x80000000:
+                                    # Step across the stub's real-mode transition.
+                                    result['loader_stub_steps'] = []
+                                    for _ in range(32):
+                                        debug.send('s')
+                                        stop = debug.stopped()
+                                        result['loader_stub_steps'].append(stop)
+                                        if f'40:{address:08x};' in stop:
+                                            break
+                                    else:
+                                        raise RuntimeError('Stub did not reach the real-mode address')
+                                else:
+                                    debug.breakpoint(address)
+                                    debug.send('c')
+                                    stop = debug.stopped_at(address, 10)
+                                    debug.breakpoint(address, False)
+                                result['loader_stub_breakpoints'].append(stop)
+                                print(f'Loader stub breakpoint reached at {address:#010x}', flush=True)
                         debug.send('c')
                     time.sleep(args.post_launch_seconds)
+                    if args.verify_startup_watchdog_return:
+                        # If we stopped at the caller stub, the watchdog deadline
+                        # has already elapsed. Allow time for IOS to load HBC.
+                        reached_stub = bool(args.startup_breakpoint and
+                                            args.startup_breakpoint[-1] == 0x80001800)
+                        return_wait = 10 if reached_stub or args.recovery_reset_hook is not None else 65
+                        time.sleep(return_wait)
+                        capture('after-watchdog-return')
+                        remote.button('D_DOWN')
+                        time.sleep(.5)
+                        capture('after-watchdog-return-input')
+                        result['watchdog_return_wait_seconds'] = args.post_launch_seconds + return_wait
+                        result['capture_complete'] = True
+                        return
+                    if args.capture_startup_xfbs:
+                        result['startup_framebuffers'] = capture_startup_xfbs(args, debug, connection)
+                        result['capture_complete'] = True
+                        return
                     if not args.home_overlay:
                         capture('app-after-load')
                         result['capture_complete'] = True
@@ -645,7 +788,8 @@ def main():
                     else:
                         remote.button('START')
                     time.sleep(1)
-                    capture('browser-after-home')
+                    if not args.capture_startup_xfbs:
+                        capture('browser-after-home')
                     result['capture_complete'] = True
                     return
                 if args.controller_dashboard:
@@ -795,6 +939,12 @@ def main():
                         reply = debug.packet()
                     result['failure_pc'] = int(reply, 16)
                     result['failure_lr'] = int(debug.command('p43'), 16)
+                    for key, address in (
+                        ('recovery_stage', args.recovery_stage_address),
+                        ('recovery_reset_stage', args.recovery_reset_stage_address),
+                    ):
+                        if address is not None:
+                            result[key] = int.from_bytes(debug.memory(address, 4), 'big')
                     stack = int(debug.command('p1'), 16)
                     result['failure_stack'] = []
                     for _ in range(24):

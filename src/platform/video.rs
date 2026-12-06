@@ -228,7 +228,10 @@ impl VideoSystem {
 
     /// Show the renderer framebuffer.
     pub fn show(&self) {
-        unsafe { ogc_video::set_next_framebuffer(self.framebuffer) };
+        #[cfg(not(feature = "startup-framebuffer-probe"))]
+        unsafe {
+            ogc_video::set_next_framebuffer(self.framebuffer)
+        };
         ogc_video::set_black(false);
         ogc_video::flush();
     }
@@ -442,14 +445,23 @@ impl VideoSystem {
         }
         #[cfg(feature = "startup-diagnostics")]
         super::diagnostics::runtime_stage(65536, "PRESENT XFB COPY DONE");
+        #[cfg(feature = "startup-framebuffer-probe")]
+        super::diagnostics::mark("GX XFB COPIED; CPU SCANOUT HELD");
         #[cfg(feature = "startup-diagnostics")]
         if trace {
             super::diagnostics::mark("GX COPY WAIT DONE");
+            #[cfg(not(feature = "startup-framebuffer-probe"))]
             super::diagnostics::mark("VI FRAMEBUFFER SET START");
+            #[cfg(feature = "startup-framebuffer-probe")]
+            super::diagnostics::mark("VI CPU FRAMEBUFFER RETAINED");
         }
-        unsafe { ogc_video::set_next_framebuffer(self.framebuffer) };
+        #[cfg(not(feature = "startup-framebuffer-probe"))]
+        unsafe {
+            ogc_video::set_next_framebuffer(self.framebuffer)
+        };
         #[cfg(feature = "startup-diagnostics")]
         if trace {
+            #[cfg(not(feature = "startup-framebuffer-probe"))]
             super::diagnostics::mark("VI FRAMEBUFFER SET DONE");
             super::diagnostics::mark("VI FLUSH START");
         }
@@ -523,6 +535,21 @@ pub fn initialize(widescreen: bool) -> Result<VideoSystem, VideoError> {
     if !ogc_video::wait_vsync_timeout_us(STARTUP_RETRACE_TIMEOUT_US) {
         return Err(VideoError::ViConfigureRetraceTimeout);
     }
+    #[cfg(feature = "startup-framebuffer-probe")]
+    super::diagnostics::event(&alloc::format!(
+        "VI CONFIG READBACK mode={} fb={}x{} xfb={} scan={}x{} origin={},{} current={:p} next={:p} retraces={}",
+        mode.vi_tv_mode,
+        mode.fb_width,
+        mode.xfb_height,
+        mode.xfb_mode,
+        mode.vi_width,
+        mode.vi_height,
+        mode.vi_x_origin,
+        mode.vi_y_origin,
+        ogc_video::get_current_framebuffer(),
+        ogc_video::get_next_framebuffer(),
+        ogc_video::retrace_count(),
+    ));
     #[cfg(feature = "startup-diagnostics")]
     super::diagnostics::mark_fp_state("FP AFTER RETRACE ON", "FP AFTER RETRACE OFF");
 

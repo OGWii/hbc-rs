@@ -1,5 +1,54 @@
 # Development results
 
+## Startup framebuffer and watchdog trace
+
+The C Reborn DOL launched the Rust probe in Dolphin from a private SD folder.
+The Mac received the CPU framebuffer before the first GX copy, the CPU
+framebuffer after the copy, and the separate GX framebuffer. The VI readback
+reported the same current and next CPU framebuffer address after the mode
+change. The 12-second watchdog resumed after sleep, entered the SDK exit
+path, completed IOS shutdown, and reached the stub handoff.
+
+The first trace found the `STUBHAXX` signature at the return address with a
+zero entry instruction. The SDK now checks the branch instruction as well as
+the signature. A repeat run recorded the bundled entry instruction
+`0x48000010` at the same handoff. A single-step run confirmed that the CPU
+reached the stub entry at `0x80001800`. Dolphin's default `HBReload` hook
+stops the emulator at this address.
+
+In the final run, the debugger applied the verified branch to `0x80001810`.
+The PowerPC stub body launched the installed HBC title. The browser
+reappeared and the Wiiload receiver reported Listening. The test did not
+observe a UI change after the Down input. That run used Dolphin only.
+
+The [baseline trace](docs/review/evidence/2026-12-04-startup-framebuffer-probe/dolphin-c-stub-entry/test/result.json)
+and the [return trace](docs/review/evidence/2026-12-04-startup-framebuffer-probe/dolphin-recovery-ppc-entry/test/result.json)
+record the exact DOL identities, reset events, and stub bytes.
+
+### Physical Wii observation
+
+Wiiload run `1796452573-182400000` sent the diagnostic DOL with a
+60-second watchdog. The operator saw a CPU startup label, then a
+multicolor screen for about 60 seconds. The console restarted but did
+not return to the expected Homebrew Channel. The exact CPU label was
+not recorded.
+
+The report listener accepted no connections during its 130-second
+wait. It received no startup stages or framebuffer images. The upload
+port answered again about 120 seconds after the run started. That
+observation does not identify which channel was running. The timing
+of the restart is consistent with the watchdog deadline. The run did
+not identify the first video failure, confirm entry into the physical
+return stub, or identify the cause of the incorrect return.
+
+The local C `stub.bin` is 7,104 bytes. A copy at `0x80001800` ends
+at `0x800033c0` and crosses the return configuration at
+`0x80002f00` and the platform data at `0x80003000`. The existing stub
+validator rejects this file. The Rust bundled stub is 5,216 bytes,
+ends at `0x80002c60`, and passes validation against its matching ELF.
+The exact WAD from the physical Wii is still unknown. These local
+artifact results do not identify the stub installed by that Wii launch.
+
 ## Options storage rescan
 
 Select a drive in Options and press OK to refresh its app list. If the

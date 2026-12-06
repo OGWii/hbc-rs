@@ -145,7 +145,10 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
     #[cfg(feature = "startup-diagnostics")]
     hbc_rs::platform::diagnostics::mark_fp_state("FP AFTER HEAP ON", "FP AFTER HEAP OFF");
 
-    #[cfg(all(feature = "startup-diagnostics", not(feature = "startup-conf-first")))]
+    #[cfg(all(
+        feature = "startup-diagnostics",
+        not(any(feature = "startup-conf-first", feature = "startup-framebuffer-probe"))
+    ))]
     {
         hbc_rs::platform::diagnostics::begin_reporting();
         if hbc_rs::platform::diagnostics::startup_checkpoint("STARTUP CHECKPOINT BEFORE SETTINGS")
@@ -1121,6 +1124,9 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
         };
         #[cfg(feature = "startup-diagnostics")]
         if !display_ready {
+            #[cfg(feature = "startup-framebuffer-probe")]
+            hbc_rs::platform::diagnostics::startup_checkpoint("GX COPY START");
+            #[cfg(not(feature = "startup-framebuffer-probe"))]
             hbc_rs::platform::diagnostics::mark("GX COPY START");
         }
         // Hardware commands run on this thread, after input polling services BT
@@ -1289,6 +1295,11 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
                     }
                 }
                 hbc_rs::platform::diagnostics::mark("GX XFB HAS IMAGE");
+                #[cfg(feature = "startup-framebuffer-probe")]
+                hbc_rs::platform::diagnostics::capture_gx_framebuffer("GX XFB READBACK");
+                #[cfg(feature = "startup-framebuffer-probe")]
+                hbc_rs::platform::diagnostics::hold_for_framebuffer_probe();
+                #[cfg(not(feature = "startup-framebuffer-probe"))]
                 hbc_rs::platform::diagnostics::hold();
             }
             #[cfg(feature = "startup-diagnostics")]
