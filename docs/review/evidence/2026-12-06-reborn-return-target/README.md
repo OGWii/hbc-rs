@@ -29,8 +29,8 @@ Rust has not yet installed its own stub.
   unchanged and still pointed to the caller, not OHBC. The probe used
   `--reference-wad-title`, `--verify-return-stub-preserved`, and the
   first-draw address from the matching ELF. The emulated Power event also
-  completed cleanly. This was a Rust caller and child; the Reborn C control
-  with `HBReload` disabled did not reach the browser in this setup.
+  completed cleanly. This was a Rust caller and child; the older Reborn C build
+  with `HBReload` disabled did not reach the browser in that first run.
 - The same private alternate WAD then started the Reborn `netlog_app` from
   SD with `no_ios_reload`. The debugger verified the exact child entry and
   `main`. The child exited without Dolphin's `HBReload` replacement. IOS
@@ -50,3 +50,19 @@ Rust has not yet installed its own stub.
 The host suite with diagnostics and network debugging passed 605 tests.
 The diagnostic PowerPC build check and the host return-stub tests passed.
 No physical Wii behavior or watchdog recovery was verified.
+
+## Matched Reborn C control
+
+A newer Reborn C 1.16.1 build reached the browser with `HBReload` disabled.
+Its startup, loader, stub, IOS stub and configuration sources matched the
+pinned checkout. The verified C WAD used the same alternate title, private
+NAND source, single-core Dolphin settings and SD fixture as the Rust reload
+run. The same `netlog_app` reached `main` in both builds. Both issued an
+IOS58 reload before entry. After the child exited, both selected the correct
+title, logged another IOS58 launch and stopped at PC zero before the browser
+returned. This test does not show a Rust-specific difference.
+
+An extra C run with `no_ios_reload` in the SD metadata still issued an IOS58
+reload before child entry. It does not count as a no-reload test. The C
+handoff has a fallback that reloads IOS if a keyboard request remains
+pending; the probe did not check that branch directly.

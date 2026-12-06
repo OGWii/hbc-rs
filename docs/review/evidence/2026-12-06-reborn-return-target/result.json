@@ -84,5 +84,59 @@
       "failure_pc": 0,
       "error": "Dolphin did not save a screenshot after the Y hotkey"
     }
-  ]
+  ],
+  "matched_c_ios_reload": {
+    "dolphin_version": "2609a",
+    "reference_build_version": "1.16.1",
+    "reference_source_match": "main.c, loader.c, stub.c, ios.c and config.h matched the pinned source files",
+    "setup": "Same SD fixture, title, copied NAND source, single-core MMU settings and no HBReload hook",
+    "reborn_c": {
+      "wad_sha256": "5b8193fb3675f1bf96a5454de9f77de875bf937b05214531d5a9fd7d5654e225",
+      "installed_boot_sha256": "ffc8231006ebe1d125d3705f54c5939f04825668107d69dd8602afe19cf21e57",
+      "app_dol_sha256": "19b27f8dc7b51708d05a4a35d479d482ea0a210eb8a391dbcbd306374b26ab29",
+      "child_main": "0x8000403c",
+      "stub_config": "4c4f41444b5448580001000148434254",
+      "console_sequence": [
+        "first_ios_launch_request",
+        "child_return_title_request",
+        "return_title_selected",
+        "ios_launch_after_title_selection"
+      ],
+      "browser_return_observed": false,
+      "failure_pc": 0
+    },
+    "rust_reference": {
+      "wad_sha256": "218d55d36f135bbafc40d30afc3e3c0c2c6a5338eca2078f93bc7627aeff31d9",
+      "installed_boot_sha256": "e330b6c338a9dbba3dc778961c5d51e0d1a47194e92d08952af6e5444d927a7a",
+      "app_dol_sha256": "19b27f8dc7b51708d05a4a35d479d482ea0a210eb8a391dbcbd306374b26ab29",
+      "child_main": "0x8000403c",
+      "stub_config": "4c4f41444b5448580001000148434254",
+      "console_sequence": [
+        "first_ios_launch_request",
+        "child_return_title_request",
+        "return_title_selected",
+        "ios_launch_after_title_selection"
+      ],
+      "browser_return_observed": false,
+      "failure_pc": 0
+    },
+    "reborn_c_with_no_ios_reload_metadata": {
+      "wad_sha256": "5b8193fb3675f1bf96a5454de9f77de875bf937b05214531d5a9fd7d5654e225",
+      "installed_boot_sha256": "ffc8231006ebe1d125d3705f54c5939f04825668107d69dd8602afe19cf21e57",
+      "app_dol_sha256": "19b27f8dc7b51708d05a4a35d479d482ea0a210eb8a391dbcbd306374b26ab29",
+      "child_main": "0x8000403c",
+      "stub_config": "4c4f41444b5448580001000148434254",
+      "console_sequence": [
+        "first_ios_launch_request",
+        "child_return_title_request",
+        "return_title_selected",
+        "ios_launch_after_title_selection"
+      ],
+      "browser_return_observed": false,
+      "failure_pc": 0
+    },
+    "no_ios_reload_metadata_note": "The C title still requested IOS58 before child entry; not a no-reload control.",
+    "conclusion": "Both reloaded builds reached child main, requested the same return title, then stopped at PC zero before the browser returned.",
+    "physical_wii_tested": false
+  }
 }
