@@ -6,7 +6,11 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use crate::retained_record::checksum;
 use crate::retained_record::sanitized_text;
 
-pub const RECORD_LEN: usize = 192;
+pub const RECORD_LEN: usize = 208;
+#[cfg(any(target_arch = "powerpc", test))]
+const V2_BASE_LEN: usize = 192;
+#[cfg(any(target_arch = "powerpc", test))]
+const WAY_CHECK_OFFSET: usize = RECORD_LEN - 4;
 #[cfg(target_arch = "powerpc")]
 const ADDRESS: usize = crate::netlog::CRASH_BLOCK_ADDRESS;
 #[cfg(any(target_arch = "powerpc", test))]
@@ -30,6 +34,7 @@ struct CrashReport {
     kind: u32,
     code: u32,
     reason: [u8; 64],
+    way_out: u32,
 }
 
 impl CrashReport {
@@ -49,6 +54,7 @@ impl CrashReport {
         kind: 0,
         code: 0,
         reason: [0; 64],
+        way_out: 0,
     };
 
     fn json(self) -> String {
@@ -62,7 +68,7 @@ impl CrashReport {
             frames.push_str(&format!("\"{address:08x}\""));
         }
         format!(
-            "{{\"kind\":\"{}\",\"code\":{},\"reason\":\"{}\",\"app\":\"{}\",\"exception\":{},\"name\":\"{}\",\"pc\":\"{:08x}\",\"lr\":\"{:08x}\",\"msr\":\"{:08x}\",\"cr\":\"{:08x}\",\"ctr\":\"{:08x}\",\"dar\":\"{:08x}\",\"dsisr\":\"{:08x}\",\"sp\":\"{:08x}\",\"uptime_ms\":{},\"frames\":[{}]}}",
+            "{{\"kind\":\"{}\",\"code\":{},\"reason\":\"{}\",\"app\":\"{}\",\"exception\":{},\"name\":\"{}\",\"pc\":\"{:08x}\",\"lr\":\"{:08x}\",\"msr\":\"{:08x}\",\"cr\":\"{:08x}\",\"ctr\":\"{:08x}\",\"dar\":\"{:08x}\",\"dsisr\":\"{:08x}\",\"sp\":\"{:08x}\",\"uptime_ms\":{},\"frames\":[{}],\"way_out\":\"{}\"}}",
             kind_name(self.kind),
             self.code,
             reason,
@@ -78,7 +84,8 @@ impl CrashReport {
             self.dsisr,
             self.sp,
             self.uptime_ms,
-            frames
+            frames,
+            way_out_name(self.way_out)
         )
     }
 }
@@ -99,6 +106,18 @@ fn kind_name(kind: u32) -> &'static str {
         4 => "abort",
         5 => "stack",
         _ => "exception",
+    }
+}
+
+fn way_out_name(way_out: u32) -> &'static str {
+    match way_out {
+        0 => "not_checked",
+        1 => "stub",
+        2 => "es_launch",
+        3 => "reset",
+        4 => "stm_reset",
+        5 => "stub_anyway",
+        _ => "unknown",
     }
 }
 
@@ -136,14 +155,23 @@ fn parse_record(bytes: &[u8; RECORD_LEN]) -> Option<CrashReport> {
         return None;
     }
     let version = word(bytes, 4);
-    let (kind, code, reason) = match version {
+    let (kind, code, reason, way_out) = match version {
         2 if word(bytes, 188) == checksum(&bytes[..188]) => {
             let mut reason = [0; 64];
             reason.copy_from_slice(&bytes[124..188]);
-            (word(bytes, 116), word(bytes, 120), reason)
+            // The optional extension has its own checksum, including reset_s.
+            // It is informational only: never resume or reset based on it.
+            let way_out = if &bytes[V2_BASE_LEN..V2_BASE_LEN + 4] == b"WAY1"
+                && word(bytes, WAY_CHECK_OFFSET) == checksum(&bytes[V2_BASE_LEN..WAY_CHECK_OFFSET])
+            {
+                word(bytes, V2_BASE_LEN + 4)
+            } else {
+                0
+            };
+            (word(bytes, 116), word(bytes, 120), reason, way_out)
         }
         1 if word(bytes, LEGACY_CHECK_WORDS * 4) == checksum(&bytes[..LEGACY_CHECK_WORDS * 4]) => {
-            (0, 0, [0; 64])
+            (0, 0, [0; 64], 0)
         }
         _ => return None,
     };
@@ -169,6 +197,7 @@ fn parse_record(bytes: &[u8; RECORD_LEN]) -> Option<CrashReport> {
         kind,
         code,
         reason,
+        way_out,
     })
 }
 
@@ -192,7 +221,8 @@ pub fn initialize() {
             AVAILABLE.store(true, Ordering::Release);
         }
         let record = ADDRESS as *mut u8;
-        // The C HBC clears this record after it copies a valid report.
+        // Consume the fixed crash block, including WAY1, as Reborn does; a
+        // later legacy v2 writer might not overwrite the extension.
         unsafe {
             for offset in 0..RECORD_LEN {
                 core::ptr::write_volatile(record.add(offset), 0);
@@ -217,7 +247,9 @@ pub fn json() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{RECORD_LEN, checksum, exception_name, parse_record};
+    use super::{
+        RECORD_LEN, V2_BASE_LEN, WAY_CHECK_OFFSET, checksum, exception_name, parse_record,
+    };
 
     fn v2_record() -> [u8; RECORD_LEN] {
         let mut bytes = [0; RECORD_LEN];
@@ -251,6 +283,48 @@ mod tests {
         assert!(json.contains("\"frames\":[\"8000beef\"]"));
     }
 
+    fn add_way1(bytes: &mut [u8; RECORD_LEN], way_out: u32) {
+        bytes[V2_BASE_LEN..V2_BASE_LEN + 4].copy_from_slice(b"WAY1");
+        bytes[196..200].copy_from_slice(&way_out.to_be_bytes());
+        bytes[200..204].copy_from_slice(&1234u32.to_be_bytes());
+        let check = checksum(&bytes[V2_BASE_LEN..WAY_CHECK_OFFSET]);
+        bytes[WAY_CHECK_OFFSET..].copy_from_slice(&check.to_be_bytes());
+    }
+
+    #[test]
+    fn test_v2_reports_way1_only_if_the_extension_is_valid() {
+        let mut bytes = v2_record();
+        assert!(
+            parse_record(&bytes)
+                .unwrap()
+                .json()
+                .contains(r#""way_out":"not_checked""#)
+        );
+        add_way1(&mut bytes, 2);
+        assert!(
+            parse_record(&bytes)
+                .unwrap()
+                .json()
+                .contains(r#""way_out":"es_launch""#)
+        );
+        bytes[203] ^= 1;
+        assert!(
+            parse_record(&bytes)
+                .unwrap()
+                .json()
+                .contains(r#""way_out":"not_checked""#)
+        );
+        add_way1(&mut bytes, 99);
+        assert!(
+            parse_record(&bytes)
+                .unwrap()
+                .json()
+                .contains(r#""way_out":"unknown""#)
+        );
+        bytes[191] ^= 1;
+        assert!(parse_record(&bytes).is_none());
+    }
+
     #[test]
     fn test_parse_record_rejects_invalid_full_and_legacy_checksums() {
         let mut bad = v2_record();
@@ -264,8 +338,10 @@ mod tests {
         let check = checksum(&legacy[..116]);
         assert_eq!(check, 0xa588_8027);
         legacy[116..120].copy_from_slice(&check.to_be_bytes());
+        add_way1(&mut legacy, 2);
         let report = parse_record(&legacy).expect("valid v1 crash record");
         assert_eq!(report.kind, 0);
+        assert_eq!(report.way_out, 0);
         assert_eq!(exception_name(report.exception), "DSI");
     }
 }
