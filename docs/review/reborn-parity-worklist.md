@@ -3,7 +3,9 @@
 Use the local HBC Reborn C checkout at `b6d3535` as the reference. Reviews
 against `90025e8fe503` remain historical until checked against this revision.
 The [parity ledger](../generated/parity-status.md) records coverage, source
-review, and verification. Use this list for the order of work.
+review, and verification. The [December 6 code audit](reborn-parity-audit-2026-12-06.md)
+records the newly tracked startup deadline, GPT, keyboard, Mii picker and
+auxiliary removal gaps.
 
 Match existing C behavior when it is safe. Reuse Rust code that already owns
 the operation. Keep extra Rust features, including the controller dashboard,

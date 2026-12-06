@@ -161,7 +161,7 @@ def validate_ref(reference: str, base: Path, ledger: Path, line: int) -> None:
 def render(rows: list[dict[str, str]]) -> str:
     counts = {state: sum(row["coverage"] == state for row in rows) for state in COVERAGE}
     review_counts = {state: sum(row["review"] == state for row in rows) for state in REVIEW}
-    hardware_pending = sum(row["verification"] in {"hardware_pending", "dolphin_tested"} for row in rows)
+    hardware_pending = sum(row["verification"] == "hardware_pending" for row in rows)
     lines = [
         "# HBC C-to-Rust parity status",
         "",
@@ -177,10 +177,11 @@ def render(rows: list[dict[str, str]]) -> str:
         "",
         f"Source review: **{review_counts['source_reviewed']} reviewed**, "
         f"**{review_counts['not_reviewed']} pending**, "
-        f"**{review_counts['needs_followup']} need follow-up**.",
+        f"**{review_counts['needs_followup']} need follow-up**, "
+        f"**{review_counts['excluded']} excluded**.",
         f"Dolphin tested: **{sum(row['verification'] == 'dolphin_tested' for row in rows)}**. "
-        f"Wii evidence explicitly pending: **{hardware_pending}**. "
-        "Other states may also need Wii evidence; see each next step.",
+        f"Explicit hardware-pending state: **{hardware_pending}**. "
+        "This is not a count of every item needing hardware; see each next step.",
         "",
         "| ID | Area | C reference | Rust reference | Coverage | Review | Verification | Next step |",
         "|---|---|---|---|---|---|---|---|",

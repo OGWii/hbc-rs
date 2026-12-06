@@ -24,9 +24,14 @@ class ReferenceTests(unittest.TestCase):
                'rust_ref': 'source#symbol', 'coverage': 'partial',
                'review': 'needs_followup', 'verification': 'dolphin_tested',
                'next_step': 'Verify on Wii'}
-        output = parity.render([row])
+        awaiting_hardware = dict(row, id='OTHER', verification='hardware_pending')
+        excluded = dict(row, id='EXCLUDED', coverage='out_of_scope', review='excluded',
+                        verification='not_applicable')
+        output = parity.render([row, awaiting_hardware, excluded])
         self.assertIn('Dolphin tested: **1**', output)
-        self.assertIn('Wii evidence explicitly pending: **1**', output)
+        self.assertIn('Explicit hardware-pending state: **1**', output)
+        self.assertIn('**1 excluded**', output)
+        self.assertIn('Explicit hardware-pending state: **0**', parity.render([row]))
 
     def test_dolphin_evidence_requires_successful_nonempty_cases(self):
         with tempfile.TemporaryDirectory() as temporary:
