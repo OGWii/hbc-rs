@@ -123,6 +123,79 @@ pub const VOLUMES: [Volume; 5] = [
 pub const DEVICE_COUNT: usize = VOLUMES.len();
 
 #[cfg(any(test, target_arch = "powerpc"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum AuxiliaryMountCleanup {
+    Keep,
+    Forget,
+    Unmount,
+}
+
+/// Only an offline FAT registration proves a mounted volume was removed.
+/// An already forgotten registration can also mean the active scan shut down
+/// all mounts, which by itself says nothing about physical presence.
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) fn auxiliary_mount_cleanup(
+    active: Option<Volume>,
+    volume: Volume,
+    tracked: bool,
+    mounted_online: bool,
+    retained_entry: bool,
+) -> AuxiliaryMountCleanup {
+    if !tracked || active == Some(volume) || mounted_online {
+        AuxiliaryMountCleanup::Keep
+    } else if retained_entry {
+        AuxiliaryMountCleanup::Unmount
+    } else {
+        AuxiliaryMountCleanup::Forget
+    }
+}
+
+/// Serialize removing an auxiliary mount with the whole file request, not
+/// only the lifetime of its open FAT handles.
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(super) struct DevfileMountGate(core::sync::atomic::AtomicBool);
+
+#[cfg(any(test, target_arch = "powerpc"))]
+impl DevfileMountGate {
+    pub(super) const fn new() -> Self {
+        Self(core::sync::atomic::AtomicBool::new(false))
+    }
+
+    pub(super) fn is_busy(&self) -> bool {
+        self.0.load(core::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(super) fn try_acquire(&self) -> Option<DevfileMountGuard<'_>> {
+        use core::sync::atomic::Ordering;
+        self.0
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| DevfileMountGuard(self))
+    }
+}
+
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(super) struct DevfileMountGuard<'a>(&'a DevfileMountGate);
+
+#[cfg(any(test, target_arch = "powerpc"))]
+impl Drop for DevfileMountGuard<'_> {
+    fn drop(&mut self) {
+        self.0.0.store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(super) fn devfile_inserted_mask(
+    base: u8,
+    tracked: u8,
+    removed: u8,
+    active: Option<Volume>,
+) -> u8 {
+    let active = active.map_or(0, |volume| 1 << volume.settings_index());
+    ((base | tracked) & !removed | active) & ((1 << DEVICE_COUNT) - 1)
+}
+
+#[cfg(any(test, target_arch = "powerpc"))]
 fn unmount_name(prefix: &str) -> Option<&'static core::ffi::CStr> {
     match prefix {
         "sd:" => Some(c"sd"),
@@ -187,6 +260,50 @@ mod device_selection_tests {
         OptionsStoragePlan, StorageFailureNotice, StoragePresence, VOLUMES, Volume,
         classify_device_presence, device_scan_order, plan_options_storage, unmount_name,
     };
+
+    #[test]
+    fn only_confirmed_offline_auxiliary_mounts_are_reaped() {
+        use super::{AuxiliaryMountCleanup::*, Volume, auxiliary_mount_cleanup as cleanup};
+        let active = Some(Volume::Sd);
+        assert_eq!(cleanup(active, Volume::Sd, true, false, true), Keep);
+        assert_eq!(cleanup(active, Volume::Usb, false, false, true), Keep);
+        assert_eq!(cleanup(active, Volume::Usb, true, true, true), Keep);
+        assert_eq!(cleanup(active, Volume::Usb, true, false, true), Unmount);
+        assert_eq!(cleanup(active, Volume::Usb, true, false, false), Forget);
+    }
+
+    #[test]
+    fn cleanup_and_transfer_cannot_hold_the_mount_gate_together() {
+        let gate = super::DevfileMountGate::new();
+        let request = gate.try_acquire().unwrap();
+        assert!(gate.is_busy());
+        assert!(gate.try_acquire().is_none());
+        drop(request);
+        let cleanup = gate.try_acquire().unwrap();
+        assert!(gate.try_acquire().is_none());
+        drop(cleanup);
+        assert!(!gate.is_busy());
+    }
+
+    #[test]
+    fn file_transfer_mount_status_tracks_removal_and_reattachment() {
+        use super::{Volume, devfile_inserted_mask};
+        let sd = 1 << Volume::Sd.settings_index();
+        let usb = 1 << Volume::Usb.settings_index();
+        let usb2 = 1 << Volume::Usb2.settings_index();
+        let active = Some(Volume::Sd);
+        assert_eq!(devfile_inserted_mask(sd, usb, 0, active), sd | usb);
+        assert_eq!(
+            devfile_inserted_mask(sd | usb | usb2, usb, usb, active),
+            sd | usb2
+        );
+        assert_eq!(
+            devfile_inserted_mask(sd | usb | usb2, 0, usb, active),
+            sd | usb2
+        );
+        assert_eq!(devfile_inserted_mask(sd, usb, 0, active), sd | usb);
+        assert_eq!(devfile_inserted_mask(0, 0, sd, active), sd);
+    }
 
     #[test]
     fn usb_presence_preserves_negative_probe_errors() {

@@ -538,8 +538,11 @@ fn probe_one_device(volume: Volume) -> Result<bool, StorageError> {
     Ok(present)
 }
 
-unsafe extern "C" fn device_probe_entry(_argument: *mut c_void) -> *mut c_void {
+unsafe extern "C" fn device_probe_entry(argument: *mut c_void) -> *mut c_void {
     DEVICE_PROBE_STATE.store(DEVICE_PROBE_RUNNING, Ordering::Release);
+    // The worker receives a volume index plus one, never a pointer to dereference.
+    let active = Volume::from_settings_index(argument.addr() as i32 - 1);
+    super::wiiload::reap_removed_devfile_mounts(active);
     let probes = super::storage::VOLUMES.map(probe_one_device);
     let availability =
         crate::app::device_availability_snapshot(probes.map(|result| matches!(result, Ok(true))));
@@ -1148,19 +1151,21 @@ impl WiiStartup {
         if self.device_probe_thread.is_some()
             || self.storage_scan_pending()
             || self.received_zip_install_pending()
+            || self.executable_load_pending()
         {
             return Ok(false);
         }
         if DEVICE_PROBE_STATE.load(Ordering::Acquire) != DEVICE_PROBE_IDLE {
             return Ok(false);
         }
+        let active = self.volume.map_or(0, |volume| volume.settings_index() as usize + 1);
         DEVICE_PROBE_STATE.store(DEVICE_PROBE_RUNNING, Ordering::Release);
         let mut raw_thread = ogc_lwp::sys::LWP_THREAD_NULL;
         let created = unsafe {
             ogc_lwp::ThreadHandle::create(
                 &mut raw_thread,
                 Some(device_probe_entry),
-                null_mut(),
+                core::ptr::without_provenance_mut(active),
                 addr_of_mut!(DEVICE_PROBE_STACK.0).cast(),
                 STORAGE_SCAN_STACK_SIZE as u32,
                 STORAGE_SCAN_PRIORITY,
@@ -1188,6 +1193,7 @@ impl WiiStartup {
             .map(|thread| thread.join().map(|_| ()))
             .transpose();
         let result = unsafe { addr_of_mut!(DEVICE_PROBE_RESULT).read().assume_init_read() };
+        super::wiiload::note_devfile_devices_present(result.availability);
         self.runtime.set_device_availability(result.availability);
         DEVICE_PROBE_STATE.store(DEVICE_PROBE_IDLE, Ordering::Release);
         join_result.map_err(StartupError::ScanWorker)?;
@@ -1270,8 +1276,14 @@ impl WiiStartup {
         if self.storage_scan_pending()
             || self.received_zip_install_pending()
             || self.device_probe_pending()
+            || self.executable_load_pending()
+            || super::wiiload::devfile_request_active()
         {
             return Ok(false);
+        }
+        if super::wiiload::has_inactive_devfile_mount_to_reap(self.volume) {
+            // A close may make an IOS call: retire the mount off the render loop.
+            return self.refresh_device_availability();
         }
         if self
             .volume

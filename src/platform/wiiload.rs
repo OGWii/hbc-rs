@@ -198,7 +198,12 @@ static MENU_INSERTED: AtomicU8 = AtomicU8::new(0);
 static TRANSFER_STYLE: AtomicU8 = AtomicU8::new(crate::wiiload::RebornTransferStyle::None as u8);
 static DEVFILE_TRANSFER_OP: AtomicU8 = AtomicU8::new(0);
 static DEVFILE_TRANSFER_NAME: [AtomicU8; 64] = [const { AtomicU8::new(0) }; 64];
-static DEVFILE_REQUEST_ACTIVE: AtomicBool = AtomicBool::new(false);
+// A request owns its mounts until the last file/directory handle and reply
+// are finished. The main loop must own the same gate to reap an offline one.
+static DEVFILE_MOUNT_GATE: super::storage::DevfileMountGate =
+    super::storage::DevfileMountGate::new();
+static DEVFILE_TRACKED_MOUNTS: AtomicU8 = AtomicU8::new(0);
+static DEVFILE_REMOVED_MOUNTS: AtomicU8 = AtomicU8::new(0);
 static DEVFILE_CHANGE_GENERATION: AtomicU32 = AtomicU32::new(0);
 static DEVFILE_CHANGE_TICKS: AtomicU32 = AtomicU32::new(0);
 static MENU_INIT_MS: AtomicU32 = AtomicU32::new(0);
@@ -500,7 +505,74 @@ pub fn initialize_transfer_style(seed: u32) {
 }
 
 pub fn devfile_request_active() -> bool {
-    DEVFILE_REQUEST_ACTIVE.load(Ordering::Acquire)
+    DEVFILE_MOUNT_GATE.is_busy()
+}
+
+pub(super) fn note_devfile_devices_present(availability: [bool; super::storage::DEVICE_COUNT]) {
+    let present = availability
+        .into_iter()
+        .enumerate()
+        .fold(0, |mask, (index, present)| {
+            mask | (u8::from(present) << index)
+        });
+    DEVFILE_REMOVED_MOUNTS.fetch_and(!present, Ordering::AcqRel);
+}
+
+/// Inspect only cached mount state before scheduling an auxiliary cleanup.
+pub(super) fn has_inactive_devfile_mount_to_reap(active: Option<super::storage::Volume>) -> bool {
+    let tracked = DEVFILE_TRACKED_MOUNTS.load(Ordering::Acquire);
+    super::storage::VOLUMES.into_iter().any(|volume| {
+        tracked & (1 << volume.settings_index()) != 0
+            && active != Some(volume)
+            && !ogc_fat::is_mounted(volume.mount_name())
+    })
+}
+
+/// Reap only volume names explicitly mounted by a file request. The FAT
+/// monitor has already marked offline devices. Run on the storage probe
+/// worker because closing an offline transport can still call IOS. Keep
+/// busy/error mounts for a later pass.
+pub(super) fn reap_removed_devfile_mounts(active: Option<super::storage::Volume>) {
+    use super::storage::{AuxiliaryMountCleanup, VOLUMES, auxiliary_mount_cleanup};
+
+    let tracked = DEVFILE_TRACKED_MOUNTS.load(Ordering::Acquire);
+    if tracked == 0 {
+        return;
+    }
+    let Some(_gate) = DEVFILE_MOUNT_GATE.try_acquire() else {
+        return;
+    };
+    for volume in VOLUMES {
+        let bit = 1 << volume.settings_index();
+        if tracked & bit == 0 || active == Some(volume) {
+            continue;
+        }
+        let name = volume.mount_name();
+        match auxiliary_mount_cleanup(
+            active,
+            volume,
+            true,
+            ogc_fat::is_mounted(name),
+            ogc_fat::media_generation(name).is_some(),
+        ) {
+            AuxiliaryMountCleanup::Keep => {}
+            AuxiliaryMountCleanup::Forget => {
+                DEVFILE_TRACKED_MOUNTS.fetch_and(!bit, Ordering::AcqRel);
+            }
+            AuxiliaryMountCleanup::Unmount => {
+                DEVFILE_REMOVED_MOUNTS.fetch_or(bit, Ordering::AcqRel);
+                if matches!(
+                    ogc_fat::unmount(name),
+                    Ok(()) | Err(ogc_fat::FatError::NotFound)
+                ) {
+                    DEVFILE_TRACKED_MOUNTS.fetch_and(!bit, Ordering::AcqRel);
+                    ogc_system::report(format_args!(
+                        "HBC: {volume:?} removed (file-transfer mount)\n"
+                    ));
+                }
+            }
+        }
+    }
 }
 
 pub fn devfile_app_change() -> Option<(u32, u32)> {
@@ -1559,14 +1631,6 @@ impl Drop for DevfileProgressGuard<'_> {
     }
 }
 
-struct DevfileRequestGuard;
-
-impl Drop for DevfileRequestGuard {
-    fn drop(&mut self) {
-        DEVFILE_REQUEST_ACTIVE.store(false, Ordering::Release);
-    }
-}
-
 fn devfile_volume(device: &[u8]) -> Option<crate::platform::storage::Volume> {
     match device {
         b"sd" => Some(crate::platform::storage::Volume::Sd),
@@ -1619,8 +1683,15 @@ fn handle_devfile(
 ) -> Result<(), ReceiveError> {
     use crate::devfile::Operation;
 
-    DEVFILE_REQUEST_ACTIVE.store(true, Ordering::Release);
-    let _request = DevfileRequestGuard;
+    let Some(_request) = DEVFILE_MOUNT_GATE.try_acquire() else {
+        return write_devfile_reply(
+            shared,
+            client,
+            devfile_errno(ogc_fat::FatError::Busy),
+            &[],
+            started_at,
+        );
+    };
 
     let validated = match crate::devfile::validate_path(raw_path) {
         Ok(path) => path,
@@ -1668,6 +1739,14 @@ fn handle_devfile(
             _ => -crate::devfile::errno::EIO,
         };
         return write_devfile_reply(shared, client, errno, &[], started_at);
+    }
+
+    // The mount might be a non-FAT registration with the same name. Only
+    // track entries actually owned by the FAT mount table.
+    if ogc_fat::is_mounted(volume.mount_name()) {
+        let bit = 1 << volume.settings_index();
+        DEVFILE_TRACKED_MOUNTS.fetch_or(bit, Ordering::AcqRel);
+        DEVFILE_REMOVED_MOUNTS.fetch_and(!bit, Ordering::AcqRel);
     }
 
     let path = crate::devfile::strip_directory_slash(validated.bytes);
@@ -2118,7 +2197,12 @@ fn status_json(shared: &Shared) -> alloc::string::String {
             .min(u32::MAX as usize) as u32,
         apps: MENU_APP_COUNT.load(Ordering::Acquire),
         device,
-        inserted_mask: MENU_INSERTED.load(Ordering::Acquire),
+        inserted_mask: super::storage::devfile_inserted_mask(
+            MENU_INSERTED.load(Ordering::Acquire),
+            DEVFILE_TRACKED_MOUNTS.load(Ordering::Acquire),
+            DEVFILE_REMOVED_MOUNTS.load(Ordering::Acquire),
+            device,
+        ),
         init_ms: MENU_INIT_MS.load(Ordering::Acquire),
         scan_ms: MENU_SCAN_MS.load(Ordering::Acquire),
         tcp_stack_size: THREAD_STACK_SIZE.min(u32::MAX as usize) as u32,
