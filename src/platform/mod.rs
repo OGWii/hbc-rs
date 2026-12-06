@@ -9,6 +9,8 @@ pub mod diagnostics;
 #[cfg(any(target_arch = "powerpc", test))]
 pub mod disc;
 #[cfg(any(target_arch = "powerpc", test))]
+mod display_startup;
+#[cfg(any(target_arch = "powerpc", test))]
 mod draw_state;
 pub mod home_overlay;
 pub mod input;

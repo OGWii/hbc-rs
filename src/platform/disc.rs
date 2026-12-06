@@ -8,6 +8,7 @@ const SUBMITTING_STOP: u32 = 2;
 const SUBMITTING_CLOSE: u32 = 3;
 const COMPLETE: u32 = 4;
 const FENCING: u32 = 5;
+const SEALED: u32 = 6;
 
 struct DiscStopState {
     phase: AtomicU32,
@@ -28,6 +29,30 @@ impl DiscStopState {
         self.phase
             .compare_exchange(IDLE, OPENING, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
+    }
+
+    fn seal_for_handoff(&self) {
+        // A recovery worker can reserve an idle chain before the main thread
+        // submits work. If submission won the race, drain its callback fence.
+        let _previous =
+            self.phase
+                .compare_exchange(IDLE, SEALED, Ordering::AcqRel, Ordering::Acquire);
+    }
+
+    fn wait_for_fence(
+        &self,
+        timeout_ticks: u64,
+        mut now: impl FnMut() -> u64,
+        mut service: impl FnMut(),
+    ) -> bool {
+        let start = now();
+        while self.pending() {
+            if now().wrapping_sub(start) >= timeout_ticks {
+                return false;
+            }
+            service();
+        }
+        true
     }
 
     fn opened(&self, result: i32) -> Option<i32> {
@@ -107,7 +132,7 @@ impl DiscStopState {
 
 #[cfg(target_arch = "powerpc")]
 mod wii {
-    use super::{COMPLETE, DiscStopState};
+    use super::{COMPLETE, DiscStopState, SEALED};
     use core::ffi::c_void;
     use core::sync::atomic::Ordering;
     #[cfg(feature = "emulator-acceptance")]
@@ -118,6 +143,7 @@ mod wii {
     const PATH: &core::ffi::CStr = c"/dev/di";
     const TIMEOUT_TICKS: u64 = 5 * TICKS_PER_SECOND;
     const TIMEOUT_ERROR: i32 = -110;
+    const HANDOFF_IN_PROGRESS: i32 = -125;
 
     #[repr(align(32))]
     struct AlignedWords(core::cell::UnsafeCell<[u32; 8]>);
@@ -135,7 +161,11 @@ mod wii {
 
     pub fn start_stop() -> Result<(), i32> {
         if !STATE.begin() {
-            return Ok(());
+            return if STATE.phase() == SEALED {
+                Err(HANDOFF_IN_PROGRESS)
+            } else {
+                Ok(())
+            };
         }
         let result = open_file_async(PATH, 0, Some(opened), core::ptr::null_mut());
         if result < 0 {
@@ -212,14 +242,37 @@ mod wii {
         STATE.complete();
     }
 
-    pub fn shutdown() -> Result<i32, i32> {
-        let start = sys::now_ticks();
-        while STATE.pending() {
+    fn wait_for_callbacks() -> bool {
+        STATE.wait_for_fence(TIMEOUT_TICKS, sys::now_ticks, || {
             ogc_ipc::poll();
-            sys::yield_thread();
-            if sys::now_ticks().wrapping_sub(start) >= TIMEOUT_TICKS {
-                return Err(TIMEOUT_ERROR);
-            }
+            // Recovery can run above the callback worker's priority.
+            sys::sleep_ticks((TICKS_PER_SECOND / 1_000).max(1));
+        })
+    }
+
+    /// Keep HBC resident when IOS can still access its callback or buffers.
+    pub fn guard_startup_handoff() {
+        STATE.seal_for_handoff();
+        if wait_for_callbacks() {
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=disc_handoff status=drained\n"
+            ));
+            return;
+        }
+        ogc_system::report(format_args!(
+            "HBC: return blocked: startup disc callback did not drain\n"
+        ));
+        #[cfg(feature = "startup-diagnostics")]
+        super::super::diagnostics::local_marker("DISC HOLD NO RETURN", true);
+        // Neither a loader jump nor a watchdog handoff is safe in this state.
+        loop {
+            sys::sleep_ticks(TICKS_PER_SECOND / 20);
+        }
+    }
+
+    pub fn shutdown() -> Result<i32, i32> {
+        if !wait_for_callbacks() {
+            return Err(TIMEOUT_ERROR);
         }
 
         let fd = STATE.descriptor.load(Ordering::Acquire);
@@ -244,7 +297,7 @@ mod wii {
 }
 
 #[cfg(target_arch = "powerpc")]
-pub use wii::{shutdown, start_stop};
+pub use wii::{guard_startup_handoff, shutdown, start_stop};
 
 #[cfg(all(target_arch = "powerpc", feature = "emulator-acceptance"))]
 pub(crate) use wii::acceptance_report;
@@ -254,6 +307,42 @@ mod tests {
     use super::{
         COMPLETE, DiscStopState, FENCING, IDLE, OPENING, SUBMITTING_CLOSE, SUBMITTING_STOP,
     };
+
+    #[test]
+    fn early_handoff_prevents_a_new_disc_request() {
+        let state = DiscStopState::new();
+        state.seal_for_handoff();
+        assert!(!state.begin());
+        assert!(state.wait_for_fence(5, || 0, || panic!("no request to service")));
+    }
+
+    #[test]
+    fn handoff_waits_past_close_reply_until_callback_fence() {
+        let state = DiscStopState::new();
+        assert!(state.begin());
+        state.seal_for_handoff();
+        assert_eq!(state.opened(3), Some(3));
+        assert_eq!(state.stopped(0), 3);
+        state.closed(0);
+        assert!(!state.wait_for_fence(0, || 0, || panic!("expired deadline")));
+        assert!(state.wait_for_fence(5, || 0, || state.complete()));
+    }
+
+    #[test]
+    fn handoff_timeout_does_not_mark_ios_work_complete() {
+        let state = DiscStopState::new();
+        assert!(state.begin());
+        let time = core::cell::Cell::new(u64::MAX - 2);
+        assert!(!state.wait_for_fence(
+            5,
+            || time.get(),
+            || {
+                time.set(time.get().wrapping_add(1));
+            }
+        ));
+        assert_eq!(state.phase(), OPENING);
+        assert!(state.pending());
+    }
 
     #[test]
     fn accepted_request_runs_open_stop_and_close_in_order() {

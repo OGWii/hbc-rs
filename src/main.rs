@@ -239,31 +239,31 @@ fn run_hbc(
         "HBC_UI_EVENT v=1 name=viewport width={view_width} height=480\n"
     ));
     ogc_system::report(format_args!("HBC: initializing video\n"));
-    let video =
-        match hbc_rs::platform::video::initialize(view_width > hbc_rs::render::LOGICAL_WIDTH) {
-            Ok(video) => video,
-            Err(error) => {
-                ogc_system::report(format_args!(
-                    "HBC: video initialization failed: {error:?}\n"
-                ));
-                #[cfg(feature = "startup-diagnostics")]
-                {
-                    use hbc_rs::platform::video::VideoError;
-                    let label = match error {
-                        VideoError::ViConfigureRetraceTimeout => "VI CONFIG RETRACE TIMEOUT",
-                        VideoError::ViSettleRetraceTimeout => "VI SETTLE RETRACE TIMEOUT",
-                        VideoError::GxDrawTimeout => "GX INITIAL DISPLAY TIMEOUT",
-                        _ => "VIDEO OR GX FIFO ERROR",
-                    };
-                    if hbc_rs::platform::diagnostics::fail(label) {
-                        reset_after_diagnostic_report();
-                    }
+    let widescreen = view_width > hbc_rs::render::LOGICAL_WIDTH;
+    let video = match hbc_rs::platform::video::initialize_for_hbc(widescreen) {
+        Ok(video) => video,
+        Err(error) => {
+            ogc_system::report(format_args!(
+                "HBC: video initialization failed: {error:?}\n"
+            ));
+            hbc_rs::platform::disc::guard_startup_handoff();
+            #[cfg(feature = "startup-diagnostics")]
+            {
+                use hbc_rs::platform::video::VideoError;
+                let label = match error {
+                    VideoError::ViConfigureRetraceTimeout => "VI CONFIG RETRACE TIMEOUT",
+                    VideoError::ViSettleRetraceTimeout => "VI SETTLE RETRACE TIMEOUT",
+                    VideoError::GxDrawTimeout => "GX INITIAL DISPLAY TIMEOUT",
+                    _ => "VIDEO OR GX FIFO ERROR",
+                };
+                if hbc_rs::platform::diagnostics::fail(label) {
+                    reset_after_diagnostic_report();
                 }
-                return -2;
             }
-        };
+            return -2;
+        }
+    };
     mark_boot_stage(BootStage::Video);
-    hbc_rs::platform::input::initialize_pad();
     video.publish_for_network_screenshot();
     ogc_system::report(format_args!("HBC: video initialized\n"));
     #[cfg(feature = "startup-diagnostics")]
@@ -272,12 +272,6 @@ fn run_hbc(
     mark_boot_stage(BootStage::Gfx);
     #[cfg(feature = "startup-diagnostics")]
     hbc_rs::platform::diagnostics::mark("GX 2D READY");
-
-    if let Err(error) = hbc_rs::platform::disc::start_stop() {
-        ogc_system::report(format_args!(
-            "HBC: startup disc motor stop submission failed: {error}\n"
-        ));
-    }
 
     ogc_system::report(format_args!("HBC: loading settings and theme\n"));
     let mut startup = hbc_rs::platform::startup::WiiStartup::initialize(view_width, 480);
@@ -1400,13 +1394,13 @@ fn run_hbc(
                 ));
                 return -4;
             }
-            ogc_system::report(format_args!(
-                "HBC_UI_EVENT v=1 name=startup_scanout retrace=observed\n"
-            ));
         } else {
             video.wait_vsync();
         }
         if first_frame {
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=startup_scanout retrace=observed\n"
+            ));
             mark_boot_stage(BootStage::FirstFrame);
         }
         // Give the lower-priority storage worker a bounded slice after each

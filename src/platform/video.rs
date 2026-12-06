@@ -519,8 +519,54 @@ pub enum VideoError {
 /// Width and height describe the selected XFB mode. The caller chooses HBC's
 /// 640x480 or 852x480 logical viewport and supplies its aspect ratio here.
 pub fn initialize(widescreen: bool) -> Result<VideoSystem, VideoError> {
-    const STARTUP_RETRACE_TIMEOUT_US: u64 = 1_000_000;
+    initialize_gx(prepare_vi(widescreen)?)
+}
 
+/// Start HBC's display with controller and disc setup between VI and GX.
+pub fn initialize_for_hbc(widescreen: bool) -> Result<VideoSystem, VideoError> {
+    super::display_startup::initialize(
+        || {
+            let vi = prepare_vi(widescreen)?;
+            video_boot_stage("vi_ready");
+            Ok(vi)
+        },
+        || {
+            super::input::initialize_pad();
+            video_boot_stage("pad_ready");
+        },
+        || {
+            super::disc::start_stop()?;
+            video_boot_stage("disc_submitted");
+            Ok(())
+        },
+        |error: i32| {
+            ogc_system::report(format_args!(
+                "HBC: startup disc motor stop submission failed: {error}\n"
+            ));
+            video_boot_stage("disc_rejected");
+        },
+        |vi| {
+            video_boot_stage("gx_start");
+            let video = initialize_gx(vi)?;
+            video_boot_stage("gx_ready");
+            Ok(video)
+        },
+    )
+}
+
+fn video_boot_stage(stage: &str) {
+    ogc_system::report(format_args!(
+        "HBC_UI_EVENT v=1 name=video_boot stage={stage}\n"
+    ));
+}
+
+struct PreparedVi {
+    mode: ogc_video::sys::GxrModeObj,
+    framebuffer: *mut core::ffi::c_void,
+    byte_len: u32,
+}
+
+fn prepare_vi(widescreen: bool) -> Result<PreparedVi, VideoError> {
     ogc_video::init();
     #[cfg(feature = "startup-diagnostics")]
     super::diagnostics::mark_fp_state("FP AFTER VIDEO INIT ON", "FP AFTER VIDEO INIT OFF");
@@ -611,6 +657,19 @@ pub fn initialize(widescreen: bool) -> Result<VideoSystem, VideoError> {
         }
     }
 
+    Ok(PreparedVi {
+        mode,
+        framebuffer,
+        byte_len,
+    })
+}
+
+fn initialize_gx(vi: PreparedVi) -> Result<VideoSystem, VideoError> {
+    let PreparedVi {
+        mode,
+        framebuffer,
+        byte_len,
+    } = vi;
     // GX uses the low arena2 boundary for its FIFO. The HBC allocator reserves
     // its heap first, so this FIFO cannot overlap Rust allocations.
     #[cfg(feature = "startup-diagnostics")]

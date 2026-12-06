@@ -1,0 +1,182 @@
+{
+  "success": true,
+  "dolphin_version": "2609a",
+  "physical_wii_tested": false,
+  "scope": "Production startup order and first retrace; one GX conflict injected in private guest RAM. Not watchdog qualification.",
+  "c_dol_sha256": "a32c35c20e2a18ba3004aefbcea9ac10af555f0d068241e9332d6840b28fe5f6",
+  "rust_dol_sha256": {
+    "normal": "bc081c519e35858a75f24645dda435c2cbf22279eeb6589a7c45c9a0a276ebad",
+    "diagnostic": "3fb5e496454a795f0631b6ab139e0d413684bf21d5d95531d3dd62f8a2fe9e29"
+  },
+  "cases": [
+    {
+      "case": "reborn-vi-gx-order",
+      "result": 0,
+      "success": true,
+      "c_reference": {
+        "child_entry_verified": true,
+        "capture_complete": true,
+        "startup_breakpoints": [
+          {
+            "address": "0x8133d4a0",
+            "stop": "T0540:8133d4a0;01:81685a08;",
+            "r3": 0
+          },
+          {
+            "address": "0x814364e8",
+            "stop": "T0540:814364e8;01:81685a08;",
+            "r3": 0
+          },
+          {
+            "address": "0x81346250",
+            "stop": "T0540:81346250;01:81685a08;",
+            "r3": 2168685828
+          },
+          {
+            "address": "0x81446db0",
+            "stop": "T0540:81446db0;01:81685a08;",
+            "r3": 25
+          },
+          {
+            "address": "0x8133c00c",
+            "stop": "T0540:8133c00c;01:81685a08;",
+            "r3": 0
+          },
+          {
+            "address": "0x8133d744",
+            "stop": "T0540:8133d744;01:81685a08;",
+            "r3": 0
+          }
+        ],
+        "dolphin_exit_code": 0
+      },
+      "rust_normal": {
+        "child_entry_verified": true,
+        "capture_complete": false,
+        "startup_breakpoints": [
+          {
+            "address": "0x801315f0",
+            "stop": "T0540:801315f0;01:817fff70;",
+            "r3": 45106
+          },
+          {
+            "address": "0x8015a890",
+            "stop": "T0540:8015a890;01:817fff30;",
+            "r3": 0
+          },
+          {
+            "address": "0x80143488",
+            "stop": "T0540:80143488;01:817fff30;",
+            "r3": 0
+          },
+          {
+            "address": "0x80037838",
+            "stop": "T0540:80037838;01:817f0d00;",
+            "r3": 2172587488
+          },
+          {
+            "address": "0x80078f7c",
+            "stop": "T0540:80078f7c;01:817f0d00;",
+            "r3": 2149982528
+          },
+          {
+            "address": "0x80079020",
+            "stop": "T0540:80079020;01:817f0d00;",
+            "r3": 2149160165
+          },
+          {
+            "address": "0x80037b24",
+            "stop": "T0540:80037b24;01:817f0d00;",
+            "r3": 2172587488
+          }
+        ],
+        "video_startup_order": [
+          "vi_ready",
+          "pad_ready",
+          "disc_submitted",
+          "gx_start",
+          "gx_ready",
+          "scanout"
+        ],
+        "dolphin_exit_code": -9,
+        "cleanup_error": "Dolphin required forced termination"
+      },
+      "rust_diagnostic": {
+        "child_entry_verified": true,
+        "capture_complete": false,
+        "startup_breakpoints": [
+          {
+            "address": "0x80139f30",
+            "stop": "T0540:80139f30;01:817f1410;",
+            "r3": 2147559484
+          },
+          {
+            "address": "0x80163228",
+            "stop": "T0540:80163228;01:817f13d0;",
+            "r3": 2150498304
+          },
+          {
+            "address": "0x8014be20",
+            "stop": "T0540:8014be20;01:817f13d0;",
+            "r3": 2150498304
+          },
+          {
+            "address": "0x800c1e40",
+            "stop": "T0540:800c1e40;01:817f1340;",
+            "r3": 2172589040
+          },
+          {
+            "address": "0x800c3cc4",
+            "stop": "T0540:800c3cc4;01:817f1340;",
+            "r3": 2150021664
+          },
+          {
+            "address": "0x800c3d64",
+            "stop": "T0540:800c3d64;01:817f1340;",
+            "r3": 2149195687
+          },
+          {
+            "address": "0x800c24e8",
+            "stop": "T0540:800c24e8;01:817f1340;",
+            "r3": 2172589040
+          }
+        ],
+        "video_startup_order": [
+          "vi_ready",
+          "pad_ready",
+          "disc_submitted",
+          "gx_start",
+          "gx_ready",
+          "scanout"
+        ],
+        "dolphin_exit_code": -9,
+        "cleanup_error": "Dolphin required forced termination"
+      }
+    },
+    {
+      "case": "gx-conflict-disc-handoff",
+      "result": 0,
+      "success": true,
+      "rust_normal": {
+        "child_entry_verified": true,
+        "capture_complete": false,
+        "startup_breakpoints": [
+          {
+            "address": "0x80037b24",
+            "stop": "T0540:80037b24;01:817f0d00;",
+            "r3": 2172587488
+          }
+        ],
+        "video_startup_order": [
+          "vi_ready",
+          "pad_ready",
+          "disc_submitted",
+          "gx_start",
+          "disc_drained"
+        ],
+        "gx_fifo_conflict_injected": "0x802d2cee",
+        "dolphin_exit_code": 0
+      }
+    }
+  ]
+}

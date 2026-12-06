@@ -529,6 +529,7 @@ mod wii {
             let elapsed = now_ticks().wrapping_sub(started);
             if RECOVERY_REQUESTED.load(Ordering::Acquire) || elapsed >= timeout_ticks {
                 HBC_RECOVERY_STAGE.store(2, Ordering::Release);
+                crate::platform::disc::guard_startup_handoff();
                 #[cfg(feature = "recovery-validation")]
                 {
                     // Priiloader owns this test NAND's System Menu entry and
@@ -566,6 +567,7 @@ mod wii {
                 ogc_lwp::sys::sleep_ticks(ogc_video::timer_clock_hz() / 50);
             }
         }
+        crate::platform::disc::guard_startup_handoff();
         ogc_system::exit(0)
     }
 

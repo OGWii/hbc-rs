@@ -42,6 +42,45 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
+def verify_video_boot_events(events, *, fifo_conflict=False):
+    """Require one completed VI → PAD → DI submission → GX → scanout sequence."""
+    milestones = []
+    for event in events:
+        if event['name'] == 'video_boot':
+            milestones.append(event.get('stage'))
+        elif event['name'] == 'startup_scanout':
+            if event.get('retrace') != 'observed':
+                raise RuntimeError(f'Unexpected scanout status: {event}')
+            milestones.append('scanout')
+        elif event['name'] == 'disc_handoff':
+            if event.get('status') != 'drained':
+                raise RuntimeError(f'Unsafe disc handoff status: {event}')
+            milestones.append('disc_drained')
+    expected = ['vi_ready', 'pad_ready', 'disc_submitted', 'gx_start']
+    expected += ['disc_drained'] if fifo_conflict else ['gx_ready', 'scanout']
+    if milestones != expected:
+        raise RuntimeError(f'Expected video startup order {expected}; got {milestones}')
+    return milestones
+
+
+def wait_for_video_boot(log, child_offset, timeout, *, fifo_conflict=False):
+    deadline = time.monotonic() + timeout
+    events = []
+    terminal_event = 'disc_handoff' if fifo_conflict else 'startup_scanout'
+    while time.monotonic() < deadline:
+        with log.open('rb') as stream:
+            stream.seek(child_offset)
+            # A writer can append while this file is being read. Check only complete lines.
+            complete_lines, _, _ = stream.read().rpartition(b'\n')
+            events = parse_events(complete_lines.decode(errors='replace'))
+        if any(event['name'] == terminal_event for event in events):
+            if fifo_conflict and b'video initialization failed: GxFifo(AlreadyActive)' not in complete_lines:
+                raise RuntimeError('The forced GX FIFO conflict was not observed')
+            return verify_video_boot_events(events, fifo_conflict=fifo_conflict)
+        time.sleep(0.1)
+    raise RuntimeError(f'No child {terminal_event} during video startup probe: {events[-12:]}')
+
+
 def capture_startup_xfbs(args, debug, connection):
     connection.sendall(b'\x03')
     stop = debug.stopped(10)
@@ -152,6 +191,12 @@ def main():
     parser.add_argument('--startup-timeout', type=float, default=60)
     parser.add_argument('--verify-app-entry', action='store_true',
                         help='Check that execution reaches the selected DOL entry with its loaded bytes')
+    parser.add_argument('--verify-video-startup-order', action='store_true',
+                        help='Verify the Rust DOL orders VI, PAD and disc submission before GX and scanout')
+    parser.add_argument('--inject-gx-fifo-conflict', type=lambda value: int(value, 0),
+                        metavar='ACTIVE_FLAG_ADDRESS',
+                        help='For the video startup probe, reserve the GX FIFO artificially '
+                             'at the final breakpoint (GX initialization entry)')
     parser.add_argument('--startup-runtime-entry', type=lambda value: int(value, 0),
                         help='Check the caller stack frame at the Rust DOL runtime entry from its ELF')
     parser.add_argument('--system-init-entry', type=lambda value: int(value, 0),
@@ -258,6 +303,14 @@ def main():
         sd_image = sd_image.resolve(strict=True)
     if args.verify_app_entry and app_dir is None:
         parser.error('--verify-app-entry requires --app-dir')
+    if args.verify_video_startup_order and (
+        not args.verify_app_entry or args.verify_startup_watchdog_return or args.capture_startup_xfbs
+    ):
+        parser.error('video startup order requires --verify-app-entry in a separate probe run')
+    if args.inject_gx_fifo_conflict is not None and (
+        not args.verify_video_startup_order or not args.startup_breakpoint
+    ):
+        parser.error('GX injection requires the video startup probe and a final GX entry breakpoint')
     if args.startup_runtime_entry is not None and not args.verify_app_entry:
         parser.error('--startup-runtime-entry requires --verify-app-entry')
     if args.system_init_entry is not None and not args.verify_app_entry:
@@ -474,6 +527,8 @@ def main():
                     remote.button('A')
                     if args.verify_app_entry:
                         result['child_entry_stop'] = debug.stopped_at(entry, 180)
+                        console_path = args.output / 'console.log'
+                        child_log_offset = console_path.stat().st_size
                         loaded = debug.memory(entry, 32)
                         expected = payload[entry_offset:entry_offset + 32]
                         if loaded[:8] != expected[:8] or loaded[20:] != expected[20:]:
@@ -605,7 +660,22 @@ def main():
                                     debug.breakpoint(address, False)
                                 result['loader_stub_breakpoints'].append(stop)
                                 print(f'Loader stub breakpoint reached at {address:#010x}', flush=True)
+                        if args.inject_gx_fifo_conflict is not None:
+                            address = args.inject_gx_fifo_conflict
+                            if debug.memory(address, 1) != b'\0':
+                                raise RuntimeError('GX active flag was not clear before the conflict injection')
+                            debug.write(address, b'\x01')
+                            if debug.memory(address, 1) != b'\x01':
+                                raise RuntimeError('GX active flag injection could not be verified')
+                            result['gx_fifo_conflict_injected'] = hex(address)
                         debug.send('c')
+                    if args.verify_video_startup_order:
+                        result['video_startup_order'] = wait_for_video_boot(
+                            console_path, child_log_offset, args.startup_timeout,
+                            fifo_conflict=args.inject_gx_fifo_conflict is not None)
+                        print('Verified child video startup: ' +
+                              ', '.join(result['video_startup_order']), flush=True)
+                        return
                     time.sleep(args.post_launch_seconds)
                     if args.verify_startup_watchdog_return:
                         # If we stopped at the caller stub, the watchdog deadline
