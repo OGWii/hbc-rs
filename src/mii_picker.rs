@@ -212,12 +212,19 @@ pub(crate) struct Picker {
 
 impl Picker {
     pub(crate) fn new(entries: Vec<MiiEntry>, saved: Option<MiiId>) -> Self {
-        let focus = entries
-            .iter()
-            .position(|item| Some(item.id) == saved)
-            .or_else(|| entries.iter().position(|item| item.favorite))
-            .unwrap_or(0);
+        let focus = Self::preferred_index(&entries, saved).unwrap_or(0);
         Self { entries, focus }
+    }
+
+    fn preferred_index(entries: &[MiiEntry], saved: Option<MiiId>) -> Option<usize> {
+        saved
+            .and_then(|id| entries.iter().position(|item| item.id == id))
+            .or_else(|| entries.iter().position(|item| item.favorite))
+            .or_else(|| (!entries.is_empty()).then_some(0))
+    }
+
+    pub(crate) fn avatar(&self, saved: Option<MiiId>) -> Option<&MiiEntry> {
+        Self::preferred_index(&self.entries, saved).and_then(|index| self.entries.get(index))
     }
 
     #[cfg(any(target_arch = "powerpc", test))]
@@ -284,13 +291,6 @@ impl Picker {
             let edge = if horizontal > 0 { 0 } else { COLUMNS - 1 };
             self.set_cell((row as usize * COLUMNS + edge).min(self.entries().len() - 1));
         }
-    }
-
-    pub(crate) fn name_of(&self, id: MiiId) -> Option<&str> {
-        self.entries
-            .iter()
-            .find(|mii| mii.id == id)
-            .map(|mii| mii.name.as_str())
     }
 
     pub(crate) fn chosen(&self) -> Option<MiiId> {
@@ -478,7 +478,91 @@ mod tests {
         );
         press(&mut runtime, Input::Back);
         let closed = browser_frame_with_viewport(runtime.controller(), &[], None, LOGICAL_WIDTH);
-        assert!(closed.mii_preview.is_empty());
+        // Closing the picker returns to the uncommitted first Mii, not the
+        // last focused tile; changing the preview did not change the avatar.
+        assert_ne!(closed.mii_preview, next.mii_preview);
+        assert_eq!(
+            runtime.controller().mii_picker.avatar(None).unwrap().name,
+            "Mii 1"
+        );
+    }
+
+    #[test]
+    fn browser_avatar_uses_saved_favorite_or_first_mii_and_avoids_app_targets() {
+        use crate::{
+            app::PointerTarget,
+            catalog::{AppEntry, AppKind},
+            render::{LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH, browser_frame_with_viewport},
+        };
+        let id = |i| MiiId([0x80, 0, 1, i, 0xc0, 0xff, 0xee, 0]);
+        let entries: Vec<_> = (0..3)
+            .map(|i| MiiEntry {
+                id: id(i),
+                name: format!("Mii {i}"),
+                favorite: i == 2,
+                appearance: Appearance {
+                    shirt: i,
+                    ..Appearance::default()
+                },
+            })
+            .collect();
+        let picker = Picker::new(entries.clone(), None);
+        assert_eq!(picker.avatar(None).unwrap().id, id(2));
+        assert_eq!(picker.avatar(Some(id(1))).unwrap().id, id(1));
+        assert_eq!(picker.avatar(Some(id(9))).unwrap().id, id(2));
+        let one = Picker::new(entries[..1].to_vec(), None);
+        assert_eq!(one.avatar(None).unwrap().id, id(0));
+        assert!(Picker::default().avatar(None).is_none());
+
+        let catalog: Vec<_> = (0..22)
+            .map(|i| AppEntry {
+                directory: format!("App {i:02}"),
+                kind: AppKind::Dol,
+                size: 1,
+                has_icon: false,
+                metadata: None,
+            })
+            .collect();
+        for (width, columns) in [
+            (LOGICAL_WIDTH, 1),
+            (LOGICAL_WIDTH, 3),
+            (WIDE_LOGICAL_WIDTH, 4),
+        ] {
+            let mut runtime = AppRuntime::new(catalog.clone());
+            runtime.load_settings(crate::metadata::UserSettings {
+                avatar_mii: Some(id(1)),
+                ..Default::default()
+            });
+            runtime.seed_mii_avatar(entries.clone());
+            let mut controller = runtime.controller().clone();
+            controller.set_browser_layout(crate::app::BrowserLayout { columns, rows: 5 }, &catalog);
+            let frame = browser_frame_with_viewport(&controller, &catalog, None, width);
+            let avatar = frame
+                .hit_targets
+                .iter()
+                .find(|h| h.target == PointerTarget::OpenMiiPicker)
+                .unwrap();
+            assert!(
+                frame
+                    .mii_preview
+                    .iter()
+                    .all(|v| frame.hit_test(v.position[0], v.position[1])
+                        == Some(PointerTarget::OpenMiiPicker))
+            );
+            assert!(!frame.mii_preview.is_empty());
+            assert!(
+                frame
+                    .hit_targets
+                    .iter()
+                    .filter(|h| h.target != avatar.target)
+                    .all(|h| { avatar.bounds.intersect(h.bounds).is_none() })
+            );
+            let point = [avatar.bounds.x + 40.0, avatar.bounds.y + 80.0];
+            assert_eq!(
+                controller.handle_pointer(frame.hit_test(point[0], point[1]), true, &catalog),
+                Action::OpenMiiPicker
+            );
+        }
     }
 
     #[test]

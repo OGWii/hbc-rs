@@ -31,6 +31,8 @@ const BOOTMII_TITLE_ID: u64 = 0x0000_0001_0000_00fe;
 use super::app_badges::{self, Badges};
 
 const STORAGE_SCAN_STACK_SIZE: usize = 16 * 1024;
+// The first scan also uses the NAND reader's 16 KiB aligned bounce buffer.
+const STORAGE_SCAN_MII_STACK_SIZE: usize = 48 * 1024;
 // Keep storage work below the application main thread. The Rust LWP scheduler
 // preempts a running lower-priority thread when a higher-priority sleeper wakes.
 // The main loop gives this worker a bounded 1 ms slice each frame while a scan
@@ -61,6 +63,7 @@ const DEVICE_PROBE_READY: u8 = 2;
 pub use crate::loader::EXECUTABLE_MEMORY;
 
 struct StorageScanResult {
+    miis: Option<Vec<crate::mii_picker::MiiEntry>>,
     volume: Option<Volume>,
     storage: Option<FatStorage>,
     catalog: Vec<AppEntry>,
@@ -203,15 +206,17 @@ pub fn last_app_scan_duration_ms() -> u32 {
 }
 
 #[repr(align(32))]
-struct StorageScanStack([u8; STORAGE_SCAN_STACK_SIZE]);
+struct StorageScanStack<const SIZE: usize = STORAGE_SCAN_STACK_SIZE>([u8; SIZE]);
 
 static STORAGE_SCAN_STATE: AtomicU8 = AtomicU8::new(STORAGE_SCAN_IDLE);
 static STORAGE_SCAN_PREFERENCE: AtomicI32 = AtomicI32::new(0);
+static STORAGE_SCAN_LOAD_MII_AVATAR: AtomicBool = AtomicBool::new(false);
 static STORAGE_SCAN_APP_BADGES: AtomicBool = AtomicBool::new(false);
 static STORAGE_SCAN_SHUTDOWN_OLD: AtomicBool = AtomicBool::new(false);
 static STORAGE_SCAN_STAGE: AtomicU8 = AtomicU8::new(STORAGE_STAGE_START);
 static mut STORAGE_SCAN_RESULT: MaybeUninit<StorageScanResult> = MaybeUninit::uninit();
-static mut STORAGE_SCAN_STACK: StorageScanStack = StorageScanStack([0; STORAGE_SCAN_STACK_SIZE]);
+static mut STORAGE_SCAN_STACK: StorageScanStack<STORAGE_SCAN_MII_STACK_SIZE> =
+    StorageScanStack([0; STORAGE_SCAN_MII_STACK_SIZE]);
 static DEVICE_PROBE_STATE: AtomicU8 = AtomicU8::new(DEVICE_PROBE_IDLE);
 static mut DEVICE_PROBE_RESULT: MaybeUninit<DeviceProbeResult> = MaybeUninit::uninit();
 static mut DEVICE_PROBE_STACK: StorageScanStack = StorageScanStack([0; STORAGE_SCAN_STACK_SIZE]);
@@ -652,6 +657,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
     if shutdown_error.is_some() {
         unsafe {
             addr_of_mut!(STORAGE_SCAN_RESULT).write(MaybeUninit::new(StorageScanResult {
+                miis: None,
                 volume: None,
                 storage: None,
                 catalog: Vec::new(),
@@ -668,7 +674,20 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
     let preference = STORAGE_SCAN_PREFERENCE.load(Ordering::Acquire);
     let scan = mount_preferred_volume(preference, STORAGE_SCAN_APP_BADGES.load(Ordering::Acquire));
     STORAGE_SCAN_STAGE.store(STORAGE_STAGE_FINISH, Ordering::Release);
+    // First scan only, after rendering starts. Missing/corrupt data is optional
+    // and must not prompt the user unless they explicitly open the picker.
+    let miis = STORAGE_SCAN_LOAD_MII_AVATAR
+        .load(Ordering::Acquire)
+        .then(|| {
+            let (status, entries) = read_mii_entries();
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=mii_avatar_load status={status} entries={}\n",
+                entries.as_ref().map_or(0, Vec::len),
+            ));
+            entries.unwrap_or_default()
+        });
     let result = StorageScanResult {
+        miis,
         volume: scan.volume,
         storage: scan.storage,
         catalog: scan.catalog,
@@ -683,6 +702,23 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
     }
     STORAGE_SCAN_STATE.store(STORAGE_SCAN_READY, Ordering::Release);
     null_mut()
+}
+
+fn read_mii_entries() -> (&'static str, Option<Vec<crate::mii_picker::MiiEntry>>) {
+    use crate::mii_picker;
+    let path = alloc::ffi::CString::from(c"/shared2/menu/FaceLib/RFL_DB.dat");
+    match super::nand::read_file_wii(&path, mii_picker::DATABASE_BYTES) {
+        Ok(Some(bytes)) => match mii_picker::read_slots(&bytes) {
+            Ok(entries) if !entries.is_empty() => ("ok", Some(entries)),
+            Ok(_) => ("empty", None),
+            Err(_) => ("invalid", None),
+        },
+        Ok(None) => ("missing", None),
+        Err(error) => {
+            ogc_system::report(format_args!("HBC: Mii database read failed: {error:?}\n"));
+            ("io_error", None)
+        }
+    }
 }
 
 /// The result of native Wii startup, ready for the browser loop.
@@ -913,33 +949,18 @@ impl WiiStartup {
         startup
     }
 
-    /// Read the existing database only when the player requests the picker.
+    /// Reload the read-only database to include changes made in the Mii Channel.
     pub fn open_mii_picker(&mut self) {
-        use crate::mii_picker;
         let start = ogc_lwp::sys::now_ticks();
-        let path = alloc::ffi::CString::from(c"/shared2/menu/FaceLib/RFL_DB.dat");
-        let (status, entries) = match super::nand::read_file_wii(&path, mii_picker::DATABASE_BYTES) {
-            Ok(Some(bytes)) => match mii_picker::read_slots(&bytes) {
-                Ok(entries) if !entries.is_empty() => ("ok", Some(entries)),
-                Ok(_) => {
-                    self.runtime.show_notice("No Miis in the Mii Channel.");
-                    ("empty", None)
-                }
-                Err(_) => {
-                    self.runtime.show_notice("The Mii database format is invalid.");
-                    ("invalid", None)
-                }
-            },
-            Ok(None) => {
-                self.runtime.show_notice("No Mii database found.");
-                ("missing", None)
-            }
-            Err(error) => {
-                ogc_system::report(format_args!("HBC: Mii database read failed: {error:?}\n"));
-                self.runtime.show_notice("Could not read the Mii database.");
-                ("io_error", None)
-            }
-        };
+        let (status, entries) = read_mii_entries();
+        if entries.is_none() {
+            self.runtime.show_notice(match status {
+                "empty" => "No Miis in the Mii Channel.",
+                "invalid" => "The Mii database format is invalid.",
+                "missing" => "No Mii database found.",
+                _ => "Could not read the Mii database.",
+            });
+        }
         let load_ms = super::wiiload::record_mii_load(status, start);
         let count = entries.as_ref().map_or(0, Vec::len);
         ogc_system::report(format_args!(
@@ -1089,6 +1110,7 @@ impl WiiStartup {
             |settings| settings.new_badges,
         );
         STORAGE_SCAN_APP_BADGES.store(badges_enabled, Ordering::Release);
+        STORAGE_SCAN_LOAD_MII_AVATAR.store(self.pending_settings.is_some(), Ordering::Release);
         STORAGE_SCAN_STAGE.store(STORAGE_STAGE_START, Ordering::Release);
         STORAGE_SCAN_SHUTDOWN_OLD.store(shutdown_previous_mount, Ordering::Release);
         self.scan_requested_volume = requested_volume;
@@ -1100,7 +1122,7 @@ impl WiiStartup {
                 Some(storage_scan_entry),
                 null_mut(),
                 addr_of_mut!(STORAGE_SCAN_STACK.0).cast(),
-                STORAGE_SCAN_STACK_SIZE as u32,
+                STORAGE_SCAN_MII_STACK_SIZE as u32,
                 STORAGE_SCAN_PRIORITY,
             )
         };
@@ -1138,6 +1160,9 @@ impl WiiStartup {
         self.runtime.replace_app_badges(result.app_badges);
         if let Some(settings) = self.pending_settings.take() {
             self.runtime.load_settings(settings);
+        }
+        if !join_failed && let Some(entries) = result.miis {
+            self.runtime.seed_mii_avatar(entries);
         }
         self.runtime.set_widescreen(self.widescreen);
         self.runtime
@@ -1226,7 +1251,9 @@ impl WiiStartup {
         if DEVICE_PROBE_STATE.load(Ordering::Acquire) != DEVICE_PROBE_IDLE {
             return Ok(false);
         }
-        let active = self.volume.map_or(0, |volume| volume.settings_index() as usize + 1);
+        let active = self
+            .volume
+            .map_or(0, |volume| volume.settings_index() as usize + 1);
         DEVICE_PROBE_STATE.store(DEVICE_PROBE_RUNNING, Ordering::Release);
         let mut raw_thread = ogc_lwp::sys::LWP_THREAD_NULL;
         let created = unsafe {

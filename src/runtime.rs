@@ -167,10 +167,21 @@ impl AppRuntime {
         self.publish_mii_picker();
     }
 
+    #[cfg(any(target_arch = "powerpc", test))]
+    pub(crate) fn seed_mii_avatar(&mut self, entries: Vec<crate::mii_picker::MiiEntry>) {
+        // Do not replace an interactive picker that already reloaded NAND.
+        if self.controller.mii_picker.avatar(None).is_none() {
+            self.controller.mii_picker =
+                crate::mii_picker::Picker::new(entries, self.controller.avatar_mii);
+        }
+    }
+
     #[cfg(target_arch = "powerpc")]
     fn publish_mii_picker(&self) {
         crate::platform::wiiload::publish_mii_picker(
-            self.controller.mii_picker.view(self.controller.screen == Screen::MiiPicker),
+            self.controller
+                .mii_picker
+                .view(self.controller.screen == Screen::MiiPicker),
         );
     }
 

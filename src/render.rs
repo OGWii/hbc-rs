@@ -1741,29 +1741,33 @@ pub fn browser_frame_with_language(
         | Screen::WiiloadInstalling
         | Screen::WiiloadReceiving
         | Screen::ExecutableLoading => {
+            let avatar = controller.mii_picker.avatar(controller.avatar_mii);
+            let with_avatar = avatar.is_some();
+            let previous_y = if with_avatar { 120 } else { 192 };
+            let next_x = if with_avatar { 568 } else { 552 };
             if navigation.has_previous() {
                 frame.page_arrow(
-                    rect(24, 192, 64, 64),
+                    rect(24, previous_y, 64, 64),
                     true,
                     controller.pointer_target() == Some(PointerTarget::Page { forward: false }),
                 );
                 if controller.screen == Screen::Browser {
                     frame.hit_target(
                         PointerTarget::Page { forward: false },
-                        rect(24, 192, 64, 64),
+                        rect(24, previous_y, 64, 64),
                     );
                 }
             }
             if navigation.has_next() {
                 frame.page_arrow(
-                    rect(552, 192, 64, 64),
+                    rect(next_x, 192, 64, 64),
                     false,
                     controller.pointer_target() == Some(PointerTarget::Page { forward: true }),
                 );
                 if controller.screen == Screen::Browser {
                     frame.hit_target(
                         PointerTarget::Page { forward: true },
-                        rect(552, 192, 64, 64),
+                        rect(next_x, 192, 64, 64),
                     );
                 }
             }
@@ -1772,7 +1776,14 @@ pub fn browser_frame_with_language(
             let grid = columns > 1;
             let cell_w = if grid { 144.0 } else { 432.0 };
             let cell_h = 64.0;
-            let start_x = (640.0 - cell_w * columns as f32) / 2.0;
+            let wide_grid = columns > 3 && logical_width == WIDE_LOGICAL_WIDTH;
+            let start_x = if with_avatar && wide_grid {
+                78.0
+            } else if with_avatar {
+                128.0
+            } else {
+                (640.0 - cell_w * columns as f32) / 2.0
+            };
             for (index, app) in page.iter().enumerate() {
                 let col = index % columns;
                 let row = index / columns;
@@ -1848,18 +1859,27 @@ pub fn browser_frame_with_language(
             }
             if controller.screen == Screen::Browser {
                 let target = PointerTarget::OpenMiiPicker;
-                let bounds = frame.compact_button(
-                    468.0,
-                    390.0,
-                    112.0,
-                    controller.pointer_target() == Some(target),
-                    controller
-                        .avatar_mii
-                        .and_then(|id| controller.mii_picker.name_of(id))
-                        .unwrap_or(tr("Miis (B)")),
-                    text_color,
-                );
-                frame.hit_target(target, bounds);
+                if let Some(avatar) = avatar {
+                    let x = if wide_grid { 10.0 } else { 70.0 };
+                    frame.mii_preview = crate::mii_preview::build(avatar.appearance, x);
+                    // Scale the picker model into Reborn's browser-side avatar area.
+                    for vertex in &mut frame.mii_preview {
+                        vertex.position[0] = x + (vertex.position[0] - x) * 1.65;
+                        vertex.position[1] = 212.0 + (vertex.position[1] - 271.0) * 1.65;
+                    }
+                    frame.commands.push(FrameCommand::MiiPreview);
+                    frame.hit_target(target, rect(x - 48.0, 196.0, 96.0, 208.0));
+                } else {
+                    let bounds = frame.compact_button(
+                        468.0,
+                        390.0,
+                        112.0,
+                        controller.pointer_target() == Some(target),
+                        tr("Miis (B)"),
+                        text_color,
+                    );
+                    frame.hit_target(target, bounds);
+                }
             }
         }
         Screen::MiiPicker => {

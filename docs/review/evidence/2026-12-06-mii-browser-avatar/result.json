@@ -1,0 +1,24 @@
+{
+  "success": true,
+  "physical_wii_tested": false,
+  "host_tests": 614,
+  "dolphin_version": "2609b source, 3a5b374, Linux headless",
+  "dol_sha256": "aec7c773efc2fdb94fd930bdc71a6c33c480bfa7eea150fb3ed27cf7fd7c31fa",
+  "fixture_sha256": "59bee59638ec7f9ef7d947a9f6c5f22e1fd21d93276fa43042870be7146a813c",
+  "cases": [
+    {
+      "case": "browser-avatar",
+      "result": 0,
+      "success": true,
+      "synthetic_apps": 3,
+      "synthetic_miis": 20,
+      "first_frame_before_avatar_load": true,
+      "initial_browser_png_sha256": "afa256d9bae209a459007c409bd4ba3c419e04e0d8f1830d4fddb860331b6d6e",
+      "selected_browser_png_sha256": "c049ace93e04556959cae9546be00a512d6a510b5d8cf16b8b7b4ed59146650d",
+      "selected_focus": 1,
+      "save_outcome": "session_only",
+      "database_unchanged": true,
+      "missing_database_browser_ready": true
+    }
+  ]
+}
