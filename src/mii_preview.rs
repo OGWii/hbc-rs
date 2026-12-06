@@ -12,7 +12,7 @@ pub(crate) struct Vertex {
 
 // View-space coordinates: y down, +z toward the viewer. A three-quarter
 // pose makes the nose and ears visible without taking over the picker input.
-const ORIGIN: [f32; 2] = [320.0, 333.0];
+const CENTER_Y: f32 = 333.0;
 const SCALE: f32 = 1.12;
 const SIN: f32 = -0.309_017;
 const COS: f32 = 0.951_056_54;
@@ -81,8 +81,8 @@ pub(crate) fn colors(mii: Appearance) -> [crate::render::Color; 4] {
     [skin, hair, shirt, eye]
 }
 
-pub(crate) fn build(mii: Appearance) -> Vec<Vertex> {
-    let mut mesh = Mesh::new();
+pub(crate) fn build(mii: Appearance, center_x: f32) -> Vec<Vertex> {
+    let mut mesh = Mesh::new(center_x);
     let [skin, hair, shirt, iris] = colors(mii);
     let ink = Color::rgb(53, 42, 43);
     let white = Color::rgb(255, 249, 236);
@@ -170,13 +170,14 @@ pub(crate) fn build(mii: Appearance) -> Vec<Vertex> {
 }
 
 struct Mesh {
+    center_x: f32,
     rings: [[[f32; 3]; LONGITUDE]; LATITUDE + 1],
     vertices: Vec<Vertex>,
     parts: usize,
 }
 
 impl Mesh {
-    fn new() -> Self {
+    fn new(center_x: f32) -> Self {
         let longitude: [(f32, f32); LONGITUDE] = core::array::from_fn(|i| {
             let theta = i as f32 * core::f32::consts::TAU / LONGITUDE as f32;
             (libm::cosf(theta), libm::sinf(theta))
@@ -192,6 +193,7 @@ impl Mesh {
             longitude.map(|(x, z)| [radius * x, y, radius * z])
         });
         Self {
+            center_x,
             rings,
             vertices: Vec::new(),
             parts: 0,
@@ -212,8 +214,8 @@ impl Mesh {
             let shade = |v| (f32::from(v) * light).min(255.0) as u8;
             Vertex {
                 position: [
-                    ORIGIN[0] + SCALE * (COS * px + SIN * pz),
-                    ORIGIN[1] + SCALE * py,
+                    self.center_x + SCALE * (COS * px + SIN * pz),
+                    CENTER_Y + SCALE * py,
                     COS * pz - SIN * px,
                 ],
                 color: Color::rgb(shade(color.red), shade(color.green), shade(color.blue)),
@@ -260,7 +262,7 @@ mod tests {
             height: 128,
             build: 128,
         };
-        let mesh = build(extreme);
+        let mesh = build(extreme, 320.0);
         assert!(mesh.len() >= 300);
         assert_eq!(mesh.len() % 3, 0);
         assert!(mesh.len() < MAX_PARTS * LATITUDE * LONGITUDE * 6);
@@ -273,6 +275,6 @@ mod tests {
         assert!(mesh.iter().any(|v| v.position[2] < -8.0));
         assert!(mesh.iter().any(|v| v.position[2] > 16.0));
         assert!(mesh.iter().any(|v| v.color != mesh[0].color));
-        assert_ne!(mesh, build(Appearance::default()));
+        assert_ne!(mesh, build(Appearance::default(), 320.0));
     }
 }

@@ -435,6 +435,29 @@ mod tests {
             v.position[1] >= last_row.bounds.bottom()
                 && narrow.hit_test(v.position[0], v.position[1]).is_none()
         }));
+        let assert_centered = |frame: &crate::render::Frame| {
+            let next = frame
+                .hit_targets
+                .iter()
+                .find(|h| h.target == PointerTarget::MiiPage { forward: true })
+                .unwrap();
+            let back = frame
+                .hit_targets
+                .iter()
+                .find(|h| h.target == PointerTarget::MiiCancel)
+                .unwrap();
+            let center = (next.bounds.right() + back.bounds.x) / 2.0;
+            let (left, right) = frame
+                .mii_preview
+                .iter()
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(left, right), v| {
+                    (left.min(v.position[0]), right.max(v.position[0]))
+                });
+            assert!(left > next.bounds.right() && right < back.bounds.x);
+            assert!(((left + right) / 2.0 - center).abs() < 4.0);
+        };
+        assert_centered(&narrow);
+        assert_centered(&wide);
         assert_eq!(wide.mii_preview.len(), narrow.mii_preview.len());
         for (v, w) in narrow.mii_preview.iter().zip(&wide.mii_preview) {
             assert!((w.position[0] - v.position[0] - 106.0).abs() < 0.0001);
@@ -448,7 +471,10 @@ mod tests {
         assert_ne!(narrow.mii_preview, next.mii_preview);
         assert_eq!(
             next.mii_preview,
-            crate::mii_preview::build(runtime.controller().mii_picker.entries()[1].appearance)
+            crate::mii_preview::build(
+                runtime.controller().mii_picker.entries()[1].appearance,
+                376.0
+            )
         );
         press(&mut runtime, Input::Back);
         let closed = browser_frame_with_viewport(runtime.controller(), &[], None, LOGICAL_WIDTH);

@@ -1867,6 +1867,15 @@ pub fn browser_frame_with_language(
             frame.set_text_style(theme_text_style(theme, "label", text_color));
             frame.text(64.0, 62.0, tr("Choose a Mii"), 1.0, text_color, 30);
             let picker = &controller.mii_picker;
+            const BUTTON_WIDTH: f32 = 108.0;
+            const NEXT_X: f32 = 186.0;
+            const BACK_X: f32 = 458.0;
+            let show_page_buttons = picker.pages() > 1;
+            let preview_x = if show_page_buttons {
+                (NEXT_X + BUTTON_WIDTH + BACK_X) / 2.0
+            } else {
+                f32::from(LOGICAL_WIDTH) / 2.0
+            };
             // The right-aligned counter uses a font directly, not bitmap glyph scaling.
             frame.text_scale = 1.0;
             frame.text_right(
@@ -1900,20 +1909,20 @@ pub fn browser_frame_with_language(
                     ..Color::rgb(3, 11, 20)
                 };
                 for (y, width) in [(382.0, 32.0), (384.0, 42.0), (386.0, 32.0)] {
-                    frame.fill(rect(320.0 - width / 2.0, y, width, 2.0), shadow);
+                    frame.fill(rect(preview_x - width / 2.0, y, width, 2.0), shadow);
                 }
-                frame.mii_preview = crate::mii_preview::build(entry.appearance);
+                frame.mii_preview = crate::mii_preview::build(entry.appearance, preview_x);
                 frame.commands.push(FrameCommand::MiiPreview);
             }
-            if picker.pages() > 1 {
+            if show_page_buttons {
                 for (x, forward, caption) in
-                    [(66.0, false, tr("Previous")), (186.0, true, tr("Next"))]
+                    [(66.0, false, tr("Previous")), (NEXT_X, true, tr("Next"))]
                 {
                     let target = PointerTarget::MiiPage { forward };
                     let bounds = frame.compact_button(
                         x,
                         330.0,
-                        108.0,
+                        BUTTON_WIDTH,
                         controller.pointer_target() == Some(target),
                         caption,
                         text_color,
@@ -1922,9 +1931,9 @@ pub fn browser_frame_with_language(
                 }
             }
             let bounds = frame.compact_button(
-                458.0,
+                BACK_X,
                 330.0,
-                108.0,
+                BUTTON_WIDTH,
                 controller.pointer_target() == Some(PointerTarget::MiiCancel),
                 tr("Back"),
                 text_color,
