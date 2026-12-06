@@ -294,6 +294,9 @@ fn run_hbc(
     let mut deferred_exit: Option<hbc_rs::platform::lifecycle::ExitRequest> = None;
     let mut wiiload_cleanup_notice_shown = false;
     let mut network_check: Option<hbc_rs::platform::network_restart::ConnectionCheck> = None;
+    let mut restart_check: Option<hbc_rs::platform::network_restart::RestartCheck> = None;
+    #[cfg(feature = "network-cleanup-validation")]
+    let mut cleanup_probe_requested = false;
     let mut network_scan_receiver_recovery_pending = false;
     let mut bubble_target_reported = false;
     #[cfg(feature = "debugger-network")]
@@ -496,6 +499,34 @@ fn run_hbc(
         hbc_rs::platform::diagnostics::runtime_stage(4, "DEVICE AVAILABILITY POLL DONE");
         if first_frame {
             ogc_system::report(format_args!("HBC: first device poll complete\n"));
+        }
+        if let Some(result) = restart_check.as_mut().and_then(|check| check.poll()) {
+            restart_check = None;
+            match result {
+                Ok(check) => network_check = Some(check),
+                Err(hbc_rs::platform::network_restart::RestartError::CleanupTimedOut) => {
+                    ogc_system::report(format_args!(
+                        "HBC_UI_EVENT v=1 name=network_cleanup status=timed_out\n"
+                    ));
+                    #[cfg(feature = "network-cleanup-validation")]
+                    {
+                        use hbc_rs::platform::wiiload::{ReceiverError, start, stop};
+                        assert_eq!(start(), Err(ReceiverError::RestartCleanupPending));
+                        assert_eq!(stop(), Err(ReceiverError::RestartCleanupPending));
+                        ogc_system::report(format_args!(
+                            "HBC_UI_EVENT v=1 name=network_cleanup_probe ownership=preserved\n"
+                        ));
+                    }
+                    startup.runtime_mut().show_notice_with_kind(
+                        "Network cleanup stopped responding. HBC is still usable. Networking is offline. Restart HBC to try again.",
+                        hbc_rs::app::NoticeKind::Information,
+                    );
+                }
+                Err(error) => startup.runtime_mut().show_notice_with_kind(
+                    &format!("Could not restart Wiiload: {error:?}."),
+                    hbc_rs::app::NoticeKind::Error,
+                ),
+            }
         }
         let receiver_status = hbc_rs::platform::wiiload::status();
         if network_scan_receiver_recovery_pending
@@ -924,6 +955,11 @@ fn run_hbc(
         } else {
             alloc::vec![timeout_action]
         };
+        #[cfg(feature = "network-cleanup-validation")]
+        if !cleanup_probe_requested && receiver_status == hbc_rs::wiiload::ReceiverStatus::Listening {
+            cleanup_probe_requested = true;
+            actions.push(hbc_rs::app::Action::RestartNetwork);
+        }
         #[cfg(not(feature = "legacy-main-menu"))]
         if home_action != hbc_rs::app::Action::None {
             actions.push(home_action);
@@ -1188,7 +1224,7 @@ fn run_hbc(
         // Hardware commands run on this thread, after input polling services BT
         // completions. The socket worker only queues commands and returns status.
         let control_now = ogc_lwp::sys::now_ticks() / (ogc_lwp::sys::TICKS_PER_SECOND / 1000);
-        if let Some((id, started, operation)) = remote_operation.as_ref() {
+        if let Some((id, started, operation)) = remote_operation.as_mut() {
             let result = operation.poll().or_else(|| {
                 (control_now.saturating_sub(*started) >= 60_000).then(|| {
                     Err(String::from(
@@ -1599,11 +1635,15 @@ fn run_hbc(
                 continue;
             }
             if action == hbc_rs::app::Action::RestartNetwork {
+                if restart_check.is_some() {
+                    continue;
+                }
+                network_check = None;
                 match hbc_rs::platform::network_restart::restart() {
                     Ok(check) => {
-                        network_check = Some(check);
+                        restart_check = Some(check);
                         startup.runtime_mut().show_notice_with_kind(
-                            "Restarting network. Waiting for an IP address...",
+                            "Restarting network. Waiting for the receiver...",
                             hbc_rs::app::NoticeKind::Information,
                         );
                     }
@@ -1615,6 +1655,9 @@ fn run_hbc(
                 continue;
             }
             if action == hbc_rs::app::Action::TestNetworkConnection {
+                if restart_check.is_some() {
+                    continue;
+                }
                 let saved = startup.runtime().network_config_snapshot().cloned();
                 match startup.runtime().network_config_for_save() {
                     Err(error) => startup.runtime_mut().show_notice_with_kind(
@@ -1633,9 +1676,10 @@ fn run_hbc(
                     }
                     Ok(_) => match hbc_rs::platform::network_restart::restart() {
                         Ok(check) => {
-                            network_check = Some(check);
+                            network_check = None;
+                            restart_check = Some(check);
                             startup.runtime_mut().show_notice_with_kind(
-                                "Testing network. Waiting for an IP address...",
+                                "Testing network. Waiting for the receiver...",
                                 hbc_rs::app::NoticeKind::Information);
                         }
                         Err(error) => startup.runtime_mut().show_notice_with_kind(

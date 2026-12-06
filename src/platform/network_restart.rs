@@ -2,10 +2,15 @@
 use crate::wiiload::ReceiverStatus;
 
 const CONNECTION_TIMEOUT_MS: u64 = 60_000;
+#[cfg(any(target_arch = "powerpc", test))]
+const RESTART_CLEANUP_TIMEOUT_MS: u64 = 5_000;
+#[cfg(any(target_arch = "powerpc", test))]
+const RESTART_DURING_INIT_TIMEOUT_MS: u64 = 30_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RestartError<E> {
     UploadPending,
+    CleanupTimedOut,
     Stop(E),
     Start(E),
 }
@@ -72,13 +77,96 @@ impl ConnectionCheck {
 }
 
 #[cfg(any(target_arch = "powerpc", test))]
-fn restart_with<E>(
-    status: ReceiverStatus,
-    stop: impl FnOnce() -> Result<(), E>,
-    start: impl FnOnce() -> Result<(), E>,
-) -> Result<(), RestartError<E>> {
-    stop_for_work(status, stop).map_err(RestartError::from)?;
-    start().map_err(RestartError::Start)
+#[derive(Debug)]
+pub struct RestartCheck {
+    started_ms: u64,
+    timeout_ms: u64,
+    #[cfg(target_arch = "powerpc")]
+    watch_owned: bool,
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+impl RestartCheck {
+    fn begin<E>(
+        status: ReceiverStatus,
+        now_ms: u64,
+        request_stop: impl FnOnce() -> Result<bool, E>,
+    ) -> Result<Self, RestartError<E>> {
+        if upload_pending(status) {
+            return Err(RestartError::UploadPending);
+        }
+        let waiting_for_init = request_stop().map_err(RestartError::Stop)?;
+        Ok(Self {
+            started_ms: now_ms,
+            #[cfg(target_arch = "powerpc")]
+            watch_owned: true,
+            timeout_ms: if waiting_for_init {
+                RESTART_DURING_INIT_TIMEOUT_MS
+            } else {
+                RESTART_CLEANUP_TIMEOUT_MS
+            },
+        })
+    }
+
+    fn advance<E>(
+        &self,
+        now_ms: u64,
+        poll_stop: impl FnOnce() -> Result<bool, E>,
+        start: impl FnOnce() -> Result<(), E>,
+    ) -> Option<Result<ConnectionCheck, RestartError<E>>> {
+        match poll_stop() {
+            Err(error) => Some(Err(RestartError::Stop(error))),
+            Ok(true) => Some(
+                start()
+                    .map(|()| ConnectionCheck::new(now_ms))
+                    .map_err(RestartError::Start),
+            ),
+            Ok(false) if now_ms.saturating_sub(self.started_ms) >= self.timeout_ms => {
+                Some(Err(RestartError::CleanupTimedOut))
+            }
+            Ok(false) => None,
+        }
+    }
+
+    #[cfg(target_arch = "powerpc")]
+    pub fn poll(
+        &mut self,
+    ) -> Option<Result<ConnectionCheck, RestartError<super::wiiload::ReceiverError>>> {
+        if !self.watch_owned {
+            return None;
+        }
+        let result = self.advance(
+            now_ms(),
+            super::wiiload::try_reap_restart_stop,
+            super::wiiload::start,
+        );
+        if result.is_some() {
+            self.release_watch();
+        }
+        result
+    }
+
+    #[cfg(target_arch = "powerpc")]
+    fn release_watch(&mut self) {
+        if core::mem::take(&mut self.watch_owned) {
+            super::wiiload::release_restart_watch();
+        }
+    }
+}
+
+#[cfg(target_arch = "powerpc")]
+impl Drop for RestartCheck {
+    fn drop(&mut self) {
+        self.release_watch();
+    }
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+fn upload_pending(status: ReceiverStatus) -> bool {
+    matches!(
+        status,
+        ReceiverStatus::Receiving | ReceiverStatus::PayloadReady
+    )
 }
 
 #[cfg(any(target_arch = "powerpc", test))]
@@ -86,13 +174,22 @@ fn stop_for_work<E>(
     status: ReceiverStatus,
     stop: impl FnOnce() -> Result<(), E>,
 ) -> Result<(), StopError<E>> {
-    if matches!(
-        status,
-        ReceiverStatus::Receiving | ReceiverStatus::PayloadReady
-    ) {
+    if upload_pending(status) {
         return Err(StopError::UploadPending);
     }
     stop().map_err(StopError::Stop)
+}
+
+/// A late completed stop can be reaped by handoff without restarting the
+/// network. Respect both the active watcher and any separate IOS init owner.
+#[cfg(any(target_arch = "powerpc", test))]
+pub(super) fn can_reap_late_stop(
+    watched: bool,
+    abandoned_init: bool,
+    worker_started: bool,
+    worker_finished: bool,
+) -> bool {
+    !watched && !abandoned_init && (!worker_started || worker_finished)
 }
 
 /// Stop the receiver, run work that needs the network stack stopped, then
@@ -126,13 +223,12 @@ pub fn start() -> Result<ConnectionCheck, super::wiiload::ReceiverError> {
 }
 
 #[cfg(target_arch = "powerpc")]
-pub fn restart() -> Result<ConnectionCheck, RestartError<super::wiiload::ReceiverError>> {
-    restart_with(
+pub fn restart() -> Result<RestartCheck, RestartError<super::wiiload::ReceiverError>> {
+    RestartCheck::begin(
         super::wiiload::status(),
-        super::wiiload::stop,
-        super::wiiload::start,
-    )?;
-    Ok(ConnectionCheck::new(now_ms()))
+        now_ms(),
+        super::wiiload::request_restart_stop,
+    )
 }
 
 #[cfg(test)]
@@ -143,47 +239,62 @@ mod tests {
     #[test]
     fn upload_guard_preserves_active_and_retained_payloads() {
         for status in [ReceiverStatus::Receiving, ReceiverStatus::PayloadReady] {
-            assert_eq!(
-                restart_with(
-                    status,
-                    || -> Result<(), i32> { panic!("must preserve upload") },
-                    || -> Result<(), i32> { panic!("must not start") }
-                ),
+            assert!(matches!(
+                RestartCheck::begin::<i32>(status, 0, || panic!("must preserve upload")),
                 Err(RestartError::UploadPending)
-            );
+            ));
         }
     }
 
     #[test]
-    fn restart_returns_each_backend_failure_and_stops_in_order() {
-        let calls = RefCell::new(alloc::vec::Vec::new());
-        for (stop, start, expected) in [
-            (Err(-7), Ok(()), Err(RestartError::Stop(-7))),
-            (Ok(()), Err(-9), Err(RestartError::Start(-9))),
-            (Ok(()), Ok(()), Ok(())),
+    fn restart_waits_without_starting_and_distinguishes_cleanup_and_start_failures() {
+        let check = RestartCheck::begin::<i32>(ReceiverStatus::Listening, 7, || Ok(false)).unwrap();
+        assert!(
+            check
+                .advance::<i32>(7, || Ok(false), || panic!("still owned"))
+                .is_none()
+        );
+        assert!(matches!(
+            check.advance(8, || Err(-7), || panic!("cleanup failed")),
+            Some(Err(RestartError::Stop(-7)))
+        ));
+        assert!(matches!(
+            check.advance(9, || Ok(true), || Err(-9)),
+            Some(Err(RestartError::Start(-9)))
+        ));
+        assert!(matches!(
+            check.advance::<i32>(10, || Ok(true), || Ok(())),
+            Some(Ok(_))
+        ));
+    }
+
+    #[test]
+    fn stalled_cleanup_releases_ui_without_reusing_ios() {
+        for (starting, timeout) in [
+            (false, RESTART_CLEANUP_TIMEOUT_MS),
+            (true, RESTART_DURING_INIT_TIMEOUT_MS),
         ] {
-            calls.borrow_mut().clear();
-            let result = restart_with(
-                ReceiverStatus::Listening,
-                || {
-                    calls.borrow_mut().push("stop");
-                    stop
-                },
-                || {
-                    calls.borrow_mut().push("start");
-                    start
-                },
+            let check =
+                RestartCheck::begin::<i32>(ReceiverStatus::Listening, 1, || Ok(starting)).unwrap();
+            assert!(
+                check
+                    .advance::<i32>(timeout, || Ok(false), || panic!("still owned"))
+                    .is_none()
             );
-            assert_eq!(result, expected);
-            assert_eq!(
-                *calls.borrow(),
-                if stop.is_err() {
-                    alloc::vec!["stop"]
-                } else {
-                    alloc::vec!["stop", "start"]
-                }
-            );
+            assert!(matches!(
+                check.advance::<i32>(1 + timeout, || Ok(false), || panic!("never force cleanup")),
+                Some(Err(RestartError::CleanupTimedOut))
+            ));
         }
+    }
+
+    #[test]
+    fn late_finished_worker_can_be_reaped_but_other_owners_are_not_taken_over() {
+        assert!(can_reap_late_stop(false, false, true, true));
+        assert!(can_reap_late_stop(false, false, false, false));
+        assert!(!can_reap_late_stop(true, false, true, true));
+        assert!(!can_reap_late_stop(false, true, false, false));
+        assert!(!can_reap_late_stop(false, false, true, false));
     }
 
     #[test]

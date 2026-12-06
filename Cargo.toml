@@ -18,6 +18,8 @@ startup-framebuffer-probe = ["startup-diagnostics"]
 # Probe-only: simulate an IOS USB reply arriving after the production deadline.
 usb-startup-probe-stall = []
 hbck-diagnostics = []
+# Dolphin-only fault injection: holds the receiver at its cleanup ownership boundary.
+network-cleanup-validation = ["hbck-diagnostics"]
 recovery-validation = ["startup-diagnostics"]
 recovery-scan-validation = ["startup-diagnostics"]
 # Diagnostic A/B switch: preserve Reborn code while displaying the prior HOME menu.

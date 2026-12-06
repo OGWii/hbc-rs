@@ -16,6 +16,7 @@ pub enum Operation {
     Disconnect {
         slots: u32,
     },
+    NetworkRestart(super::network_restart::RestartCheck),
     Network(super::network_restart::ConnectionCheck),
 }
 fn checked(code: i32, operation: &str) -> Result<(), String> {
@@ -78,13 +79,13 @@ impl Operation {
                 Ok(Self::Disconnect { slots })
             }
             Command::RestartNetwork => super::network_restart::restart()
-                .map(Self::Network)
+                .map(Self::NetworkRestart)
                 .map_err(|error| format!("Network restart failed: {error:?}")),
             Command::RestartApp | Command::ReturnToHbc => Err("Unsupported in the HBC browser. A running app must integrate its own control service; HBC cannot control an unrelated DOL after handoff".into()),
             Command::Restart | Command::Reset | Command::PowerOff => Err("System commands require the shared HBC exit path".into()),
         }
     }
-    pub fn poll(&self) -> Option<Result<String, String>> {
+    pub fn poll(&mut self) -> Option<Result<String, String>> {
         match self {
             Self::Done(message) => Some(Ok(message.clone())),
             Self::Eject => {
@@ -114,7 +115,7 @@ impl Operation {
                     return None;
                 }
                 let added = status.connections.wrapping_sub(*connections);
-                Some(if added > 0 && connected_slots() & !before_slots != 0 {
+                Some(if added > 0 && connected_slots() & !*before_slots != 0 {
                     Ok(format!(
                         "Search completed; {added} controller connection(s) completed"
                     ))
@@ -127,6 +128,15 @@ impl Operation {
             }
             Self::Disconnect { slots } => {
                 crate::remote_control::observe_disconnect(*slots, connected_slots())
+            }
+            Self::NetworkRestart(check) => {
+                match check.poll()? {
+                    Ok(connection) => {
+                        *self = Self::Network(connection);
+                        None
+                    }
+                    Err(error) => Some(Err(format!("Network restart failed: {error:?}"))),
+                }
             }
             Self::Network(check) => check
                 .poll(

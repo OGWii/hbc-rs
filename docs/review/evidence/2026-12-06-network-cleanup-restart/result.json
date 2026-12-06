@@ -1,0 +1,19 @@
+{
+  "success": true,
+  "physical_wii_tested": false,
+  "dolphin_version": "2609b source, 3a5b374, Linux headless",
+  "host_tests": 616,
+  "dol_sha256": "8da6cf98b38668d2888aac57718631b3866cc0d8ff20ebfd97c2fafdc0592dab",
+  "cases": [
+    {
+      "case": "network-cleanup-restart",
+      "result": 0,
+      "success": true,
+      "synthetic": true,
+      "worker_held": true,
+      "timed_out": true,
+      "ownership_preserved": true,
+      "home_opened_after_timeout": true
+    }
+  ]
+}

@@ -4476,11 +4476,21 @@ fn network_restart_worker_api() -> i32 {
         return -4;
     }
 
-    let second_check = match network_restart::restart() {
+    let mut restart_check = match network_restart::restart() {
         Ok(check) => check,
         Err(error) => {
             ogc_system::report(format_args!("FAIL network restart restart API {error:?}\n"));
             return -5;
+        }
+    };
+    let second_check = loop {
+        match restart_check.poll() {
+            Some(Ok(connection)) => break connection,
+            Some(Err(error)) => {
+                ogc_system::report(format_args!("FAIL network restart cleanup {error:?}\n"));
+                return -6;
+            }
+            None => ogc_lwp::sys::sleep_ticks(ogc_lwp::sys::TICKS_PER_SECOND / 100),
         }
     };
     let second_status = wait_for_wiiload_worker();

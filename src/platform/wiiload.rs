@@ -60,6 +60,7 @@ pub enum ReceiverError {
     AlreadyStarted,
     /// An aborted startup still owns the IOS step it was waiting on. Retry later.
     NetworkInitPending,
+    RestartCleanupPending,
     ThreadCreation,
     WorkerJoin(i32),
     Cleanup(i32),
@@ -412,6 +413,11 @@ fn remote_now_ms() -> u64 {
 }
 
 static STARTED: AtomicBool = AtomicBool::new(false);
+// The receiver owns its static stack and IOS objects until it is reaped.
+static WORKER_FINISHED: AtomicBool = AtomicBool::new(false);
+static RESTART_WATCHER: AtomicBool = AtomicBool::new(false);
+static RESTART_STOP_PENDING: AtomicBool = AtomicBool::new(false);
+static LISTENER_IP: AtomicU32 = AtomicU32::new(0);
 // A bounded worker can exit before IOS releases an abandoned init request.
 // Neither a second start nor a stop-for-handoff may claim the stack then.
 static ABORTED_INIT_PENDING: AtomicBool = AtomicBool::new(false);
@@ -441,6 +447,9 @@ static mut THREAD_STACK: ThreadStack = ThreadStack([0; THREAD_STACK_SIZE]);
 
 /// Start the singleton listener. Call this after the LWP system is initialized.
 pub fn start() -> Result<(), ReceiverError> {
+    if RESTART_STOP_PENDING.load(Ordering::Acquire) {
+        return Err(ReceiverError::RestartCleanupPending);
+    }
     if STARTED.load(Ordering::Acquire) {
         match status() {
             ReceiverStatus::NetworkUnavailable | ReceiverStatus::ListenerError => {
@@ -471,6 +480,8 @@ pub fn start() -> Result<(), ReceiverError> {
     if CONTROL_SESSION.load(Ordering::Acquire) == 0 {
         CONTROL_SESSION.store((remote_now_ms() as u32).max(1), Ordering::Release);
     }
+    WORKER_FINISHED.store(false, Ordering::Release);
+    LISTENER_IP.store(0, Ordering::Release);
     SHARED.stopped.store(false, Ordering::Release);
     SHARED.set_status(ReceiverStatus::Starting);
     SHARED.gecko_ready.store(false, Ordering::Release);
@@ -507,6 +518,13 @@ pub fn start() -> Result<(), ReceiverError> {
 
 /// Read the listener state without blocking.
 pub fn status() -> ReceiverStatus {
+    if RESTART_STOP_PENDING.load(Ordering::Acquire) {
+        return ReceiverStatus::Stopped;
+    }
+    receiver_status()
+}
+
+fn receiver_status() -> ReceiverStatus {
     match SHARED.status.load(Ordering::Acquire) {
         1 => ReceiverStatus::Starting,
         2 => ReceiverStatus::NetworkUnavailable,
@@ -668,7 +686,12 @@ pub fn local_ip() -> Option<[u8; 4]> {
     ) {
         return None;
     }
-    let address = network::get_host_ip();
+    // Never make a synchronous IOS request from the UI for the status label.
+    // The receiver obtains its address on its own thread before listening.
+    if SHARED.is_stopped() {
+        return None;
+    }
+    let address = LISTENER_IP.load(Ordering::Acquire);
     if address == 0 {
         return None;
     }
@@ -719,8 +742,70 @@ fn settle_aborted_start(stop_stack: bool) -> Result<(), ReceiverError> {
     Ok(())
 }
 
+/// Request ordinary worker cleanup without joining or calling IOS on the UI thread.
+pub(super) fn request_restart_stop() -> Result<bool, ReceiverError> {
+    if RESTART_WATCHER.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return Err(ReceiverError::RestartCleanupPending);
+    }
+    let starting =
+        receiver_status() == ReceiverStatus::Starting || ABORTED_INIT_PENDING.load(Ordering::Acquire);
+    RESTART_STOP_PENDING.store(true, Ordering::Release);
+    SHARED.stopped.store(true, Ordering::Release);
+    Ok(starting)
+}
+
+pub(super) fn release_restart_watch() {
+    RESTART_WATCHER.store(false, Ordering::Release);
+}
+
+/// Returns false while the old worker or its abandoned startup still owns IOS.
+pub(super) fn try_reap_restart_stop() -> Result<bool, ReceiverError> {
+    if STARTED.load(Ordering::Acquire) {
+        if !WORKER_FINISHED.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        // SAFETY: publication occurs after the worker returns from cleanup
+        // and immediately before it exits. Only the control thread joins it.
+        let joined = unsafe { ThreadHandle::new(THREAD) }.join().map(|_| ());
+        crate::wiiload::complete_worker_join(&STARTED, joined)
+            .map_err(ReceiverError::WorkerJoin)?;
+    }
+    // Leave any abandoned IOS startup under its owner's control. Checking
+    // its completion may permit reuse of a successfully opened stack, but
+    // does not perform synchronous deinitialization on this frame.
+    if let Err(error) = settle_aborted_start(false) {
+        return match error {
+            ReceiverError::NetworkInitPending => Ok(false),
+            error => Err(error),
+        };
+    }
+    RESTART_STOP_PENDING.store(false, Ordering::Release);
+    if let Some(error) = cleanup_error() {
+        return Err(ReceiverError::Cleanup(error));
+    }
+    SHARED.set_status(ReceiverStatus::Stopped);
+    Ok(true)
+}
+
 /// Ask the worker to stop and wait for it to close its listener and network stack.
 pub fn stop() -> Result<(), ReceiverError> {
+    // A launch, power action or scan must not synchronously rejoin a restart
+    // which was already abandoned by the UI watchdog.
+    if RESTART_STOP_PENDING.load(Ordering::Acquire) {
+        // If a previously stalled cleanup really did complete, reap it without
+        // re-enabling networking. Do not take over a restart watcher or a stack
+        // possibly still opened by an abandoned async initialization.
+        if !super::network_restart::can_reap_late_stop(
+            RESTART_WATCHER.load(Ordering::Acquire),
+            ABORTED_INIT_PENDING.load(Ordering::Acquire),
+            STARTED.load(Ordering::Acquire),
+            WORKER_FINISHED.load(Ordering::Acquire),
+        ) || !try_reap_restart_stop()?
+        {
+            return Err(ReceiverError::RestartCleanupPending);
+        }
+        return Ok(());
+    }
     if !STARTED.load(Ordering::Acquire) {
         settle_aborted_start(true)?;
         return cleanup_error().map_or(Ok(()), |error| Err(ReceiverError::Cleanup(error)));
@@ -742,12 +827,30 @@ pub fn stop() -> Result<(), ReceiverError> {
 unsafe extern "C" fn worker(arg: *mut c_void) -> *mut c_void {
     // SAFETY: start passes the address of the static SHARED value.
     let shared = unsafe { &*arg.cast::<Shared>() };
+    #[cfg(feature = "network-cleanup-validation")]
+    hold_restart_probe_worker(shared);
     let result = worker_main(shared);
     #[cfg(feature = "debugger-network")]
     COOPERATIVE_CONTROL.worker_stopped();
     shared.gecko_ready.store(false, Ordering::Release);
+    LISTENER_IP.store(0, Ordering::Release);
     shared.set_status(result);
+    WORKER_FINISHED.store(true, Ordering::Release);
     core::ptr::null_mut()
+}
+
+#[cfg(feature = "network-cleanup-validation")]
+fn hold_restart_probe_worker(shared: &Shared) {
+    shared.set_status(ReceiverStatus::Listening);
+    while !shared.is_stopped() {
+        sleep_poll();
+    }
+    ogc_system::report(format_args!(
+        "HBC_UI_EVENT v=1 name=network_cleanup_probe worker=held\n"
+    ));
+    loop {
+        sleep_poll();
+    }
 }
 
 fn worker_main(shared: &Shared) -> ReceiverStatus {
@@ -811,6 +914,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
             }
         };
     let local_ip = network::get_host_ip();
+    LISTENER_IP.store(local_ip, Ordering::Release);
     let gecko_present = usbgecko::is_gecko_alive(USBGECKO_CHANNEL) != 0;
     if gecko_present {
         usbgecko::flush(USBGECKO_CHANNEL);
