@@ -1,0 +1,30 @@
+{
+  "success": true,
+  "physical_wii_tested": false,
+  "dolphin_version": "2609b source, 3a5b374, Linux headless",
+  "dol_sha256": "883c848afae1b20904c21d0e322dff2233a70fa557512c52b5dd77a0f18e6900",
+  "fixture_sha256": "59bee59638ec7f9ef7d947a9f6c5f22e1fd21d93276fa43042870be7146a813c",
+  "host_tests": 613,
+  "cases": [
+    {
+      "case": "focused-3d-preview",
+      "result": 0,
+      "success": true,
+      "database_unchanged": true,
+      "captures": [
+        {
+          "page": 1,
+          "focus": 0,
+          "png_sha256": "efeb47fc605cd30bebc502d0a90c87e26724a7758630c510e003b57e7f4f1ab2"
+        },
+        {
+          "page": 2,
+          "focus": 16,
+          "png_sha256": "f4c73cdcaf781f9345563d0aee2840f1ab745157b7ae92e5679c8530404023ad"
+        }
+      ],
+      "screenshot_reviewed": true,
+      "wii_native_assets_used": false
+    }
+  ]
+}

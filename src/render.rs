@@ -127,6 +127,7 @@ pub enum StatusIndicator {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Frame {
     pub fills: Vec<FillRect>,
+    pub(crate) mii_preview: Vec<crate::mii_preview::Vertex>,
     pub commands: Vec<FrameCommand>,
     pub hit_targets: Vec<HitTarget>,
     /// Decorative bubbles from the animated HBC background.
@@ -971,9 +972,12 @@ impl Frame {
                 fill.bounds.x += offset;
             }
         }
+        for vertex in &mut self.mii_preview {
+            vertex.position[0] += offset;
+        }
         for command in &mut self.commands {
             match command {
-                FrameCommand::Fill(_) => {}
+                FrameCommand::Fill(_) | FrameCommand::MiiPreview => {}
                 FrameCommand::PageArrow {
                     previous,
                     bounds,
@@ -1019,6 +1023,7 @@ impl Frame {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FrameCommand {
     Fill(usize),
+    MiiPreview,
     Bubble {
         texture: u8,
         bounds: Rect,
@@ -1526,63 +1531,7 @@ fn progress_label(percent: u8) -> ([u8; 4], usize) {
 
 /// Small, original 2D artwork based on the Mii's decoded appearance.
 fn draw_mii_portrait(frame: &mut Frame, x: f32, y: f32, mii: crate::mii_picker::Appearance) {
-    fn shade(palette: &[[u8; 3]], index: u8) -> Color {
-        let [r, g, b] = palette.get(index as usize).copied().unwrap_or(palette[0]);
-        Color::rgb(r, g, b)
-    }
-
-    let skin = shade(
-        &[
-            [255, 224, 183],
-            [247, 194, 138],
-            [236, 170, 112],
-            [207, 135, 89],
-            [159, 100, 66],
-            [112, 66, 47],
-        ],
-        mii.skin,
-    );
-    let hair = shade(
-        &[
-            [40, 33, 31],
-            [74, 43, 29],
-            [103, 57, 36],
-            [145, 71, 33],
-            [83, 79, 74],
-            [171, 126, 66],
-            [208, 153, 65],
-            [241, 208, 101],
-        ],
-        mii.hair,
-    );
-    let shirt = shade(
-        &[
-            [230, 59, 63],
-            [245, 139, 39],
-            [243, 209, 62],
-            [137, 207, 65],
-            [52, 147, 75],
-            [54, 94, 197],
-            [68, 181, 236],
-            [232, 105, 170],
-            [127, 82, 188],
-            [140, 93, 68],
-            [231, 236, 236],
-            [52, 56, 64],
-        ],
-        mii.shirt,
-    );
-    let eye = shade(
-        &[
-            [40, 34, 29],
-            [109, 63, 33],
-            [109, 119, 128],
-            [57, 93, 147],
-            [115, 133, 77],
-            [92, 65, 52],
-        ],
-        mii.eyes,
-    );
+    let [skin, hair, shirt, eye] = crate::mii_preview::colors(mii);
     let ink = Color::rgb(54, 40, 39);
     let lip = Color::rgb(142, 69, 72);
     let face_width = [9.0, 10.2, 9.4, 10.8, 8.8, 8.2, 9.7, 9.4][mii.face as usize % 8];
@@ -1918,6 +1867,8 @@ pub fn browser_frame_with_language(
             frame.set_text_style(theme_text_style(theme, "label", text_color));
             frame.text(64.0, 62.0, tr("Choose a Mii"), 1.0, text_color, 30);
             let picker = &controller.mii_picker;
+            // The right-aligned counter uses a font directly, not bitmap glyph scaling.
+            frame.text_scale = 1.0;
             frame.text_right(
                 576.0,
                 62.0,
@@ -1927,7 +1878,7 @@ pub fn browser_frame_with_language(
             );
             for (cell, entry) in picker.entries().iter().enumerate() {
                 let x = 62.0 + (cell % crate::mii_picker::COLUMNS) as f32 * 104.0;
-                let y = 110.0 + (cell / crate::mii_picker::COLUMNS) as f32 * 68.0;
+                let y = 88.0 + (cell / crate::mii_picker::COLUMNS) as f32 * 60.0;
                 let bounds = frame.compact_button(
                     x,
                     y + 32.0,
@@ -1937,7 +1888,22 @@ pub fn browser_frame_with_language(
                     text_color,
                 );
                 draw_mii_portrait(&mut frame, x + 50.0, y, entry.appearance);
-                frame.hit_target(PointerTarget::MiiCell(cell), rect(x, y, bounds.width, 60.0));
+                frame.hit_target(
+                    PointerTarget::MiiCell(cell),
+                    rect(x, y, bounds.width, bounds.bottom() - y),
+                );
+            }
+            if let Some(entry) = picker.entries().get(picker.focused_cell()) {
+                // A small contact shadow anchors the figure in the panel.
+                let shadow = Color {
+                    alpha: 78,
+                    ..Color::rgb(3, 11, 20)
+                };
+                for (y, width) in [(382.0, 32.0), (384.0, 42.0), (386.0, 32.0)] {
+                    frame.fill(rect(320.0 - width / 2.0, y, width, 2.0), shadow);
+                }
+                frame.mii_preview = crate::mii_preview::build(entry.appearance);
+                frame.commands.push(FrameCommand::MiiPreview);
             }
             if picker.pages() > 1 {
                 for (x, forward, caption) in

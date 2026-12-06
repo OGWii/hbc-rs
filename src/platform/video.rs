@@ -315,6 +315,40 @@ impl VideoSystem {
         )
     }
 
+    /// The preview runs between 2D commands. Scope depth testing to this
+    /// single batch so the rest of the dialog keeps its ordinary draw order.
+    pub(crate) unsafe fn draw_mii_mesh(
+        &self,
+        vertices: &[crate::mii_preview::Vertex],
+        scale: [f32; 2],
+    ) {
+        let Ok(count) = u16::try_from(vertices.len()) else {
+            return;
+        };
+        if count == 0 || count % 3 != 0 {
+            return;
+        }
+        self.draw_state.submit(
+            DrawFormat::Solid,
+            || self.configure_format(DrawFormat::Solid),
+            || unsafe {
+                use ogc_gx as gx;
+                gx::set_z_mode(gx::GX_ENABLE, gx::GX_LEQUAL, gx::GX_TRUE);
+                gx::begin(gx::GX_TRIANGLES, gx::GX_VTXFMT0, count);
+                for vertex in vertices {
+                    let [x, y, z] = vertex.position;
+                    let c = vertex.color;
+                    gx::position3f32(x * scale[0], y * scale[1], super::projection::SCENE_Z + z);
+                    gx::color4u8(c.red, c.green, c.blue, c.alpha);
+                    // Match configure_solid_2d's full vertex descriptor.
+                    gx::tex_coord2f32(0.0, 0.0);
+                }
+                gx::end();
+                gx::set_z_mode(gx::GX_DISABLE, gx::GX_ALWAYS, gx::GX_FALSE);
+            },
+        );
+    }
+
     /// Draw an aligned GX RGBA8 texture in framebuffer pixel coordinates.
     ///
     /// # Safety

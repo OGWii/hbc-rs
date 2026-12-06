@@ -26,6 +26,7 @@ pub mod localization;
 pub mod management;
 pub mod metadata;
 mod mii_picker;
+mod mii_preview;
 pub mod netlog;
 pub mod network_config;
 #[cfg(any(target_arch = "powerpc", test))]

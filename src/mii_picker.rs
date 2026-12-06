@@ -48,7 +48,7 @@ impl fmt::Display for MiiId {
     }
 }
 
-/// Appearance used by the small 2D previews; the Wii's 3D meshes are not needed.
+/// Appearance shared by the picker thumbnails and its generated 3D preview.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Appearance {
     pub face: u8,
@@ -63,6 +63,8 @@ pub(crate) struct Appearance {
     pub beard: u8,
     pub mustache: u8,
     pub shirt: u8,
+    pub height: u8,
+    pub build: u8,
 }
 
 impl Appearance {
@@ -84,6 +86,8 @@ impl Appearance {
             beard: ((facial_hair >> 12) & 3) as u8,
             mustache: (facial_hair >> 14) as u8,
             shirt: ((word(0) >> 1) & 15) as u8,
+            height: slot[0x16].min(128),
+            build: slot[0x17].min(128),
         }
     }
 }
@@ -305,6 +309,13 @@ mod tests {
     };
     use alloc::{format, vec};
 
+    fn press(runtime: &mut AppRuntime, input: Input) -> Vec<Action> {
+        runtime.update(&InputFrame {
+            pressed: vec![input],
+            ..InputFrame::default()
+        })
+    }
+
     #[test]
     fn reads_utf16_name_and_creation_id_and_rejects_a_damaged_database() {
         let mut fixture = vec![0; DATABASE_BYTES];
@@ -325,13 +336,6 @@ mod tests {
 
     #[test]
     fn opening_and_canceling_leave_settings_unchanged_but_selection_survives_reload() {
-        fn press(runtime: &mut AppRuntime, input: Input) -> Vec<Action> {
-            runtime.update(&InputFrame {
-                pressed: vec![input],
-                ..InputFrame::default()
-            })
-        }
-
         let entries: Vec<_> = (0..20)
             .map(|i| MiiEntry {
                 id: MiiId([0x80, 0, 1, i, 0xc0, 0xff, 0xee, 0]),
@@ -399,9 +403,63 @@ mod tests {
     }
 
     #[test]
+    fn focused_preview_follows_navigation_below_the_grid_in_both_aspects() {
+        use crate::{
+            app::PointerTarget,
+            render::{LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH, browser_frame_with_viewport},
+        };
+
+        let mut runtime = AppRuntime::new(Vec::new());
+        runtime.show_mii_picker(
+            (0..20)
+                .map(|i| MiiEntry {
+                    id: MiiId([0x80, 0, 1, i, 0xc0, 0xff, 0xee, 0]),
+                    name: format!("Mii {}", i + 1),
+                    favorite: false,
+                    appearance: Appearance {
+                        shirt: i % 12,
+                        ..Appearance::default()
+                    },
+                })
+                .collect(),
+        );
+        let narrow = browser_frame_with_viewport(runtime.controller(), &[], None, LOGICAL_WIDTH);
+        let wide = browser_frame_with_viewport(runtime.controller(), &[], None, WIDE_LOGICAL_WIDTH);
+        assert!(!narrow.mii_preview.is_empty());
+        let last_row = narrow
+            .hit_targets
+            .iter()
+            .find(|h| h.target == PointerTarget::MiiCell(14))
+            .unwrap();
+        assert!(narrow.mii_preview.iter().all(|v| {
+            v.position[1] >= last_row.bounds.bottom()
+                && narrow.hit_test(v.position[0], v.position[1]).is_none()
+        }));
+        assert_eq!(wide.mii_preview.len(), narrow.mii_preview.len());
+        for (v, w) in narrow.mii_preview.iter().zip(&wide.mii_preview) {
+            assert!((w.position[0] - v.position[0] - 106.0).abs() < 0.0001);
+            assert_eq!(
+                (v.position[1], v.position[2], v.color),
+                (w.position[1], w.position[2], w.color)
+            );
+        }
+        press(&mut runtime, Input::Right);
+        let next = browser_frame_with_viewport(runtime.controller(), &[], None, LOGICAL_WIDTH);
+        assert_ne!(narrow.mii_preview, next.mii_preview);
+        assert_eq!(
+            next.mii_preview,
+            crate::mii_preview::build(runtime.controller().mii_picker.entries()[1].appearance)
+        );
+        press(&mut runtime, Input::Back);
+        let closed = browser_frame_with_viewport(runtime.controller(), &[], None, LOGICAL_WIDTH);
+        assert!(closed.mii_preview.is_empty());
+    }
+
+    #[test]
     fn decodes_appearance_from_the_wii_face_words() {
         let mut slot = [0; SLOT_BYTES];
         slot[1] = 0x16;
+        slot[0x16..0x18].copy_from_slice(&[84, 255]);
         slot[0x20..0x24].copy_from_slice(&[0xb0, 0, 0x4a, 0xe0]);
         slot[0x28..0x2c].copy_from_slice(&[0x30, 0, 0x60, 0]);
         slot[0x2e..0x34].copy_from_slice(&[0x38, 0, 0x20, 0, 0x90, 0]);
@@ -420,6 +478,8 @@ mod tests {
                 beard: 1,
                 mustache: 2,
                 shirt: 11,
+                height: 84,
+                build: 128,
             }
         );
     }

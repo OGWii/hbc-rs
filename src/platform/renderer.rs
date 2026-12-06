@@ -284,6 +284,15 @@ unsafe fn draw_contents(
                 };
                 unsafe { draw_texture_or_fill(video, texture, bounds, fallback)? };
             }
+            FrameCommand::MiiPreview => unsafe {
+                video.draw_mii_mesh(
+                    &frame.mii_preview,
+                    [
+                        f32::from(info.width) / f32::from(frame.logical_width()),
+                        f32::from(info.height) / f32::from(LOGICAL_HEIGHT),
+                    ],
+                );
+            },
             FrameCommand::Fill(index) => {
                 if index == 0 && background_fill_drawn {
                     continue;
