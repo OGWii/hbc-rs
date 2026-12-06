@@ -1,0 +1,120 @@
+{
+  "success": true,
+  "reference_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "baseline_revision": "d396777a01a2cae367e9bc57fc4e022adc151462",
+  "sdk_revision": "60fbf704cdac0c83bd9a72d680047745f78b36bf",
+  "emulator": "Dolphin 2609b (Linux headless)",
+  "capture_size": [
+    820,
+    480
+  ],
+  "before_dol_sha256": "e6dd585a83190654577ca397a642daf8cc45d87ad345669e4fde6e5aa91a6182",
+  "after_dol_sha256": "03c0477d75e9d4135c7919b1c95b26a3e27d18f72af9bf9cfd40191a7893b8f7",
+  "screenshot_sha256s": [
+    "6313b4581d97d27f868910d8d8372be5464095e1c7292f04853d6887b9945db1",
+    "5744e03019997b6b54176b083d61b85cb57d751649596d4ba6aa8cb4a910f056"
+  ],
+  "labels": [
+    {
+      "caption": "Delete",
+      "artwork_midpoint": [
+        252.5,
+        364.0
+      ],
+      "before": {
+        "bounds": [
+          223,
+          365,
+          275,
+          378
+        ],
+        "midpoint": [
+          249.0,
+          371.5
+        ]
+      },
+      "after": {
+        "bounds": [
+          227,
+          356,
+          278,
+          370
+        ],
+        "midpoint": [
+          252.5,
+          363.0
+        ]
+      }
+    },
+    {
+      "caption": "Load",
+      "artwork_midpoint": [
+        410.0,
+        364.0
+      ],
+      "before": {
+        "bounds": [
+          391,
+          364,
+          431,
+          378
+        ],
+        "midpoint": [
+          411.0,
+          371.0
+        ]
+      },
+      "after": {
+        "bounds": [
+          389,
+          356,
+          430,
+          370
+        ],
+        "midpoint": [
+          409.5,
+          363.0
+        ]
+      }
+    },
+    {
+      "caption": "Back",
+      "artwork_midpoint": [
+        567.0,
+        364.0
+      ],
+      "before": {
+        "bounds": [
+          547,
+          365,
+          585,
+          378
+        ],
+        "midpoint": [
+          566.0,
+          371.5
+        ]
+      },
+      "after": {
+        "bounds": [
+          548,
+          356,
+          586,
+          370
+        ],
+        "midpoint": [
+          567.0,
+          363.0
+        ]
+      }
+    }
+  ],
+  "unchanged_title_memo_and_button_edges": true,
+  "cases": [
+    {
+      "case": "button-caption-centering",
+      "success": true,
+      "result": 0
+    }
+  ]
+}

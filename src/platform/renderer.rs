@@ -380,6 +380,12 @@ unsafe fn draw_contents(
         } else {
             run.x
         };
+        let baseline = run.y
+            + if run.center_cap_height {
+                face.cap_height(run.size) / 2.0
+            } else {
+                ascent
+            } * run.scale;
         let mut previous_character = None;
         for character in run.value.chars() {
             if let Some(previous) = previous_character {
@@ -434,7 +440,6 @@ unsafe fn draw_contents(
                     textures.len() - 1
                 };
                 let texture = &textures[cached].texture;
-                let baseline = run.y + ascent * run.scale;
                 let x = cursor_x + glyph.xmin as f32 * run.scale;
                 let y = baseline - (glyph.ymin + i32::from(glyph.height)) as f32 * run.scale;
                 if let Some(bounds) = map_rect(
@@ -480,6 +485,12 @@ unsafe fn draw_fallback_text(
     } else {
         run.x
     };
+    let top = run.y
+        - if run.center_cap_height {
+            3.5 * run.scale
+        } else {
+            0.0
+        };
     for character in run.value.chars() {
         for (row, bits) in crate::render::glyph_rows(character).into_iter().enumerate() {
             let mut column = 0;
@@ -495,7 +506,7 @@ unsafe fn draw_fallback_text(
                 let Some(bounds) = map_rect(
                     crate::render::Rect {
                         x: x + start as f32 * run.scale,
-                        y: run.y + row as f32 * run.scale,
+                        y: top + row as f32 * run.scale,
                         width: (column - start) as f32 * run.scale,
                         height: run.scale,
                     },

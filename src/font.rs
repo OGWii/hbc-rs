@@ -84,6 +84,11 @@ impl ThemeFontFace {
             .horizontal_kern(left, right, f32::from(pixel_size))
     }
 
+    /// Reborn uses the rasterized capital M to align captions to a common baseline.
+    pub(crate) fn cap_height(&self, pixel_size: u16) -> f32 {
+        self.font.metrics('M', f32::from(pixel_size)).height as f32
+    }
+
     pub fn measure_width(&self, value: &str, pixel_size: u16) -> f32 {
         let mut width = 0.0;
         let mut pending_advance = 0.0;
@@ -228,6 +233,20 @@ mod tests {
     }
 
     const DROID_REGULAR: &[u8] = include_bytes!("../assets/droid.ttf");
+
+    #[test]
+    fn caption_cap_height_matches_the_rasterized_m() {
+        let mut face = ThemeFontFace::parse(
+            "droidbold.ttf".into(),
+            include_bytes!("../assets/droidbold.ttf").to_vec(),
+        )
+        .unwrap();
+        for size in [12, 16, 20, 32] {
+            let height = face.cap_height(size);
+            assert!(height > 0.0);
+            assert_eq!(height, f32::from(face.rasterize('M', size).unwrap().height));
+        }
+    }
 
     #[test]
     fn true_type_metrics_raster_data_and_glyph_cache_are_stable() {

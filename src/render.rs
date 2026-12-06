@@ -449,6 +449,8 @@ pub struct TextRun {
     pub memo: Option<crate::text_layout::MemoSpec>,
     pub right_align: bool,
     pub center_align: bool,
+    /// Treat y as the vertical center of capital letters rather than the line top.
+    pub center_cap_height: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1090,6 +1092,7 @@ impl Frame {
             memo: None,
             right_align: true,
             center_align: false,
+            center_cap_height: false,
         };
         let Some(transfer) = crate::wiiload::reborn_transfer_line(progress, |text| {
             run.value.clear();
@@ -1197,14 +1200,7 @@ impl Frame {
             ButtonSize::Small => 200.0,
             ButtonSize::Tiny => 132.0,
         };
-        self.button_with_geometry(
-            rect(x, y, width, 48.0),
-            y + 20.0,
-            size,
-            focused,
-            label,
-            color,
-        )
+        self.button_with_geometry(rect(x, y, width, 48.0), size, focused, label, color)
     }
 
     fn compact_button(
@@ -1216,27 +1212,17 @@ impl Frame {
         label: &str,
         color: Color,
     ) -> Rect {
-        self.button_with_geometry(
-            rect(x, y, 200.0, 28.0),
-            y + 10.0,
-            size,
-            focused,
-            label,
-            color,
-        )
+        self.button_with_geometry(rect(x, y, 200.0, 28.0), size, focused, label, color)
     }
 
     fn button_with_geometry(
         &mut self,
         bounds: Rect,
-        text_y: f32,
         size: ButtonSize,
         focused: bool,
         label: &str,
         color: Color,
     ) -> Rect {
-        let width = bounds.width;
-        let x = bounds.x;
         self.theme_art(bounds, ThemeArt::Button(size), focused);
         let style = if focused {
             self.focused_button_style.clone()
@@ -1244,18 +1230,38 @@ impl Frame {
             self.unfocused_button_style.clone()
         };
         self.set_text_style(style);
-        let char_advance = self
-            .text_size
-            .map_or(6.0 * self.text_scale, |size| size as f32 * 0.55);
-        let text_width = label.chars().count() as f32 * char_advance;
-        self.text(
-            x + ((width - text_width).max(0.0) / 2.0),
-            text_y,
-            label,
-            1.0,
-            color,
-            (width / char_advance).max(1.0) as usize,
-        );
+        let center_x = bounds.x + bounds.width / 2.0;
+        let center_y = bounds.y + bounds.height / 2.0;
+        let font = self.text_file.is_some();
+        let bitmap_scale = if self.text_scale == 0.0 {
+            1.0
+        } else {
+            self.text_scale
+        };
+        let char_advance = if font {
+            self.text_size.unwrap_or(16) as f32 * 0.55
+        } else {
+            6.0 * bitmap_scale
+        };
+        let max_chars = (bounds.width / char_advance).max(1.0) as usize;
+        if font {
+            let index = self.text_runs.len();
+            self.text(center_x, center_y, label, 1.0, color, max_chars);
+            if let Some(run) = self.text_runs.get_mut(index) {
+                run.center_align = true;
+                run.center_cap_height = true;
+            }
+        } else {
+            let count = label.chars().take(max_chars).count();
+            self.text(
+                center_x - count as f32 * char_advance / 2.0,
+                center_y - 3.5 * bitmap_scale,
+                label,
+                1.0,
+                color,
+                max_chars,
+            );
+        }
         bounds
     }
 
@@ -1302,6 +1308,7 @@ impl Frame {
                 memo: None,
                 right_align: false,
                 center_align: false,
+                center_cap_height: false,
             });
             return;
         }
@@ -1358,6 +1365,7 @@ impl Frame {
                 memo: None,
                 right_align: true,
                 center_align: false,
+                center_cap_height: false,
             });
         } else {
             self.text(
@@ -2020,7 +2028,6 @@ pub fn browser_frame_with_language(
             ] {
                 let bounds = frame.button_with_geometry(
                     rect(x, 340.0, 184.0, 48.0),
-                    360.0,
                     ButtonSize::Small,
                     controller.network_focus() == index,
                     label,
@@ -2030,7 +2037,6 @@ pub fn browser_frame_with_language(
             }
             let bounds = frame.button_with_geometry(
                 rect(32.0, 396.0, 184.0, 48.0),
-                416.0,
                 ButtonSize::Small,
                 controller.network_focus() == 6,
                 tr("Scan networks"),
@@ -2039,7 +2045,6 @@ pub fn browser_frame_with_language(
             frame.hit_target(PointerTarget::NetworkOption(6), bounds);
             let bounds = frame.button_with_geometry(
                 rect(228.0, 396.0, 364.0, 48.0),
-                416.0,
                 ButtonSize::Small,
                 controller.network_focus() == 7,
                 tr("Write without backup"),
@@ -2080,7 +2085,6 @@ pub fn browser_frame_with_language(
             frame.text(112.0, 374.0, tr("Confirm: select"), 0.9, MUTED, 44);
             let bounds = frame.button_with_geometry(
                 rect(412, 354, 144, 38),
-                360.0,
                 ButtonSize::Small,
                 controller.network_scan_focus() == crate::app::NETWORK_SCAN_BACK,
                 tr("Back"),
@@ -3566,6 +3570,55 @@ mod tests {
     }
 
     #[test]
+    fn themed_button_captions_use_the_art_and_hit_target_centers() {
+        let catalog = vec![app("one")];
+        let mut controller = AppController::new();
+        controller.selected_app = Some(String::from("one"));
+        controller.screen = Screen::AppDetails;
+        for viewport in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let frame = browser_frame_with_viewport(&controller, &catalog, None, viewport);
+            for (action, label) in [(8, "Delete"), (9, "Load"), (10, "Back")] {
+                let hit = frame
+                    .hit_targets
+                    .iter()
+                    .find(|hit| hit.target == PointerTarget::Detail(action))
+                    .unwrap();
+                let run = frame
+                    .text_runs
+                    .iter()
+                    .find(|run| run.value == label)
+                    .unwrap();
+                assert!(run.center_align && run.center_cap_height);
+                assert_eq!(run.x, hit.bounds.x + hit.bounds.width / 2.0);
+                assert_eq!(run.y, hit.bounds.y + hit.bounds.height / 2.0);
+                assert!(frame.commands.iter().any(|cmd| matches!(
+                    cmd, FrameCommand::ThemeArt { art: ThemeArt::Button(_), bounds, .. }
+                        if *bounds == hit.bounds
+                )));
+            }
+        }
+    }
+
+    #[test]
+    fn compact_and_bitmap_buttons_center_on_their_own_height() {
+        let mut frame = Frame::default();
+        frame.focused_button_style = theme_text_style(None, "button", ACCENT);
+        let bounds = frame.compact_button(10.0, 50.0, ButtonSize::Small, true, "OK", ACCENT);
+        let text = &frame.text_runs[0];
+        assert_eq!((text.x, text.y), (110.0, 64.0));
+        assert_eq!(bounds.height, 28.0);
+        assert!(text.center_align && text.center_cap_height);
+
+        let mut bitmap = Frame::default();
+        bitmap.button(10.0, 50.0, ButtonSize::Tiny, true, "M", ACCENT);
+        assert!(bitmap.text_runs.is_empty());
+        let first = bitmap.fills.first().unwrap();
+        let last = bitmap.fills.last().unwrap();
+        assert_eq!(first.bounds.y, 70.5);
+        assert_eq!(last.bounds.y + last.bounds.height, 77.5);
+    }
+
+    #[test]
     fn short_app_description_stays_left_aligned_but_moves_down() {
         let mut catalog = vec![app("one")];
         catalog[0].metadata = Some(
@@ -3849,9 +3902,9 @@ mod tests {
         assert_eq!(bypass_bounds.x, 228.0);
         assert!(bypass_bounds.width >= 360.0);
         assert!(bypass_bounds.right() <= 608.0);
-        assert_eq!(label_y("Test connection"), 360.0);
-        assert_eq!(label_y("Scan networks"), 416.0);
-        assert_eq!(label_y("Write without backup"), 416.0);
+        assert_eq!(label_y("Test connection"), 364.0);
+        assert_eq!(label_y("Scan networks"), 420.0);
+        assert_eq!(label_y("Write without backup"), 420.0);
         assert_eq!(action_bounds.len(), 3);
         for bounds in &action_bounds {
             assert!(bounds.width >= 180.0);
