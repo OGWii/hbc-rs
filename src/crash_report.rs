@@ -1,9 +1,10 @@
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, string::String};
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(any(target_arch = "powerpc", test))]
 use crate::retained_record::checksum;
+use crate::retained_record::sanitized_text;
 
 pub const RECORD_LEN: usize = 192;
 #[cfg(target_arch = "powerpc")]
@@ -121,20 +122,7 @@ fn exception_name(exception: u32) -> &'static str {
 }
 
 fn clean_text(bytes: &[u8]) -> String {
-    let mut output = Vec::new();
-    for &byte in bytes {
-        if byte == 0 {
-            break;
-        }
-        output.push(
-            if (0x20..0x7f).contains(&byte) && byte != b'"' && byte != b'\\' {
-                byte
-            } else {
-                b'?'
-            },
-        );
-    }
-    String::from_utf8(output).expect("sanitized crash text is ASCII")
+    sanitized_text(bytes).map(char::from).collect()
 }
 
 #[cfg(any(target_arch = "powerpc", test))]

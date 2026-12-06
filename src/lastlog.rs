@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use crate::retained_record::checksum;
+use crate::retained_record::{checksum, sanitized_text};
 
 pub const RECORD_LEN: usize = crate::netlog::LAST_LOG_BLOCK_LEN;
 #[cfg(target_arch = "powerpc")]
@@ -75,15 +75,8 @@ fn parse_record(bytes: &[u8; RECORD_LEN]) -> Option<Record<'_>> {
     let mut app = [0; APP_LEN];
     let app_source = &bytes[APP_OFFSET..APP_OFFSET + APP_LEN];
     let mut app_len = 0;
-    for &byte in app_source {
-        if byte == 0 {
-            break;
-        }
-        app[app_len] = if (0x20..0x7f).contains(&byte) && byte != b'"' && byte != b'\\' {
-            byte
-        } else {
-            b'?'
-        };
+    for (slot, byte) in app.iter_mut().zip(sanitized_text(app_source)) {
+        *slot = byte;
         app_len += 1;
     }
     let text_len = u32::from_be_bytes(bytes[12..16].try_into().ok()?) as usize;

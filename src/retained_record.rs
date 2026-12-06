@@ -11,6 +11,21 @@ pub(crate) fn checksum(bytes: &[u8]) -> u32 {
         })
 }
 
+/// Yield printable header text up to the first NUL, without allocating.
+pub(crate) fn sanitized_text(bytes: &[u8]) -> impl Iterator<Item = u8> + '_ {
+    bytes
+        .iter()
+        .copied()
+        .take_while(|&byte| byte != 0)
+        .map(|byte| {
+            if (0x20..0x7f).contains(&byte) && byte != b'"' && byte != b'\\' {
+                byte
+            } else {
+                b'?'
+            }
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -26,5 +41,14 @@ mod tests {
         for end in 8..=bytes.len() {
             assert_eq!(checksum(&bytes[..end]), 0xa1ee_a707);
         }
+    }
+
+    #[test]
+    fn sanitization_keeps_printable_text_and_stops_at_the_first_nul() {
+        assert!(
+            sanitized_text(b" \x21\x7e\x1f\x7f\xff\"\\\0ignored").eq(b" !~?????".iter().copied())
+        );
+        assert_eq!(sanitized_text(b"\0ignored").next(), None);
+        assert!(sanitized_text(b"no terminator").eq(b"no terminator".iter().copied()));
     }
 }
