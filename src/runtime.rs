@@ -4,7 +4,7 @@ use alloc::{string::String, vec::Vec};
 
 use crate::{
     app::{Action, AppController, Input, NoticeKind, PointerTarget, Screen},
-    browser_repeat::{BrowserRepeat, direction_mask},
+    browser_navigation::{BrowserRepeat, direction_mask},
     catalog::AppEntry,
     metadata::{ThemeMetadata, UserSettings},
     platform::input::InputFrame,
@@ -250,6 +250,7 @@ impl AppRuntime {
     pub fn load_settings(&mut self, settings: UserSettings) {
         self.controller.set_preferred_device(settings.device);
         self.controller.set_app_badges_enabled(settings.new_badges);
+        self.controller.set_edge_paging(settings.edge_paging);
         self.controller.sort = match settings.sort_order {
             1 => crate::catalog::SortOrder::ReleaseDate,
             2 => crate::catalog::SortOrder::Custom,
@@ -443,6 +444,7 @@ impl AppRuntime {
         };
         current.device = self.controller.preferred_device();
         current.new_badges = self.controller.app_badges_enabled();
+        current.edge_paging = self.controller.edge_paging();
         current.selected_app = self.controller.selected_app.clone();
         current.browse_mode = if self.controller.browser_layout().columns > 1 {
             1
@@ -476,6 +478,26 @@ mod tests {
             has_icon: false,
             metadata: None,
         }
+    }
+
+    #[test]
+    fn applied_edge_paging_uses_the_existing_settings_state() {
+        let mut runtime = AppRuntime::default();
+        runtime.update(&InputFrame {
+            pressed: vec![Input::OpenOptions],
+            ..InputFrame::default()
+        });
+        runtime.update_pointer(
+            Some(PointerTarget::Option(crate::app::OPTION_EDGE_PAGING)),
+            true,
+        );
+        assert!(!runtime.settings().current().edge_paging);
+        runtime.update_pointer(Some(PointerTarget::Option(crate::app::OPTION_OK)), true);
+        assert!(runtime.settings().current().edge_paging);
+        assert!(runtime.settings().is_dirty());
+        let mut reloaded = AppRuntime::default();
+        reloaded.load_settings(runtime.settings().current().clone());
+        assert!(reloaded.controller().edge_paging());
     }
 
     #[test]

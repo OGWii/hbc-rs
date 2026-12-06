@@ -4,6 +4,7 @@ use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
 use crate::{
     app_badges::Badge,
+    browser_navigation::edge_step,
     catalog::{AppEntry, Filter, SortOrder, visible_entries},
     text_layout::wrap_memo_lines,
 };
@@ -15,8 +16,9 @@ pub(crate) const OPTION_NETWORK_SETUP: usize = 8;
 pub(crate) const OPTION_OK: usize = 9;
 pub(crate) const OPTION_BACK: usize = 10;
 pub(crate) const OPTION_APP_BADGES: usize = 11;
-const OPTION_FOCUS_ORDER: [usize; 12] = [0, 1, 4, 2, 3, 5, 6, 7, 9, 10, 8, 11];
-const OPTION_ROWS: &[&[usize]] = &[&[0, 1, 4], &[2, 3], &[5, 6, 7], &[8, 11], &[9, 10]];
+pub(crate) const OPTION_EDGE_PAGING: usize = 12;
+const OPTION_FOCUS_ORDER: [usize; 13] = [0, 1, 4, 2, 3, 5, 6, 7, 9, 10, 8, 11, 12];
+const OPTION_ROWS: &[&[usize]] = &[&[0, 1, 4], &[2, 3], &[5, 6, 7], &[8, 11, 12], &[9, 10]];
 
 /// Converts pointer movement into scroll pixels for a pressed memo area.
 /// Any scrollable memo can use this tracker; the view owns its scroll offset.
@@ -315,6 +317,8 @@ pub struct AppController {
     options_focus: usize,
     app_badges_enabled: bool,
     pending_app_badges: bool,
+    edge_paging: bool,
+    pending_edge_paging: bool,
     app_badges: BTreeMap<String, Badge>,
     network_config: Option<crate::network_config::NetworkConfig>,
     network_ssid: Vec<u8>,
@@ -347,6 +351,18 @@ impl AppController {
 
     pub(crate) fn set_app_badges_enabled(&mut self, enabled: bool) {
         self.app_badges_enabled = enabled;
+    }
+
+    pub(crate) fn edge_paging(&self) -> bool {
+        self.edge_paging
+    }
+
+    pub(crate) fn set_edge_paging(&mut self, enabled: bool) {
+        self.edge_paging = enabled;
+    }
+
+    pub(crate) fn pending_edge_paging(&self) -> bool {
+        self.pending_edge_paging
     }
 
     pub(crate) fn pending_app_badges(&self) -> bool {
@@ -1432,6 +1448,9 @@ impl AppController {
                 self.move_selection(catalog, true, step);
                 Action::None
             }
+            Input::Left | Input::Right if self.edge_paging => {
+                self.move_browser_edge(catalog, input == Input::Right)
+            }
             Input::Left if self.layout.columns > 1 => {
                 self.move_selection(catalog, false, 1);
                 Action::None
@@ -1474,6 +1493,7 @@ impl AppController {
                 };
                 self.pending_sort = self.sort;
                 self.pending_app_badges = self.app_badges_enabled;
+                self.pending_edge_paging = self.edge_paging;
                 self.options_focus = OPTION_BACK;
                 self.screen = Screen::Options;
                 Action::None
@@ -1530,6 +1550,7 @@ impl AppController {
                     | OPTION_SORT_CUSTOM
                     | OPTION_NETWORK_SETUP
                     | OPTION_APP_BADGES
+                    | OPTION_EDGE_PAGING
                     | OPTION_OK
                     | OPTION_BACK
             )
@@ -1619,7 +1640,12 @@ impl AppController {
                 self.pending_app_badges = !self.pending_app_badges;
                 Action::None
             }
+            OPTION_EDGE_PAGING => {
+                self.pending_edge_paging = !self.pending_edge_paging;
+                Action::None
+            }
             OPTION_OK => {
+                self.edge_paging = self.pending_edge_paging;
                 let badges_changed = self.app_badges_enabled != self.pending_app_badges;
                 self.app_badges_enabled = self.pending_app_badges;
                 self.preferred_device = self.pending_device;
@@ -1852,6 +1878,28 @@ impl AppController {
             self.selected_index.saturating_sub(step)
         };
         self.selected_app = Some(visible[self.selected_index].directory.clone());
+    }
+
+    fn move_browser_edge(&mut self, catalog: &[AppEntry], forward: bool) -> Action {
+        let visible = self.visible_apps(catalog);
+        let target = edge_step(
+            self.selected_index,
+            visible.len(),
+            self.layout.columns,
+            self.layout.rows,
+            forward,
+        );
+        if target == self.selected_index {
+            return Action::None;
+        }
+        let old_page = self.page_start();
+        self.selected_index = target;
+        self.selected_app = Some(visible[target].directory.clone());
+        match self.page_start().cmp(&old_page) {
+            core::cmp::Ordering::Less => Action::PreviousPage,
+            core::cmp::Ordering::Greater => Action::NextPage,
+            core::cmp::Ordering::Equal => Action::None,
+        }
     }
 
     fn move_page(&mut self, catalog: &[AppEntry], forward: bool) -> Action {
@@ -3259,6 +3307,53 @@ mod tests {
         controller.handle(Input::Up, &catalog);
         assert_eq!(controller.selected_app.as_deref(), Some("a"));
         assert_eq!(controller.selected_index(), 0);
+    }
+
+    #[test]
+    fn edge_paging_is_opt_in_and_preserves_the_row_when_applied() {
+        let catalog: Vec<_> = (0..7)
+            .map(|index| app(&format!("app-{index}"), "App", true))
+            .collect();
+        let mut controller = AppController::new();
+        controller.handle(Input::Down, &catalog);
+        assert_eq!(controller.selected_index(), 1);
+        assert_eq!(controller.handle(Input::Right, &catalog), Action::None);
+        assert_eq!(controller.selected_index(), 1);
+        for apply in [false, true] {
+            controller.handle(Input::OpenOptions, &catalog);
+            assert!(!controller.pending_edge_paging());
+            controller.handle_pointer(
+                Some(PointerTarget::Option(OPTION_EDGE_PAGING)),
+                true,
+                &catalog,
+            );
+            assert!(controller.pending_edge_paging());
+            assert!(!controller.edge_paging());
+            if apply {
+                assert_eq!(
+                    controller.handle_pointer(
+                        Some(PointerTarget::Option(OPTION_OK)),
+                        true,
+                        &catalog
+                    ),
+                    Action::ApplyOptions {
+                        reselect_device: false
+                    }
+                );
+            } else {
+                controller.handle(Input::Back, &catalog);
+            }
+            assert_eq!(controller.edge_paging(), apply);
+        }
+
+        assert_eq!(controller.handle(Input::Right, &catalog), Action::NextPage);
+        assert_eq!(controller.selected_app.as_deref(), Some("app-6"));
+        assert_eq!(controller.handle(Input::Right, &catalog), Action::None);
+        assert_eq!(
+            controller.handle(Input::Left, &catalog),
+            Action::PreviousPage
+        );
+        assert_eq!(controller.selected_app.as_deref(), Some("app-1"));
     }
 
     #[test]

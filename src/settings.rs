@@ -41,11 +41,12 @@ pub enum SettingsCodecError {
 /// Encode the settings fields that HBC persists.
 pub fn encode_settings_xml(settings: &UserSettings) -> Result<String, SettingsCodecError> {
     let mut xml = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><hbc><device>{}</device><sort_order>{}</sort_order><browse_mode>{}</browse_mode><new_badges>{}</new_badges>",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><hbc><device>{}</device><sort_order>{}</sort_order><browse_mode>{}</browse_mode><new_badges>{}</new_badges><edge_paging>{}</edge_paging>",
         settings.device,
         settings.sort_order,
         settings.browse_mode,
-        u8::from(settings.new_badges)
+        u8::from(settings.new_badges),
+        u8::from(settings.edge_paging),
     );
     if let Some(selected_app) = settings
         .selected_app
@@ -180,7 +181,7 @@ mod tests {
         let saved = bytes.borrow().clone().unwrap();
         assert_eq!(
             saved,
-            b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><hbc><device>-1</device><sort_order>0</sort_order><browse_mode>0</browse_mode><new_badges>0</new_badges></hbc>"
+            b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><hbc><device>-1</device><sort_order>0</sort_order><browse_mode>0</browse_mode><new_badges>0</new_badges><edge_paging>0</edge_paging></hbc>"
         );
         assert_eq!(decode_settings_xml(&saved), Ok(defaults));
     }
@@ -222,6 +223,7 @@ mod tests {
             sort_order: 1,
             browse_mode: 1,
             new_badges: true,
+            edge_paging: true,
             selected_app: Some("a<&\"b".into()),
         };
         let xml = encode_settings_xml(&settings).unwrap();

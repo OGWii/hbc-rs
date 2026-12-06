@@ -10,7 +10,7 @@ extern crate alloc;
 pub mod app;
 mod app_badges;
 pub mod archive;
-mod browser_repeat;
+mod browser_navigation;
 pub mod catalog;
 pub mod controller_dashboard;
 pub mod crash_report;

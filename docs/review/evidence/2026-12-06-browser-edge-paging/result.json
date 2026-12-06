@@ -1,0 +1,42 @@
+{
+  "success": true,
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "rust_baseline_revision": "2daf996cf8ff12b60254dadca380738c3f47e18f",
+  "sdk_revision": "60fbf704cdac0c83bd9a72d680047745f78b36bf",
+  "shared_c_and_rust_edge_vectors": 27,
+  "dolphin": "2609b (Linux headless)",
+  "fixture_names": [
+    "Amber",
+    "Birch",
+    "Cedar",
+    "Dogwood",
+    "Elm",
+    "Fir",
+    "Ginkgo"
+  ],
+  "options_page_label_capture_sha256": "23cef99defa5da26e8f881875b2f60f3a48c542947d225a139f810d56dea11a5",
+  "visually_checked_dolphin_runs": [
+    {
+      "edges": "off",
+      "details_title": "Birch",
+      "zero_based_page_start": 0,
+      "screenshot_sha256": "5283422716a36b4b7b50d512ecdd33a4a3ed5569da96fa7636b30994bcb26edb",
+      "dol_sha256": "6872c99366b6dd4734f08f54443c01c02d5f387e71b7a78c26d41811bd823156"
+    },
+    {
+      "edges": "on",
+      "details_title": "Ginkgo",
+      "zero_based_page_start": 5,
+      "screenshot_sha256": "5916aace0509d693710c4fa63e563135a95c60806745f2750e3383ca74e57828",
+      "dol_sha256": "6872c99366b6dd4734f08f54443c01c02d5f387e71b7a78c26d41811bd823156"
+    }
+  ],
+  "physical_wii_tested": false,
+  "cases": [
+    {
+      "case": "browser-edge-paging",
+      "success": true,
+      "result": 0
+    }
+  ]
+}

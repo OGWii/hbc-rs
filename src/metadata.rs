@@ -45,6 +45,7 @@ pub struct UserSettings {
     pub sort_order: i32,
     pub browse_mode: i32,
     pub new_badges: bool,
+    pub edge_paging: bool,
     pub selected_app: Option<String>,
 }
 
@@ -55,6 +56,7 @@ impl Default for UserSettings {
             sort_order: 0,
             browse_mode: 0,
             new_badges: false,
+            edge_paging: false,
             selected_app: None,
         }
     }
@@ -189,6 +191,7 @@ pub fn parse_settings_xml(xml: &str) -> Result<UserSettings, String> {
         sort_order: number(node, "sort_order", 0),
         browse_mode: number(node, "browse_mode", 0),
         new_badges: number(node, "new_badges", 0) == 1,
+        edge_paging: number(node, "edge_paging", 0) == 1,
         selected_app: node
             .raw_text("app_sel")
             .map(|s| truncate_utf8_bytes(&s, 63)),

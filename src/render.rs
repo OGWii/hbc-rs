@@ -1207,12 +1207,18 @@ impl Frame {
         &mut self,
         x: f32,
         y: f32,
-        size: ButtonSize,
+        width: f32,
         focused: bool,
         label: &str,
         color: Color,
     ) -> Rect {
-        self.button_with_geometry(rect(x, y, 200.0, 28.0), size, focused, label, color)
+        self.button_with_geometry(
+            rect(x, y, width, 28.0),
+            ButtonSize::Small,
+            focused,
+            label,
+            color,
+        )
     }
 
     fn button_with_geometry(
@@ -1935,9 +1941,9 @@ pub fn browser_frame_with_language(
                 bounds,
             );
             let bounds = frame.compact_button(
-                112.0,
+                76.0,
                 306.0,
-                ButtonSize::Small,
+                148.0,
                 controller.options_focus() == crate::app::OPTION_NETWORK_SETUP,
                 tr("Network setup"),
                 text_color,
@@ -1956,14 +1962,35 @@ pub fn browser_frame_with_language(
                 })
             );
             let bounds = frame.compact_button(
-                328.0,
+                234.0,
                 306.0,
-                ButtonSize::Small,
+                180.0,
                 controller.options_focus() == crate::app::OPTION_APP_BADGES,
                 &badge_choice,
                 text_color,
             );
             frame.hit_target(PointerTarget::Option(crate::app::OPTION_APP_BADGES), bounds);
+            let edge_choice = alloc::format!(
+                "{} {}",
+                tr("Edges:"),
+                tr(if controller.pending_edge_paging() {
+                    "Page"
+                } else {
+                    "Off"
+                }),
+            );
+            let bounds = frame.compact_button(
+                424.0,
+                306.0,
+                140.0,
+                controller.options_focus() == crate::app::OPTION_EDGE_PAGING,
+                &edge_choice,
+                text_color,
+            );
+            frame.hit_target(
+                PointerTarget::Option(crate::app::OPTION_EDGE_PAGING),
+                bounds,
+            );
             let bounds = frame.button(
                 92.0,
                 340.0,
@@ -3603,7 +3630,7 @@ mod tests {
     fn compact_and_bitmap_buttons_center_on_their_own_height() {
         let mut frame = Frame::default();
         frame.focused_button_style = theme_text_style(None, "button", ACCENT);
-        let bounds = frame.compact_button(10.0, 50.0, ButtonSize::Small, true, "OK", ACCENT);
+        let bounds = frame.compact_button(10.0, 50.0, 200.0, true, "OK", ACCENT);
         let text = &frame.text_runs[0];
         assert_eq!((text.x, text.y), (110.0, 64.0));
         assert_eq!(bounds.height, 28.0);
@@ -4118,11 +4145,15 @@ mod tests {
         assert!(frame.commands.iter().any(|command| matches!(
             command,
                 FrameCommand::ThemeArt { art: ThemeArt::Button(ButtonSize::Small), bounds, .. }
-                    if *bounds == rect(112, 306, 200, 28)
+                    if *bounds == rect(76, 306, 148, 28)
         )));
         assert!(frame.hit_targets.iter().any(|target| {
             target.target == PointerTarget::Option(crate::app::OPTION_APP_BADGES)
-                && target.bounds == rect(328, 306, 200, 28)
+                && target.bounds == rect(234, 306, 180, 28)
+        }));
+        assert!(frame.hit_targets.iter().any(|target| {
+            target.target == PointerTarget::Option(crate::app::OPTION_EDGE_PAGING)
+                && target.bounds == rect(424, 306, 140, 28)
         }));
         for device_bounds in [
             rect(112, 96, 132, 48),
