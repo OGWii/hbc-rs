@@ -19,6 +19,9 @@ from dolphin_test_support import (
     copy_private_tree,
     dol_entry_offset,
     hbc_stub_branch_offset,
+    installed_title,
+    read_hbc_stub,
+    verify_preserved_hbc_stub,
     write_dolphin_config,
 )
 from dolphin_capture_config import configure_capture_profile
@@ -198,9 +201,17 @@ def main():
                         help='Trace SDK reset events at the matching ELF reset hook')
     parser.add_argument('--recovery-stub-breakpoint', type=lambda value: int(value, 0),
                         action='append', default=[], help='Trace an address in the installed return stub')
+    parser.add_argument('--reference-wad-title',
+                        help='Verify the installed reference WAD boot content for an SD child trace')
+    parser.add_argument('--verify-return-stub-preserved', action='store_true',
+                        help='Compare caller stub code and config at child entry and final startup breakpoint')
     parser.add_argument('--step-stub-entry-branch', action='store_true',
                         help='Apply the stub entry branch in the debugger to bypass Dolphin HBReload')
     args = parser.parse_args()
+    if args.reference_wad_title and not (args.verify_app_entry and args.image.suffix.lower() == '.wad'):
+        parser.error('--reference-wad-title requires a WAD and a child entry trace')
+    if args.verify_return_stub_preserved and not (args.verify_app_entry and args.startup_breakpoint):
+        parser.error('Stub preservation needs child entry and a post-init startup breakpoint')
     if args.startup_breakpoint and not args.verify_app_entry:
         parser.error('--startup-breakpoint requires --verify-app-entry')
     if args.recovery_reset_hook is not None and not args.verify_startup_watchdog_return:
@@ -339,7 +350,8 @@ def main():
             config = profile / 'Config'
             config.mkdir()
             write_dolphin_config(config,
-                f'[Core]\nWiiSDCard=False\nMMU={args.mmu}\n[Interface]\nConfirmStop=False\n'
+                f'[Core]\nWiiSDCard=False\nMMU={args.mmu}\nEnableCheats={args.verify_return_stub_preserved}\n'
+                '[Interface]\nConfirmStop=False\n'
                 'UsePanicHandlers=False\n[Input]\nBackgroundInput=True\n'
                 '[General]\nHotkeysRequireFocus=False\n')
             if args.home_overlay or args.rust_settings_host:
@@ -388,7 +400,8 @@ def main():
             (config / 'Logger.ini').write_text(
                 '[Options]\nWriteToFile=True\nVerbosity=5\n'
                 '[Logs]\nOSREPORT=True\nCORE=True\nBOOT=True\n'
-                'PI=True\nIOS_STM=True\nIOS_ES=True\nCI=True\nIOS_NET=True\n'
+                'IOS_STM=True\nIOS_ES=True\nCI=True\n' +
+                ('' if args.verify_return_stub_preserved else 'PI=True\nIOS_NET=True\n') +
                 'IOS_WIIMOTE=True\nWiimote=True\n')
             fifo = profile / 'Pipes/priiloader-return'
             os.mkfifo(fifo, 0o600)
@@ -431,7 +444,12 @@ def main():
                     debug = Debugger(connection, {})
                     initial = debug.command('?')
                     entry, entry_offset = dol_entry_offset(payload)
-                    parent_entry, _ = dol_entry_offset(image.read_bytes())
+                    if args.reference_wad_title:
+                        parent = installed_title(profile, args.reference_wad_title)
+                        result['installed_reference'] = parent
+                        parent_entry = parent['entry']
+                    else:
+                        parent_entry, _ = dol_entry_offset(image.read_bytes())
                     debug.breakpoint(parent_entry)
                     if f'40:{parent_entry:08x};' not in initial:
                         debug.send('c')
@@ -509,6 +527,9 @@ def main():
                         (args.output / 'child-entry.bin').write_bytes(loaded)
                         print('Selected DOL entry reached and bytes verified', flush=True)
                         debug.breakpoint(entry, False)
+                        if args.verify_return_stub_preserved:
+                            caller_stub = read_hbc_stub(debug)
+                            (args.output / 'caller-stub.bin').write_bytes(caller_stub)
                         if args.startup_runtime_entry is not None:
                             runtime_entry = args.startup_runtime_entry
                             debug.breakpoint(runtime_entry)
@@ -566,6 +587,11 @@ def main():
                                 })
                                 debug.breakpoint(address, False)
                                 print(f'Startup breakpoint reached at {address:#010x}', flush=True)
+                        if args.verify_return_stub_preserved:
+                            actual_stub = read_hbc_stub(debug)
+                            (args.output / 'startup-stub.bin').write_bytes(actual_stub)
+                            result['preserved_return_stub_config'] = verify_preserved_hbc_stub(
+                                caller_stub, actual_stub)
                         if args.recovery_reset_hook is not None:
                             address = args.recovery_reset_hook
                             result['reset_events'] = []

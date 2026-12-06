@@ -1,5 +1,13 @@
 # Development results
 
+## Reborn return target
+
+Dolphin confirmed that Rust now sets the installed title in the return
+stub and preserves a valid caller stub across SD startup. A child that did
+not reload IOS returned to the browser. The separate Wiiload exit test
+reached the configured title in IOS but did not restart the browser. See the [return target evidence](docs/review/evidence/2026-12-06-reborn-return-target/README.md).
+No physical return was tested.
+
 ## Startup framebuffer and watchdog trace
 
 The C Reborn DOL launched the Rust probe in Dolphin from a private SD folder.

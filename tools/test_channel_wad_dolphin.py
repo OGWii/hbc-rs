@@ -11,7 +11,10 @@ import socket
 import subprocess
 import tempfile
 import time
-from dolphin_test_support import Debugger, hbc_stub_branch_offset, installed_title, write_dolphin_config
+from dolphin_test_support import (
+    Debugger, hbc_stub_branch_offset, installed_title, read_hbc_stub,
+    verify_installed_hbc_stub, write_dolphin_config,
+)
 from video_startup_probe import verify_dolphin_power_shutdown, wait_for_video_boot
 
 
@@ -88,6 +91,20 @@ def validate_storage_launch_log(text, no_ios_reload):
         raise RuntimeError('Dolphin IOS58 launch events disagree with metadata')
     checks['actual_ios58_launches_after_handoff'] = actual_launches
     return checks
+
+
+def installed_return_checks(text, upload, child_sha, title):
+    _, handoff, guest = text.partition('HBC: transferring executable control')
+    _, requested, guest = guest.partition(f'IOCTL_ES_LAUNCH {title} ')
+    _, launched, resumed = guest.partition(f'LaunchPPCTitle: Title context changed: {title}')
+    return {
+        'exact_child_upload': upload.get('input_sha256') == child_sha
+        and upload.get('result') == 'host_write_complete',
+        'child_handoff': bool(handoff),
+        'guest_requested_title': bool(requested),
+        'ios_selected_title_context': bool(launched),
+        'hbc_render_loop_resumed': 'HBC: startup complete; entering render loop' in resumed,
+    }
 
 
 def self_load(args, result, profile, hotkey_fd, ui_remote_fd, process, started):
@@ -194,9 +211,12 @@ def self_load(args, result, profile, hotkey_fd, ui_remote_fd, process, started):
             raise RuntimeError('The SD launch is missing a required screenshot')
         return
     upload_started = time.monotonic()
+    log_path = profile / 'Logs/dolphin.log'
+    upload_log_offset = log_path.stat().st_size
+    send_dol = args.return_test_dol or args.self_load_dol
     result['upload_started_seconds_since_launch'] = round(upload_started - started, 3)
     with (args.output / 'upload.log').open('w') as log:
-        upload = subprocess.run([str(args.sender.resolve()), 'send', str(args.self_load_dol.resolve()),
+        upload = subprocess.run([str(args.sender.resolve()), 'send', str(send_dol.resolve()),
                                  '--destination', f'tcp:{args.host}', '--summary',
                                  str((args.output / 'upload.json').resolve())],
                                 stdout=log, stderr=log, timeout=60)
@@ -205,6 +225,22 @@ def self_load(args, result, profile, hotkey_fd, ui_remote_fd, process, started):
     if upload.returncode:
         raise RuntimeError(f'Wiiload sender failed: {upload.returncode}; see upload.log')
     result['upload_completed_seconds_since_launch'] = round(time.monotonic() - started, 3)
+    if args.return_test_dol:
+        try:
+            wait_ready('installed_return', upload_started, first_session)
+        finally:
+            upload = json.loads((args.output / 'upload.json').read_text())
+            with log_path.open('rb') as log:
+                log.seek(upload_log_offset)
+                text = log.read().decode(errors='replace')
+            checks = installed_return_checks(text, upload, result['return_dol_sha256'],
+                                             result['build_manifest']['title_id'])
+            result['installed_return_checks'] = checks
+        if not all(checks.values()):
+            raise RuntimeError(f'Incomplete installed return: {checks}')
+        if not any(shot['stage'] == 'installed_return-ready' for shot in result['screenshots']):
+            raise RuntimeError('No screenshot of the returned channel')
+        return
     wait_ready('dol_startup_after_upload', upload_started, first_session)
     log_text = (profile / 'Logs/dolphin.log').read_text(errors='replace')
     try:
@@ -246,6 +282,8 @@ def main():
                         help='Seconds to wait for HBC after the recovery WAD returns to the menu')
     parser.add_argument('--self-load-dol', type=Path,
                         help='Measure normal WAD startup, then upload its matching DOL through Wiiload')
+    parser.add_argument('--return-test-dol', type=Path,
+                        help='Upload a child that exits through the guest stub and verify installed HBC returns')
     parser.add_argument('--storage-dol', type=Path,
                         help='Put the matching DOL on an emulated SD card and launch it through the browser')
     parser.add_argument('--ui-acceptance', action='store_true',
@@ -262,12 +300,14 @@ def main():
                         help='Verify guest power callback and clean Dolphin exit after SIGTERM')
     parser.add_argument('--startup-timeout', type=int, default=180)
     args = parser.parse_args()
-    normal_launch = args.self_load_dol is not None or args.storage_dol is not None
+    normal_launch = any((args.self_load_dol, args.storage_dol, args.return_test_dol))
     network_test = args.priiloader_recovery or normal_launch
     if args.verify_power_shutdown and not args.verify_video_startup_order:
         parser.error('--verify-power-shutdown requires the installed startup probe')
     if args.verify_video_startup_order and network_test:
         parser.error('Run installed startup order separately from network/recovery tests')
+    if args.return_test_dol and any((args.storage_dol, args.self_load_dol, args.priiloader_recovery)):
+        parser.error('The guest return test is a separate launch mode')
     if network_test and not args.host:
         parser.error('Network tests require --host')
     if (args.priiloader_recovery and normal_launch) or (args.self_load_dol and args.storage_dol):
@@ -286,6 +326,8 @@ def main():
     result = {'success': False, 'wad_sha256': hashlib.sha256(args.wad.read_bytes()).hexdigest(),
               'elf_sha256': hashlib.sha256(args.elf.read_bytes()).hexdigest(),
               'physical_wii_tested': False, 'milestones': []}
+    if args.return_test_dol:
+        result['return_dol_sha256'] = hashlib.sha256(args.return_test_dol.read_bytes()).hexdigest()
     selected_dol = args.self_load_dol or args.storage_dol
     if normal_launch or args.verify_video_startup_order:
         manifest = json.loads((args.wad.parent / 'manifest.json').read_text())
@@ -337,7 +379,12 @@ def main():
             result['priiloader_autoboot'] = 'HBC'
         config = profile / 'Config'
         config.mkdir()
-        write_dolphin_config(config, '[Core]\nWiiSDCard=False\n[Interface]\nConfirmStop=False\nUsePanicHandlers=False\n[Input]\nBackgroundInput=True\n[General]\nHotkeysRequireFocus=False\n')
+        # With no codes configured, this only disables Dolphin's HBReload
+        # replacement. The guest must execute its real low-memory code.
+        return_config = 'EnableCheats=True\nMMU=True\nCPUThread=False\n' if args.return_test_dol else ''
+        write_dolphin_config(config, '[Core]\nWiiSDCard=False\n' + return_config +
+            '[Interface]\nConfirmStop=False\nUsePanicHandlers=False\n'
+            '[Input]\nBackgroundInput=True\n[General]\nHotkeysRequireFocus=False\n')
         if args.storage_dol:
             import configparser
             settings = configparser.ConfigParser()
@@ -372,7 +419,8 @@ def main():
                 ('Verbosity=5\n' if args.ui_acceptance else 'Verbosity=4\n') +
                 '[Logs]\nOSREPORT=True\nCORE=True\nBOOT=True\n'
                 'PI=True\nIOS_STM=True\nIOS_ES=True\nCI=True\nIOS_NET=True\n'
-                'IOS_WIIMOTE=True\nWiimote=True\n')
+                'IOS_WIIMOTE=True\nWiimote=True\n' +
+                ('IOS=True\n' if args.return_test_dol else ''))
         if network_test:
             pipes = profile / 'Pipes'
             pipes.mkdir(exist_ok=True)
@@ -418,16 +466,23 @@ def main():
                         result['milestones'].append({'symbol': name, 'address': f'{address:08x}'})
                         if name == 'main':
                             child_log_offset = (args.output / 'dolphin.log').stat().st_size
-                            initial_stub = debug.memory(0x80001800, 5216)
+                            initial_stub = read_hbc_stub(debug)
                             (args.output / 'stub-before.bin').write_bytes(initial_stub)
                     expected = (Path(__file__).resolve().parents[1] / 'assets/return_stub.bin').read_bytes()
-                    actual = debug.memory(0x80001800, len(expected))
-                    result['return_stub_sha256'] = hashlib.sha256(actual).hexdigest()
+                    actual = read_hbc_stub(debug)
+                    result['return_stub_sha256'] = hashlib.sha256(actual[:len(expected)]).hexdigest()
                     (args.output / 'stub-after.bin').write_bytes(actual)
                     caller_stub = hbc_stub_branch_offset(initial_stub) is not None
                     result['caller_stub_present'] = caller_stub
-                    if actual != (initial_stub if caller_stub else expected):
-                        raise RuntimeError('Return stub does not match the production install or preserve rule')
+                    if args.priiloader_recovery:
+                        # This check stops at main, before the title-based
+                        # stub setup. Keep the recovery probe's caller check.
+                        wanted = initial_stub[:len(expected)] if caller_stub else expected
+                        if actual[:len(expected)] != wanted:
+                            raise RuntimeError('Return stub does not match the recovery entry expectation')
+                    else:
+                        title = manifest['title_id'] if args.verify_video_startup_order else '000100014f484243'
+                        result['return_stub_config'] = verify_installed_hbc_stub(actual, expected, title)
                     if args.verify_video_startup_order:
                         debug.send('c')
                         result['video_startup_order'] = wait_for_video_boot(

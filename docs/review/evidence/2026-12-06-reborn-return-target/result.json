@@ -1,0 +1,88 @@
+{
+  "success": true,
+  "physical_wii_tested": false,
+  "dolphin_version": "2609a",
+  "scope": "Startup installs the correct return target and preserves the SD caller stub; SD no-reload child returns to the configured title",
+  "sdk_revision": "18e2f488a8bdba421d02b4a49107640fea4e15c9",
+  "rust_base": "9951ee4ce2c167bcbb12f95afa7e92f539852f53",
+  "reborn_source": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "cases": [
+    {
+      "case": "startup-return-target",
+      "success": true,
+      "result": 0,
+      "old_installed": {
+        "success": false,
+        "config": "00000000000000000000000000000000",
+        "wad_sha256": "d4cde5579c5e41c6d91152ac17d1522e0ecc4ed21d4d50939ae638bdc2a67124"
+      },
+      "fixed_installed": {
+        "success": true,
+        "config": "4c4f41444b544858000100014f484243",
+        "wad_sha256": "cbe2033c0e8148cb9b8290b0dcdf5cd44c682845ca605113e7616850e1edd1e0",
+        "normal_poweroff": true
+      },
+      "sd_child": {
+        "success": true,
+        "config": "4c4f41444b5448580001000148434254",
+        "bytes_compared": 5904,
+        "region_sha256": "bb3f6e70bcd6f042ac9f8505a0ec25a9e92979f679dd87215653e3ab3a5f40f2",
+        "caller_boot_sha256": "e330b6c338a9dbba3dc778961c5d51e0d1a47194e92d08952af6e5444d927a7a",
+        "caller_wad_sha256": "218d55d36f135bbafc40d30afc3e3c0c2c6a5338eca2078f93bc7627aeff31d9",
+        "dol_sha256": "c514e7307c0ed85465667c2fde974db7c4d93330b171dd6de493b3a48e490ae8",
+        "first_scanout": true,
+        "normal_poweroff": true
+      }
+    },
+    {
+      "case": "sd-no-ios-reload-exit-resumes-browser",
+      "success": true,
+      "result": 0,
+      "wad_sha256": "218d55d36f135bbafc40d30afc3e3c0c2c6a5338eca2078f93bc7627aeff31d9",
+      "dol_sha256": "19b27f8dc7b51708d05a4a35d479d482ea0a210eb8a391dbcbd306374b26ab29",
+      "title": "0001000148434254",
+      "child_main": "0x8000403c",
+      "events_in_order": [
+        "HBC: transferring executable control",
+        "HBC: launch IOS policy: reload=false, ahb_access=false",
+        "IOCTL_ES_LAUNCH 0001000148434254 00000000 0023db4424d033ec 00000000 0001000148434254 ffff",
+        "LaunchPPCTitle: Title context changed: 0001000148434254",
+        "HBC: startup complete; entering render loop",
+        "HBC: Wiiload receiver state changed to Listening"
+      ],
+      "returned_browser_screenshot_sha256": "78891d86631a516267ea093cd4182f6d51d1f0bc0ea370ccc6081b1f6413597b",
+      "returned_browser_reviewed": true
+    },
+    {
+      "case": "wiiload-exit-resumes-browser",
+      "success": false,
+      "result": 1,
+      "normal_wad_sha256": "cbe2033c0e8148cb9b8290b0dcdf5cd44c682845ca605113e7616850e1edd1e0",
+      "alternate_wad_sha256": "218d55d36f135bbafc40d30afc3e3c0c2c6a5338eca2078f93bc7627aeff31d9",
+      "child_dol_sha256": "19b27f8dc7b51708d05a4a35d479d482ea0a210eb8a391dbcbd306374b26ab29",
+      "expected_alternate_title": "0001000148434254",
+      "checks": {
+        "exact_child_upload": true,
+        "child_handoff": true,
+        "guest_requested_title": true,
+        "hbc_render_loop_resumed": false,
+        "ios_selected_title_context": true
+      },
+      "failure": "No second PPC bootstrap log, browser or fresh Wiiload response before deadline",
+      "reborn_c_control": "Same child not reached: C installed control with HBReload disabled did not reach the browser"
+    },
+    {
+      "case": "sd-ios-reload-exit-resumes-browser",
+      "success": false,
+      "result": 1,
+      "wad_sha256": "218d55d36f135bbafc40d30afc3e3c0c2c6a5338eca2078f93bc7627aeff31d9",
+      "dol_sha256": "19b27f8dc7b51708d05a4a35d479d482ea0a210eb8a391dbcbd306374b26ab29",
+      "changed_input": "Removed no_ios_reload from the same SD child metadata",
+      "guest_requested_title": "0001000148434254",
+      "ios_selected_title_context": true,
+      "hbc_render_loop_resumed": false,
+      "failure_pc": 0,
+      "error": "Dolphin did not save a screenshot after the Y hotkey"
+    }
+  ]
+}

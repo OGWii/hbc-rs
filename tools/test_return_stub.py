@@ -3,7 +3,7 @@
 from pathlib import Path
 import tempfile
 import unittest
-from return_stub import ASSETS, ROOT, absolute_pair, bundled, validate
+from return_stub import ASSETS, absolute_pair, bundled, validate
 
 
 class ReturnStubTests(unittest.TestCase):
@@ -13,7 +13,7 @@ class ReturnStubTests(unittest.TestCase):
         self.assertEqual(result['symbols']['_start'], 0x80001800)
 
     def check_rejected(self, image, message):
-        with tempfile.TemporaryDirectory(dir=ROOT / 'tmp') as directory:
+        with tempfile.TemporaryDirectory(dir='/Volumes/SSD/WiiDev/tmp') as directory:
             binary = Path(directory) / 'stub.bin'
             binary.write_bytes(image)
             with self.assertRaisesRegex(ValueError, message):

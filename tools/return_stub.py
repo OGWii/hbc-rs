@@ -8,7 +8,7 @@ import struct
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[3]
-ASSETS = ROOT / 'RustPorts/hbc-rs/assets'
+ASSETS = Path(__file__).resolve().parents[1] / 'assets'
 BASE = 0x80001800
 LIMIT = 0x80002f00
 TOOLCHAIN = Path('/opt/devkitpro/devkitPPC/bin')

@@ -131,12 +131,19 @@ impl SettingsIoError {
 }
 
 fn resolve_title_data_directory() -> Result<TitleDataDirectory, TitlePathError> {
+    resolve_title_data_directory_with(|_| {})
+}
+
+fn resolve_title_data_directory_with(
+    on_title: impl FnOnce(Option<u64>),
+) -> Result<TitleDataDirectory, TitlePathError> {
     #[cfg(feature = "startup-diagnostics")]
     super::diagnostics::mark("ES INIT REQUEST");
     let rc = retry_ipc_queue_full(es::init);
     if rc < 0 {
         #[cfg(feature = "startup-diagnostics")]
         super::diagnostics::mark("ES INIT FAILED");
+        on_title(None);
         return Err(TitlePathError::Es(rc));
     }
     #[cfg(feature = "startup-diagnostics")]
@@ -154,7 +161,11 @@ fn resolve_title_data_directory() -> Result<TitleDataDirectory, TitlePathError> 
             ));
         }
     }
-    TitleDataDirectory::for_title_id_result((rc >= 0).then_some(title_id.0).ok_or(rc), |title_id| {
+    let title_id = (rc >= 0).then_some(title_id.0);
+    // Reborn configures the return target from ES_GetTitleID, not the
+    // settings directory. A later data-directory failure must not erase it.
+    on_title(title_id);
+    TitleDataDirectory::for_title_id_result(title_id.ok_or(rc), |title_id| {
         let mut data_dir = AlignedDataDir([0; TITLE_DATA_DIR_BUFFER_LEN]);
         #[cfg(feature = "startup-diagnostics")]
         super::diagnostics::mark("ES DATA DIR REQUEST");
@@ -202,7 +213,7 @@ pub(super) fn prepare_startup_nand() {
         return;
     };
     let title = TITLE_DIR_CACHE
-        .warm_up(resolve_title_data_directory)
+        .warm_up(|| resolve_title_data_directory_with(super::return_stub::initialize))
         .map(TitleDataDirectory::persistence_available);
     match title {
         Ok(persistent) => {

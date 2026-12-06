@@ -16,6 +16,8 @@ pub mod home_overlay;
 pub mod input;
 pub mod lifecycle;
 pub mod nand;
+#[cfg(any(target_arch = "powerpc", test))]
+mod return_stub;
 #[cfg(target_arch = "powerpc")]
 pub mod network_config;
 pub mod network_restart;

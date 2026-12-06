@@ -34,6 +34,28 @@ def hbc_stub_branch_offset(stub):
     return None
 
 
+HBC_STUB_ADDRESS = 0x80001800
+HBC_STUB_CONFIG_OFFSET = 0x1700
+
+
+def read_hbc_stub(debug):
+    """Read executable bytes and the two configuration words together."""
+    return debug.memory(HBC_STUB_ADDRESS, HBC_STUB_CONFIG_OFFSET + 16)
+
+
+def verify_preserved_hbc_stub(before, after):
+    if hbc_stub_branch_offset(before) is None or after != before:
+        raise RuntimeError('The SD DOL did not preserve a valid caller return stub')
+    return after[HBC_STUB_CONFIG_OFFSET:].hex()
+
+
+def verify_installed_hbc_stub(actual, code, title):
+    config = b'LOADKTHX' + bytes.fromhex(title)
+    if actual[:len(code)] != code or actual[HBC_STUB_CONFIG_OFFSET:] != config:
+        raise RuntimeError('Installed return stub code or title configuration differs')
+    return actual[HBC_STUB_CONFIG_OFFSET:].hex()
+
+
 def installed_title(profile, title):
     """Validate a title already present in a disposable NAND copy. No install."""
     import hashlib

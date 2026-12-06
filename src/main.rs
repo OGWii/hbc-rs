@@ -190,7 +190,6 @@ fn run_hbc(
     if hbc_rs::platform::diagnostics::hold_for_recovery_validation().is_err() {
         return -6;
     }
-    install_return_stub();
     #[cfg(feature = "startup-diagnostics")]
     hbc_rs::platform::diagnostics::mark_fp_state("FP AFTER HEAP ON", "FP AFTER HEAP OFF");
 
@@ -1981,32 +1980,6 @@ fn cooperative_pause_loop() -> Option<hbc_rs::platform::lifecycle::ExitRequest> 
             return None;
         }
         ogc_lwp::sys::sleep_ticks((ogc_lwp::sys::TICKS_PER_SECOND / 1_000).max(1));
-    }
-}
-
-#[cfg(target_arch = "powerpc")]
-fn install_return_stub() {
-    // A DOL launched by HBC must retain that channel's configured return
-    // target. The bundled stub is only needed when no loader stub exists.
-    if ogc_system::sys::sys_hbc_reload_stub_present() {
-        ogc_system::report(format_args!(
-            "HBC: keeping the launching channel's return stub\n"
-        ));
-        return;
-    }
-    const RETURN_STUB_ADDRESS: *mut u8 = 0x8000_1800 as *mut u8;
-    const RETURN_STUB: &[u8] = include_bytes!("../assets/return_stub.bin");
-    if RETURN_STUB.len() > 0x1800 {
-        return;
-    }
-    unsafe {
-        core::ptr::copy_nonoverlapping(
-            RETURN_STUB.as_ptr(),
-            RETURN_STUB_ADDRESS,
-            RETURN_STUB.len(),
-        );
-        ogc_cache::dc_flush_range(RETURN_STUB_ADDRESS.cast(), RETURN_STUB.len() as u32);
-        ogc_cache::ic_invalidate_range(RETURN_STUB_ADDRESS.cast(), RETURN_STUB.len() as u32);
     }
 }
 
