@@ -1,0 +1,26 @@
+# now_ms  pressed  held  move; Up=1, Right=2, Down=4, Left=8
+0         4        4     4
+1         0        4     0
+399       0        4     0
+400       0        4     4
+401       0        4     0
+519       0        4     0
+520       0        4     4
+1000      0        4     4   # skipped frames do not cause catch-up
+1000      0        4     0
+1119      0        4     0
+1120      0        4     4
+1121      0        0     0   # release
+1122      8        8     8
+1123      0        10    0   # opposed directions
+1124      0        12    0   # diagonal directions
+1125      0        8     8   # drop the second direction
+1524      0        8     0
+1525      0        8     8
+1526      8        8     8   # new press resets the delay
+1645      0        8     0
+1925      0        8     0
+1926      0        8     8
+1927      1        0     1   # a tap may have no held bit
+1928      0        0     0
+1929      0        2     2   # a different held direction starts immediately

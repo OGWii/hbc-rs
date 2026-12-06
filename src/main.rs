@@ -862,8 +862,10 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
         }
         let screenshot_requested = frame.screenshot_requested;
         let screen_before_input = startup.runtime().controller().screen;
+        let now_ms = hbc_rs::platform::network_restart::now_ms();
+        frame.monotonic_ms = Some(now_ms);
         let timeout_action = startup.runtime_mut().update_wiiload_confirmation_timer(
-            hbc_rs::platform::network_restart::now_ms(),
+            now_ms,
             !frame.pressed.is_empty() || pointer_pressed,
         );
         #[allow(unused_mut)]

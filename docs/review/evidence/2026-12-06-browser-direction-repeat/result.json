@@ -1,0 +1,44 @@
+{
+  "success": true,
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "rust_baseline_revision": "59e5c85e2c5e5fe73b7d33437dc0791e78e4c834",
+  "sdk_revision": "60fbf704cdac0c83bd9a72d680047745f78b36bf",
+  "shared_c_and_rust_host_timing_vectors": 25,
+  "dolphin": "2609b (Linux headless)",
+  "physical_wii_tested": false,
+  "selected_from": [
+    "Amber",
+    "Birch",
+    "Cedar"
+  ],
+  "visually_checked_dolphin_runs": [
+    {
+      "case": "baseline_hold",
+      "host_input_down_seconds": 1.5,
+      "details_title": "Birch",
+      "dol_sha256": "03c0477d75e9d4135c7919b1c95b26a3e27d18f72af9bf9cfd40191a7893b8f7",
+      "screenshot_sha256": "454f0fbe02c3f8e77821ebb16c59c8a50defc2124f5bdf5d83a24e228b091eac"
+    },
+    {
+      "case": "patched_hold",
+      "host_input_down_seconds": 1.5,
+      "details_title": "Cedar",
+      "dol_sha256": "3eb84fce65f613d1093175c68d174c0cb79200f33d0c182e02fe7ed4bba69733",
+      "screenshot_sha256": "d273e980d31a9f1a868e1291c6c0aad0dab52e4fe20fffdf8a5403dce14a0b1f"
+    },
+    {
+      "case": "patched_tap",
+      "host_input_down_seconds": 0.22,
+      "details_title": "Birch",
+      "dol_sha256": "3eb84fce65f613d1093175c68d174c0cb79200f33d0c182e02fe7ed4bba69733",
+      "screenshot_sha256": "2896b5f99c7c07cc03a7922d4b30a0f4fd2b073a7a1eaf7af75c0cfb1c2fc6c5"
+    }
+  ],
+  "cases": [
+    {
+      "case": "browser-direction-repeat",
+      "success": true,
+      "result": 0
+    }
+  ]
+}

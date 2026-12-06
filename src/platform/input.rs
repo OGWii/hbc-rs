@@ -94,6 +94,8 @@ fn report_bluetooth_diagnostics(diagnostics: ogc_bt_sync::HostDiagnostics) {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct InputFrame {
+    /// Monotonic frame time supplied by the platform when time-based input is active.
+    pub monotonic_ms: Option<u64>,
     pub pressed: Vec<Input>,
     pub held: Vec<Input>,
     pub released: Vec<Input>,
@@ -858,6 +860,7 @@ pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputSca
         stick_scroll_pixels: stick_scroll,
         stick_navigation: inputs(stick_navigation),
         screenshot_requested: screenshot_chord(mapped.down, mapped.held),
+        monotonic_ms: None,
     };
     Ok((frame, raw.snapshot))
 }

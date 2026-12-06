@@ -3,7 +3,8 @@
 use alloc::{string::String, vec::Vec};
 
 use crate::{
-    app::{Action, AppController, Input, NoticeKind, PointerTarget},
+    app::{Action, AppController, Input, NoticeKind, PointerTarget, Screen},
+    browser_repeat::{BrowserRepeat, direction_mask},
     catalog::AppEntry,
     metadata::{ThemeMetadata, UserSettings},
     platform::input::InputFrame,
@@ -21,6 +22,7 @@ pub struct AppRuntime {
     settings_persistence_enabled: bool,
     theme: Option<ThemeMetadata>,
     page_repeat: KeyRepeat<Input>,
+    browser_repeat: BrowserRepeat,
 }
 
 impl Default for AppRuntime {
@@ -53,6 +55,7 @@ impl AppRuntime {
             theme: None,
             // C HBC applies held page buttons once per frame.
             page_repeat: KeyRepeat::new(0, 1),
+            browser_repeat: BrowserRepeat::default(),
         }
     }
 
@@ -276,12 +279,12 @@ impl AppRuntime {
     }
 
     /// Apply one input frame and return actions for storage or platform code.
-    /// Directional selection uses new presses, as in C HBC. Held page inputs repeat.
-    /// A newly pressed input is not
-    /// applied twice when the platform reports it as both pressed and held.
+    /// Timed browser directions and held page inputs use separate repeat policies.
+    /// Inputs without a clock retain the one-shot direction path.
     pub fn update(&mut self, frame: &InputFrame) -> Vec<Action> {
         self.controller.reconcile_catalog(&self.catalog);
         if self.controller.timed_notice_active() {
+            self.browser_repeat.reset();
             // The button that started a synchronous operation can still be held
             // when its result arrives. Only a new press can dismiss that result.
             let input = frame.pressed.first().copied();
@@ -294,6 +297,33 @@ impl AppRuntime {
             self.controller.tick_timed_notice();
             return Vec::new();
         }
+        let browser_timing = frame
+            .monotonic_ms
+            .filter(|_| self.controller.screen == Screen::Browser);
+        let mut browser_move = if let Some(now_ms) = browser_timing {
+            if frame.pressed.iter().copied().any(|input| {
+                matches!(
+                    input,
+                    Input::Home | Input::OpenOptions | Input::ToggleBrowseMode
+                )
+            }) {
+                self.browser_repeat.reset();
+                None
+            } else {
+                let mask = |inputs: &[Input]| {
+                    inputs
+                        .iter()
+                        .copied()
+                        .map(direction_mask)
+                        .fold(0, |a, b| a | b)
+                };
+                self.browser_repeat
+                    .sample(mask(&frame.pressed), mask(&frame.held), now_ms)
+            }
+        } else {
+            self.browser_repeat.reset();
+            None
+        };
         self.controller.tick_about_scroll();
         let memo_scroll_input = self
             .controller
@@ -301,6 +331,12 @@ impl AppRuntime {
         let mut actions = Vec::new();
         let mut screen_changed = false;
         for &input in &frame.pressed {
+            if browser_timing.is_some() && direction_mask(input) != 0 {
+                if browser_move != Some(input) {
+                    continue;
+                }
+                browser_move = None;
+            }
             if memo_scroll_input == Some(input) && frame.stick_navigation.contains(&input) {
                 continue;
             }
@@ -308,9 +344,13 @@ impl AppRuntime {
             push_action(&mut actions, self.controller.handle(input, &self.catalog));
             if self.controller.screen != screen {
                 self.page_repeat.reset();
+                self.browser_repeat.reset();
                 screen_changed = true;
                 break;
             }
+        }
+        if !screen_changed && let Some(input) = browser_move {
+            push_action(&mut actions, self.controller.handle(input, &self.catalog));
         }
         let held = frame
             .held
@@ -350,9 +390,13 @@ impl AppRuntime {
         pressed: bool,
         held: bool,
     ) -> Vec<Action> {
+        let screen = self.controller.screen;
         let action =
             self.controller
                 .handle_pointer_frame(target, pointer_y, pressed, held, &self.catalog);
+        if self.controller.screen != screen {
+            self.browser_repeat.reset();
+        }
         self.sync_settings();
         let mut actions = Vec::new();
         push_action(&mut actions, action);
@@ -432,6 +476,59 @@ mod tests {
             has_icon: false,
             metadata: None,
         }
+    }
+
+    #[test]
+    fn timed_browser_repeat_moves_once_per_deadline_and_does_not_drive_dialogs() {
+        let catalog = (0..12)
+            .map(|index| app(&alloc::format!("app-{index:02}")))
+            .collect();
+        let mut runtime = AppRuntime::new(catalog);
+        let frame = |time, pressed, held| InputFrame {
+            monotonic_ms: Some(time),
+            pressed,
+            held,
+            ..InputFrame::default()
+        };
+        for (time, pressed, expected) in [
+            (50, vec![Input::Down], 1),
+            (449, vec![], 1),
+            (450, vec![], 2),
+            (1000, vec![], 3),
+            (1000, vec![], 3),
+            (1119, vec![], 3),
+            (1120, vec![], 4),
+        ] {
+            runtime.update(&frame(time, pressed, vec![Input::Down]));
+            assert_eq!(runtime.controller().selected_index(), expected, "{time}");
+        }
+        runtime.update(&frame(1121, vec![Input::Confirm], vec![Input::Down]));
+        assert_eq!(runtime.controller().screen, Screen::AppDetails);
+        runtime.update(&frame(2000, vec![], vec![Input::Down]));
+        assert_eq!(runtime.controller().selected_index(), 4);
+        assert_eq!(runtime.controller().detail_description_scroll(), 0);
+        runtime.update(&frame(2001, vec![Input::Back], vec![Input::Down]));
+        assert_eq!(runtime.controller().screen, Screen::Browser);
+        runtime.update(&frame(2002, vec![], vec![Input::Down]));
+        assert_eq!(runtime.controller().selected_index(), 5);
+    }
+
+    #[test]
+    fn ambiguous_browser_directions_do_not_move_the_selection() {
+        let mut runtime = AppRuntime::new(vec![app("a"), app("b"), app("c")]);
+        runtime.update(&InputFrame {
+            monotonic_ms: Some(10),
+            pressed: vec![Input::Down],
+            held: vec![Input::Up, Input::Down],
+            ..InputFrame::default()
+        });
+        assert_eq!(runtime.controller().selected_index(), 0);
+        runtime.update(&InputFrame {
+            monotonic_ms: Some(11),
+            held: vec![Input::Down],
+            ..InputFrame::default()
+        });
+        assert_eq!(runtime.controller().selected_index(), 1);
     }
 
     #[test]
