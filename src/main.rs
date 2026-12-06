@@ -2427,7 +2427,7 @@ fn update_controller_dashboard_with_request(
             u8::from(open),
         ));
     }
-    if search {
+    if sync_pressed || search {
         start_controller_discovery(controller_dashboard, sync_pressed);
     }
     consumed
@@ -2436,11 +2436,11 @@ fn update_controller_dashboard_with_request(
 #[cfg(target_arch = "powerpc")]
 fn start_controller_discovery(
     dashboard: &mut hbc_rs::controller_dashboard::ControllerDashboard,
-    wii_guest: bool,
+    permanent_wii_pairing: bool,
 ) -> bool {
     let diagnostics = wpad_sys::bluetooth_diagnostics();
-    let accepted = if wii_guest {
-        wpad_sys::search() == wpad_sys::WPAD_ERR_NONE as i32
+    let accepted = if permanent_wii_pairing {
+        wpad_sys::start_pairing() == wpad_sys::WPAD_ERR_NONE as i32
     } else {
         diagnostics.searching || wpad_sys::search_bluetooth_hid() == wpad_sys::WPAD_ERR_NONE as i32
     };
