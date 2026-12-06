@@ -34,6 +34,7 @@ pub mod remote_control;
 pub mod remote_input;
 pub mod remote_speaker;
 pub mod render;
+mod retained_record;
 pub mod runtime;
 mod screenshot;
 pub mod settings;

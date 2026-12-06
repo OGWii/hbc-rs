@@ -2,6 +2,9 @@ use alloc::{format, string::String, vec::Vec};
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(any(target_arch = "powerpc", test))]
+use crate::retained_record::checksum;
+
 pub const RECORD_LEN: usize = 192;
 #[cfg(target_arch = "powerpc")]
 const ADDRESS: usize = crate::netlog::CRASH_BLOCK_ADDRESS;
@@ -132,17 +135,6 @@ fn clean_text(bytes: &[u8]) -> String {
         );
     }
     String::from_utf8(output).expect("sanitized crash text is ASCII")
-}
-
-#[cfg(any(target_arch = "powerpc", test))]
-fn checksum(bytes: &[u8]) -> u32 {
-    bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .fold(0x5a17_c0de, |value, word| {
-            value.rotate_left(5) ^ u32::from_be_bytes(*word)
-        })
 }
 
 #[cfg(any(target_arch = "powerpc", test))]

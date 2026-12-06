@@ -2,6 +2,8 @@ use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use crate::retained_record::checksum;
+
 pub const RECORD_LEN: usize = crate::netlog::LAST_LOG_BLOCK_LEN;
 #[cfg(target_arch = "powerpc")]
 const ADDRESS: usize = crate::netlog::LAST_LOG_ADDRESS;
@@ -58,16 +60,6 @@ fn why_name(why: u32) -> &'static str {
         6 => "power",
         _ => "unknown",
     }
-}
-
-fn checksum(bytes: &[u8]) -> u32 {
-    bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .fold(0x5a17_c0de, |value, word| {
-            value.rotate_left(5) ^ u32::from_be_bytes(*word)
-        })
 }
 
 fn parse_record(bytes: &[u8; RECORD_LEN]) -> Option<Record<'_>> {
