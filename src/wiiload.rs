@@ -294,6 +294,15 @@ pub fn socket_would_block(result: i32) -> bool {
     result == -6
 }
 
+/// Reborn's version query matches the four-byte prefix of a full Wiiload header.
+/// The reply is the channel's own version, NUL-terminated and not HBCS-framed.
+#[cfg_attr(not(any(target_arch = "powerpc", test)), allow(dead_code))]
+pub(crate) fn reborn_version_reply(header: &[u8; WIILOAD_HEADER_LEN]) -> Option<&'static [u8]> {
+    header
+        .starts_with(b"HBCV")
+        .then_some(concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes())
+}
+
 #[cfg_attr(not(any(target_arch = "powerpc", test)), allow(dead_code))]
 pub(crate) fn discovery_query(query: &[u8], port: u16, peer: u32, local: u32) -> bool {
     query.len() == 16
@@ -1082,6 +1091,19 @@ mod tests {
             0xc0a8_0101,
             0xc0a8_0102
         ));
+    }
+
+    #[test]
+    fn reborn_version_request_uses_exact_prefix_and_unframed_nul_reply() {
+        let mut header = *b"HBCV............";
+        let reply = reborn_version_reply(&header).unwrap();
+        let (last, version) = reply.split_last().unwrap();
+        assert_eq!(*last, 0);
+        assert_eq!(version, env!("CARGO_PKG_VERSION").as_bytes());
+        header[..4].copy_from_slice(b"HBCS");
+        assert!(reborn_version_reply(&header).is_none());
+        header[..4].copy_from_slice(b"HAXX");
+        assert!(reborn_version_reply(&header).is_none());
     }
 
     #[test]

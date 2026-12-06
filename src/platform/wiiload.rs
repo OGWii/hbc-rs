@@ -1533,6 +1533,9 @@ fn receive_client(
     let started_at = ogc_core::powerpc::read_timebase();
     let mut header_bytes = [0; WIILOAD_HEADER_LEN];
     read_exact(shared, client, &mut header_bytes, false, started_at)?;
+    if let Some(reply) = crate::wiiload::reborn_version_reply(&header_bytes) {
+        return write_response(shared, client, reply, started_at).map(|()| None);
+    }
     if &header_bytes[..4] == b"HBCK" {
         let Some(len) = crate::reborn_keys::body_length(&header_bytes) else {
             let mut reply = [0u8; 8];

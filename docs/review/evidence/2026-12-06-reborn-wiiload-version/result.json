@@ -1,0 +1,24 @@
+{
+  "case": "reborn-wiiload-version",
+  "result": "pass",
+  "version": "0.1.0",
+  "raw_replies_hex": [
+    "302e312e3000",
+    "302e312e3000"
+  ],
+  "status_protocol": 6,
+  "receiver": "listening",
+  "scope": "Dolphin only; no upload or physical Wii",
+  "success": true,
+  "dol_sha256": "248bd064d22afc22c3bf737fa9955a6a2c4379d214e21994764c7c2b7f9e29cb",
+  "hbc_base": "d2aae72f6370ac9ef8ae90e4b4f251e85a061f92",
+  "sdk": "35729fe983b7af916b2c1ba0e4ee54085526f052",
+  "dolphin": "2609b",
+  "cases": [
+    {
+      "case": "reborn-wiiload-version",
+      "result": 0,
+      "success": true
+    }
+  ]
+}
