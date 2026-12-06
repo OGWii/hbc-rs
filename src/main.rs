@@ -2632,14 +2632,29 @@ fn run_home_overlay(
     };
 
     input::stop_pointer_rumble();
-    let snapshot = video
-        .snapshot_display()
-        .map_err(|error| format!("Could not preserve the browser frame: {error:?}."))?;
-    let image = snapshot
-        .rgba()
-        .map_err(|error| format!("Could not decode the browser frame: {error:?}."))?;
-    let backdrop = hbc_rs::png::GxRgba8Texture::from_image(&image)
-        .map_err(|error| format!("Could not prepare the HOME backdrop: {error:?}."))?;
+    let frozen_frame = match video.snapshot_display() {
+        Ok(snapshot) => match snapshot.gx_backdrop() {
+            Ok(texture) => {
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=home_backdrop mode=frozen bytes={}\n",
+                    video.info().byte_len as usize + texture.len()
+                ));
+                Some((snapshot, texture))
+            }
+            Err(error) => {
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=home_backdrop mode=plain reason={error:?}\n"
+                ));
+                None
+            }
+        },
+        Err(error) => {
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=home_backdrop mode=plain reason={error:?}\n"
+            ));
+            None
+        }
+    };
     let mut overlay = AppHomeOverlay::default();
     overlay.configure_hbc(startup.runtime().controller().bootmii_available());
     overlay
@@ -3275,13 +3290,19 @@ fn run_home_overlay(
                             }
                         }
                         Request::DisconnectRemotes => disconnect_home_remotes(),
-                        Request::Screenshot if startup.has_storage() => {
-                            home_overlay::save_screenshot_image(&image, |bytes| {
-                                startup.save_screenshot_png(bytes)
+                        Request::Screenshot if startup.has_storage() => frozen_frame
+                            .as_ref()
+                            .ok_or_else(|| "No saved browser frame for the screenshot.".into())
+                            .and_then(|(snapshot, _)| {
+                                snapshot.rgba().map_err(|error| format!("Screenshot failed: {error:?}."))
                             })
-                            .map(|_| ())
-                            .map_err(|error| format!("Screenshot failed: {error:?}."))
-                        }
+                            .and_then(|image| {
+                                home_overlay::save_screenshot_image(&image, |bytes| {
+                                    startup.save_screenshot_png(bytes)
+                                })
+                                .map(|_| ())
+                                .map_err(|error| format!("Screenshot failed: {error:?}."))
+                            }),
                         Request::Screenshot => {
                             Err("No storage is mounted for the screenshot.".into())
                         }
@@ -3444,9 +3465,14 @@ fn run_home_overlay(
             }
             // SAFETY: the backdrop and theme stay live through presentation.
             unsafe {
-                renderer::draw_over_backdrop(video, &scene, &backdrop, startup.theme_textures())
-                    .and_then(|()| video.present())
-                    .map_err(|error| format!("Could not display HOME: {error:?}."))?;
+                renderer::draw_over_backdrop(
+                    video,
+                    &scene,
+                    frozen_frame.as_ref().map(|(_, texture)| texture),
+                    startup.theme_textures(),
+                )
+                .and_then(|()| video.present())
+                .map_err(|error| format!("Could not display HOME: {error:?}."))?;
             }
             if let Some((phase, 0)) = presented_close {
                 ogc_system::report(format_args!(
@@ -3459,9 +3485,13 @@ fn run_home_overlay(
     drop(locator);
     cancel_home_speaker(speaker);
     let result = hbc_rs::home_overlay_host::finish_overlay(result, || {
-        video
-            .restore_display(&snapshot)
-            .map_err(|error| format!("Could not restore the browser: {error:?}."))
+        // Without a frozen frame the main loop redraws the browser normally.
+        if let Some((snapshot, _)) = frozen_frame.as_ref() {
+            video
+                .restore_display(snapshot)
+                .map_err(|error| format!("Could not restore the browser: {error:?}."))?;
+        }
+        Ok(())
     });
     ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=home_overlay open=0\n"));
     result

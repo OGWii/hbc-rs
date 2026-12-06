@@ -164,21 +164,53 @@ pub struct GxRgba8Texture {
 
 impl GxRgba8Texture {
     pub fn from_image(image: &RgbaImage) -> Result<Self, PngError> {
-        let width = u16::try_from(image.width).map_err(|_| PngError::InvalidTextureDimensions)?;
-        let height = u16::try_from(image.height).map_err(|_| PngError::InvalidTextureDimensions)?;
-        let tiled = to_gx_rgba8(image)?;
-        if tiled.len() % GX_TEXTURE_BLOCK_SIZE != 0 {
+        let (width, height) = rgba_dimensions(image)?;
+        Self::from_pixels(width, height, |x, y| {
+            let i = (y * usize::from(width) + x) * 4;
+            image.pixels[i..i + 4].try_into().unwrap()
+        })
+    }
+
+    /// Convert padded YUYV scanout directly into one owned GX texture.
+    #[cfg(any(test, target_arch = "powerpc"))]
+    pub(crate) fn from_yuyv(
+        width: u16,
+        height: u16,
+        stride: usize,
+        source: &[u8],
+    ) -> Result<Self, PngError> {
+        if width == 0
+            || height == 0
+            || !width.is_multiple_of(2)
+            || stride < usize::from(width) * 2
+            || stride
+                .checked_mul(usize::from(height))
+                .is_none_or(|len| len > source.len())
+        {
             return Err(PngError::InvalidTextureDimensions);
         }
+        Self::from_pixels(width, height, |x, y| {
+            let pair_offset = y * stride + (x / 2) * 4;
+            yuyv_pixel(
+                source[pair_offset..pair_offset + 4].try_into().unwrap(),
+                x % 2,
+            )
+        })
+    }
+
+    fn from_pixels(
+        width: u16,
+        height: u16,
+        pixel: impl FnMut(usize, usize) -> [u8; 4],
+    ) -> Result<Self, PngError> {
         let mut blocks = Vec::new();
         blocks
-            .try_reserve_exact(tiled.len() / GX_TEXTURE_BLOCK_SIZE)
+            .try_reserve_exact(gx_rgba8_len(width, height)? / GX_TEXTURE_BLOCK_SIZE)
             .map_err(|_| PngError::AllocationFailed)?;
-        for bytes in tiled.as_chunks::<GX_TEXTURE_BLOCK_SIZE>().0 {
-            let mut block = [0; GX_TEXTURE_BLOCK_SIZE];
-            block.copy_from_slice(bytes);
-            blocks.push(GxTextureBlock(block));
-        }
+        for_each_gx_tile(width, height, pixel, |ar, gb| {
+            blocks.push(GxTextureBlock(ar));
+            blocks.push(GxTextureBlock(gb));
+        });
         let texture = Self {
             width,
             height,
@@ -316,45 +348,85 @@ pub fn decode_png(data: &[u8], limits: PngLimits) -> Result<RgbaImage, PngError>
 
 /// Reorder RGBA8 pixels into GX's 4x4 tiled RGBA8 texture layout.
 pub fn to_gx_rgba8(image: &RgbaImage) -> Result<Vec<u8>, PngError> {
-    let width = usize::try_from(image.width).map_err(|_| PngError::InvalidTextureDimensions)?;
-    let height = usize::try_from(image.height).map_err(|_| PngError::InvalidTextureDimensions)?;
-    let expected_len = width
-        .checked_mul(height)
-        .and_then(|pixels| pixels.checked_mul(4))
-        .ok_or(PngError::InvalidTextureDimensions)?;
-    if image.width == 0 || image.height == 0 || image.pixels.len() != expected_len {
-        return Err(PngError::InvalidTextureDimensions);
-    }
-    let tiled_len = width
-        .checked_add(3)
-        .and_then(|width| (width & !3).checked_mul(height.checked_add(3)? & !3))
-        .and_then(|pixels| pixels.checked_mul(4))
-        .ok_or(PngError::InvalidTextureDimensions)?;
+    let (width, height) = rgba_dimensions(image)?;
     let mut output = Vec::new();
     output
-        .try_reserve_exact(tiled_len)
+        .try_reserve_exact(gx_rgba8_len(width, height)?)
         .map_err(|_| PngError::AllocationFailed)?;
+    for_each_gx_tile(
+        width,
+        height,
+        |x, y| {
+            let i = (y * usize::from(width) + x) * 4;
+            image.pixels[i..i + 4].try_into().unwrap()
+        },
+        |ar, gb| {
+            output.extend_from_slice(&ar);
+            output.extend_from_slice(&gb);
+        },
+    );
+    Ok(output)
+}
+
+fn rgba_dimensions(image: &RgbaImage) -> Result<(u16, u16), PngError> {
+    let width = u16::try_from(image.width).map_err(|_| PngError::InvalidTextureDimensions)?;
+    let height = u16::try_from(image.height).map_err(|_| PngError::InvalidTextureDimensions)?;
+    let len = usize::from(width)
+        .checked_mul(usize::from(height))
+        .and_then(|pixels| pixels.checked_mul(4));
+    if width == 0 || height == 0 || len != Some(image.pixels.len()) {
+        return Err(PngError::InvalidTextureDimensions);
+    }
+    Ok((width, height))
+}
+
+fn gx_rgba8_len(width: u16, height: u16) -> Result<usize, PngError> {
+    usize::from(width)
+        .next_multiple_of(4)
+        .checked_mul(usize::from(height).next_multiple_of(4))
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or(PngError::InvalidTextureDimensions)
+}
+
+fn for_each_gx_tile(
+    width: u16,
+    height: u16,
+    mut pixel: impl FnMut(usize, usize) -> [u8; 4],
+    mut write: impl FnMut([u8; GX_TEXTURE_BLOCK_SIZE], [u8; GX_TEXTURE_BLOCK_SIZE]),
+) {
+    let (width, height) = (usize::from(width), usize::from(height));
     for tile_y in (0..height).step_by(4) {
         for tile_x in (0..width).step_by(4) {
             // GX stores each 4x4 tile as an A/R plane followed by a G/B plane.
-            for [first, second] in [[3, 0], [1, 2]] {
-                for row in 0..4 {
-                    for column in 0..4 {
-                        let x = tile_x + column;
-                        let y = tile_y + row;
-                        let pair = if x < width && y < height {
-                            let offset = (y * width + x) * 4;
-                            [image.pixels[offset + first], image.pixels[offset + second]]
-                        } else {
-                            [0, 0]
-                        };
-                        output.extend_from_slice(&pair);
-                    }
+            let mut ar = [0; GX_TEXTURE_BLOCK_SIZE];
+            let mut gb = [0; GX_TEXTURE_BLOCK_SIZE];
+            for row in 0..4.min(height - tile_y) {
+                for column in 0..4.min(width - tile_x) {
+                    let [r, g, b, a] = pixel(tile_x + column, tile_y + row);
+                    let i = (row * 4 + column) * 2;
+                    ar[i..i + 2].copy_from_slice(&[a, r]);
+                    gb[i..i + 2].copy_from_slice(&[g, b]);
                 }
             }
+            write(ar, gb);
         }
     }
-    Ok(output)
+}
+
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) fn yuyv_pixel([y0, cb, y1, cr]: [u8; 4], pixel: usize) -> [u8; 4] {
+    let cb = i32::from(cb) - 128;
+    let cr = i32::from(cr) - 128;
+    let y = if pixel == 0 { y0 } else { y1 };
+    // The same YUYV conversion as the Reborn overlay screenshot.
+    let luma = 298 * (i32::from(y) - 16);
+    let channel = |value: i32| ((luma + value + 128) >> 8).clamp(0, 255) as u8;
+    [
+        channel(409 * cr),
+        channel(-100 * cb - 208 * cr),
+        channel(516 * cb),
+        255,
+    ]
 }
 
 fn parse_chunks(data: &[u8], limits: PngLimits) -> Result<Chunks, PngError> {
@@ -1059,6 +1131,51 @@ mod tests {
         assert_eq!(texture.height, 4);
         assert_eq!(texture.as_ptr() as usize & 31, 0);
         assert_eq!(texture.as_bytes(), tiled);
+    }
+
+    #[test]
+    fn tiles_yuyv_directly_with_chroma_stride_and_transparent_edge_padding() {
+        let rows: [[u8; 8]; 3] = [
+            [16, 128, 235, 128, 23, 24, 25, 26],
+            [81, 90, 81, 240, 27, 28, 29, 30],
+            [145, 54, 145, 34, 31, 32, 33, 34],
+        ];
+        let source = rows.as_flattened();
+        let expected = RgbaImage {
+            width: 2,
+            height: 3,
+            pixels: [
+                [0, 0, 0, 255],
+                [255, 255, 255, 255],
+                [255, 0, 0, 255],
+                [255, 0, 0, 255],
+                [0, 255, 1, 255],
+                [0, 255, 1, 255],
+            ]
+            .concat(),
+        };
+        let texture = GxRgba8Texture::from_yuyv(2, 3, 8, source).unwrap();
+        assert_eq!((texture.width, texture.height), (2, 3));
+        assert_eq!(texture.as_ptr() as usize & 31, 0);
+        assert_eq!(texture.as_bytes(), to_gx_rgba8(&expected).unwrap());
+    }
+
+    #[test]
+    fn yuyv_backdrop_rejects_invalid_or_incomplete_scanout() {
+        let bytes = [0; 24];
+        for (width, height, stride, source) in [
+            (0, 3, 8, &bytes[..]),
+            (2, 0, 8, &bytes[..]),
+            (3, 3, 8, &bytes[..]),
+            (2, 3, 3, &bytes[..]),
+            (2, 3, 8, &bytes[..23]),
+            (2, 3, usize::MAX, &bytes[..]),
+        ] {
+            assert!(matches!(
+                GxRgba8Texture::from_yuyv(width, height, stride, source),
+                Err(PngError::InvalidTextureDimensions)
+            ));
+        }
     }
 
     #[test]

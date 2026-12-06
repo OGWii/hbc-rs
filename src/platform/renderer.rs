@@ -81,26 +81,41 @@ pub unsafe fn draw_frame(
     unsafe { draw_contents(video, frame, icons, theme, true) }
 }
 
-/// Draw a modal over the saved framebuffer with the normal HBC text and shape pipeline.
+/// Draw HOME over a saved framebuffer, or a solid background if capture failed.
 ///
 /// # Safety
 /// Keep the backdrop and fonts alive through the subsequent GX presentation.
 pub unsafe fn draw_over_backdrop(
     video: &VideoSystem,
     frame: &Frame,
-    backdrop: &crate::png::GxRgba8Texture,
+    backdrop: Option<&crate::png::GxRgba8Texture>,
     theme: &ThemeTextures,
 ) -> Result<(), VideoError> {
     video.begin_frame();
     let info = video.info();
     unsafe {
-        video.draw_texture(
-            backdrop,
-            0.0,
-            0.0,
-            f32::from(info.width),
-            f32::from(info.height),
-        )?;
+        if let Some(backdrop) = backdrop {
+            video.draw_texture(
+                backdrop,
+                0.0,
+                0.0,
+                f32::from(info.width),
+                f32::from(info.height),
+            )?;
+        } else {
+            video.draw_solid_rect(
+                0.0,
+                0.0,
+                f32::from(info.width),
+                f32::from(info.height),
+                ogc_gx::GxColor {
+                    r: 0,
+                    g: 0,
+                    b: 0,
+                    a: 255,
+                },
+            )?;
+        }
         draw_contents(video, frame, &[], theme, false)
     }
 }
