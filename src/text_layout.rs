@@ -86,6 +86,14 @@ pub fn layout_memo(
     })
 }
 
+/// Reborn centers short memos in whole line-height steps, counting a
+/// partially available row for alignment only. The scroll window still
+/// uses fully visible rows and does not apply this offset to long memos.
+pub(crate) fn memo_top_offset(height: f32, line_height: f32, line_count: usize) -> f32 {
+    let rows = libm::ceilf(height / line_height) as usize;
+    (rows.saturating_sub(line_count) / 2) as f32 * line_height
+}
+
 /// Wrap words into lines no longer than `max_chars` characters.
 pub fn wrap_lines(value: &str, max_chars: usize) -> Vec<String> {
     if max_chars == 0 {
@@ -169,6 +177,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(end.lines, ["WW", "WW"]);
+    }
+
+    #[test]
+    fn short_memo_offsets_match_reborn_whole_row_centering() {
+        for (height, line_height, count, expected) in [
+            (180.0, 19.0, 1, 76.0),
+            (180.0, 19.0, 2, 76.0),
+            (180.0, 19.0, 9, 0.0),
+            (180.0, 19.0, 10, 0.0),
+            (144.0, 19.0, 2, 57.0),
+            (180.0, 19.0, 50, 0.0),
+            (90.0, 18.0, 3, 18.0),
+        ] {
+            assert_eq!(super::memo_top_offset(height, line_height, count), expected);
+        }
     }
 
     #[test]

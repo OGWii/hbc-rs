@@ -201,6 +201,7 @@ const MAIN_MENU_ITEMS: &[MainMenuItem] = &[
 const DEFAULT_BROWSER_ROWS: usize = 5;
 pub const DETAIL_DESCRIPTION_LINE_WIDTH: usize = 76;
 pub const DETAIL_DESCRIPTION_VISIBLE_LINES: usize = 16;
+pub(crate) const MESSAGE_MEMO_LINE_WIDTH: usize = 76;
 pub const MESSAGE_MEMO_VISIBLE_LINES: usize = 20;
 pub const ABOUT_MEMO_LINE_WIDTH: usize = 76;
 pub const ABOUT_MEMO_VISIBLE_LINES: usize = 20;
@@ -436,9 +437,10 @@ impl AppController {
         );
         self.wiiload_confirmation_scroll = 0;
         self.wiiload_confirmation_scroll_pixel_remainder = 0;
-        self.wiiload_confirmation_max_scroll = wrap_lines(&self.wiiload_confirmation_text, 74)
-            .len()
-            .saturating_sub(MESSAGE_MEMO_VISIBLE_LINES);
+        self.wiiload_confirmation_max_scroll =
+            wrap_lines(&self.wiiload_confirmation_text, MESSAGE_MEMO_LINE_WIDTH)
+                .len()
+                .saturating_sub(MESSAGE_MEMO_VISIBLE_LINES);
         self.confirmation_action = Some(ConfirmationAction::SaveNetworkConfigWithoutBackup);
         self.confirmation_return_screen = Screen::NetworkSettings;
         self.screen = Screen::WiiloadConfirm;
@@ -448,9 +450,10 @@ impl AppController {
         self.wiiload_confirmation_text = text;
         self.wiiload_confirmation_scroll = 0;
         self.wiiload_confirmation_scroll_pixel_remainder = 0;
-        self.wiiload_confirmation_max_scroll = wrap_lines(&self.wiiload_confirmation_text, 74)
-            .len()
-            .saturating_sub(MESSAGE_MEMO_VISIBLE_LINES);
+        self.wiiload_confirmation_max_scroll =
+            wrap_lines(&self.wiiload_confirmation_text, MESSAGE_MEMO_LINE_WIDTH)
+                .len()
+                .saturating_sub(MESSAGE_MEMO_VISIBLE_LINES);
     }
 
     pub fn wiiload_confirmation_text(&self) -> &str {
@@ -735,7 +738,7 @@ impl AppController {
         self.notice = Some(message);
         self.notice_kind = kind;
         self.notice_scroll_max = self.notice.as_deref().map_or(0, |value| {
-            wrap_lines(value, 74)
+            wrap_lines(value, MESSAGE_MEMO_LINE_WIDTH)
                 .len()
                 .saturating_sub(MESSAGE_MEMO_VISIBLE_LINES)
         });

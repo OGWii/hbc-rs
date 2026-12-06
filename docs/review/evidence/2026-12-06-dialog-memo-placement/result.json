@@ -1,0 +1,97 @@
+{
+  "success": true,
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "baseline_revision": "31606dc5c45ee8518904398b020646c1b4ab68b4",
+  "sdk_revision": "60fbf704cdac0c83bd9a72d680047745f78b36bf",
+  "dolphin": "2609b (Linux headless)",
+  "capture_size": [
+    820,
+    480
+  ],
+  "reference_widget_memo_cases_height_line_height_count_offset": [
+    [
+      180,
+      19,
+      1,
+      76
+    ],
+    [
+      180,
+      19,
+      2,
+      76
+    ],
+    [
+      180,
+      19,
+      9,
+      0
+    ],
+    [
+      180,
+      19,
+      10,
+      0
+    ],
+    [
+      144,
+      19,
+      2,
+      57
+    ],
+    [
+      180,
+      19,
+      50,
+      0
+    ],
+    [
+      90,
+      18,
+      3,
+      18
+    ]
+  ],
+  "delete_confirmation_before": {
+    "dol_sha256": "761fdc28dccb4ddd4c1771974d895e32cf5e1bdbdcdaea2f0887fded1b64d31f",
+    "screenshot_sha256": "6f7dd0ef69811ae8938277964e5fbc17a02e0782a77788dd6d231d4847624ed0",
+    "visible_memo_text_bounds": [
+      192,
+      123,
+      499,
+      138
+    ]
+  },
+  "delete_confirmation_after": {
+    "dol_sha256": "af137be5a5fded03bd644ba86f6b485b5f0c35a02b14cb121fd60ef279e27e7e",
+    "screenshot_sha256": "c19b2ac56be8cc2d795f2523108b1265a844a85f08181241a7ec7d1dd0556d22",
+    "visible_memo_text_bounds": [
+      259,
+      199,
+      565,
+      214
+    ]
+  },
+  "app_details_after": {
+    "dol_sha256": "af137be5a5fded03bd644ba86f6b485b5f0c35a02b14cb121fd60ef279e27e7e",
+    "screenshot_sha256": "3930c7792038d0ee2d025e50839cbfd7e256741cad2656de23d22073931f386d",
+    "visible_memo_text_bounds": [
+      192,
+      224,
+      353,
+      235
+    ]
+  },
+  "unchanged_regions": {
+    "yes": true,
+    "no": true,
+    "confirmation_header": true
+  },
+  "cases": [
+    {
+      "case": "memo-placement",
+      "success": true,
+      "result": 0
+    }
+  ]
+}

@@ -115,6 +115,10 @@ persistence remain separate checks. See HBC-CATALOG-BADGES-01.
    fixture at 4:3 and 16:9. Check memo wrapping and scroll, transfer text
    fitting, theme fallback, and the first frame after a theme upload. Fix
    measured differences in the shared renderer or text measurement code.
+   Rust now centers About and message text, keeps descriptions left-aligned,
+   and vertically centers short memos by whole rows. The
+   [confirmation comparison](evidence/2026-12-06-dialog-memo-placement/README.md)
+   records the visible change without changing buttons or scroll bounds.
    Rust now measures the selected label font, reserves space for `100%`,
    and fits the moving filename by glyph width. The
    [transfer width comparison](evidence/2026-12-04-transfer-width/README.md)

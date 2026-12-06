@@ -10,12 +10,12 @@ use alloc::{format, string::String, vec::Vec};
 use crate::{
     app::{
         ABOUT_CREDITS, ABOUT_MEMO_LINE_WIDTH, ABOUT_MEMO_VISIBLE_LINES, AppController,
-        DETAIL_DESCRIPTION_LINE_WIDTH, DETAIL_DESCRIPTION_VISIBLE_LINES,
+        DETAIL_DESCRIPTION_LINE_WIDTH, DETAIL_DESCRIPTION_VISIBLE_LINES, MESSAGE_MEMO_LINE_WIDTH,
         MESSAGE_MEMO_VISIBLE_LINES, NoticeKind, PointerTarget, Screen,
     },
     catalog::AppEntry,
     metadata::{Rgba, ThemeMetadata},
-    text_layout::wrap_memo_lines,
+    text_layout::{memo_top_offset, wrap_memo_lines},
 };
 
 pub const LOGICAL_WIDTH: u16 = 640;
@@ -428,6 +428,12 @@ impl Default for TextStyle {
             size: None,
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MemoAlign {
+    Left,
+    Center,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -870,10 +876,15 @@ impl Frame {
             if let Some(spec) = run.memo {
                 let memo = layout(run, spec)?;
                 bounds = Some((memo.max_scroll, memo.line_height as u16));
+                let top = if memo.max_scroll == 0 {
+                    memo_top_offset(spec.height, memo.line_height, memo.lines.len())
+                } else {
+                    0.0
+                };
                 for (index, line) in memo.lines.into_iter().enumerate() {
                     let mut line_run = run.clone();
                     line_run.value = line;
-                    line_run.y += index as f32 * memo.line_height;
+                    line_run.y += top + index as f32 * memo.line_height;
                     line_run.memo = None;
                     resolved.push(line_run);
                 }
@@ -1362,25 +1373,31 @@ impl Frame {
 
     fn text_wrapped_scrolled(
         &mut self,
-        x: f32,
-        y: f32,
+        origin: (f32, f32),
         value: &str,
         scale: f32,
         color: Color,
         layout: (usize, usize, usize),
+        align: MemoAlign,
     ) {
+        let (x, y) = origin;
         let (max_chars, max_lines, scroll_lines) = layout;
         if max_chars == 0 || max_lines == 0 || !scale.is_finite() || scale <= 0.0 {
             return;
         }
+        let width = max_chars as f32 * 6.0 * scale;
+        let height = max_lines as f32 * 9.0 * scale;
+        let center = (align == MemoAlign::Center).then_some(x + width / 2.0);
         if self.text_file.is_some() {
-            self.text(x, y, value, scale, color, usize::MAX);
-            if let Some(run) = self.text_runs.last_mut() {
+            let run_count = self.text_runs.len();
+            self.text(center.unwrap_or(x), y, value, scale, color, usize::MAX);
+            if let Some(run) = self.text_runs.get_mut(run_count) {
                 run.memo = Some(crate::text_layout::MemoSpec {
-                    width: max_chars as f32 * 6.0 * scale,
-                    height: max_lines as f32 * 9.0 * scale,
+                    width,
+                    height,
                     scroll: scroll_lines,
                 });
+                run.center_align = center.is_some();
             }
             return;
         }
@@ -1393,10 +1410,13 @@ impl Frame {
         let styled_max_chars = ((max_chars as f32) / style_scale).max(1.0) as usize;
         let lines = wrap_memo_lines(value, styled_max_chars);
         let visible_lines = wrapped_line_window(&lines, max_lines, scroll_lines);
+        let line_height = 9.0 * line_scale;
+        let top = memo_top_offset(max_lines as f32 * line_height, line_height, lines.len());
         for (line_index, line) in visible_lines.iter().enumerate() {
+            let line_x = center.map_or(x, |x| x - line.chars().count() as f32 * 3.0 * line_scale);
             self.text(
-                x,
-                y + line_index as f32 * 9.0 * line_scale,
+                line_x,
+                y + top + line_index as f32 * line_height,
                 line,
                 scale,
                 color,
@@ -1779,8 +1799,7 @@ pub fn browser_frame_with_language(
                 credits.push_str(ABOUT_CREDITS);
             }
             frame.text_wrapped_scrolled(
-                92.0,
-                176.0,
+                (92.0, 176.0),
                 &credits,
                 1.0,
                 text_color,
@@ -1789,6 +1808,7 @@ pub fn browser_frame_with_language(
                     ABOUT_MEMO_VISIBLE_LINES,
                     controller.about_scroll(),
                 ),
+                MemoAlign::Center,
             );
         }
         Screen::Options
@@ -2204,8 +2224,7 @@ pub fn browser_frame_with_language(
                     .map_or_else(|| tr("no description available"), |description| description);
                 frame.set_text_style(theme_text_style(theme, "memo", text_color));
                 frame.text_wrapped_scrolled(
-                    92.0,
-                    164.0,
+                    (92.0, 164.0),
                     description,
                     1.0,
                     text_color,
@@ -2214,6 +2233,7 @@ pub fn browser_frame_with_language(
                         DETAIL_DESCRIPTION_VISIBLE_LINES,
                         controller.detail_description_scroll(),
                     ),
+                    MemoAlign::Left,
                 );
                 draw_memo_scroll_arrows(
                     &mut frame,
@@ -2251,12 +2271,12 @@ pub fn browser_frame_with_language(
             frame.text(284.0, 76.0, tr("Confirmation"), 1.0, text_color, 12);
             frame.set_text_style(theme_text_style(theme, "memo", text_color));
             frame.text_wrapped_scrolled(
-                92.0,
-                120.0,
+                (92.0, 120.0),
                 tr("Do you really want to delete this application?"),
                 1.0,
                 text_color,
-                (74, MESSAGE_MEMO_VISIBLE_LINES, 0),
+                (MESSAGE_MEMO_LINE_WIDTH, MESSAGE_MEMO_VISIBLE_LINES, 0),
+                MemoAlign::Center,
             );
             for (index, yes) in [true, false].iter().enumerate() {
                 let bounds = frame.button(
@@ -2279,16 +2299,16 @@ pub fn browser_frame_with_language(
             frame.text(284.0, 76.0, tr("Confirmation"), 1.0, text_color, 12);
             frame.set_text_style(theme_text_style(theme, "memo", text_color));
             frame.text_wrapped_scrolled(
-                92.0,
-                120.0,
+                (92.0, 120.0),
                 tr(controller.wiiload_confirmation_text()),
                 1.0,
                 text_color,
                 (
-                    74,
+                    MESSAGE_MEMO_LINE_WIDTH,
                     MESSAGE_MEMO_VISIBLE_LINES,
                     controller.wiiload_confirmation_scroll(),
                 ),
+                MemoAlign::Center,
             );
             draw_memo_scroll_arrows(
                 &mut frame,
@@ -2359,12 +2379,16 @@ pub fn browser_frame_with_language(
         if let Some(message) = controller.notice() {
             frame.set_text_style(theme_text_style(theme, "memo", text_color));
             frame.text_wrapped_scrolled(
-                92.0,
-                120.0,
+                (92.0, 120.0),
                 language.text(message),
                 1.0,
                 text_color,
-                (74, MESSAGE_MEMO_VISIBLE_LINES, controller.notice_scroll()),
+                (
+                    MESSAGE_MEMO_LINE_WIDTH,
+                    MESSAGE_MEMO_VISIBLE_LINES,
+                    controller.notice_scroll(),
+                ),
+                MemoAlign::Center,
             );
             draw_memo_scroll_arrows(
                 &mut frame,
@@ -3435,7 +3459,10 @@ mod tests {
         for row in rows {
             assert!(row.memo.is_none());
             assert!(row.y + f32::from(line_height) <= 356.0);
-            assert!(row.x + face.measure_width(&row.value, row.size) * row.scale <= 548.0);
+            assert!(row.center_align);
+            assert_eq!(row.x, 320.0);
+            let half_width = face.measure_width(&row.value, row.size) * row.scale / 2.0;
+            assert!(row.x - half_width >= 92.0 && row.x + half_width <= 548.0);
         }
         controller.set_measured_memo(max_scroll, line_height);
         for _ in 0..max_scroll + 1 {
@@ -3507,6 +3534,66 @@ mod tests {
                 ..
             } if *bounds == rect(188, 68, 32, 32)
         )));
+    }
+
+    #[test]
+    fn dialog_memos_center_short_text_without_moving_buttons() {
+        let mut controller = AppController::new();
+        controller.screen = Screen::DeleteConfirm;
+        for viewport in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let mut frame = browser_frame_with_viewport(&controller, &[], None, viewport);
+            let buttons = frame.hit_targets.clone();
+            let (scroll, height) = frame
+                .resolve_memos(|run, spec| {
+                    crate::text_layout::layout_memo(&run.value, spec, 19.0, |text| {
+                        text.chars().count() as f32 * 6.0
+                    })
+                })
+                .unwrap()
+                .unwrap();
+            let memo = frame
+                .text_runs
+                .iter()
+                .find(|run| run.value.starts_with("Do you really"))
+                .unwrap();
+            assert_eq!((scroll, height), (0, 19));
+            assert_eq!(memo.x, f32::from(viewport) / 2.0);
+            assert_eq!(memo.y, 196.0);
+            assert!(memo.center_align);
+            assert_eq!(frame.hit_targets, buttons);
+            assert!(!controller.delete_confirmation_yes());
+        }
+    }
+
+    #[test]
+    fn short_app_description_stays_left_aligned_but_moves_down() {
+        let mut catalog = vec![app("one")];
+        catalog[0].metadata = Some(
+            crate::metadata::parse_app_xml(
+                "<app><name>one</name><long_description>A short description.</long_description></app>",
+            )
+            .unwrap(),
+        );
+        let mut controller = AppController::new();
+        controller.selected_app = Some(String::from("one"));
+        controller.screen = Screen::AppDetails;
+        let mut frame = browser_frame(&controller, &catalog);
+        let (scroll, _) = frame
+            .resolve_memos(|run, spec| {
+                crate::text_layout::layout_memo(&run.value, spec, 19.0, |text| {
+                    text.chars().count() as f32 * 6.0
+                })
+            })
+            .unwrap()
+            .unwrap();
+        let description = frame
+            .text_runs
+            .iter()
+            .find(|run| run.value == "A short description.")
+            .unwrap();
+        assert_eq!(scroll, 0);
+        assert!(!description.center_align);
+        assert_eq!((description.x, description.y), (92.0, 221.0));
     }
 
     #[test]
@@ -3908,12 +3995,12 @@ mod tests {
     fn wrapped_text_breaks_lines_and_obeys_the_visible_line_limit() {
         let mut frame = Frame::default();
         frame.text_wrapped_scrolled(
-            10.0,
-            20.0,
+            (10.0, 20.0),
             "ONE TWO THREE FOUR FIVE",
             1.0,
             ACCENT,
             (7, 2, 0),
+            MemoAlign::Left,
         );
         let mut line_ys: Vec<f32> = frame.fills.iter().map(|fill| fill.bounds.y).collect();
         line_ys.sort_by(f32::total_cmp);
@@ -3930,7 +4017,14 @@ mod tests {
         assert_eq!(wrapped_line_window(&lines, 2, 99), &["THREE", "FOUR"]);
 
         let mut frame = Frame::default();
-        frame.text_wrapped_scrolled(10.0, 20.0, "ONE TWO THREE FOUR", 1.0, ACCENT, (7, 2, 99));
+        frame.text_wrapped_scrolled(
+            (10.0, 20.0),
+            "ONE TWO THREE FOUR",
+            1.0,
+            ACCENT,
+            (7, 2, 99),
+            MemoAlign::Left,
+        );
         let mut line_ys: Vec<f32> = frame.fills.iter().map(|fill| fill.bounds.y).collect();
         line_ys.sort_by(f32::total_cmp);
         line_ys.dedup();

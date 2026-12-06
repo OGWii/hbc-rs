@@ -6,10 +6,10 @@ C Reborn revision: `b6d3535c8d98a2ec9aad5c66926db688ca6c0595` (local source edit
 Coverage describes the recorded Rust implementation. Review and verification are separate:
 a build or host test does not prove source parity or real Wii behavior.
 
-Tracked areas: **423** — implemented: **37**, partial: **366**, open: **3**, out of scope: **17**.
+Tracked areas: **424** — implemented: **38**, partial: **366**, open: **3**, out of scope: **17**.
 
-Source review: **392 reviewed**, **0 pending**, **14 need follow-up**, **17 excluded**.
-Dolphin tested: **355**. Explicit hardware-pending state: **24**. This is not a count of every item needing hardware; see each next step.
+Source review: **393 reviewed**, **0 pending**, **14 need follow-up**, **17 excluded**.
+Dolphin tested: **356**. Explicit hardware-pending state: **24**. This is not a count of every item needing hardware; see each next step.
 
 | ID | Area | C reference | Rust reference | Coverage | Review | Verification | Next step |
 |---|---|---|---|---|---|---|---|
@@ -38,6 +38,7 @@ Dolphin tested: **355**. Explicit hardware-pending state: **24**. This is not a 
 | HBC-GX-01 | GX scene rendering | `source/gfx.c#gfx_init` | `src/platform/renderer.rs#pub unsafe fn draw_frame` | implemented | source_reviewed | hardware_pending | 2026-10-21 physical startup reaches GX EFB SQUARE FAIL. Keep hardware pending; verify report transport and EFB/XFB evidence before claiming rendering parity. |
 | HBC-THEME-03 | theme image resources | `source/theme.c#theme_load` | `src/platform/theme.rs#theme_image_texture` | implemented | source_reviewed | host_tested | Verify theme images and widescreen fallback on Wii hardware. |
 | HBC-UI-01 | widgets and browser layout | `source/widgets.c#widgets_init` | `src/render.rs#pub fn browser_frame` | partial | needs_followup | hardware_pending | Measured memo wrapping and row limits replace character-count layout. Host font/frame bounds regressions pass. Verify credits, theme fonts, descriptions and notices on Wii. |
+| HBC-UI-MEMO-PLACEMENT-01 | Reborn dialog text placement | `source/widgets.c#void widget_memo` | `src/render.rs#fn text_wrapped_scrolled` | implemented | source_reviewed | dolphin_tested | About and message text is centered; app descriptions remain left aligned. Short memos use Reborn whole-row vertical placement. Rust preserves complete visible rows and fixed pointer targets. A matched Rust before-and-after Dolphin run shows the delete confirmation and unchanged buttons. Host checks compare the C vertical calculation and both Rust viewport geometries. Custom theme and physical display checks remain open. |
 | HBC-UI-02 | dialogs and modal flows | `source/dialogs.c#dialogs_init` | `src/render.rs#notice_presentation` | partial | source_reviewed | dolphin_tested | Options now displays the five devices in Reborn's two-row order, enables only detected devices, lets the user select a device, and applies it only after OK. Dolphin exercises the rendered USB 2 target through controller selection and commit. About wording and translated/theme credit order match C. Auto-scroll starts after 120 frames and advances every 3 frames; manual scroll remains available. Error notices close after five seconds idle or controller input without forwarding input to the prior screen. Password entry has a controller-selectable Show/Hide control; render tests check masked and visible values. Network setup buttons use separate pointer bounds, and Save keeps the editor open while the persistent result is reported. Custom themes, actual remount behavior, and full Wii dialog interaction remain pending. |
 | HBC-UI-MII-PICKER-01 | Browser Mii avatar and picker | `source/miipick.c#show_mii_picker` | `src/app.rs#fn handle_browser` | open | source_reviewed | not_run | Pinned Reborn opens a Mii picker from the browser avatar and persists selection. The Rust browser has no avatar or Mii picker; the Rust reference identifies the integration point only. Separate read-only picker and selection behavior from any Mii database writes or network extensions. |
 | HBC-ANIMATION-01 | bubble animation | `source/bubbles.c#bubble_rand` | `src/render.rs#bubble_count_for_minute` | implemented | source_reviewed | host_tested | No follow-up beyond the recorded host tests. |
