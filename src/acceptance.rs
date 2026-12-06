@@ -115,6 +115,9 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
     if case == b"network-start-deadline" {
         return network_start_deadline();
     }
+    if case == b"usb-keyboard" {
+        return crate::platform::input::usb_keyboard_mapping_probe();
+    }
     if case == b"metadata-date" {
         return metadata_date();
     }

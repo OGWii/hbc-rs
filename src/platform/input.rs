@@ -20,6 +20,55 @@ use ogc_controller::{
 };
 
 use crate::app::Input;
+#[cfg(any(target_arch = "powerpc", test))]
+use ogc_controller::keyboard::{KeyboardSnapshot, KeyboardUsages};
+
+#[cfg(target_arch = "powerpc")]
+static KEYBOARD_HELD: AtomicU32 = AtomicU32::new(0);
+
+// HID Keyboard Page usages and the base WPAD mapping used by Reborn keymap.c.
+// Multiple physical aliases collapse into one logical held action.
+#[cfg(any(target_arch = "powerpc", test))]
+fn keyboard_buttons(keys: KeyboardUsages) -> Buttons {
+    let mut out = Buttons::default();
+    for (usages, button) in [
+        (&[0x52][..], Buttons::UP),
+        (&[0x51][..], Buttons::DOWN),
+        (&[0x50][..], Buttons::LEFT),
+        (&[0x4f][..], Buttons::RIGHT),
+        (&[0x28, 0x58, 0x2c][..], Buttons::CONFIRM),
+        (&[0x2a][..], Buttons::BACK),
+        (&[0x1b, 0x1e][..], Buttons::OPTIONS),
+        (&[0x1c, 0x1f][..], Buttons::BROWSE_MODE),
+        (&[0x2d, 0x56, 0x4c][..], Buttons::PREVIOUS),
+        (&[0x2e, 0x57, 0x49][..], Buttons::NEXT),
+        (&[0x29, 0x4a][..], Buttons::HOME),
+    ] {
+        if usages.iter().any(|&usage| keys.contains(usage)) {
+            out.0 |= button;
+        }
+    }
+    out
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+fn merge_keyboard_input(
+    mapped: &mut MappedInput,
+    previous: &mut Buttons,
+    keyboard: KeyboardSnapshot,
+) {
+    let held = keyboard_buttons(keyboard.held);
+    mapped.held.0 |= held.0;
+    mapped.down.0 |= keyboard_buttons(keyboard.pressed).0;
+    if keyboard.pressed.contains(0x46) {
+        // Like Reborn, Print Screen supplies the screenshot button; the
+        // existing network-init/Z modifier is still required.
+        mapped.down.0 |= Buttons::SCREENSHOT;
+    }
+    mapped.up.0 |= previous.0 & !held.0;
+    *previous = held;
+}
+
 #[cfg(target_arch = "powerpc")]
 use ogc_controller::ControllerManager;
 
@@ -47,6 +96,117 @@ unsafe extern "C" fn on_console_sync(held: u32) {
 #[cfg(target_arch = "powerpc")]
 pub fn take_console_sync_press() -> bool {
     CONSOLE_SYNC_PRESSED.swap(false, Ordering::AcqRel)
+}
+
+/// Drain accepted keyboard reports before any HBC code can be overwritten.
+#[cfg(target_arch = "powerpc")]
+pub fn stop_usb_keyboard_for_handoff() -> Result<(), &'static str> {
+    use ogc_lwp::sys as lwp;
+    let start = lwp::now_ticks();
+    let timeout = lwp::TICKS_PER_SECOND / 5;
+    // SAFETY: handoff runs on the same thread that owns the manager.
+    let manager = unsafe { &mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER) };
+    loop {
+        if manager.shutdown_usb_boot_keyboards() {
+            KEYBOARD_HELD.store(0, Ordering::Relaxed);
+            return Ok(());
+        }
+        if lwp::now_ticks().wrapping_sub(start) >= timeout {
+            manager.enable_usb_boot_keyboards();
+            return Err("USB keyboard cleanup did not finish; unplug the keyboard and retry");
+        }
+        lwp::sleep_ticks((lwp::TICKS_PER_SECOND / 1_000).max(1));
+    }
+}
+
+/// A later handoff stage failed; allow the browser to discover keyboards again.
+#[cfg(target_arch = "powerpc")]
+pub fn resume_usb_keyboard_after_handoff_failure() {
+    // Only enables parsing in the USB manager; it does not start IOS requests.
+    unsafe { (&mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER)).enable_usb_boot_keyboards() };
+}
+
+/// Exercise the shipped decoder and input merge, without submitting USB I/O.
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) fn usb_keyboard_mapping_probe() -> i32 {
+    let map = [
+        (0x52, Input::Up),
+        (0x51, Input::Down),
+        (0x50, Input::Left),
+        (0x4f, Input::Right),
+        (0x28, Input::Confirm),
+        (0x58, Input::Confirm),
+        (0x2c, Input::Confirm),
+        (0x2a, Input::Back),
+        (0x1b, Input::OpenOptions),
+        (0x1e, Input::OpenOptions),
+        (0x1c, Input::ToggleBrowseMode),
+        (0x1f, Input::ToggleBrowseMode),
+        (0x2d, Input::PreviousPage),
+        (0x56, Input::PreviousPage),
+        (0x4c, Input::PreviousPage),
+        (0x2e, Input::NextPage),
+        (0x57, Input::NextPage),
+        (0x49, Input::NextPage),
+        (0x29, Input::Home),
+        (0x4a, Input::Home),
+    ];
+    let keys = |usage| KeyboardUsages::from_boot_report(&[0, 0, usage, 0, 0, 0, 0, 0]).unwrap();
+    for (usage, input) in map {
+        let mut previous = Buttons::default();
+        let mut pressed = MappedInput::default();
+        merge_keyboard_input(
+            &mut pressed,
+            &mut previous,
+            KeyboardSnapshot {
+                held: keys(usage),
+                pressed: keys(usage),
+            },
+        );
+        if inputs(pressed.down).as_slice() != [input] || inputs(pressed.held).as_slice() != [input]
+        {
+            return i32::from(usage);
+        }
+        let mut held = MappedInput::default();
+        merge_keyboard_input(
+            &mut held,
+            &mut previous,
+            KeyboardSnapshot {
+                held: keys(usage),
+                pressed: KeyboardUsages::default(),
+            },
+        );
+        if held.down.0 != 0 || inputs(held.held).as_slice() != [input] || held.up.0 != 0 {
+            return i32::from(usage) + 100;
+        }
+        let mut released = MappedInput::default();
+        merge_keyboard_input(&mut released, &mut previous, KeyboardSnapshot::default());
+        if released.held.0 != 0 || inputs(released.up).as_slice() != [input] {
+            return i32::from(usage) + 200;
+        }
+    }
+    let mut previous = Buttons::default();
+    let mut frame = MappedInput::default();
+    merge_keyboard_input(
+        &mut frame,
+        &mut previous,
+        KeyboardSnapshot {
+            held: keys(0x46),
+            pressed: keys(0x46),
+        },
+    );
+    if screenshot_chord(frame.down, frame.held)
+        || !screenshot_chord(frame.down, Buttons(Buttons::NETWORK_INIT))
+    {
+        return 400;
+    }
+    0
+}
+
+#[cfg(test)]
+#[test]
+fn usb_keyboard_maps_reborn_press_hold_release_and_screenshot() {
+    assert_eq!(usb_keyboard_mapping_probe(), 0);
 }
 
 /// Stop the pointer owner's rumble before the HOME menu takes over.
@@ -723,7 +883,11 @@ pub fn initialize(view_width: u16, view_height: u16) -> Result<(), i32> {
         },
         || {
             // SAFETY: the manager remains main-thread-owned during startup.
-            unsafe { (&mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER)).enable_usb_hid() }
+            unsafe {
+                let manager = &mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER);
+                manager.enable_usb_boot_keyboards();
+                manager.enable_usb_hid();
+            }
         },
     );
     if wpad_result == wpad_sys::WPAD_ERR_NONE as i32 {
@@ -850,6 +1014,13 @@ pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputSca
         pointer_pressed = pointer_confirm_pressed(true, mapped.down);
     }
     let pointer_held = pointer_confirm_held(owner.is_some(), mapped.held);
+    // Keyboard confirmation goes through local key navigation, never a
+    // synthetic click from whatever Wii Remote happens to own the pointer.
+    let keyboard =
+        unsafe { (&mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER)).take_usb_keyboard_snapshot() };
+    let mut prior = Buttons(KEYBOARD_HELD.load(Ordering::Relaxed) as u16);
+    merge_keyboard_input(&mut mapped, &mut prior, keyboard);
+    KEYBOARD_HELD.store(u32::from(prior.0), Ordering::Relaxed);
     let frame = InputFrame {
         pressed: inputs(mapped.down),
         held: inputs(mapped.held),

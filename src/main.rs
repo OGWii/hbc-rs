@@ -2163,6 +2163,7 @@ fn prepare_settings_for_exit(
 #[cfg(target_arch = "powerpc")]
 #[derive(Debug)]
 enum HandoffCleanupError {
+    Keyboard(&'static str),
     Storage(hbc_rs::platform::startup::StartupError),
     Disc(i32),
     Network(hbc_rs::platform::wiiload::ReceiverError),
@@ -2174,6 +2175,7 @@ enum HandoffCleanupError {
 impl core::fmt::Display for HandoffCleanupError {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
+            Self::Keyboard(message) => formatter.write_str(message),
             Self::StartupUsbPending => formatter.write_str(
                 "The startup USB request is still pending. Unplug any USB drive, then retry.",
             ),
@@ -2198,10 +2200,14 @@ fn prepare_services_for_handoff(
     handoff: hbc_rs::platform::lifecycle::Handoff,
 ) -> Result<(), HandoffCleanupError> {
     use hbc_rs::platform::lifecycle::{ExitCleanupStep, run_handoff_cleanup};
-    if !hbc_rs::platform::usb_startup::handoff_ready() {
+    use hbc_rs::platform::{input, usb_startup};
+    if !usb_startup::handoff_ready() {
         return Err(HandoffCleanupError::StartupUsbPending);
     }
-    run_handoff_cleanup(handoff, |step| {
+    if usb_startup::usb_allowed() {
+        input::stop_usb_keyboard_for_handoff().map_err(HandoffCleanupError::Keyboard)?;
+    }
+    let result = run_handoff_cleanup(handoff, |step| {
         ogc_system::report(format_args!("HBC: {handoff:?} cleanup: {step:?}\n"));
         match step {
             ExitCleanupStep::Storage => startup
@@ -2220,7 +2226,11 @@ fn prepare_services_for_handoff(
             }),
         }
     })
-    .map_err(|(_, error)| error)
+    .map_err(|(_, error)| error);
+    if result.is_err() && usb_startup::usb_allowed() {
+        input::resume_usb_keyboard_after_handoff_failure();
+    }
+    result
 }
 
 #[cfg(target_arch = "powerpc")]

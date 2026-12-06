@@ -1,0 +1,18 @@
+{
+  "success": true,
+  "dol_sha256": "486ab7d9d03aed7bb5c0f302644e412e2a1d1e07b2531e915f3d7419971e3017",
+  "synthetic_usb_reports": true,
+  "live_usb_enumeration_or_cancel_tested": false,
+  "physical_wii_tested": false,
+  "cases": [
+    {
+      "case": "usb-keyboard",
+      "success": true,
+      "result": 0,
+      "assertions": [
+        "All 20 pinned Reborn key aliases produce press, hold and release.",
+        "USB Print Screen requires the existing screenshot modifier."
+      ]
+    }
+  ]
+}
