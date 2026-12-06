@@ -41,6 +41,14 @@ checks the reply and malformed queries. HBCS now also reports a changing
 `uptime_ms`. Broadcast discovery and the IOS source address length still need
 physical Wii checks; a current C control remains open.
 
+App badges are a confirmed functional gap at the pinned C revision, not a
+safety exception. Track the contract under `HBC-CATALOG-BADGES-01`. Keep
+history in one per-device component shared by the existing catalog and launch
+paths; the browser should display the result, not read the history itself.
+Compare a first scan, an unchanged launch, an update, and a custom-sort
+rewrite with the C channel before claiming parity. Include a failed scan
+and a removed volume to verify that neither prunes history.
+
 1. **Verify the connected HOME overlay against Reborn.**
    Rust now pauses the browser, preserves the displayed frame, stops rumble,
    and routes actions through the existing HBC handlers. Dolphin confirms
