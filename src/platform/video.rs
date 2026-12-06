@@ -264,7 +264,13 @@ impl VideoSystem {
     /// Start an HBC frame with the same cache invalidation and default 2D state as C HBC.
     pub fn begin_frame(&self) {
         ogc_gx::inv_vtx_cache();
-        unsafe { ogc_gx::invalidate_tex_all() };
+        unsafe {
+            ogc_gx::invalidate_tex_all();
+            // HBC draws all 2D quads at one depth in explicit painter order.
+            // Coplanar depth tests can reject parts of a later translucent
+            // layer where an earlier quad quantized to a closer depth.
+            ogc_gx::set_z_mode(ogc_gx::GX_DISABLE, ogc_gx::GX_ALWAYS, ogc_gx::GX_FALSE);
+        }
         self.draw_state.configure(DrawFormat::Textured, || {
             self.configure_format(DrawFormat::Textured)
         });

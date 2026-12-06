@@ -1,0 +1,15 @@
+{
+  "success": true,
+  "rust_baseline_revision": "1b9017889cc9a5b0d146f7f790b21ecbcf3adfda",
+  "reference_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "sdk_revision": "60fbf704cdac0c83bd9a72d680047745f78b36bf",
+  "emulator": "Dolphin 2609b (Linux headless)",
+  "scene": "App Details after one emulated A press, default theme",
+  "baseline_dol_sha256": "4cf16de8abc45e0450185f29d5f677b483faba97d460015f70fa7d560a464f79",
+  "patched_dol_sha256": "e6dd585a83190654577ca397a642daf8cc45d87ad345669e4fde6e5aa91a6182",
+  "sampled_modal_frames_per_run": 60,
+  "baseline_frames_with_square_seams": {"xfb_to_texture_off": 26, "xfb_to_texture_on": 30},
+  "patched_frames_with_square_seams": {"xfb_to_texture_off": 0, "xfb_to_texture_on": 0},
+  "physical_wii_tested": false,
+  "cases": [{"case": "modal-bubble-shade", "success": true, "result": 0}]
+}
