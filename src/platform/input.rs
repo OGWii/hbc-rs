@@ -749,7 +749,7 @@ pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputSca
     use wpad_sys as wpad;
 
     diagnostic_scan_mark("WPAD SCAN START");
-    if !WPAD_STARTED.load(Ordering::Acquire) {
+    if super::usb_startup::usb_allowed() && !WPAD_STARTED.load(Ordering::Acquire) {
         // SAFETY: HBC scans from its main thread only.
         let start = unsafe { (&mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER)).enable_wpad() };
         if start == wpad::WPAD_ERR_NONE as i32 {

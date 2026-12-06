@@ -603,6 +603,9 @@ unsafe extern "C" fn zip_install_entry(_argument: *mut c_void) -> *mut c_void {
 }
 
 fn probe_one_device(volume: Volume) -> Result<bool, StorageError> {
+    if matches!(volume, Volume::Usb | Volume::Usb2) && !super::usb_startup::usb_allowed() {
+        return Ok(false);
+    }
     let source = match volume {
         Volume::Sd => ogc_fat::MountSource::Sd,
         Volume::Usb => ogc_fat::MountSource::Usb,
@@ -676,16 +679,16 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
     STORAGE_SCAN_STAGE.store(STORAGE_STAGE_FINISH, Ordering::Release);
     // First scan only, after rendering starts. Missing/corrupt data is optional
     // and must not prompt the user unless they explicitly open the picker.
-    let miis = STORAGE_SCAN_LOAD_MII_AVATAR
-        .load(Ordering::Acquire)
-        .then(|| {
-            let (status, entries) = read_mii_entries();
-            ogc_system::report(format_args!(
-                "HBC_UI_EVENT v=1 name=mii_avatar_load status={status} entries={}\n",
-                entries.as_ref().map_or(0, Vec::len),
-            ));
-            entries.unwrap_or_default()
-        });
+    let miis = (super::usb_startup::usb_allowed()
+        && STORAGE_SCAN_LOAD_MII_AVATAR.load(Ordering::Acquire))
+    .then(|| {
+        let (status, entries) = read_mii_entries();
+        ogc_system::report(format_args!(
+            "HBC_UI_EVENT v=1 name=mii_avatar_load status={status} entries={}\n",
+            entries.as_ref().map_or(0, Vec::len),
+        ));
+        entries.unwrap_or_default()
+    });
     let result = StorageScanResult {
         miis,
         volume: scan.volume,
@@ -884,16 +887,24 @@ impl WiiStartup {
         // later synchronous ES or ISFS request made behind a full IPC queue can
         // return IPC_EQUEUEFULL (-8).
         let widescreen = view_width > crate::render::LOGICAL_WIDTH;
+        let usb_ready = super::usb_startup::usb_allowed();
         let (
             (loaded_theme, theme_textures),
             (loaded_settings, settings_error, persistence_enabled),
-        ) = super::startup_ipc::load_theme_before_settings(
-            || prepare_startup_theme(widescreen),
-            load_startup_settings,
-        );
+        ) = if usb_ready {
+            super::startup_ipc::load_theme_before_settings(
+                || prepare_startup_theme(widescreen),
+                load_startup_settings,
+            )
+        } else {
+            (
+                (None, load_default_theme_textures(widescreen)),
+                (UserSettings::default(), None, false),
+            )
+        };
         #[cfg(feature = "startup-diagnostics")]
         super::diagnostics::mark("BOOTMII TITLE CHECK");
-        let bootmii_available = bootmii_ios_available();
+        let bootmii_available = usb_ready && bootmii_ios_available();
         let preference = loaded_settings.device;
         let mut runtime = AppRuntime::new(Vec::new());
         runtime.set_settings_persistence_enabled(persistence_enabled);
@@ -908,7 +919,12 @@ impl WiiStartup {
         ogc_system::report(format_args!(
             "HBC_UI_EVENT v=1 name=video_boot stage=controls_start\n"
         ));
-        if input::initialize(view_width, view_height).is_err() {
+        if !usb_ready {
+            runtime.show_notice_with_kind(
+                "USB did not respond. Wii Remotes, USB, networking and NAND settings are off for this session. Unplug any USB drive and restart.",
+                crate::app::NoticeKind::Warning,
+            );
+        } else if input::initialize(view_width, view_height).is_err() {
             runtime.show_notice_with_kind(
                 "Could not start Wii Remote services. GameCube controller input remains available.",
                 crate::app::NoticeKind::Warning,
@@ -951,6 +967,11 @@ impl WiiStartup {
 
     /// Reload the read-only database to include changes made in the Mii Channel.
     pub fn open_mii_picker(&mut self) {
+        if !super::usb_startup::usb_allowed() {
+            self.runtime
+                .show_notice("The Mii database is unavailable until HBC restarts.");
+            return;
+        }
         let start = ogc_lwp::sys::now_ticks();
         let (status, entries) = read_mii_entries();
         if entries.is_none() {

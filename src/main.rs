@@ -1427,6 +1427,22 @@ fn run_hbc(
         hbc_rs::platform::diagnostics::runtime_stage(1024, "RUNTIME REPORT SAMPLE DONE");
 
         for action in actions {
+            if !hbc_rs::platform::usb_startup::usb_allowed()
+                && matches!(
+                    action,
+                    hbc_rs::app::Action::RestartNetwork
+                        | hbc_rs::app::Action::LoadNetworkConfig
+                        | hbc_rs::app::Action::SaveNetworkConfig
+                        | hbc_rs::app::Action::SaveNetworkConfigWithoutBackup
+                        | hbc_rs::app::Action::TestNetworkConnection
+                        | hbc_rs::app::Action::ScanNetworks
+                )
+            {
+                startup
+                    .runtime_mut()
+                    .show_notice("Network settings are unavailable until HBC restarts.");
+                continue;
+            }
             let exit = match action {
                 hbc_rs::app::Action::RestartConsole => {
                     Some(hbc_rs::platform::lifecycle::ExitRequest::Restart)
@@ -1873,6 +1889,9 @@ fn apply_confirmed_options(
 
 #[cfg(target_arch = "powerpc")]
 fn start_wiiload_receiver(startup: &mut hbc_rs::platform::startup::WiiStartup) {
+    if !hbc_rs::platform::usb_startup::usb_allowed() {
+        return;
+    }
     #[cfg(feature = "startup-diagnostics")]
     hbc_rs::platform::diagnostics::mark("NETWORK WORKER START");
     if hbc_rs::platform::wiiload::start().is_err() {
@@ -2018,6 +2037,10 @@ fn cooperative_pause_loop() -> Option<hbc_rs::platform::lifecycle::ExitRequest> 
 
 #[cfg(target_arch = "powerpc")]
 fn shutdown_disc_services() -> Result<(), i32> {
+    if !hbc_rs::platform::usb_startup::usb_allowed() {
+        // Degraded startup never submitted the disc chain.
+        return Ok(());
+    }
     // The C callback chain may still be active. Drain it before handoff so no
     // callback can return into HBC code after the next executable starts.
     let stop_result = hbc_rs::platform::disc::shutdown()?;
@@ -2057,6 +2080,9 @@ impl core::fmt::Display for WpadShutdownError {
 
 #[cfg(target_arch = "powerpc")]
 fn stop_wpad_services() -> Result<(), WpadShutdownError> {
+    if !hbc_rs::platform::usb_startup::usb_allowed() {
+        return Ok(());
+    }
     let result = wpad_sys::shutdown();
     if result < 0 {
         return Err(WpadShutdownError::Start(result));
@@ -2097,12 +2123,16 @@ enum HandoffCleanupError {
     Disc(i32),
     Network(hbc_rs::platform::wiiload::ReceiverError),
     Controllers(WpadShutdownError),
+    StartupUsbPending,
 }
 
 #[cfg(target_arch = "powerpc")]
 impl core::fmt::Display for HandoffCleanupError {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
+            Self::StartupUsbPending => formatter.write_str(
+                "The startup USB request is still pending. Unplug any USB drive, then retry.",
+            ),
             Self::Storage(error) => write!(formatter, "Could not stop storage ({error:?})"),
             Self::Disc(error) => write!(formatter, "Could not stop disc services ({error})"),
             Self::Network(hbc_rs::platform::wiiload::ReceiverError::NetworkInitPending) => {
@@ -2124,6 +2154,9 @@ fn prepare_services_for_handoff(
     handoff: hbc_rs::platform::lifecycle::Handoff,
 ) -> Result<(), HandoffCleanupError> {
     use hbc_rs::platform::lifecycle::{ExitCleanupStep, run_handoff_cleanup};
+    if !hbc_rs::platform::usb_startup::handoff_ready() {
+        return Err(HandoffCleanupError::StartupUsbPending);
+    }
     run_handoff_cleanup(handoff, |step| {
         ogc_system::report(format_args!("HBC: {handoff:?} cleanup: {step:?}\n"));
         match step {

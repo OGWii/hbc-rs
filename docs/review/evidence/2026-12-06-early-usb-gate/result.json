@@ -1,0 +1,22 @@
+{
+  "success": true,
+  "dolphin": "2609b Linux headless",
+  "physical_wii_tested": false,
+  "host_tests": 615,
+  "cases": [
+    {
+      "case": "early-usb-gate",
+      "result": 0,
+      "success": true,
+      "normal_dol_sha256": "e7f0e3312bb354b4e40a2161fd5cf1e99bba39e949bf51c0cc810a423dbafae3",
+      "delayed_probe_dol_sha256": "8dd5a1cd712e61dd3ee4cfa1282ebab3de5f4edc16858051918bd95bace28ad5",
+      "regular_probe_precedes_title": true,
+      "synthetic_timeout_rendered": true,
+      "demo_sd_apps": 3,
+      "gamecube_home_opened_and_closed": true,
+      "nand_and_network_skipped": true,
+      "physical_usb_stall_injected": false,
+      "guest_power_request_reached_all_cleanup_steps_after_late_reply": true
+    }
+  ]
+}

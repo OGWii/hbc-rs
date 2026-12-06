@@ -15,6 +15,8 @@ emulator-acceptance = []
 startup-diagnostics = ["dep:ogc-report-protocol"]
 startup-conf-first = ["startup-diagnostics"]
 startup-framebuffer-probe = ["startup-diagnostics"]
+# Probe-only: simulate an IOS USB reply arriving after the production deadline.
+usb-startup-probe-stall = []
 hbck-diagnostics = []
 recovery-validation = ["startup-diagnostics"]
 recovery-scan-validation = ["startup-diagnostics"]

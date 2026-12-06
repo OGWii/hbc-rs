@@ -568,8 +568,16 @@ pub fn initialize_for_hbc(widescreen: bool) -> Result<VideoSystem, VideoError> {
             super::input::initialize_pad();
             video_boot_stage("pad_ready");
         },
-        super::settings::prepare_startup_nand,
         || {
+            super::usb_startup::check();
+            if super::usb_startup::usb_allowed() {
+                super::settings::prepare_startup_nand();
+            }
+        },
+        || {
+            if !super::usb_startup::usb_allowed() {
+                return Ok(());
+            }
             super::disc::start_stop()?;
             video_boot_stage("disc_submitted");
             Ok(())

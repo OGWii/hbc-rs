@@ -501,6 +501,9 @@ pub struct FatStorage {
 impl FatStorage {
     /// Mount a device and create a storage adapter for its root.
     pub fn mount(volume: Volume) -> Result<Self, StorageError> {
+        if matches!(volume, Volume::Usb | Volume::Usb2) && !super::usb_startup::usb_allowed() {
+            return Err(StorageError::Fat(ogc_fat::FatError::DeviceUnavailable));
+        }
         let (prefix, result) = match volume {
             Volume::Sd => ("sd:", ogc_fat::mount_sd()),
             Volume::Usb => ("usb:", ogc_fat::mount_usb()),
