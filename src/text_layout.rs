@@ -1,6 +1,6 @@
 //! Shared text wrapping for layout and scroll bounds.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{borrow::Cow, string::String, vec::Vec};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MemoSpec {
@@ -21,7 +21,7 @@ pub fn layout_memo(
     value: &str,
     spec: MemoSpec,
     line_height: f32,
-    mut measure: impl FnMut(&str) -> f32,
+    measure: impl FnMut(&str) -> f32,
 ) -> Result<MemoLayout, crate::font::FontError> {
     if !spec.width.is_finite()
         || spec.width <= 0.0
@@ -33,48 +33,7 @@ pub fn layout_memo(
     {
         return Err(crate::font::FontError::InvalidSize);
     }
-    let mut lines = Vec::new();
-    for paragraph in value.split('\n') {
-        let mut line = String::new();
-        for word in paragraph.split_whitespace() {
-            let candidate = if line.is_empty() {
-                String::from(word)
-            } else {
-                alloc::format!("{line} {word}")
-            };
-            let width = measure(&candidate);
-            if !width.is_finite() || width < 0.0 {
-                return Err(crate::font::FontError::InvalidFont);
-            }
-            if width <= spec.width {
-                line = candidate;
-                continue;
-            }
-            if !line.is_empty() {
-                lines.push(core::mem::take(&mut line));
-            }
-            for character in word.chars() {
-                let glyph_width = measure(&String::from(character));
-                if !glyph_width.is_finite() || glyph_width < 0.0 {
-                    return Err(crate::font::FontError::InvalidFont);
-                }
-                if glyph_width > spec.width {
-                    return Err(crate::font::FontError::GlyphTooLarge);
-                }
-                let mut candidate = line.clone();
-                candidate.push(character);
-                let width = measure(&candidate);
-                if !width.is_finite() || width < 0.0 {
-                    return Err(crate::font::FontError::InvalidFont);
-                }
-                if !line.is_empty() && width > spec.width {
-                    lines.push(core::mem::take(&mut line));
-                }
-                line.push(character);
-            }
-        }
-        lines.push(line);
-    }
+    let lines = wrap_memo_text(value, spec.width, measure)?;
     let visible = (spec.height / line_height).max(1.0) as usize;
     let max_scroll = lines.len().saturating_sub(visible);
     let start = spec.scroll.min(max_scroll);
@@ -127,20 +86,76 @@ pub fn wrap_lines(value: &str, max_chars: usize) -> Vec<String> {
     lines
 }
 
-/// Wrap text while preserving explicit paragraph breaks, including blank lines.
+/// Wrap memo text with character-count metrics when no theme font is available.
 pub fn wrap_memo_lines(value: &str, max_chars: usize) -> Vec<String> {
     if max_chars == 0 {
         return Vec::new();
     }
+    wrap_memo_text(value, max_chars as f32, |line| line.chars().count() as f32)
+        .expect("character-count metrics always fit a single character")
+}
+
+fn wrap_memo_text(
+    value: &str,
+    width: f32,
+    mut measure: impl FnMut(&str) -> f32,
+) -> Result<Vec<String>, crate::font::FontError> {
+    use crate::font::FontError;
+
+    // Reborn does not draw carriage returns, wraps on ASCII spaces, and
+    // preserves other whitespace, including nonbreaking spaces.
+    let value = if value.contains('\r') {
+        Cow::Owned(value.replace('\r', ""))
+    } else {
+        Cow::Borrowed(value)
+    };
+    let mut fits = |text: &str| {
+        let measured = measure(text);
+        if !measured.is_finite() || measured < 0.0 {
+            return Err(FontError::InvalidFont);
+        }
+        Ok(measured <= width)
+    };
     let mut lines = Vec::new();
     for paragraph in value.split('\n') {
-        if paragraph.trim().is_empty() {
-            lines.push(String::new());
-        } else {
-            lines.extend(wrap_lines(paragraph, max_chars));
+        let mut line_start = 0;
+        let mut token_start = 0;
+        for token in paragraph.split_inclusive(' ') {
+            let token_end = token_start + token.len();
+            if fits(&paragraph[line_start..token_end])? {
+                token_start = token_end;
+                continue;
+            }
+            let word_end = token_end - usize::from(token.ends_with(' '));
+            if line_start < token_start && !fits(&paragraph[line_start..word_end])? {
+                lines.push(String::from(&paragraph[line_start..token_start]));
+                line_start = token_start;
+            }
+            if !fits(&paragraph[line_start..token_end])? {
+                // An oversized token may wrap inside a word, but always at
+                // a UTF-8 boundary; a single oversized glyph remains an error.
+                let mut previous_end = token_start;
+                for (index, character) in token.char_indices() {
+                    let end = token_start + index + character.len_utf8();
+                    if !fits(&paragraph[line_start..end])? {
+                        if previous_end > line_start {
+                            lines.push(String::from(&paragraph[line_start..previous_end]));
+                            line_start = previous_end;
+                            if !fits(&paragraph[line_start..end])? {
+                                return Err(FontError::GlyphTooLarge);
+                            }
+                        } else {
+                            return Err(FontError::GlyphTooLarge);
+                        }
+                    }
+                    previous_end = end;
+                }
+            }
+            token_start = token_end;
         }
+        lines.push(String::from(&paragraph[line_start..]));
     }
-    lines
+    Ok(lines)
 }
 
 #[cfg(test)]
@@ -164,7 +179,7 @@ mod tests {
             scroll: 0,
         };
         let memo = super::layout_memo("WW ii WW\n\nWWWW", spec, 10.0, measure).unwrap();
-        assert_eq!(memo.lines, ["WW ii", "WW"]);
+        assert_eq!(memo.lines, ["WW ii", " WW"]);
         assert_eq!(memo.max_scroll, 3);
         let end = super::layout_memo(
             "WW ii WW\n\nWWWW",
@@ -200,6 +215,36 @@ mod tests {
             wrap_memo_lines("First paragraph\n\nSecond paragraph", 40),
             ["First paragraph", "", "Second paragraph",]
         );
+    }
+
+    #[test]
+    fn memo_keeps_repeated_spaces_nonbreaking_spaces_and_explicit_lines() {
+        let text = "one  two\r\n\nA\u{a0}B café";
+        let expected = ["one  two", "", "A\u{a0}B café"];
+        assert_eq!(wrap_memo_lines(text, 20), expected);
+        let spec = super::MemoSpec {
+            width: 20.0,
+            height: 30.0,
+            scroll: 0,
+        };
+        assert_eq!(
+            super::layout_memo(text, spec, 10.0, |s| s.chars().count() as f32)
+                .unwrap()
+                .lines,
+            expected
+        );
+    }
+
+    #[test]
+    fn memo_soft_break_keeps_nonbreaking_space_with_its_word() {
+        assert_eq!(wrap_memo_lines("AB A\u{a0}B", 5), ["AB ", "A\u{a0}B"]);
+        assert_eq!(wrap_memo_lines("a  b", 3), ["a  ", "b"]);
+        assert_eq!(
+            wrap_memo_lines("alpha  beta gamma", 12),
+            ["alpha  beta ", "gamma"]
+        );
+        assert_eq!(wrap_memo_lines("漢字仮名", 2), ["漢字", "仮名"]);
+        assert_eq!(wrap_memo_lines("é  ", 2), ["é ", " "]);
     }
 
     #[test]

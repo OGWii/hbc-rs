@@ -5,7 +5,7 @@ use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use crate::{
     app_badges::Badge,
     catalog::{AppEntry, Filter, SortOrder, visible_entries},
-    text_layout::wrap_lines,
+    text_layout::wrap_memo_lines,
 };
 
 pub(crate) const OPTION_SORT_NAME: usize = 5;
@@ -438,7 +438,7 @@ impl AppController {
         self.wiiload_confirmation_scroll = 0;
         self.wiiload_confirmation_scroll_pixel_remainder = 0;
         self.wiiload_confirmation_max_scroll =
-            wrap_lines(&self.wiiload_confirmation_text, MESSAGE_MEMO_LINE_WIDTH)
+            wrap_memo_lines(&self.wiiload_confirmation_text, MESSAGE_MEMO_LINE_WIDTH)
                 .len()
                 .saturating_sub(MESSAGE_MEMO_VISIBLE_LINES);
         self.confirmation_action = Some(ConfirmationAction::SaveNetworkConfigWithoutBackup);
@@ -451,7 +451,7 @@ impl AppController {
         self.wiiload_confirmation_scroll = 0;
         self.wiiload_confirmation_scroll_pixel_remainder = 0;
         self.wiiload_confirmation_max_scroll =
-            wrap_lines(&self.wiiload_confirmation_text, MESSAGE_MEMO_LINE_WIDTH)
+            wrap_memo_lines(&self.wiiload_confirmation_text, MESSAGE_MEMO_LINE_WIDTH)
                 .len()
                 .saturating_sub(MESSAGE_MEMO_VISIBLE_LINES);
     }
@@ -593,7 +593,7 @@ impl AppController {
         if let Some((Screen::About, max_scroll, _)) = self.measured_memo {
             return max_scroll;
         }
-        let lines = crate::text_layout::wrap_memo_lines(ABOUT_CREDITS, ABOUT_MEMO_LINE_WIDTH)
+        let lines = wrap_memo_lines(ABOUT_CREDITS, ABOUT_MEMO_LINE_WIDTH)
             .len()
             .saturating_add(if self.about_has_theme_description {
                 1
@@ -738,7 +738,7 @@ impl AppController {
         self.notice = Some(message);
         self.notice_kind = kind;
         self.notice_scroll_max = self.notice.as_deref().map_or(0, |value| {
-            wrap_lines(value, MESSAGE_MEMO_LINE_WIDTH)
+            wrap_memo_lines(value, MESSAGE_MEMO_LINE_WIDTH)
                 .len()
                 .saturating_sub(MESSAGE_MEMO_VISIBLE_LINES)
         });
@@ -1919,7 +1919,7 @@ impl AppController {
             .and_then(|metadata| metadata.long_description.as_deref())
             .unwrap_or("No description available.");
         self.detail_description_max_scroll =
-            crate::text_layout::wrap_lines(description, DETAIL_DESCRIPTION_LINE_WIDTH)
+            wrap_memo_lines(description, DETAIL_DESCRIPTION_LINE_WIDTH)
                 .len()
                 .saturating_sub(DETAIL_DESCRIPTION_VISIBLE_LINES);
         self.detail_description_scroll = self
@@ -2187,7 +2187,7 @@ mod tests {
         for _ in 0..10_000 {
             controller.tick_about_scroll();
         }
-        let max = crate::text_layout::wrap_memo_lines(ABOUT_CREDITS, ABOUT_MEMO_LINE_WIDTH)
+        let max = wrap_memo_lines(ABOUT_CREDITS, ABOUT_MEMO_LINE_WIDTH)
             .len()
             .saturating_sub(ABOUT_MEMO_VISIBLE_LINES);
         assert_eq!(controller.about_scroll(), max);

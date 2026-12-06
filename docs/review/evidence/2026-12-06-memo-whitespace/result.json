@@ -1,0 +1,55 @@
+{
+  "success": true,
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "baseline_revision": "2d9aeede805bb306878101189d07d06f70536e23",
+  "sdk_revision": "60fbf704cdac0c83bd9a72d680047745f78b36bf",
+  "dolphin": "2609b (Linux headless)",
+  "reference_unit_glyph_cases": 4,
+  "emulated_framebuffer_size": [
+    820,
+    480
+  ],
+  "before": {
+    "dol_sha256": "af137be5a5fded03bd644ba86f6b485b5f0c35a02b14cb121fd60ef279e27e7e",
+    "screenshot_sha256": "b7667bb2a46e6768567b9b26621b9ebde6d956948922f55cbda3a6803bd1afcd",
+    "first_row_bounds": [
+      191,
+      206,
+      273,
+      216
+    ],
+    "second_row_bounds": [
+      191,
+      243,
+      245,
+      254
+    ],
+    "beta_start_x": 242
+  },
+  "after": {
+    "dol_sha256": "4cf16de8abc45e0450185f29d5f677b483faba97d460015f70fa7d560a464f79",
+    "screenshot_sha256": "7bbf75559969a24bd2a7cd0993c89f322962c9d9030d22969050f1bf14dbb796",
+    "first_row_bounds": [
+      191,
+      206,
+      290,
+      216
+    ],
+    "second_row_bounds": [
+      191,
+      243,
+      245,
+      254
+    ],
+    "beta_start_x": 259
+  },
+  "beta_movement_pixels": 17,
+  "unchanged_app_details_buttons": true,
+  "cases": [
+    {
+      "case": "memo-spacing",
+      "success": true,
+      "result": 0
+    }
+  ]
+}

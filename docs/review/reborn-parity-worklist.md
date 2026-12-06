@@ -119,6 +119,9 @@ persistence remain separate checks. See HBC-CATALOG-BADGES-01.
    and vertically centers short memos by whole rows. The
    [confirmation comparison](evidence/2026-12-06-dialog-memo-placement/README.md)
    records the visible change without changing buttons or scroll bounds.
+   The [whitespace comparison](evidence/2026-12-06-memo-whitespace/README.md)
+   also checks repeated spaces and blank rows in the rendered app memo.
+   Host fixtures compare the preferred line breaks with the pinned C wrapper.
    Rust now measures the selected label font, reserves space for `100%`,
    and fits the moving filename by glyph width. The
    [transfer width comparison](evidence/2026-12-04-transfer-width/README.md)
