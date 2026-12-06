@@ -240,6 +240,15 @@ impl Mailbox {
         })
     }
     pub fn take(&self, now_ms: u64) -> Option<(u32, Command)> {
+        self.take_if(now_ms, |_| true)
+    }
+
+    /// A nested UI loop may execute a limited command without stealing others.
+    pub fn take_if(
+        &self,
+        now_ms: u64,
+        accepts: impl FnOnce(Command) -> bool,
+    ) -> Option<(u32, Command)> {
         self.access(|slot| {
             let job = slot.as_mut()?;
             if job.reply.state != State::Queued {
@@ -250,14 +259,16 @@ impl Mailbox {
                 job.reply.message = String::from("Command expired before execution");
                 return None;
             }
+            let command = job
+                .reply
+                .command
+                .expect("queued commands have an operation");
+            if !accepts(command) {
+                return None;
+            }
             job.reply.state = State::Running;
             job.reply.message = String::from("Running; operation has not completed");
-            Some((
-                job.reply.id,
-                job.reply
-                    .command
-                    .expect("queued commands have an operation"),
-            ))
+            Some((job.reply.id, command))
         })
         .flatten()
     }
@@ -418,5 +429,35 @@ mod tests {
             mailbox.request(&query, QUEUE_LIFETIME_MS + 3).message,
             "real operation result"
         );
+    }
+    #[test]
+    fn home_can_take_only_screenshot_without_consuming_other_commands() {
+        fn packet(command: Command) -> [u8; HEADER_LEN] {
+            let mut bytes = [0; HEADER_LEN];
+            bytes[..4].copy_from_slice(b"HBCC");
+            bytes[4] = 1;
+            bytes[5] = command as u8;
+            bytes[11] = 1;
+            bytes
+        }
+        let mailbox = Mailbox::new();
+        let home_command = |command| command == Command::Screenshot;
+        assert_eq!(
+            mailbox.request(&packet(Command::Save), 0).state,
+            State::Queued
+        );
+        assert_eq!(mailbox.take_if(1, home_command), None);
+        assert_eq!(mailbox.take(2), Some((1, Command::Save)));
+
+        let mailbox = Mailbox::new();
+        assert_eq!(
+            mailbox.request(&packet(Command::Screenshot), 0).state,
+            State::Queued
+        );
+        assert_eq!(
+            mailbox.take_if(1, home_command),
+            Some((1, Command::Screenshot))
+        );
+        assert!(mailbox.finish(1, &Ok(String::from("saved"))));
     }
 }

@@ -648,18 +648,25 @@ impl FatStorage {
             Err(error) => return Err(StorageError::Fat(error)),
         };
         let operation = (|| {
+            // Keep the FAT mount lock to bounded writes so the IOS socket
+            // worker can service outstanding command status requests.
+            const WRITE_CHUNK_BYTES: usize = 8 * 1024;
             let mut offset = 0;
             while offset < bytes.len() {
-                let written = file.write(&bytes[offset..])?;
+                let end = offset.saturating_add(WRITE_CHUNK_BYTES).min(bytes.len());
+                let written = file.write(&bytes[offset..end])?;
                 if written == 0 {
                     return Err(ogc_fat::FatError::Io);
                 }
                 offset += written;
+                if offset < bytes.len() {
+                    ogc_lwp::sys::sleep_ticks(ogc_lwp::sys::TICKS_PER_SECOND / 1000);
+                }
             }
-            file.flush()
+            Ok(())
         })();
-        drop(file);
-        if let Err(operation) = operation {
+        let close = file.close();
+        if let Err(operation) = operation.and(close) {
             if let Err(cleanup) = ogc_fat::remove_file(&full) {
                 return Err(StorageError::ScreenshotCleanup { operation, cleanup });
             }

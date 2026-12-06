@@ -883,6 +883,7 @@ fn run_hbc(
                 &mut remote_input,
                 &mut reborn_keys,
                 &mut deferred_exit,
+                &mut remote_result,
             );
             controller_dashboard.close_panel();
             match result {
@@ -2622,6 +2623,7 @@ fn run_home_overlay(
     remote: &mut hbc_rs::remote_input::RemoteState,
     keys: &mut hbc_rs::reborn_keys::KeyPacer,
     deferred_exit: &mut Option<hbc_rs::platform::lifecycle::ExitRequest>,
+    remote_result: &mut Option<(u32, Result<String, String>)>,
 ) -> Result<hbc_rs::app::Action, String> {
     use hbc_rs::{
         app::Action,
@@ -2654,6 +2656,19 @@ fn run_home_overlay(
             ));
             None
         }
+    };
+    let save_browser_frame = |startup: &hbc_rs::platform::startup::WiiStartup| {
+        if !startup.has_storage() {
+            return Err(String::from("No storage is mounted for the screenshot."));
+        }
+        let (snapshot, _) = frozen_frame
+            .as_ref()
+            .ok_or_else(|| String::from("No saved browser frame for the screenshot."))?;
+        let image = snapshot
+            .rgba()
+            .map_err(|error| format!("Screenshot failed: {error:?}."))?;
+        home_overlay::save_screenshot_image(image, |bytes| startup.save_screenshot_png(bytes))
+            .map_err(|error| format!("Screenshot failed: {error:?}."))
     };
     let mut overlay = AppHomeOverlay::default();
     overlay.configure_hbc(startup.runtime().controller().bootmii_available());
@@ -2740,6 +2755,31 @@ fn run_home_overlay(
             }
             overlay.set_remotes(remotes);
             let now = ogc_lwp::sys::now_ticks();
+            let now_ms = now / (ogc_lwp::sys::TICKS_PER_SECOND / 1000);
+            if let Some((id, result)) = remote_result.as_ref()
+                && wiiload::REMOTE_CONTROL.finish(*id, result)
+            {
+                *remote_result = None;
+            }
+            if closing.is_none()
+                && remote_result.is_none()
+                && !startup.storage_scan_pending()
+                && !startup.device_probe_pending()
+                && !startup.executable_load_pending()
+                && !startup.received_zip_install_pending()
+                && !matches!(
+                    wiiload::status(),
+                    hbc_rs::wiiload::ReceiverStatus::Receiving
+                        | hbc_rs::wiiload::ReceiverStatus::PayloadReady
+                )
+                && let Some((id, _)) = wiiload::REMOTE_CONTROL.take_if(now_ms, |command| {
+                    command == hbc_rs::remote_control::Command::Screenshot
+                })
+            {
+                let result = save_browser_frame(startup)
+                    .map(|path| format!("Screenshot saved: {path}"));
+                *remote_result = Some((id, result));
+            }
             if overlay.speaker_channel().is_some()
                 && live_test
                     .as_ref()
@@ -2752,7 +2792,6 @@ fn run_home_overlay(
             let viewing_details = closing.is_none() && remote_details.is_some();
             let leaving_details_home =
                 viewing_details && frame.pressed.contains(&hbc_rs::app::Input::Home);
-            let now_ms = now / (ogc_lwp::sys::TICKS_PER_SECOND / 1000);
             if remote_pulse
                 .as_ref()
                 .is_some_and(|pulse| now >= pulse.deadline)
@@ -3290,22 +3329,7 @@ fn run_home_overlay(
                             }
                         }
                         Request::DisconnectRemotes => disconnect_home_remotes(),
-                        Request::Screenshot if startup.has_storage() => frozen_frame
-                            .as_ref()
-                            .ok_or_else(|| "No saved browser frame for the screenshot.".into())
-                            .and_then(|(snapshot, _)| {
-                                snapshot.rgba().map_err(|error| format!("Screenshot failed: {error:?}."))
-                            })
-                            .and_then(|image| {
-                                home_overlay::save_screenshot_image(&image, |bytes| {
-                                    startup.save_screenshot_png(bytes)
-                                })
-                                .map(|_| ())
-                                .map_err(|error| format!("Screenshot failed: {error:?}."))
-                            }),
-                        Request::Screenshot => {
-                            Err("No storage is mounted for the screenshot.".into())
-                        }
+                        Request::Screenshot => save_browser_frame(startup).map(|_| ()),
                         Request::Save => startup
                             .runtime_mut()
                             .save_settings_if_dirty(hbc_rs::platform::settings::save)

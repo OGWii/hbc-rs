@@ -48,7 +48,9 @@ impl DisplaySnapshot {
             .ok_or(VideoError::InvalidCaptureDimensions)?;
         let mut pixels = alloc::vec::Vec::new();
         pixels
-            .try_reserve_exact(width * height * 4)
+            // Reserve the per-row PNG filter bytes so screenshot encoding
+            // can expand this buffer in place, without a second allocation.
+            .try_reserve_exact((width * 4 + 1) * height)
             .map_err(|_| VideoError::CaptureAllocation)?;
         for row in source.chunks_exact(stride) {
             for &pair in row[..width * 2].as_chunks::<4>().0 {
