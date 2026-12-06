@@ -158,6 +158,10 @@ impl WiiRemoteDetailsTarget {
         Some(Self { slot, player })
     }
 
+    pub fn player(&self) -> RosterPlayer {
+        self.player
+    }
+
     /// Don't show telemetry from a new controller occupying the same channel.
     pub fn channel(&self, snapshot: &ControllerSnapshot) -> Option<u8> {
         let channel = wii_remote_channel(self.player)?;
@@ -167,6 +171,130 @@ impl WiiRemoteDetailsTarget {
                 .iter()
                 .any(|state| state.source == self.player.id.source && state.connected))
         .then_some(channel)
+    }
+}
+
+/// Actions on the per-remote details panel; the same order drives focus and hit tests.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RemoteDetailsAction {
+    #[default]
+    Back,
+    Rumble,
+    VolumeDown,
+    VolumeUp,
+    Test,
+    Calibrate,
+    Disconnect,
+}
+
+impl RemoteDetailsAction {
+    pub const ORDER: [Self; 7] = [
+        Self::Back,
+        Self::Rumble,
+        Self::VolumeDown,
+        Self::VolumeUp,
+        Self::Test,
+        Self::Calibrate,
+        Self::Disconnect,
+    ];
+
+    pub fn move_focus(self, input: Input) -> Self {
+        let step = match input {
+            Input::Left | Input::Up => Self::ORDER.len() - 1,
+            Input::Right | Input::Down => 1,
+            _ => return self,
+        };
+        let current = Self::ORDER
+            .iter()
+            .position(|item| *item == self)
+            .unwrap_or(0);
+        Self::ORDER[(current + step) % Self::ORDER.len()]
+    }
+
+    pub fn enabled(self, connected: bool, controls: RemoteSession) -> bool {
+        self == Self::Back
+            || (connected
+                && match self {
+                    Self::VolumeDown => controls.volume > 0,
+                    Self::VolumeUp => controls.volume < 10,
+                    _ => true,
+                })
+    }
+}
+
+/// Session controls are tied to the connection identity, never just the channel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RemoteSession {
+    pub rumble: bool,
+    pub volume: u8,
+}
+
+impl Default for RemoteSession {
+    fn default() -> Self {
+        Self {
+            rumble: true,
+            volume: 10,
+        }
+    }
+}
+
+impl RemoteSession {
+    pub fn adjust_volume(&mut self, up: bool) {
+        self.volume = if up {
+            (self.volume + 1).min(10)
+        } else {
+            self.volume.saturating_sub(1)
+        };
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CalibrationStatus {
+    Waiting(u8),
+    Measuring(u8),
+    Ready([u16; 3]),
+    NoSamples,
+}
+
+/// Observe a level pose without writing factory calibration. Match Reborn's
+/// five-second set-down delay and sixty valid samples, but bound stale reads.
+pub struct RemoteCalibration {
+    start_ms: u64,
+    count: u8,
+    sum: [u32; 3],
+}
+
+impl RemoteCalibration {
+    pub fn new(now_ms: u64) -> Self {
+        Self {
+            start_ms: now_ms,
+            count: 0,
+            sum: [0; 3],
+        }
+    }
+
+    pub fn sample(&mut self, now_ms: u64, accel: Option<[u16; 3]>) {
+        if matches!(self.status(now_ms), CalibrationStatus::Measuring(_))
+            && let Some(accel) = accel
+        {
+            self.count += 1;
+            for (sum, value) in self.sum.iter_mut().zip(accel) {
+                *sum += u32::from(value);
+            }
+        }
+    }
+
+    pub fn status(&self, now_ms: u64) -> CalibrationStatus {
+        let elapsed = now_ms.saturating_sub(self.start_ms);
+        if self.count == 60 {
+            CalibrationStatus::Ready(self.sum.map(|value| (value / 60) as u16))
+        } else if elapsed < 5000 {
+            CalibrationStatus::Waiting((5000 - elapsed).div_ceil(1000) as u8)
+        } else if elapsed < 12_000 {
+            CalibrationStatus::Measuring((u16::from(self.count) * 100 / 60) as u8)
+        } else {
+            CalibrationStatus::NoSamples
+        }
     }
 }
 
@@ -258,6 +386,7 @@ pub struct ControllerDashboard {
     connections: [ControllerConnection; 4],
     open: bool,
     discovery: Discovery,
+    remote_sessions: [Option<(ControllerId, RemoteSession)>; 4],
 }
 
 #[derive(Default)]
@@ -272,6 +401,26 @@ enum Discovery {
 }
 
 impl ControllerDashboard {
+    pub fn remote_session(&self, id: ControllerId) -> RemoteSession {
+        let ControllerSource::WiiBluetooth(channel) = id.source else {
+            return RemoteSession::default();
+        };
+        self.remote_sessions
+            .get(usize::from(channel))
+            .copied()
+            .flatten()
+            .filter(|(owner, _)| *owner == id)
+            .map_or_else(RemoteSession::default, |(_, session)| session)
+    }
+
+    pub fn set_remote_session(&mut self, id: ControllerId, session: RemoteSession) {
+        if let ControllerSource::WiiBluetooth(channel) = id.source
+            && let Some(entry) = self.remote_sessions.get_mut(usize::from(channel))
+        {
+            *entry = Some((id, session));
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -426,6 +575,52 @@ fn opens_dashboard(snapshot: &ControllerSnapshot) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_preferences_follow_identity_and_calibration_is_bounded() {
+        let id = |generation| ControllerId {
+            source: ControllerSource::WiiBluetooth(1),
+            generation,
+        };
+        let mut dashboard = ControllerDashboard::default();
+        let mut controls = RemoteSession::default();
+        controls.rumble = false;
+        for _ in 0..15 {
+            controls.adjust_volume(false);
+        }
+        assert_eq!(controls.volume, 0);
+        dashboard.set_remote_session(id(17), controls);
+        assert_eq!(dashboard.remote_session(id(17)), controls);
+        assert_eq!(dashboard.remote_session(id(18)), RemoteSession::default());
+        assert!(!RemoteDetailsAction::VolumeDown.enabled(true, controls));
+        assert!(RemoteDetailsAction::VolumeUp.enabled(true, controls));
+        assert!(!RemoteDetailsAction::Disconnect.enabled(false, controls));
+        assert!(RemoteDetailsAction::Back.enabled(false, controls));
+
+        let mut calibration = RemoteCalibration::new(100);
+        calibration.sample(5099, Some([9; 3]));
+        assert_eq!(calibration.status(5099), CalibrationStatus::Waiting(1));
+        calibration.sample(5100, None);
+        assert_eq!(calibration.status(5100), CalibrationStatus::Measuring(0));
+        for i in 0..60 {
+            calibration.sample(
+                5101 + i,
+                Some(if i < 30 {
+                    [120, 125, 156]
+                } else {
+                    [126, 129, 162]
+                }),
+            );
+        }
+        assert_eq!(
+            calibration.status(14000),
+            CalibrationStatus::Ready([123, 127, 159])
+        );
+        assert_eq!(
+            RemoteCalibration::new(100).status(12100),
+            CalibrationStatus::NoSamples
+        );
+    }
 
     #[test]
     fn home_roster_navigates_between_adjacent_find_and_test_buttons() {

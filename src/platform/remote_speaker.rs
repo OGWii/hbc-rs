@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use crate::remote_speaker::{Sound, TestFormat, encode_samples, test_tune};
+use crate::remote_speaker::{Sound, TestFormat, encode_samples, scale_samples, test_tune};
 
 use super::startup::WiiStartup;
 
@@ -15,12 +15,14 @@ impl Playback {
     pub fn start(
         channel: u8,
         sound: Sound,
+        volume: u8,
         startup: &mut WiiStartup,
     ) -> Result<Self, &'static str> {
-        let (format, samples) = match sound {
+        let (format, mut samples) = match sound {
             Sound::Tune(format) => (format, test_tune(format).map_err(|_| "Out of memory")?),
             Sound::Wav => (TestFormat::Adpcm, startup.load_speaker_wav()?),
         };
+        scale_samples(&mut samples, volume);
         let format_on_wire = match format {
             TestFormat::Adpcm => wpad_sys::SpeakerFormat::Adpcm6000,
             TestFormat::Pcm => wpad_sys::SpeakerFormat::Pcm3000,

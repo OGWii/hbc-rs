@@ -7,8 +7,9 @@ use ogc_controller::{
 
 use super::{Color, Frame, Rect, rect};
 use crate::controller_dashboard::{
-    ControllerDashboard, HomeRosterFocus, LiveControllerTest, LiveTestAction, SCAN_BLUETOOTH_LABEL,
-    WiiRemoteDetails, has_locator, wii_remote_channel,
+    CalibrationStatus, ControllerDashboard, HomeRosterFocus, LiveControllerTest, LiveTestAction,
+    RemoteDetailsAction, RemoteSession, SCAN_BLUETOOTH_LABEL, WiiRemoteDetails, has_locator,
+    wii_remote_channel,
 };
 
 const WHITE: Color = Color::rgb(249, 253, 255);
@@ -281,27 +282,52 @@ fn draw_controller_pairing_help(frame: &mut Frame, x: f32, y: f32) {
 }
 
 const DETAILS_WIDTH: f32 = 400.0;
-const DETAILS_TOP: f32 = 134.0;
+const DETAILS_TOP: f32 = 98.0;
 
 fn details_left(width: u16) -> f32 {
     (f32::from(width) - DETAILS_WIDTH) / 2.0
 }
 
-fn remote_details_back_bounds(width: u16) -> Rect {
-    rect(details_left(width) + 12.0, DETAILS_TOP + 143.0, 124.0, 28.0)
+fn remote_details_bounds(width: u16, action: RemoteDetailsAction) -> Rect {
+    use RemoteDetailsAction::*;
+    let x = details_left(width) + 12.0;
+    let (dx, dy, w) = match action {
+        Rumble => (0.0, 110.0, 164.0),
+        VolumeDown => (252.0, 110.0, 54.0),
+        VolumeUp => (319.0, 110.0, 56.0),
+        Test => (0.0, 150.0, 110.0),
+        Calibrate => (122.0, 150.0, 120.0),
+        Disconnect => (254.0, 150.0, 121.0),
+        Back => (0.0, 218.0, 124.0),
+    };
+    rect(x + dx, DETAILS_TOP + dy, w, 28.0)
+}
+
+pub fn remote_details_button_at(width: u16, x: f32, y: f32) -> Option<RemoteDetailsAction> {
+    RemoteDetailsAction::ORDER.into_iter().find(|action| {
+        let bounds = remote_details_bounds(width, *action);
+        (bounds.x..bounds.right()).contains(&x) && (bounds.y..bounds.bottom()).contains(&y)
+    })
 }
 
 pub fn remote_details_back_at(width: u16, x: f32, y: f32) -> bool {
-    let bounds = remote_details_back_bounds(width);
-    (bounds.x..bounds.right()).contains(&x) && (bounds.y..bounds.bottom()).contains(&y)
+    remote_details_button_at(width, x, y) == Some(RemoteDetailsAction::Back)
 }
 
-pub fn draw_wii_remote_details(frame: &mut Frame, slot: u8, details: Option<WiiRemoteDetails>) {
+pub fn draw_wii_remote_details(
+    frame: &mut Frame,
+    slot: u8,
+    details: Option<WiiRemoteDetails>,
+    controls: RemoteSession,
+    focus: RemoteDetailsAction,
+    calibration: Option<CalibrationStatus>,
+    message: Option<&str>,
+) {
     let x = details_left(frame.logical_width);
     let y = DETAILS_TOP;
     super::draw_home_gradient(
         frame,
-        rect(x, y, DETAILS_WIDTH, 185.0),
+        rect(x, y, DETAILS_WIDTH, 258.0),
         [
             super::Rgba(31, 70, 92, 255),
             super::Rgba(19, 39, 51, 255),
@@ -344,13 +370,47 @@ pub fn draw_wii_remote_details(frame: &mut Frame, slot: u8, details: Option<WiiR
             PALE,
         );
     }
-    home_roster_button(
-        frame,
-        remote_details_back_bounds(frame.logical_width),
-        "Back",
-        true,
-        true,
-    );
+    if details.is_some() {
+        let volume = alloc::format!("Vol {}/10", controls.volume);
+        label(frame, x + 186.0, y + 118.0, &volume, 0.74, WHITE);
+    }
+    for action in RemoteDetailsAction::ORDER {
+        use RemoteDetailsAction::*;
+        if details.is_none() && action != Back {
+            continue;
+        }
+        let caption = match action {
+            Back => "Back",
+            Rumble => {
+                if controls.rumble {
+                    "Rumble: On"
+                } else {
+                    "Rumble: Off"
+                }
+            }
+            VolumeDown => "-",
+            VolumeUp => "+",
+            Test => "Test",
+            Calibrate => "Calibrate",
+            Disconnect => "Disconnect",
+        };
+        home_roster_button(
+            frame,
+            remote_details_bounds(frame.logical_width, action),
+            caption,
+            action == focus,
+            action.enabled(details.is_some(), controls),
+        );
+    }
+    let calibration = calibration.map(|status| match status {
+        CalibrationStatus::Waiting(sec) => alloc::format!("Set the Remote down: {sec} s"),
+        CalibrationStatus::Measuring(pct) => alloc::format!("Measuring level: {pct}%"),
+        CalibrationStatus::Ready([x, y, z]) => alloc::format!("Level: {x}, {y}, {z}"),
+        CalibrationStatus::NoSamples => alloc::string::String::from("No valid motion samples"),
+    });
+    if let Some(status) = calibration.as_deref().or(message) {
+        label(frame, x + 12.0, y + 191.0, status, 0.93, WHITE);
+    }
 }
 
 const LIVE_TOP: f32 = 78.0;
@@ -926,7 +986,15 @@ mod overlay_tests {
             104,
             crate::controller_dashboard::WiiRemoteExtension::Nunchuk,
         );
-        draw_wii_remote_details(&mut frame, 1, Some(details));
+        draw_wii_remote_details(
+            &mut frame,
+            1,
+            Some(details),
+            RemoteSession::default(),
+            RemoteDetailsAction::Back,
+            Some(CalibrationStatus::Measuring(42)),
+            None,
+        );
         for label in [
             "Player 2 Wii Remote",
             "Battery",
@@ -934,13 +1002,36 @@ mod overlay_tests {
             "Extension",
             "Nunchuk",
             "Back",
+            "Rumble: On",
+            "Vol 10/10",
+            "Calibrate",
+            "Disconnect",
+            "Measuring level: 42%",
         ] {
             assert!(
                 frame.text_runs.iter().any(|run| run.value == label),
                 "{label}"
             );
         }
-        let back = remote_details_back_bounds(frame.logical_width);
+        for width in [640, 852] {
+            for action in RemoteDetailsAction::ORDER {
+                let bounds = remote_details_bounds(width, action);
+                assert_eq!(
+                    remote_details_button_at(width, bounds.x + 1.0, bounds.y + 1.0),
+                    Some(action)
+                );
+                for other in RemoteDetailsAction::ORDER {
+                    if action != other {
+                        assert!(
+                            bounds
+                                .intersect(remote_details_bounds(width, other))
+                                .is_none()
+                        );
+                    }
+                }
+            }
+        }
+        let back = remote_details_bounds(frame.logical_width, RemoteDetailsAction::Back);
         assert!(remote_details_back_at(
             frame.logical_width,
             back.x + 1.0,
@@ -953,7 +1044,15 @@ mod overlay_tests {
         ));
 
         frame.text_runs.clear();
-        draw_wii_remote_details(&mut frame, 1, None);
+        draw_wii_remote_details(
+            &mut frame,
+            1,
+            None,
+            RemoteSession::default(),
+            RemoteDetailsAction::Back,
+            None,
+            None,
+        );
         assert!(
             frame
                 .text_runs

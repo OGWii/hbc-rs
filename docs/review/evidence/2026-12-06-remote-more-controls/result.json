@@ -1,0 +1,35 @@
+{
+  "success": true,
+  "dolphin": "2609b / 3a5b374 Linux headless",
+  "dol_sha256": "e6d3f84cb4b1bc2429d65bd1233e37f78b65feddf8bc30420a53d74c8609128b",
+  "host_tests": 616,
+  "physical_wii_tested": false,
+  "cases": [
+    {
+      "case": "remote-more-actions",
+      "success": true,
+      "result": 0,
+      "events": [
+        "HBC_UI_EVENT v=1 name=controller_remote_details player=2 open=1 battery=Some(48) extension=Some(None)",
+        "HBC_UI_EVENT v=1 name=controller_rumble player=2 enabled=0",
+        "HBC_UI_EVENT v=1 name=controller_volume player=2 level=9",
+        "HBC_UI_EVENT v=1 name=controller_input_test player=2 open=1",
+        "HBC_UI_EVENT v=1 name=controller_input_test player=2 open=0"
+      ],
+      "screenshot_sha256": "e363da4293cb738394110cfcabe539b730b351fd28a5192db1e10439bf611839",
+      "calibration": "Dolphin displayed the countdown after returning from Test; sensor average checked on host.",
+      "acceleration_mode_dol_confirmed_rumble_volume_disconnect": true
+    },
+    {
+      "case": "remote-only-disconnect",
+      "success": true,
+      "result": 0,
+      "events": [
+        "HBC_UI_EVENT v=1 name=controller_disconnect player=2 submitted=1",
+        "HBC: Bluetooth event: BLUETOOTH HID DISCONNECTED"
+      ]
+    }
+  ],
+  "release_target_dol_sha256": "78c3153dae481bfd1f0750091a0515c0ffb92765df6da21d88a58cd0d0021052",
+  "scope": "Earlier capture exercises Test return. A subsequent Dolphin run with explicit acceleration-mode setup verifies rumble, speaker level, calibration countdown, and single-remote disconnect, not a completed calibration. Restoring ordinary reporting if the channel is replaced was checked in the integrated build."
+}

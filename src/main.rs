@@ -2436,11 +2436,97 @@ fn start_controller_discovery(
 }
 
 #[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
+struct RemoteRumblePulse {
+    id: ogc_controller::ControllerId,
+    channel: u8,
+    deadline: u64,
+}
+
+#[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
+impl RemoteRumblePulse {
+    fn start(id: ogc_controller::ControllerId, now: u64, millis: u64) -> Option<Self> {
+        let ogc_controller::ControllerSource::WiiBluetooth(channel) = id.source else {
+            return None;
+        };
+        if !hbc_rs::platform::input::controller_is_current(id)
+            || wpad_sys::rumble(i32::from(channel), 1) != wpad_sys::WPAD_ERR_NONE as i32
+        {
+            return None;
+        }
+        Some(Self {
+            id,
+            channel,
+            deadline: now.saturating_add(millis * (ogc_lwp::sys::TICKS_PER_SECOND / 1000)),
+        })
+    }
+}
+
+#[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
+impl Drop for RemoteRumblePulse {
+    fn drop(&mut self) {
+        if hbc_rs::platform::input::controller_is_current(self.id) {
+            let _ = wpad_sys::rumble(i32::from(self.channel), 0);
+        }
+    }
+}
+
+#[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
+struct RemoteCalibrationCapture {
+    channel: u8,
+    restore_format: bool,
+    state: hbc_rs::controller_dashboard::RemoteCalibration,
+}
+
+#[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
+impl RemoteCalibrationCapture {
+    fn new(
+        id: ogc_controller::ControllerId,
+        channel: u8,
+        now_ms: u64,
+    ) -> Result<Self, &'static str> {
+        if !hbc_rs::platform::input::controller_is_current(id) {
+            return Err("Wii Remote unavailable");
+        }
+        // Request a motion report mode while sampling. This avoids retaining
+        // a buttons-only report and restores HBC's normal IR mode afterward.
+        if wpad_sys::set_data_format(i32::from(channel), wpad_sys::WPAD_FMT_BTNS_ACC)
+            != wpad_sys::WPAD_ERR_NONE as i32
+        {
+            let _ = wpad_sys::set_data_format(i32::from(channel), wpad_sys::WPAD_FMT_BTNS_ACC_IR);
+            return Err("Could not request Wii Remote motion data");
+        }
+        Ok(Self {
+            channel,
+            restore_format: true,
+            state: hbc_rs::controller_dashboard::RemoteCalibration::new(now_ms),
+        })
+    }
+
+    fn restore(&mut self) {
+        if core::mem::take(&mut self.restore_format) {
+            // This channel reporting mode is app-owned. Restore the normal
+            // mode even after a link closes so the next Remote won't inherit
+            // the temporary acceleration-only mode.
+            let _ =
+                wpad_sys::set_data_format(i32::from(self.channel), wpad_sys::WPAD_FMT_BTNS_ACC_IR);
+        }
+    }
+}
+
+#[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
+impl Drop for RemoteCalibrationCapture {
+    fn drop(&mut self) {
+        self.restore();
+    }
+}
+
+#[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
 struct ControllerLocator {
     id: ogc_controller::ControllerId,
     player: u8,
     deadline: u64,
     speaker: Option<hbc_rs::platform::remote_speaker::Playback>,
+    _pulse: Option<RemoteRumblePulse>,
 }
 
 #[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
@@ -2449,6 +2535,7 @@ impl ControllerLocator {
         id: ogc_controller::ControllerId,
         player: u8,
         now: u64,
+        controls: hbc_rs::controller_dashboard::RemoteSession,
         startup: &mut hbc_rs::platform::startup::WiiStartup,
     ) -> Result<Self, &'static str> {
         use hbc_rs::{
@@ -2458,12 +2545,18 @@ impl ControllerLocator {
         if !input::controller_is_current(id) {
             return Err("That controller is no longer connected.");
         }
+        let mut pulse = None;
         let speaker = if let ogc_controller::ControllerSource::WiiBluetooth(channel) = id.source {
-            Some(Playback::start(
+            let stream = Playback::start(
                 channel,
                 Sound::Tune(TestFormat::Adpcm),
+                controls.volume,
                 startup,
-            )?)
+            )?;
+            if controls.rumble {
+                pulse = RemoteRumblePulse::start(id, now, 1000);
+            }
+            Some(stream)
         } else {
             if !input::set_controller_locator(id, player, true) {
                 return Err("Could not signal that controller.");
@@ -2474,6 +2567,7 @@ impl ControllerLocator {
             id,
             player,
             speaker,
+            _pulse: pulse,
             deadline: now.saturating_add(2 * ogc_lwp::sys::TICKS_PER_SECOND),
         })
     }
@@ -2542,13 +2636,19 @@ fn run_home_overlay(
     let mut action = Action::None;
     use hbc_rs::controller_dashboard::{
         HomeRosterAction, HomeRosterFocus, LiveControllerTest, LiveTestAction,
-        WiiRemoteDetailsTarget,
+        RemoteDetailsAction, WiiRemoteDetailsTarget,
     };
     let mut roster_focus = HomeRosterFocus::default();
     let mut locator = None::<ControllerLocator>;
     let mut locate_status = None::<&'static str>;
     let mut live_test = None::<LiveControllerTest>;
     let mut remote_details = None::<WiiRemoteDetailsTarget>;
+    let mut remote_details_focus = RemoteDetailsAction::default();
+    let mut remote_details_message = None;
+    let mut return_to_remote_details = None;
+    let mut remote_calibration = None::<RemoteCalibrationCapture>;
+    let mut remote_pulse = None::<RemoteRumblePulse>;
+    let mut volume_preview = None::<hbc_rs::platform::remote_speaker::Playback>;
     if dashboard.is_open() {
         overlay.focus_controllers();
     }
@@ -2620,21 +2720,81 @@ fn run_home_overlay(
             let viewing_details = closing.is_none() && remote_details.is_some();
             let leaving_details_home =
                 viewing_details && frame.pressed.contains(&hbc_rs::app::Input::Home);
+            let now_ms = now / (ogc_lwp::sys::TICKS_PER_SECOND / 1000);
+            if remote_pulse
+                .as_ref()
+                .is_some_and(|pulse| now >= pulse.deadline)
+            {
+                remote_pulse = None;
+            }
+            if volume_preview
+                .as_ref()
+                .is_some_and(|stream| !stream.pending())
+            {
+                volume_preview = None;
+            }
             if viewing_details && let Some(target) = remote_details {
-                use hbc_rs::app::Input;
-                let clicked_back = frame.pointer_pressed
-                    && frame.pointer.is_some_and(|point| {
-                        hbc_rs::render::remote_details_back_at(
+                use hbc_rs::{
+                    app::Input,
+                    remote_speaker::{Sound, TestFormat},
+                };
+                let id = target.player().id;
+                let channel = target
+                    .channel(&snapshot)
+                    .filter(|_| input::controller_is_current(id));
+                let mut controls = dashboard.remote_session(id);
+                if let Some(calibration) = remote_calibration.as_mut() {
+                    use hbc_rs::controller_dashboard::CalibrationStatus;
+                    let before = calibration.state.status(now_ms);
+                    calibration
+                        .state
+                        .sample(now_ms, channel.and_then(remote_acceleration));
+                    let status = calibration.state.status(now_ms);
+                    if matches!(
+                        status,
+                        CalibrationStatus::Ready(_) | CalibrationStatus::NoSamples
+                    ) {
+                        calibration.restore();
+                    }
+                    if !matches!(before, CalibrationStatus::Ready(_))
+                        && matches!(status, CalibrationStatus::Ready(_))
+                    {
+                        ogc_system::report(format_args!(
+                            "HBC_UI_EVENT v=1 name=controller_calibration player={} samples=60\n",
+                            target.slot + 1,
+                        ));
+                    }
+                }
+                for key in &frame.pressed {
+                    let old_focus = remote_details_focus;
+                    for _ in RemoteDetailsAction::ORDER {
+                        remote_details_focus = remote_details_focus.move_focus(*key);
+                        if remote_details_focus == old_focus
+                            || remote_details_focus.enabled(channel.is_some(), controls)
+                        {
+                            break;
+                        }
+                    }
+                }
+                let activate = if leaving_details_home || frame.pressed.contains(&Input::Back) {
+                    Some(RemoteDetailsAction::Back)
+                } else if frame.pointer_pressed {
+                    frame.pointer.and_then(|point| {
+                        hbc_rs::render::remote_details_button_at(
                             HOME_WIDTH,
                             f32::from(point.x),
                             f32::from(point.y),
                         )
-                    });
-                if leaving_details_home
-                    || frame.pressed.contains(&Input::Back)
-                    || (frame.pointer.is_none() && frame.pressed.contains(&Input::Confirm))
-                    || clicked_back
-                {
+                    })
+                } else if frame.pressed.contains(&Input::Confirm) && frame.pointer.is_none() {
+                    Some(remote_details_focus)
+                } else {
+                    None
+                };
+                if activate == Some(RemoteDetailsAction::Back) {
+                    volume_preview = None;
+                    remote_pulse = None;
+                    remote_calibration = None;
                     remote_details = None;
                     if !leaving_details_home {
                         dashboard.open_panel();
@@ -2643,10 +2803,101 @@ fn run_home_overlay(
                         "HBC_UI_EVENT v=1 name=controller_remote_details player={} open=0\n",
                         target.slot + 1,
                     ));
+                } else if let (Some(button), Some(channel)) = (
+                    activate.filter(|item| item.enabled(channel.is_some(), controls)),
+                    channel,
+                ) {
+                    remote_details_focus = button;
+                    remote_details_message = None;
+                    match button {
+                        RemoteDetailsAction::Rumble => {
+                            drop(remote_pulse.take());
+                            controls.rumble = !controls.rumble;
+                            dashboard.set_remote_session(id, controls);
+                            ogc_system::report(format_args!(
+                                "HBC_UI_EVENT v=1 name=controller_rumble player={} enabled={}\n",
+                                target.slot + 1,
+                                u8::from(controls.rumble),
+                            ));
+                            if controls.rumble {
+                                remote_pulse = RemoteRumblePulse::start(id, now, 180);
+                                if remote_pulse.is_none() {
+                                    remote_details_message =
+                                        Some("Wii Remote did not accept rumble");
+                                }
+                            } else {
+                                let _ = wpad_sys::rumble(i32::from(channel), 0);
+                            }
+                        }
+                        RemoteDetailsAction::VolumeDown | RemoteDetailsAction::VolumeUp => {
+                            controls.adjust_volume(button == RemoteDetailsAction::VolumeUp);
+                            dashboard.set_remote_session(id, controls);
+                            ogc_system::report(format_args!(
+                                "HBC_UI_EVENT v=1 name=controller_volume player={} level={}\n",
+                                target.slot + 1,
+                                controls.volume,
+                            ));
+                            drop(volume_preview.take());
+                            if controls.volume != 0 {
+                                match hbc_rs::platform::remote_speaker::Playback::start(
+                                    channel,
+                                    Sound::Tune(TestFormat::Adpcm),
+                                    controls.volume,
+                                    startup,
+                                ) {
+                                    Ok(stream) => volume_preview = Some(stream),
+                                    Err(message) => remote_details_message = Some(message),
+                                }
+                            }
+                        }
+                        RemoteDetailsAction::Test => {
+                            volume_preview = None;
+                            remote_pulse = None;
+                            remote_calibration = None;
+                            remote_details = None;
+                            return_to_remote_details = Some(target);
+                            live_test = Some(LiveControllerTest::new(target.player(), target.slot));
+                            ogc_system::report(format_args!(
+                                "HBC_UI_EVENT v=1 name=controller_input_test player={} open=1\n",
+                                target.slot + 1,
+                            ));
+                        }
+                        RemoteDetailsAction::Calibrate => {
+                            volume_preview = None;
+                            remote_pulse = None;
+                            drop(remote_calibration.take());
+                            match RemoteCalibrationCapture::new(id, channel, now_ms) {
+                                Ok(capture) => remote_calibration = Some(capture),
+                                Err(message) => remote_details_message = Some(message),
+                            }
+                        }
+                        RemoteDetailsAction::Disconnect => {
+                            volume_preview = None;
+                            remote_pulse = None;
+                            remote_calibration = None;
+                            if wpad_sys::disconnect(i32::from(channel))
+                                == wpad_sys::WPAD_ERR_NONE as i32
+                            {
+                                remote_details = None;
+                                dashboard.open_panel();
+                                locate_status = Some("Wii Remote disconnect requested.");
+                                ogc_system::report(format_args!(
+                                    "HBC_UI_EVENT v=1 name=controller_disconnect player={} submitted=1\n",
+                                    target.slot + 1,
+                                ));
+                            } else {
+                                remote_details_message =
+                                    Some("Could not disconnect this Wii Remote");
+                            }
+                        }
+                        RemoteDetailsAction::Back => {}
+                    }
                 }
             }
-            let testing_input =
-                closing.is_none() && overlay.page() == Page::Strip && live_test.is_some();
+            let testing_input = closing.is_none()
+                && !viewing_details
+                && overlay.page() == Page::Strip
+                && live_test.is_some();
             if testing_input && let Some(test) = live_test.as_mut() {
                 let speaker_channel = live_test_speaker_channel(test, &snapshot);
                 let speaker_held = speaker_channel.is_some_and(|channel| {
@@ -2679,7 +2930,11 @@ fn run_home_overlay(
                             test.slot + 1
                         ));
                         live_test = None;
-                        dashboard.open_panel();
+                        if let Some(target) = return_to_remote_details.take() {
+                            remote_details = Some(target);
+                        } else {
+                            dashboard.open_panel();
+                        }
                     }
                     LiveTestAction::Speaker => {
                         if let Some(channel) = speaker_channel
@@ -2749,6 +3004,8 @@ fn run_home_overlay(
                     {
                         dashboard.close_panel();
                         remote_details = Some(target);
+                        remote_details_focus = RemoteDetailsAction::Back;
+                        remote_details_message = None;
                         let details = controller_remote_details(channel);
                         ogc_system::report(format_args!(
                             "HBC_UI_EVENT v=1 name=controller_remote_details player={} open=1 battery={:?} extension={:?}\n",
@@ -2786,7 +3043,13 @@ fn run_home_overlay(
                                 dashboard.connections()[slot],
                             ) =>
                         {
-                            match ControllerLocator::start(player.id, index + 1, now, startup) {
+                            match ControllerLocator::start(
+                                player.id,
+                                index + 1,
+                                now,
+                                dashboard.remote_session(player.id),
+                                startup,
+                            ) {
                                 Ok(signal) => {
                                     locator = Some(signal);
                                     ogc_system::report(format_args!(
@@ -2931,7 +3194,14 @@ fn run_home_overlay(
                         Request::TestSpeaker(channel, sound) => {
                             drop(speaker.take());
                             match hbc_rs::platform::remote_speaker::Playback::start(
-                                channel, sound, startup,
+                                channel,
+                                sound,
+                                snapshot
+                                    .controller_id(ogc_controller::ControllerSource::WiiBluetooth(
+                                        channel,
+                                    ))
+                                    .map_or(10, |id| dashboard.remote_session(id).volume),
+                                startup,
                             ) {
                                 Ok(stream) => {
                                     overlay.set_speaker_status("Speaker test submitted");
@@ -3127,6 +3397,12 @@ fn run_home_overlay(
                         target
                             .channel(&snapshot)
                             .and_then(controller_remote_details),
+                        dashboard.remote_session(target.player().id),
+                        remote_details_focus,
+                        remote_calibration
+                            .as_ref()
+                            .map(|cal| cal.state.status(now_ms)),
+                        remote_details_message,
                     );
                 } else if closing.is_none()
                     && overlay.page() == Page::Strip
@@ -3172,6 +3448,25 @@ fn run_home_overlay(
     });
     ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=home_overlay open=0\n"));
     result
+}
+
+#[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
+fn remote_acceleration(channel: u8) -> Option<[u16; 3]> {
+    let data = wpad_sys::data(i32::from(channel));
+    if data.is_null() {
+        return None;
+    }
+    let irq = ogc_irq::irq_disable();
+    // SAFETY: WPAD returns a static slot; copy only initialized telemetry
+    // with interrupts disabled so the producer cannot replace the sample.
+    let sample = unsafe {
+        let data = &*data;
+        (data.err == wpad_sys::WPAD_ERR_NONE as i16
+            && data.data_present & wpad_sys::WPAD_DATA_ACCEL != 0)
+            .then_some([data.accel.x, data.accel.y, data.accel.z])
+    };
+    ogc_irq::irq_restore(irq);
+    sample
 }
 
 #[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]

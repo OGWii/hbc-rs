@@ -102,6 +102,18 @@ pub fn test_tune(format: TestFormat) -> Result<Vec<i16>, alloc::collections::Try
 }
 
 /// Encode samples for the Wii Remote speaker. ADPCM starts with a fresh decoder.
+/// Session volume for HBC playback only; it does not alter Wii settings.
+pub fn scale_samples(samples: &mut [i16], volume: u8) {
+    let gain = i32::from(volume.min(10));
+    if gain < 10 {
+        for sample in samples {
+            let value = i32::from(*sample) * gain;
+            // Round toward the nearest sample, including symmetric negative signals.
+            *sample = ((value + 5 * value.signum()) / 10) as i16;
+        }
+    }
+}
+
 pub fn encode_samples(
     format: TestFormat,
     samples: &[i16],
@@ -146,6 +158,17 @@ pub fn encode_samples(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_volume_scales_samples_with_bounded_symmetric_gain() {
+        let mut samples = [-32768, -5, 0, 5, 32767];
+        scale_samples(&mut samples, 11);
+        assert_eq!(samples, [-32768, -5, 0, 5, 32767]);
+        scale_samples(&mut samples, 5);
+        assert_eq!(samples, [-16384, -3, 0, 3, 16384]);
+        scale_samples(&mut samples, 0);
+        assert_eq!(samples, [0; 5]);
+    }
 
     #[test]
     fn encodes_pcm_and_reborn_adpcm_samples() {
