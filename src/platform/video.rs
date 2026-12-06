@@ -648,6 +648,9 @@ struct PreparedVi {
 }
 
 fn prepare_vi(widescreen: bool) -> Result<PreparedVi, VideoError> {
+    // The CPU startup screen already owns VI in diagnostic builds.
+    // Reinitializing VI here resets the live retrace and flush state.
+    #[cfg(not(feature = "startup-diagnostics"))]
     ogc_video::init();
     #[cfg(feature = "startup-diagnostics")]
     super::diagnostics::mark_fp_state("FP AFTER VIDEO INIT ON", "FP AFTER VIDEO INIT OFF");
