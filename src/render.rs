@@ -1524,6 +1524,145 @@ fn progress_label(percent: u8) -> ([u8; 4], usize) {
     (label, length)
 }
 
+/// Small, original 2D artwork based on the Mii's decoded appearance.
+fn draw_mii_portrait(frame: &mut Frame, x: f32, y: f32, mii: crate::mii_picker::Appearance) {
+    fn shade(palette: &[[u8; 3]], index: u8) -> Color {
+        let [r, g, b] = palette.get(index as usize).copied().unwrap_or(palette[0]);
+        Color::rgb(r, g, b)
+    }
+
+    let skin = shade(
+        &[
+            [255, 224, 183],
+            [247, 194, 138],
+            [236, 170, 112],
+            [207, 135, 89],
+            [159, 100, 66],
+            [112, 66, 47],
+        ],
+        mii.skin,
+    );
+    let hair = shade(
+        &[
+            [40, 33, 31],
+            [74, 43, 29],
+            [103, 57, 36],
+            [145, 71, 33],
+            [83, 79, 74],
+            [171, 126, 66],
+            [208, 153, 65],
+            [241, 208, 101],
+        ],
+        mii.hair,
+    );
+    let shirt = shade(
+        &[
+            [230, 59, 63],
+            [245, 139, 39],
+            [243, 209, 62],
+            [137, 207, 65],
+            [52, 147, 75],
+            [54, 94, 197],
+            [68, 181, 236],
+            [232, 105, 170],
+            [127, 82, 188],
+            [140, 93, 68],
+            [231, 236, 236],
+            [52, 56, 64],
+        ],
+        mii.shirt,
+    );
+    let eye = shade(
+        &[
+            [40, 34, 29],
+            [109, 63, 33],
+            [109, 119, 128],
+            [57, 93, 147],
+            [115, 133, 77],
+            [92, 65, 52],
+        ],
+        mii.eyes,
+    );
+    let ink = Color::rgb(54, 40, 39);
+    let lip = Color::rgb(142, 69, 72);
+    let face_width = [9.0, 10.2, 9.4, 10.8, 8.8, 8.2, 9.7, 9.4][mii.face as usize % 8];
+
+    // Quantized scanlines keep each ellipse to a small, bounded number of quads.
+    let mut oval = |px: f32, py: f32, rx: f32, ry: f32, color| {
+        let bands = (libm::ceilf(ry) as usize).clamp(2, 12);
+        let height = (2.0 * ry) / bands as f32;
+        for band in 0..bands {
+            let dy = ((band as f32 + 0.5) * height - ry) / ry;
+            let width = rx * libm::sqrtf(1.0 - dy * dy);
+            frame.fill(
+                rect(
+                    x + px - width,
+                    y + py - ry + band as f32 * height,
+                    2.0 * width,
+                    height,
+                ),
+                color,
+            );
+        }
+    };
+
+    oval(0.0, 27.5, 10.8, 5.0, shirt);
+    if mii.hair_style >= 28 && mii.hair_style % 4 != 0 {
+        oval(0.0, 15.0, face_width + 1.3, 12.5, hair);
+    }
+    oval(-face_width + 0.3, 14.5, 2.2, 3.4, skin);
+    oval(face_width - 0.3, 14.5, 2.2, 3.4, skin);
+    oval(0.0, 15.0, face_width, 11.8, skin);
+    if mii.beard != 0 {
+        oval(0.0, 22.1, 6.2, 3.7, hair);
+    }
+    let part = if mii.hair_flip { -1.0 } else { 1.0 };
+    if mii.hair_style != 33 {
+        oval(
+            part * (mii.hair_style % 3) as f32,
+            6.1,
+            face_width + 0.6,
+            4.2 + (mii.hair_style % 4) as f32 * 0.6,
+            hair,
+        );
+        if mii.hair_style % 3 == 0 {
+            oval(-3.6 * part, 8.4, 4.8, 2.4, hair);
+        }
+    }
+    for px in [-4.1, 4.1] {
+        if mii.glasses != 0 {
+            oval(px, 14.3, 3.8, 3.1, ink);
+            oval(px, 14.3, 3.0, 2.3, skin);
+        }
+        let aperture = 1.15 + (mii.eye_style % 4) as f32 * 0.24;
+        oval(px, 13.9, 2.1, aperture, Color::rgb(255, 251, 240));
+        oval(px, 13.9, 1.12, aperture, eye);
+        oval(px, 10.8, 2.25, 0.67, hair);
+    }
+    oval(
+        0.0,
+        17.1,
+        1.35,
+        1.3,
+        Color::rgb(
+            skin.red.saturating_sub(24),
+            skin.green.saturating_sub(24),
+            skin.blue.saturating_sub(19),
+        ),
+    );
+    if mii.mustache != 0 {
+        oval(-1.5, 19.5, 2.0, 1.2, hair);
+        oval(1.5, 19.5, 2.0, 1.2, hair);
+    }
+    oval(
+        0.0,
+        21.3,
+        2.6,
+        0.75 + (mii.mouth_style % 3) as f32 * 0.26,
+        lip,
+    );
+}
+
 pub fn browser_frame(controller: &AppController, catalog: &[AppEntry]) -> Frame {
     browser_frame_with_theme(controller, catalog, None)
 }
@@ -1791,13 +1930,14 @@ pub fn browser_frame_with_language(
                 let y = 110.0 + (cell / crate::mii_picker::COLUMNS) as f32 * 68.0;
                 let bounds = frame.compact_button(
                     x,
-                    y,
+                    y + 32.0,
                     100.0,
                     picker.focused_cell() == cell,
                     &entry.name,
                     text_color,
                 );
-                frame.hit_target(PointerTarget::MiiCell(cell), bounds);
+                draw_mii_portrait(&mut frame, x + 50.0, y, entry.appearance);
+                frame.hit_target(PointerTarget::MiiCell(cell), rect(x, y, bounds.width, 60.0));
             }
             if picker.pages() > 1 {
                 for (x, forward, caption) in

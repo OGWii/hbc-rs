@@ -665,6 +665,8 @@ pub(crate) struct RebornStatusSnapshot<'a> {
     pub total: u32,
     pub transfer_style: &'a str,
     pub log: Option<crate::netlog::Target>,
+    pub usb_gecko_ready: bool,
+    pub mii_picker: crate::mii_picker::PickerMetrics,
     pub lastlog: Option<crate::lastlog::Status>,
     pub crash: Option<alloc::string::String>,
     pub upload: Option<(UploadCompletion, u64)>,
@@ -698,6 +700,8 @@ pub(crate) fn reborn_status_json(snapshot: RebornStatusSnapshot<'_>) -> alloc::s
         total,
         transfer_style,
         log,
+        usb_gecko_ready,
+        mii_picker,
         lastlog,
         crash,
         upload,
@@ -740,8 +744,9 @@ pub(crate) fn reborn_status_json(snapshot: RebornStatusSnapshot<'_>) -> alloc::s
     }
     inserted.push(']');
     let startup = startup.json();
+    let mii_picker = mii_picker.json();
     alloc::format!(
-        "{{\"version\":\"{version}\",\"proto\":6,\"ios\":{ios},\"ios_revision\":{ios_revision},\"ahbprot\":{ahbprot},\"arena1_free\":{arena1_free},\"arena2_free\":{arena2_free},\"heap_free\":{heap_free},\"tcp_stack_used\":{tcp_stack_used},\"tcp_stack_size\":{tcp_stack_size},\"init_ms\":{init_ms},\"scan_ms\":{scan_ms},\"ip\":{ip},\"net_starts\":{net_starts},\"apps\":{apps},\"device\":{device},\"inserted\":{inserted},\"log\":{log},\"lastlog\":{lastlog},\"crash\":{crash},\"upload\":{upload},\"network\":\"{network}\",\"receive\":{{\"completed\":{completed},\"total\":{total}}},\"transfer_style\":\"{transfer_style}\",\"time\":{time},\"uptime_ms\":{uptime_ms},\"startup\":{startup}}}"
+        "{{\"version\":\"{version}\",\"proto\":6,\"ios\":{ios},\"ios_revision\":{ios_revision},\"ahbprot\":{ahbprot},\"arena1_free\":{arena1_free},\"arena2_free\":{arena2_free},\"heap_free\":{heap_free},\"tcp_stack_used\":{tcp_stack_used},\"tcp_stack_size\":{tcp_stack_size},\"init_ms\":{init_ms},\"scan_ms\":{scan_ms},\"ip\":{ip},\"net_starts\":{net_starts},\"apps\":{apps},\"device\":{device},\"inserted\":{inserted},\"log\":{log},\"lastlog\":{lastlog},\"crash\":{crash},\"upload\":{upload},\"network\":\"{network}\",\"receive\":{{\"completed\":{completed},\"total\":{total}}},\"transfer_style\":\"{transfer_style}\",\"time\":{time},\"uptime_ms\":{uptime_ms},\"startup\":{startup},\"usb_gecko_ready\":{usb_gecko_ready},\"mii_picker\":{mii_picker}}}"
     )
 }
 
@@ -1384,6 +1389,8 @@ mod tests {
                     address: [192, 168, 1, 82],
                     port: 4405,
                 }),
+                usb_gecko_ready: true,
+                mii_picker: crate::mii_picker::PickerMetrics::default(),
                 lastlog: Some(crate::lastlog::Status {
                     why: "fatal",
                     bytes: 5,
@@ -1391,7 +1398,7 @@ mod tests {
                 crash: Some(String::from("{\"kind\":\"fatal\"}")),
                 upload: None,
             }),
-            r#"{"version":"1.2.3","proto":6,"ios":58,"ios_revision":6432,"ahbprot":true,"arena1_free":4096,"arena2_free":8192,"heap_free":1024,"tcp_stack_used":736,"tcp_stack_size":32768,"init_ms":2510,"scan_ms":82,"ip":"192.168.1.20","net_starts":2,"apps":17,"device":"usb2","inserted":["sd","usb2"],"log":"192.168.1.82:4405","lastlog":{"why":"fatal","bytes":5},"crash":{"kind":"fatal"},"upload":null,"network":"receiving","receive":{"completed":31,"total":64},"transfer_style":"scroll","time":1790100000,"uptime_ms":1234,"startup":{"audio":0,"video":12,"gfx":13,"theme":20,"settings":65,"controls_cursors":66,"apps_thread":67,"browser":68,"first_frame":99}}"#
+            r#"{"version":"1.2.3","proto":6,"ios":58,"ios_revision":6432,"ahbprot":true,"arena1_free":4096,"arena2_free":8192,"heap_free":1024,"tcp_stack_used":736,"tcp_stack_size":32768,"init_ms":2510,"scan_ms":82,"ip":"192.168.1.20","net_starts":2,"apps":17,"device":"usb2","inserted":["sd","usb2"],"log":"192.168.1.82:4405","lastlog":{"why":"fatal","bytes":5},"crash":{"kind":"fatal"},"upload":null,"network":"receiving","receive":{"completed":31,"total":64},"transfer_style":"scroll","time":1790100000,"uptime_ms":1234,"startup":{"audio":0,"video":12,"gfx":13,"theme":20,"settings":65,"controls_cursors":66,"apps_thread":67,"browser":68,"first_frame":99},"usb_gecko_ready":true,"mii_picker":{"open":false,"miis":0,"page":0,"pages":0,"heads":0,"portraits":0,"focus":-1,"tip":-1,"load":null,"save":null}}"#
         );
         assert_eq!(
             reborn_status_json(RebornStatusSnapshot {
@@ -1419,11 +1426,13 @@ mod tests {
                 total: 0,
                 transfer_style: "none",
                 log: None,
+                usb_gecko_ready: false,
+                mii_picker: crate::mii_picker::PickerMetrics::default(),
                 lastlog: None,
                 crash: None,
                 upload: None,
             }),
-            r#"{"version":"1.2.3","proto":6,"ios":0,"ios_revision":0,"ahbprot":false,"arena1_free":0,"arena2_free":0,"heap_free":0,"tcp_stack_used":0,"tcp_stack_size":0,"init_ms":0,"scan_ms":0,"ip":"0.0.0.0","net_starts":0,"apps":0,"device":null,"inserted":[],"log":null,"lastlog":null,"crash":null,"upload":null,"network":"network_unavailable","receive":{"completed":0,"total":0},"transfer_style":"none","time":0,"uptime_ms":0,"startup":{}}"#
+            r#"{"version":"1.2.3","proto":6,"ios":0,"ios_revision":0,"ahbprot":false,"arena1_free":0,"arena2_free":0,"heap_free":0,"tcp_stack_used":0,"tcp_stack_size":0,"init_ms":0,"scan_ms":0,"ip":"0.0.0.0","net_starts":0,"apps":0,"device":null,"inserted":[],"log":null,"lastlog":null,"crash":null,"upload":null,"network":"network_unavailable","receive":{"completed":0,"total":0},"transfer_style":"none","time":0,"uptime_ms":0,"startup":{},"usb_gecko_ready":false,"mii_picker":{"open":false,"miis":0,"page":0,"pages":0,"heads":0,"portraits":0,"focus":-1,"tip":-1,"load":null,"save":null}}"#
         );
     }
 

@@ -43,6 +43,8 @@ fn status() -> String {
         total: 0,
         transfer_style: "truncate",
         log: None,
+        usb_gecko_ready: false,
+        mii_picker: crate::mii_picker::PickerMetrics::default(),
         lastlog: lastlog::status(),
         crash: crash_report::json(),
         upload: None,

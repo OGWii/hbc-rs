@@ -163,6 +163,15 @@ impl AppRuntime {
     #[cfg(any(target_arch = "powerpc", test))]
     pub(crate) fn show_mii_picker(&mut self, entries: Vec<crate::mii_picker::MiiEntry>) {
         self.controller.show_mii_picker(entries);
+        #[cfg(target_arch = "powerpc")]
+        self.publish_mii_picker();
+    }
+
+    #[cfg(target_arch = "powerpc")]
+    fn publish_mii_picker(&self) {
+        crate::platform::wiiload::publish_mii_picker(
+            self.controller.mii_picker.view(self.controller.screen == Screen::MiiPicker),
+        );
     }
 
     pub fn settings(&self) -> &SettingsState {
@@ -442,6 +451,8 @@ impl AppRuntime {
     }
 
     fn sync_settings(&mut self) {
+        #[cfg(target_arch = "powerpc")]
+        self.publish_mii_picker();
         let current = self.settings.current_mut();
         current.sort_order = match self.controller.sort {
             crate::catalog::SortOrder::Name => 0,

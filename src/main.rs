@@ -1709,22 +1709,20 @@ fn run_hbc(
                 continue;
             }
             if action == hbc_rs::app::Action::SaveMiiChoice {
+                let start = ogc_lwp::sys::now_ticks();
                 match startup
                     .runtime_mut()
                     .save_settings_if_dirty(hbc_rs::platform::settings::save)
                 {
-                    Ok(changed) => ogc_system::report(format_args!(
-                        "HBC_UI_EVENT v=1 name=mii_choice status=persisted changed={changed}\n"
-                    )),
+                    Ok(_) => hbc_rs::platform::wiiload::record_mii_save("persisted", start),
                     Err(hbc_rs::runtime::SettingsSaveError::PreviousLoadFailed) => {
-                        ogc_system::report(format_args!(
-                            "HBC_UI_EVENT v=1 name=mii_choice status=session_only\n"
-                        ));
+                        hbc_rs::platform::wiiload::record_mii_save("session_only", start);
                         startup.runtime_mut().show_notice(
                             "Mii selected for this session. Settings cannot be saved here.",
                         );
                     }
                     Err(error) => {
+                        hbc_rs::platform::wiiload::record_mii_save("io_error", start);
                         ogc_system::report(format_args!(
                             "HBC: Mii selection save failed: {error:?}\n"
                         ));

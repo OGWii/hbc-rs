@@ -1,0 +1,28 @@
+{
+  "success": true,
+  "physical_wii_tested": false,
+  "dolphin_version": "2609b source, 3a5b374, Linux headless",
+  "dol_sha256": "9b4c681d3b2f7e7620fe69f9ec12b4af3d4eca93c8fec858d26e99eb08faa1ba",
+  "fixture_sha256": "59bee59638ec7f9ef7d947a9f6c5f22e1fd21d93276fa43042870be7146a813c",
+  "cases": [
+    {
+      "case": "mii-portraits-and-metrics",
+      "result": 0,
+      "success": true,
+      "open_event_entries": 20,
+      "first_page_portraits": 15,
+      "second_page_portraits": 5,
+      "reopened_focus": 16,
+      "save_outcome": "session_only",
+      "load_ms": 102,
+      "save_ms": 0,
+      "screenshot_sha256": "761d775aec72bf34d10ad6aed58d74b0d5e0aadaf18dd5418ecc6511d023d38d",
+      "database_unchanged": true,
+      "screenshot_reviewed": true
+    }
+  ],
+  "host_tests": 611,
+  "usb_gecko_wii_target_check": true,
+  "live_hbcs_tcp": "Not verified. Dolphin logged Wiiload bind failed and loopback refused the connection.",
+  "physical_gecko_transport": "Not tested."
+}

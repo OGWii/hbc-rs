@@ -916,26 +916,38 @@ impl WiiStartup {
     /// Read the existing database only when the player requests the picker.
     pub fn open_mii_picker(&mut self) {
         use crate::mii_picker;
+        let start = ogc_lwp::sys::now_ticks();
         let path = alloc::ffi::CString::from(c"/shared2/menu/FaceLib/RFL_DB.dat");
-        match super::nand::read_file_wii(&path, mii_picker::DATABASE_BYTES) {
+        let (status, entries) = match super::nand::read_file_wii(&path, mii_picker::DATABASE_BYTES) {
             Ok(Some(bytes)) => match mii_picker::read_slots(&bytes) {
-                Ok(entries) if !entries.is_empty() => {
-                    ogc_system::report(format_args!(
-                        "HBC_UI_EVENT v=1 name=mii_picker open=1 entries={}\n",
-                        entries.len()
-                    ));
-                    self.runtime.show_mii_picker(entries);
+                Ok(entries) if !entries.is_empty() => ("ok", Some(entries)),
+                Ok(_) => {
+                    self.runtime.show_notice("No Miis in the Mii Channel.");
+                    ("empty", None)
                 }
-                Ok(_) => self.runtime.show_notice("No Miis in the Mii Channel."),
-                Err(_) => self
-                    .runtime
-                    .show_notice("The Mii database format is invalid."),
+                Err(_) => {
+                    self.runtime.show_notice("The Mii database format is invalid.");
+                    ("invalid", None)
+                }
             },
-            Ok(None) => self.runtime.show_notice("No Mii database found."),
+            Ok(None) => {
+                self.runtime.show_notice("No Mii database found.");
+                ("missing", None)
+            }
             Err(error) => {
                 ogc_system::report(format_args!("HBC: Mii database read failed: {error:?}\n"));
                 self.runtime.show_notice("Could not read the Mii database.");
+                ("io_error", None)
             }
+        };
+        let load_ms = super::wiiload::record_mii_load(status, start);
+        let count = entries.as_ref().map_or(0, Vec::len);
+        ogc_system::report(format_args!(
+            "HBC_UI_EVENT v=1 name=mii_picker open={} entries={count} status={status} load_ms={load_ms}\n",
+            u8::from(entries.is_some())
+        ));
+        if let Some(entries) = entries {
+            self.runtime.show_mii_picker(entries);
         }
     }
 

@@ -207,6 +207,60 @@ static DEVFILE_CHANGE_GENERATION: AtomicU32 = AtomicU32::new(0);
 static DEVFILE_CHANGE_TICKS: AtomicU32 = AtomicU32::new(0);
 static MENU_INIT_MS: AtomicU32 = AtomicU32::new(0);
 static MENU_SCAN_MS: AtomicU32 = AtomicU32::new(0);
+// Access from the application and receiver threads is serialized by masking
+// interrupts, just like the upload-completion snapshot. No I/O under the mask.
+struct MiiMetricsCell(UnsafeCell<crate::mii_picker::PickerMetrics>);
+unsafe impl Sync for MiiMetricsCell {}
+static MII_METRICS: MiiMetricsCell = MiiMetricsCell(UnsafeCell::new(
+    crate::mii_picker::PickerMetrics {
+        view: crate::mii_picker::PickerView { open: false, miis: 0, page: 0, pages: 0, portraits: 0, focus: None },
+        load: None,
+        save: None,
+    },
+));
+
+fn with_mii_metrics<T>(operation: impl FnOnce(&mut crate::mii_picker::PickerMetrics) -> T) -> T {
+    let irq = ogc_irq::irq_disable();
+    // SAFETY: all access to this single-core snapshot is made with IRQs masked.
+    let result = operation(unsafe { &mut *MII_METRICS.0.get() });
+    ogc_irq::irq_restore(irq);
+    result
+}
+
+pub(crate) fn publish_mii_picker(view: crate::mii_picker::PickerView) {
+    let changed = with_mii_metrics(|metrics| {
+        let old = metrics.view;
+        metrics.view = view;
+        old != view
+    });
+    if changed {
+        ogc_system::report(format_args!(
+            "HBC_UI_EVENT v=1 name=mii_picker_view open={} entries={} page={} pages={} portraits={} focus={}\n",
+            u8::from(view.open), view.miis, view.page, view.pages, view.portraits,
+            view.focus.map_or(-1, |index| index as i32),
+        ));
+    }
+}
+
+pub(crate) fn record_mii_load(status: &'static str, start: u64) -> u32 {
+    let ms = crate::wiiload::elapsed_ticks_to_milliseconds(
+        start, lwp_sys::now_ticks(), lwp_sys::TICKS_PER_SECOND,
+    );
+    with_mii_metrics(|metrics| metrics.load = Some((status, ms)));
+    ms
+}
+
+/// Record save timing without logging Mii names or creation IDs.
+pub fn record_mii_save(status: &'static str, start: u64) {
+    let ms = crate::wiiload::elapsed_ticks_to_milliseconds(
+        start, lwp_sys::now_ticks(), lwp_sys::TICKS_PER_SECOND,
+    );
+    with_mii_metrics(|metrics| metrics.save = Some((status, ms)));
+    ogc_system::report(format_args!(
+        "HBC_UI_EVENT v=1 name=mii_choice status={status} save_ms={ms}\n"
+    ));
+}
+
 static NETWORK_STARTS: AtomicU32 = AtomicU32::new(0);
 pub static REMOTE_CONTROL: crate::remote_control::Mailbox = crate::remote_control::Mailbox::new();
 static CONTROL_SESSION: AtomicU32 = AtomicU32::new(0);
@@ -2285,6 +2339,8 @@ fn status_json(shared: &Shared) -> alloc::string::String {
         total,
         transfer_style: transfer_style().as_str(),
         log: log_target(),
+        usb_gecko_ready: shared.gecko_ready.load(Ordering::Acquire),
+        mii_picker: with_mii_metrics(|metrics| *metrics),
         lastlog: crate::lastlog::status(),
         crash: crate::crash_report::json(),
         upload: shared

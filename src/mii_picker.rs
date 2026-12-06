@@ -48,10 +48,51 @@ impl fmt::Display for MiiId {
     }
 }
 
+/// Appearance used by the small 2D previews; the Wii's 3D meshes are not needed.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Appearance {
+    pub face: u8,
+    pub skin: u8,
+    pub hair: u8,
+    pub hair_style: u8,
+    pub hair_flip: bool,
+    pub eye_style: u8,
+    pub eyes: u8,
+    pub mouth_style: u8,
+    pub glasses: u8,
+    pub beard: u8,
+    pub mustache: u8,
+    pub shirt: u8,
+}
+
+impl Appearance {
+    fn from_slot(slot: &[u8]) -> Self {
+        let word = |offset: usize| u16::from_be_bytes([slot[offset], slot[offset + 1]]);
+        let face = word(0x20);
+        let hair = word(0x22);
+        let facial_hair = word(0x32);
+        Self {
+            face: (face >> 13) as u8,
+            skin: ((face >> 10) & 7) as u8,
+            hair: ((hair >> 6) & 7) as u8,
+            hair_style: (hair >> 9) as u8,
+            hair_flip: hair & 0x20 != 0,
+            eye_style: (word(0x28) >> 10) as u8,
+            eyes: (word(0x2a) >> 13) as u8,
+            mouth_style: (word(0x2e) >> 11) as u8,
+            glasses: (word(0x30) >> 12) as u8,
+            beard: ((facial_hair >> 12) & 3) as u8,
+            mustache: (facial_hair >> 14) as u8,
+            shirt: ((word(0) >> 1) & 15) as u8,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MiiEntry {
     pub(crate) id: MiiId,
     pub(crate) name: String,
+    pub(crate) appearance: Appearance,
     favorite: bool,
 }
 
@@ -106,10 +147,57 @@ pub(crate) fn read_slots(bytes: &[u8]) -> Result<Vec<MiiEntry>, DatabaseError> {
             } else {
                 name.into()
             },
+            appearance: Appearance::from_slot(slot),
             favorite: slot[1] & 1 != 0,
         });
     }
     Ok(entries)
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct PickerView {
+    pub open: bool,
+    pub miis: usize,
+    pub page: usize,
+    pub pages: usize,
+    pub portraits: usize,
+    pub focus: Option<usize>,
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct PickerMetrics {
+    pub view: PickerView,
+    pub load: Option<(&'static str, u32)>,
+    pub save: Option<(&'static str, u32)>,
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+impl PickerMetrics {
+    pub(crate) fn json(self) -> String {
+        let PickerView {
+            open,
+            miis,
+            page,
+            pages,
+            portraits,
+            focus,
+        } = self.view;
+        let focus = focus.map_or(-1, |index| index as i32);
+        let event = |metric: Option<(&'static str, u32)>| {
+            metric.map_or_else(
+                || String::from("null"),
+                |(status, ms)| alloc::format!(r#"{{"status":"{status}","ms":{ms}}}"#),
+            )
+        };
+        let load = event(self.load);
+        let save = event(self.save);
+        // Heads and tip are Reborn's native 3D preview and tooltip, not our 2D portraits.
+        alloc::format!(
+            r#"{{"open":{open},"miis":{miis},"page":{page},"pages":{pages},"heads":0,"portraits":{portraits},"focus":{focus},"tip":-1,"load":{load},"save":{save}}}"#
+        )
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -126,6 +214,21 @@ impl Picker {
             .or_else(|| entries.iter().position(|item| item.favorite))
             .unwrap_or(0);
         Self { entries, focus }
+    }
+
+    #[cfg(any(target_arch = "powerpc", test))]
+    pub(crate) fn view(&self, open: bool) -> PickerView {
+        if !open {
+            return PickerView::default();
+        }
+        PickerView {
+            open,
+            miis: self.entries.len(),
+            page: self.page() + 1,
+            pages: self.pages(),
+            portraits: self.entries().len(),
+            focus: (!self.entries.is_empty()).then_some(self.focus),
+        }
     }
 
     pub(crate) fn entries(&self) -> &[MiiEntry] {
@@ -234,6 +337,7 @@ mod tests {
                 id: MiiId([0x80, 0, 1, i, 0xc0, 0xff, 0xee, 0]),
                 name: format!("Mii {:02}", i + 1),
                 favorite: false,
+                appearance: Appearance::default(),
             })
             .collect();
         let mut runtime = AppRuntime::new(Vec::new());
@@ -282,6 +386,7 @@ mod tests {
             id,
             name: "Mii 01".into(),
             favorite: false,
+            appearance: Appearance::default(),
         }]);
         runtime.update_pointer(None, false);
         let picker = crate::render::browser_frame(runtime.controller(), &[]);
@@ -291,6 +396,57 @@ mod tests {
             [Action::SaveMiiChoice]
         );
         assert_eq!(runtime.settings().current().avatar_mii, Some(id));
+    }
+
+    #[test]
+    fn decodes_appearance_from_the_wii_face_words() {
+        let mut slot = [0; SLOT_BYTES];
+        slot[1] = 0x16;
+        slot[0x20..0x24].copy_from_slice(&[0xb0, 0, 0x4a, 0xe0]);
+        slot[0x28..0x2c].copy_from_slice(&[0x30, 0, 0x60, 0]);
+        slot[0x2e..0x34].copy_from_slice(&[0x38, 0, 0x20, 0, 0x90, 0]);
+        assert_eq!(
+            Appearance::from_slot(&slot),
+            Appearance {
+                face: 5,
+                skin: 4,
+                hair: 3,
+                hair_style: 37,
+                hair_flip: true,
+                eye_style: 12,
+                eyes: 3,
+                mouth_style: 7,
+                glasses: 2,
+                beard: 1,
+                mustache: 2,
+                shirt: 11,
+            }
+        );
+    }
+
+    #[test]
+    fn reports_live_picker_counts_and_outcomes_without_mii_details() {
+        let picker = Picker::new(
+            (0..20)
+                .map(|i| MiiEntry {
+                    id: MiiId([0x80, 0, 1, i, 0xc0, 0xff, 0xee, 0]),
+                    name: "private name".into(),
+                    favorite: false,
+                    appearance: Appearance::default(),
+                })
+                .collect(),
+            MiiId::parse("80000110c0ffee00"),
+        );
+        assert_eq!(picker.view(false), PickerView::default());
+        let metrics = PickerMetrics {
+            view: picker.view(true),
+            load: Some(("ok", 14)),
+            save: Some(("session_only", 2)),
+        };
+        assert_eq!(
+            metrics.json(),
+            r#"{"open":true,"miis":20,"page":2,"pages":2,"heads":0,"portraits":5,"focus":16,"tip":-1,"load":{"status":"ok","ms":14},"save":{"status":"session_only","ms":2}}"#
+        );
     }
 
     #[test]
