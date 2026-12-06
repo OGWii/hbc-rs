@@ -1,5 +1,31 @@
 # Development results
 
+## Wii test: application load, HOME backdrop and device buttons
+
+The user tested the regular network-debug DOL on the Wii at 192.168.2.3.
+The build used HBC `2bd672ea12265924460044477f0a4f9d03f9389d` and
+libogc-rs `6ead23421c933ff15cc8d23aa166d43d440b0d30`. DOL SHA-256:
+`4df8301d91e1dccb91bb1e4eb0cbc2b2903bc95e83eeb3fde1a7dcffd3e21e2e`.
+The user supplied photographs of these results:
+
+- Application loading failed with `DolHeaderOverlap { section: 0, offset: 64,
+  size: 64 }`; the displayed file size was 565504 bytes and CRC32 was
+  `e76131a3`. The application name and file contents are not yet known. Check
+  the exact file and compare its header with the C loader before changing the
+  parser or relaxing its bounds checks.
+- HOME failed with `Could not prepare the HOME backdrop: AllocationFailed.`
+  The failure occurs while converting the captured browser image to the HOME
+  texture. The exact allocation and available heap are not yet measured.
+- In Options, the storage buttons appear similarly bright. The user expects
+  absent media to have a distinct, dim appearance. The current rendering
+  chooses a muted label for unavailable devices and restricts hit targets,
+  but uses the same button artwork for both states. Device presence and the
+  final appearance still need physical verification for inserted and absent
+  SD, USB and SDGecko media.
+
+These are observations, not fixes. The photographs do not establish which
+media were connected or whether either input device worked in this run.
+
 ## Reborn return target
 
 Dolphin confirmed that Rust now sets the installed title in the return
