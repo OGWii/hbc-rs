@@ -29,11 +29,8 @@ use ogc_usbgecko as usbgecko;
 const LISTEN_BACKLOG: u32 = 3;
 const THREAD_STACK_SIZE: usize = crate::wiiload::WIILOAD_WORKER_STACK_BYTES;
 const THREAD_PRIORITY: u8 = 48;
-const NETWORK_INIT_RETRIES: usize = 32;
 const READ_IDLE_POLLS: usize = 500;
 const POLL_TICKS: u64 = lwp_sys::TICKS_PER_SECOND / 50;
-const EAGAIN: i32 = -11;
-const ETIMEDOUT: i32 = -110;
 const USBGECKO_CHANNEL: i32 = 1;
 const USBGECKO_RETRIES: i32 = 1000;
 const GECKO_IDLE_POLLS: usize = 6;
@@ -61,6 +58,8 @@ mod devnet_reply_tests {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReceiverError {
     AlreadyStarted,
+    /// An aborted startup still owns the IOS step it was waiting on. Retry later.
+    NetworkInitPending,
     ThreadCreation,
     WorkerJoin(i32),
     Cleanup(i32),
@@ -359,6 +358,9 @@ fn remote_now_ms() -> u64 {
 }
 
 static STARTED: AtomicBool = AtomicBool::new(false);
+// A bounded worker can exit before IOS releases an abandoned init request.
+// Neither a second start nor a stop-for-handoff may claim the stack then.
+static ABORTED_INIT_PENDING: AtomicBool = AtomicBool::new(false);
 static BOOT_START_MS: AtomicU32 = AtomicU32::new(0);
 
 pub fn set_boot_start_ticks(ticks: u64) {
@@ -390,6 +392,7 @@ pub fn start() -> Result<(), ReceiverError> {
             _ => return Err(ReceiverError::AlreadyStarted),
         }
     }
+    settle_aborted_start(false)?;
     if let Some(error) = cleanup_error() {
         return Err(ReceiverError::Cleanup(error));
     }
@@ -627,9 +630,35 @@ pub fn take_payload() -> Option<ReceivedUpload> {
     })?
 }
 
+fn settle_aborted_start(stop_stack: bool) -> Result<(), ReceiverError> {
+    if !ABORTED_INIT_PENDING.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    if network::init_in_flight() {
+        // A previous try-lock could have raced the SDK entry guard. Reassert
+        // cancellation without blocking and keep protecting startup buffers.
+        let _ = network::try_request_init_abort();
+        return Err(ReceiverError::NetworkInitPending);
+    }
+    // If initialization finished just as it was abandoned, its successfully
+    // opened stack can be reused by a restart. An explicit stop/handoff must
+    // still dispose of it, but only once the initializer has released it.
+    if stop_stack && network::get_status() >= 0 {
+        let result = network::deinit();
+        if result < 0 {
+            record_cleanup_error(&SHARED, result);
+            SHARED.set_status(ReceiverStatus::CleanupError);
+            return Err(ReceiverError::Cleanup(result));
+        }
+    }
+    ABORTED_INIT_PENDING.store(false, Ordering::Release);
+    Ok(())
+}
+
 /// Ask the worker to stop and wait for it to close its listener and network stack.
 pub fn stop() -> Result<(), ReceiverError> {
     if !STARTED.load(Ordering::Acquire) {
+        settle_aborted_start(true)?;
         return cleanup_error().map_or(Ok(()), |error| Err(ReceiverError::Cleanup(error)));
     }
     SHARED.stopped.store(true, Ordering::Release);
@@ -637,6 +666,7 @@ pub fn stop() -> Result<(), ReceiverError> {
     let joined = unsafe { ThreadHandle::new(THREAD) }.join().map(|_| ());
     crate::wiiload::complete_worker_join(&STARTED, joined).map_err(ReceiverError::WorkerJoin)?;
     SHARED.gecko_ready.store(false, Ordering::Release);
+    settle_aborted_start(true)?;
     if let Some(error) = cleanup_error() {
         SHARED.set_status(ReceiverStatus::CleanupError);
         return Err(ReceiverError::Cleanup(error));
@@ -657,13 +687,18 @@ unsafe extern "C" fn worker(arg: *mut c_void) -> *mut c_void {
 }
 
 fn worker_main(shared: &Shared) -> ReceiverStatus {
-    if !initialize_network(shared) {
+    let startup = initialize_network(shared);
+    if startup != StartupNetwork::Ready {
         let status = if shared.is_stopped() {
             ReceiverStatus::Stopped
         } else {
             ReceiverStatus::NetworkUnavailable
         };
-        return finish_worker(shared, None, status);
+        return match startup {
+            StartupNetwork::NeedsCleanup => finish_worker(shared, None, status),
+            StartupNetwork::PreserveStack => status,
+            StartupNetwork::Ready => unreachable!(),
+        };
     }
     let listener = match create_listener() {
         Ok(listener) => listener,
@@ -1053,41 +1088,66 @@ fn record_cleanup_error(shared: &Shared, error: i32) {
     crate::wiiload::remember_cleanup_error(&shared.cleanup_error, error);
 }
 
-fn initialize_network(shared: &Shared) -> bool {
-    if shared.is_stopped() {
-        return false;
-    }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StartupNetwork {
+    Ready,
+    NeedsCleanup,
+    // Startup either never began or is still owned by the SDK initializer.
+    PreserveStack,
+}
 
-    // Match Reborn: start NWC24 before waiting for the socket interface and IP.
-    // attach_active() can spend ten seconds waiting for an IP before the IOS
-    // service has been started. init_async() also reuses an already initialized
-    // stack, including the diagnostic reporter's connection.
+fn abandon_network_start(in_flight: bool) -> StartupNetwork {
+    if in_flight {
+        ABORTED_INIT_PENDING.store(true, Ordering::Release);
+        // This only requests cooperative abort after the current IOS call.
+        // In particular, it does not join that call or release its storage.
+        let _ = network::try_request_init_abort();
+    }
+    StartupNetwork::PreserveStack
+}
+
+fn initialize_network(shared: &Shared) -> StartupNetwork {
+    use crate::wiiload::{NETWORK_INIT_BUDGET_MS, NETWORK_INIT_BUSY, NetworkInitWait};
+    // Match Reborn: submit NWC24 first and cap the entire series of accepted
+    // startup attempts at one timebase deadline, including any retry sleeps.
     let started_at = lwp_sys::now_ticks();
-    for _ in 0..NETWORK_INIT_RETRIES {
-        if shared.is_stopped() {
-            return false;
-        }
-        // No callback is needed. The status wait checks cancellation each poll.
-        let submitted = unsafe { network::init_async(None, core::ptr::null_mut()) };
-        if submitted != 0 {
+    let budget = NETWORK_INIT_BUDGET_MS * (lwp_sys::TICKS_PER_SECOND / 1_000);
+    let result = crate::wiiload::wait_network_initialization(
+        started_at,
+        budget,
+        lwp_sys::now_ticks,
+        || shared.is_stopped(),
+        // SAFETY: No callback or pointer to HBC-owned storage is supplied.
+        || unsafe { network::init_async(None, core::ptr::null_mut()) },
+        network::get_status,
+        sleep_poll,
+    );
+    match result {
+        NetworkInitWait::Cancelled { in_flight } => abandon_network_start(in_flight),
+        NetworkInitWait::TimedOut { in_flight } => {
             ogc_system::report(format_args!(
-                "HBC: Wiiload IOS network startup submission failed: {submitted}\n"
+                "HBC: Wiiload network startup timed out after {NETWORK_INIT_BUDGET_MS} ms\n"
             ));
-            return false;
+            abandon_network_start(in_flight)
         }
-        let Some(result) = crate::wiiload::wait_network_initialization(
-            network::get_status,
-            || shared.is_stopped(),
-            sleep_poll,
-        ) else {
-            return false;
-        };
-        ogc_system::report(format_args!(
-            "HBC: Wiiload IOS network startup result: {result}\n"
-        ));
-        if result != EAGAIN && result != ETIMEDOUT {
+        NetworkInitWait::SubmissionFailed(code) => {
+            ogc_system::report(format_args!(
+                "HBC: Wiiload IOS network startup submission failed: {code}\n"
+            ));
+            // A rejected busy submission did not grant ownership of another
+            // initializer's IOS call, so it must never join or deinit it.
+            if code == NETWORK_INIT_BUSY {
+                StartupNetwork::PreserveStack
+            } else {
+                StartupNetwork::NeedsCleanup
+            }
+        }
+        NetworkInitWait::Finished(result) => {
+            ogc_system::report(format_args!(
+                "HBC: Wiiload IOS network startup result: {result}\n"
+            ));
             if result < 0 || shared.is_stopped() {
-                return false;
+                return StartupNetwork::NeedsCleanup;
             }
             let sockets = network::soc_init();
             ogc_system::report(format_args!(
@@ -1099,14 +1159,12 @@ fn initialize_network(shared: &Shared) -> bool {
                 "HBC: Wiiload network startup took {elapsed_ms} ms\n"
             ));
             if sockets < 0 || shared.is_stopped() {
-                return false;
+                return StartupNetwork::NeedsCleanup;
             }
             NETWORK_STARTS.fetch_add(1, Ordering::AcqRel);
-            return true;
+            StartupNetwork::Ready
         }
-        sleep_poll();
     }
-    false
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -193,7 +193,9 @@ def read_reports(log):
     return outputs
 
 
-def rust_dolphin_output(args, output, crash, last):
+def run_guarded_acceptance(args, output, case, before=None, after=None):
+    """Run a named test on the guarded PowerPC acceptance binary."""
+
     dol = output / "emulator-acceptance.dol"
     run("cargo", "xtask", "elf-to-dol", str(args.elf.resolve()), str(dol), cwd=args.sdk_root)
     wanted = {"main", "HBC_ACCEPTANCE_ALLOW", "hbc_acceptance_complete"}
@@ -246,25 +248,24 @@ DebugModeEnabled=True
             with sock:
                 d = Debugger(sock, names)
                 d.command("?")
-                guest_args = b"acceptance.dol\0retained-diagnostics\0\0"
+                guest_args = b"acceptance.dol\0" + case.encode("ascii") + b"\0\0"
                 d.write(ARGS_ADDRESS, guest_args)
                 d.write(ARGS_HEADER, struct.pack(">III", 0x5F617267, ARGS_ADDRESS, len(guest_args)))
                 d.breakpoint(names["main"])
                 d.send("c")
                 d.stopped_at(names["main"], 30)
                 d.write(names["HBC_ACCEPTANCE_ALLOW"], b"EMUL")
-                write_guest(d, CRASH_ADDRESS, crash)
-                write_guest(d, LOG_ADDRESS, last)
+                if before is not None:
+                    before(d)
                 d.breakpoint(names["main"], False)
                 d.breakpoint(names["hbc_acceptance_complete"])
                 d.send("c")
                 d.stopped_at(names["hbc_acceptance_complete"], 40)
-                if int(d.command("p3"), 16) != 0:
-                    raise RuntimeError("Rust retained diagnostics acceptance failed")
-                if d.memory(CRASH_ADDRESS, len(crash)) != bytes(len(crash)):
-                    raise RuntimeError("Rust crash record was not consumed")
-                if d.memory(LOG_ADDRESS, len(last)) != bytes(64) + last[64:]:
-                    raise RuntimeError("Rust last-log consume modified bytes outside its header")
+                result = int(d.command("p3"), 16)
+                if result != 0:
+                    raise RuntimeError(f"Rust acceptance {case} failed: {result:#x}")
+                if after is not None:
+                    after(d)
         finally:
             proc.terminate()
             try:
@@ -272,7 +273,22 @@ DebugModeEnabled=True
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=3)
-    return read_reports(console_log), sha256(dol.read_bytes()).hexdigest()
+    return console_log, sha256(dol.read_bytes()).hexdigest()
+
+
+def rust_dolphin_output(args, output, crash, last):
+    def before(debugger):
+        write_guest(debugger, CRASH_ADDRESS, crash)
+        write_guest(debugger, LOG_ADDRESS, last)
+
+    def after(debugger):
+        if debugger.memory(CRASH_ADDRESS, len(crash)) != bytes(len(crash)):
+            raise RuntimeError("Rust crash record was not consumed")
+        if debugger.memory(LOG_ADDRESS, len(last)) != bytes(64) + last[64:]:
+            raise RuntimeError("Rust last-log consume modified bytes outside its header")
+
+    log, digest = run_guarded_acceptance(args, output, "retained-diagnostics", before, after)
+    return read_reports(log), digest
 
 
 def main():

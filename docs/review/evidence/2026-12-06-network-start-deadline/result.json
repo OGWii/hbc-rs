@@ -1,0 +1,19 @@
+{
+  "success": true,
+  "dol_sha256": "2623cf6570d382fcbd7f2b49c7dcf7ac449f48564efc3f17feb7514e7adbfde8",
+  "synthetic_ios_status": true,
+  "live_ios_stall_tested": false,
+  "physical_wii_tested": false,
+  "cases": [
+    {
+      "case": "network-start-deadline",
+      "success": true,
+      "result": 0,
+      "assertions": [
+        "Accepted busy request stops at 30000 ms and is still in flight.",
+        "A retry after EAGAIN shares the same budget across timebase rollover.",
+        "Cancellation of an accepted request retains its in-flight state."
+      ]
+    }
+  ]
+}

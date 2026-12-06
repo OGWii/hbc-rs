@@ -6,6 +6,85 @@ use alloc::{vec, vec::Vec};
 
 mod retained_diagnostics;
 
+fn network_start_deadline() -> i32 {
+    use crate::wiiload::{
+        NETWORK_INIT_BUDGET_MS, NETWORK_INIT_BUSY, NetworkInitWait, wait_network_initialization,
+    };
+    use core::cell::Cell;
+
+    // A synthetic IOS status provider, never a real socket or an IOS request.
+    let now = Cell::new(0_u64);
+    let submitted = Cell::new(0_u32);
+    let result = wait_network_initialization(
+        0,
+        NETWORK_INIT_BUDGET_MS,
+        || now.get(),
+        || false,
+        || {
+            submitted.set(submitted.get() + 1);
+            0
+        },
+        || NETWORK_INIT_BUSY,
+        || now.set(now.get() + 50),
+    );
+    if result != (NetworkInitWait::TimedOut { in_flight: true })
+        || now.get() != 30_000
+        || submitted.get() != 1
+    {
+        return 1;
+    }
+
+    let now = Cell::new(u64::MAX - 999);
+    let started_at = now.get();
+    let submitted = Cell::new(0_u32);
+    let polls_at_attempt = Cell::new(0_u32);
+    let result = wait_network_initialization(
+        started_at,
+        NETWORK_INIT_BUDGET_MS,
+        || now.get(),
+        || false,
+        || {
+            submitted.set(submitted.get() + 1);
+            polls_at_attempt.set(0);
+            0
+        },
+        || {
+            let polls = polls_at_attempt.get();
+            polls_at_attempt.set(polls + 1);
+            if submitted.get() == 1 && polls == 400 {
+                -11 // EAGAIN after 20 seconds; retry must use the same deadline.
+            } else {
+                NETWORK_INIT_BUSY
+            }
+        },
+        || now.set(now.get().wrapping_add(50)),
+    );
+    if result != (NetworkInitWait::TimedOut { in_flight: true })
+        || now.get().wrapping_sub(started_at) != 30_000
+        || submitted.get() != 2
+    {
+        return 2;
+    }
+
+    let cancelled = Cell::new(false);
+    if wait_network_initialization(
+        0,
+        NETWORK_INIT_BUDGET_MS,
+        || 0,
+        || cancelled.get(),
+        || {
+            cancelled.set(true);
+            0
+        },
+        || NETWORK_INIT_BUSY,
+        || {},
+    ) != (NetworkInitWait::Cancelled { in_flight: true })
+    {
+        return 3;
+    }
+    0
+}
+
 fn expected_settings() -> UserSettings {
     UserSettings {
         device: 1,
@@ -30,6 +109,9 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
     let case = unsafe { core::ffi::CStr::from_ptr(pointer.cast()) }.to_bytes();
     if case == b"retained-diagnostics" {
         return retained_diagnostics::run();
+    }
+    if case == b"network-start-deadline" {
+        return network_start_deadline();
     }
     if case == b"metadata-date" {
         return metadata_date();

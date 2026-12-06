@@ -363,21 +363,67 @@ pub(crate) fn try_with_payload<R>(lock: &AtomicBool, operation: impl FnOnce() ->
     Some(operation())
 }
 
-/// Wait for IOS network initialization without treating a pending DHCP request
-/// as a failure. Cancellation remains available on every status poll.
-#[cfg_attr(not(any(target_arch = "powerpc", test)), allow(dead_code))]
+#[cfg(any(target_arch = "powerpc", test))]
+pub(crate) const NETWORK_INIT_BUSY: i32 = -16;
+#[cfg(any(target_arch = "powerpc", test))]
+pub(crate) const NETWORK_INIT_BUDGET_MS: u64 = 30_000;
+
+#[cfg(any(target_arch = "powerpc", test))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NetworkInitWait {
+    Finished(i32),
+    SubmissionFailed(i32),
+    Cancelled { in_flight: bool },
+    TimedOut { in_flight: bool },
+}
+
+/// One wall-clock budget covers IOS status polls, retries, and retry sleeps.
+/// A timed-out or cancelled call may still own IOS buffers and must not be
+/// synchronously torn down while the backend says initialization is in flight.
+#[cfg(any(target_arch = "powerpc", test))]
 pub(crate) fn wait_network_initialization(
-    mut status: impl FnMut() -> i32,
+    started_at: u64,
+    budget_ticks: u64,
+    mut now: impl FnMut() -> u64,
     mut stopped: impl FnMut() -> bool,
+    mut submit: impl FnMut() -> i32,
+    mut status: impl FnMut() -> i32,
     mut wait: impl FnMut(),
-) -> Option<i32> {
+) -> NetworkInitWait {
+    const RETRIES: usize = 32;
+    let mut in_flight = false;
+    let mut submitted = 0;
     loop {
         if stopped() {
-            return None;
+            return NetworkInitWait::Cancelled { in_flight };
+        }
+        if client_deadline_expired(started_at, now(), budget_ticks) {
+            return NetworkInitWait::TimedOut { in_flight };
+        }
+        if !in_flight {
+            let result = submit();
+            if result != 0 {
+                return NetworkInitWait::SubmissionFailed(result);
+            }
+            submitted += 1;
+            in_flight = true;
+            // An accepted submission never resets the deadline.
+            continue;
         }
         let result = status();
-        if result != -16 {
-            return Some(result);
+        // If a stop/deadline races the observation of a terminal result, let
+        // the caller check SDK ownership before doing any further work.
+        if stopped() {
+            return NetworkInitWait::Cancelled { in_flight };
+        }
+        if client_deadline_expired(started_at, now(), budget_ticks) {
+            return NetworkInitWait::TimedOut { in_flight };
+        }
+        if result != NETWORK_INIT_BUSY {
+            in_flight = false;
+            if result != -11 && result != -110 || submitted == RETRIES {
+                return NetworkInitWait::Finished(result);
+            }
         }
         wait();
     }
@@ -1395,41 +1441,172 @@ mod tests {
 
     #[test]
     fn network_initialization_can_finish_after_more_than_four_seconds() {
-        let polls = core::cell::Cell::new(0);
-        let waits = core::cell::Cell::new(0);
+        let now = core::cell::Cell::new(0);
+        let submissions = core::cell::Cell::new(0);
         let result = wait_network_initialization(
-            || {
-                let poll = polls.get();
-                polls.set(poll + 1);
-                if poll < 250 { -16 } else { 0 }
-            },
+            0,
+            NETWORK_INIT_BUDGET_MS,
+            || now.get(),
             || false,
-            || waits.set(waits.get() + 1),
+            || {
+                submissions.set(submissions.get() + 1);
+                0
+            },
+            || {
+                if now.get() < 5_000 {
+                    NETWORK_INIT_BUSY
+                } else {
+                    0
+                }
+            },
+            || now.set(now.get() + 20),
         );
-        assert_eq!(result, Some(0));
-        assert_eq!(polls.get(), 251);
-        assert_eq!(waits.get(), 250);
+        assert_eq!(result, NetworkInitWait::Finished(0));
+        assert_eq!(now.get(), 5_000);
+        assert_eq!(submissions.get(), 1);
     }
 
     #[test]
-    fn network_initialization_can_be_cancelled_while_ios_is_busy() {
-        let waits = core::cell::Cell::new(0);
-        let result =
-            wait_network_initialization(|| -16, || waits.get() == 3, || waits.set(waits.get() + 1));
-        assert_eq!(result, None);
-        assert_eq!(waits.get(), 3);
+    fn network_initialization_spends_one_budget_across_retries_and_busy_polls() {
+        let start = u64::MAX - 10;
+        let now = core::cell::Cell::new(start);
+        let count = core::cell::Cell::new(0);
+        let result = wait_network_initialization(
+            start,
+            NETWORK_INIT_BUDGET_MS,
+            || now.get(),
+            || false,
+            || {
+                count.set(count.get() + 1);
+                0
+            },
+            || {
+                let elapsed = now.get().wrapping_sub(start);
+                if elapsed == 10_000 || elapsed == 20_000 {
+                    if elapsed == 10_000 { -11 } else { -110 }
+                } else {
+                    assert!(elapsed < NETWORK_INIT_BUDGET_MS);
+                    NETWORK_INIT_BUSY
+                }
+            },
+            || now.set(now.get().wrapping_add(20)),
+        );
+        assert_eq!(result, NetworkInitWait::TimedOut { in_flight: true });
+        assert_eq!(now.get().wrapping_sub(start), NETWORK_INIT_BUDGET_MS);
+        assert_eq!(count.get(), 3);
     }
 
     #[test]
-    fn network_initialization_preserves_the_final_ios_error() {
+    fn network_initialization_cancel_takes_precedence_over_timeout_or_success() {
+        let now = core::cell::Cell::new(0);
+        let result = wait_network_initialization(
+            0,
+            NETWORK_INIT_BUDGET_MS,
+            || now.get(),
+            || now.get() >= NETWORK_INIT_BUDGET_MS,
+            || 0,
+            || {
+                assert_eq!(now.get(), 0, "don't poll again after cancellation");
+                NETWORK_INIT_BUSY
+            },
+            || now.set(NETWORK_INIT_BUDGET_MS),
+        );
+        assert_eq!(result, NetworkInitWait::Cancelled { in_flight: true });
         assert_eq!(
             wait_network_initialization(
-                || -110,
-                || false,
-                || panic!("terminal error must not wait")
+                0,
+                NETWORK_INIT_BUDGET_MS,
+                || 0,
+                || true,
+                || panic!("must not submit"),
+                || unreachable!(),
+                || unreachable!(),
             ),
-            Some(-110)
+            NetworkInitWait::Cancelled { in_flight: false }
         );
+    }
+
+    #[test]
+    fn network_initialization_checks_deadline_before_retry_and_after_poll() {
+        let now = core::cell::Cell::new(0);
+        let submissions = core::cell::Cell::new(0);
+        let expired_between_retries = wait_network_initialization(
+            0,
+            NETWORK_INIT_BUDGET_MS,
+            || now.get(),
+            || false,
+            || {
+                submissions.set(submissions.get() + 1);
+                0
+            },
+            || -11,
+            || now.set(NETWORK_INIT_BUDGET_MS),
+        );
+        assert_eq!(
+            expired_between_retries,
+            NetworkInitWait::TimedOut { in_flight: false }
+        );
+        assert_eq!(submissions.get(), 1);
+
+        now.set(0);
+        let late_success = wait_network_initialization(
+            0,
+            NETWORK_INIT_BUDGET_MS,
+            || now.get(),
+            || false,
+            || 0,
+            || {
+                now.set(NETWORK_INIT_BUDGET_MS);
+                0
+            },
+            || panic!("must not sleep after late success"),
+        );
+        assert_eq!(late_success, NetworkInitWait::TimedOut { in_flight: true });
+    }
+
+    #[test]
+    fn network_initialization_keeps_terminal_ios_errors_and_stops_at_retry_limit() {
+        assert_eq!(
+            wait_network_initialization(
+                0,
+                NETWORK_INIT_BUDGET_MS,
+                || 0,
+                || false,
+                || 0,
+                || -99,
+                || panic!("terminal error must not wait"),
+            ),
+            NetworkInitWait::Finished(-99)
+        );
+        assert_eq!(
+            wait_network_initialization(
+                0,
+                NETWORK_INIT_BUDGET_MS,
+                || 0,
+                || false,
+                || NETWORK_INIT_BUSY,
+                || panic!("must not poll an unaccepted submission"),
+                || unreachable!(),
+            ),
+            NetworkInitWait::SubmissionFailed(NETWORK_INIT_BUSY)
+        );
+        let count = core::cell::Cell::new(0);
+        assert_eq!(
+            wait_network_initialization(
+                0,
+                NETWORK_INIT_BUDGET_MS,
+                || 0,
+                || false,
+                || {
+                    count.set(count.get() + 1);
+                    0
+                },
+                || -110,
+                || {},
+            ),
+            NetworkInitWait::Finished(-110)
+        );
+        assert_eq!(count.get(), 32);
     }
     use core::sync::atomic::AtomicBool;
 

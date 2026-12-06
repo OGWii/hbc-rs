@@ -2043,6 +2043,9 @@ impl core::fmt::Display for HandoffCleanupError {
         match self {
             Self::Storage(error) => write!(formatter, "Could not stop storage ({error:?})"),
             Self::Disc(error) => write!(formatter, "Could not stop disc services ({error})"),
+            Self::Network(hbc_rs::platform::wiiload::ReceiverError::NetworkInitPending) => {
+                formatter.write_str("Wii network startup has not stopped yet. Wait a moment, then retry.")
+            }
             Self::Network(error) => {
                 write!(formatter, "Could not stop the network receiver ({error:?})")
             }
