@@ -1,4 +1,6 @@
-//! Test-only ZIP data. Production parsing does not use this encoder.
+//! Fixtures shared by unit tests, independent of the production code under test.
+
+use crate::app::{Action, Screen};
 use alloc::vec::Vec;
 
 struct Entry<'a> {
@@ -94,4 +96,33 @@ fn build_zip(files: &[Entry<'_>]) -> Vec<u8> {
     output.extend_from_slice(&central_offset.to_le_bytes());
     output.extend_from_slice(&0u16.to_le_bytes());
     output
+}
+
+const MAIN_MENU_CASE_COUNT: usize = if cfg!(feature = "legacy-main-menu") {
+    5
+} else {
+    6
+};
+
+/// Expected labels, confirm actions and resulting screens, in display order.
+pub(crate) fn main_menu_cases(
+    bootmii_available: bool,
+) -> [(&'static str, Action, Screen); MAIN_MENU_CASE_COUNT] {
+    [
+        ("Back", Action::None, Screen::Browser),
+        ("About", Action::None, Screen::About),
+        (
+            "Launch BootMii",
+            if bootmii_available {
+                Action::LaunchBootMii
+            } else {
+                Action::None
+            },
+            Screen::MainMenu,
+        ),
+        ("Exit to System Menu", Action::Exit, Screen::MainMenu),
+        ("Shutdown", Action::Shutdown, Screen::MainMenu),
+        #[cfg(not(feature = "legacy-main-menu"))]
+        ("Restart network", Action::RestartNetwork, Screen::MainMenu),
+    ]
 }

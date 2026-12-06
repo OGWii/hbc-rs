@@ -2683,7 +2683,7 @@ mod tests {
 
     #[test]
     fn rendered_menu_labels_and_hit_targets_execute_the_displayed_actions() {
-        use crate::app::{Action, Input};
+        use crate::app::Input;
         let theme = ThemeMetadata {
             default_font: crate::metadata::ThemeFont {
                 file: Some(String::from("droid.ttf")),
@@ -2693,30 +2693,7 @@ mod tests {
         };
         for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
             for bootmii in [false, true] {
-                let expected = [
-                    ("Back", Action::None, Screen::Browser),
-                    ("About", Action::None, Screen::About),
-                    (
-                        "Launch BootMii",
-                        if bootmii {
-                            Action::LaunchBootMii
-                        } else {
-                            Action::None
-                        },
-                        Screen::MainMenu,
-                    ),
-                    ("Exit to System Menu", Action::Exit, Screen::MainMenu),
-                    ("Shutdown", Action::Shutdown, Screen::MainMenu),
-                ];
-                #[cfg(not(feature = "legacy-main-menu"))]
-                let expected = [
-                    expected[0],
-                    expected[1],
-                    expected[2],
-                    expected[3],
-                    expected[4],
-                    ("Restart network", Action::RestartNetwork, Screen::MainMenu),
-                ];
+                let expected = crate::test_support::main_menu_cases(bootmii);
                 let mut controller = AppController::new();
                 controller.set_bootmii_available(bootmii);
                 controller.handle(Input::Home, &[]);
