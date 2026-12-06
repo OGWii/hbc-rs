@@ -1,0 +1,22 @@
+{
+  "success": true,
+  "fixture_sha256": "88e23b44a5aa631159ae4aac7e973a214644230a2e0fdf583098fca7b290ec8a",
+  "sdk_gpt_commit": "97dd156c",
+  "physical_media_tested": false,
+  "cases": [
+    {
+      "case": "without_gpt_fallback",
+      "result": 0,
+      "success": true,
+      "dol_sha256": "e5b0ddc207e8fad62adb4161083faf7a3553104f2f485b0817f6b6e0039a8576",
+      "event": "storage scan applied: volume=None, apps=0"
+    },
+    {
+      "case": "gpt_fat_catalog",
+      "result": 0,
+      "success": true,
+      "dol_sha256": "4568cd5829db62398fcacc60e2830cf40582f45140cfdeeafca51f27403d0dff",
+      "event": "storage scan applied: volume=Some(Sd), apps=3"
+    }
+  ]
+}
