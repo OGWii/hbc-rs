@@ -45,9 +45,13 @@ for the Reborn control.
 
 This variant paints local startup markers and does not send diagnostic
 reports, even if report arguments are present. The normal Wiiload receiver
-starts only after the first frame's retrace. `CONF START` means the settings
-read is about to run; `CONF OK` means it succeeded. `CONF ERROR <code>` means
-it returned a failure; HBC logs that code and uses the 4:3 viewport. The two
+starts only after the first frame's retrace. The diagnostic display and
+recovery setup run before the shared IOS startup sequence. The `IOS INHERITED CLOSE`,
+`IOS SERVICES INIT`, `STM INIT`, `CONF START`, and `WII RETURN STATE` labels
+identify the next operation. `CONF OK` confirms that HBC read the display
+aspect ratio. `CONF ERROR <code>` means the aspect ratio was unavailable and
+HBC used 4:3. The debug log separately records the first reported pre-main
+failure. No report socket opens until IOS startup returns. The two
 early video checkpoints, `VI CONFIG RETRACE WAIT` and `VI SETTLE RETRACE WAIT`,
 distinguish which wait stopped if the timeout label cannot reach the screen.
 

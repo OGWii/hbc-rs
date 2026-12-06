@@ -33,13 +33,65 @@ fn executable_load_notice(error: &hbc_rs::platform::startup::StartupError) -> St
 #[cfg(target_arch = "powerpc")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
-    use hbc_rs::platform::wiiload::{BootStage, mark_boot_stage};
-
     let init_started_at = ogc_lwp::sys::now_ticks();
     hbc_rs::platform::wiiload::set_boot_start_ticks(init_started_at);
     // Seed the libogc-rs arena bounds and initialize runtime services before
     // reserving the Rust heap from MEM2 or registering hardware callbacks.
     ogc_system::init();
+    // Match the Reborn runtime-to-application handoff in the normal DOL.
+    // Diagnostic builds first prepare their display and guarded reporting.
+    #[cfg(not(feature = "startup-diagnostics"))]
+    let aspect = initialize_reborn_services();
+    run_hbc(
+        _argc,
+        _argv,
+        init_started_at,
+        #[cfg(not(feature = "startup-diagnostics"))]
+        aspect,
+    )
+}
+
+#[cfg(target_arch = "powerpc")]
+fn initialize_reborn_services() -> i32 {
+    #[cfg(feature = "startup-diagnostics")]
+    ogc_system::sys::set_pre_main_progress_callback(Some(|stage| {
+        // Stage numbers belong to the SDK's shared pre-main sequence.
+        let label = match stage {
+            0 => "IOS INHERITED CLOSE",
+            2 => "IOS SERVICES INIT",
+            4 => "STM INIT",
+            5 => "CONF START",
+            6 => "WII RETURN STATE",
+            _ => return,
+        };
+        hbc_rs::platform::diagnostics::local_marker(label, false);
+    }));
+    ogc_system::pre_main();
+    #[cfg(feature = "startup-diagnostics")]
+    ogc_system::sys::set_pre_main_progress_callback(None);
+
+    let status = ogc_system::sys::snapshot_pre_main();
+    if !status.completed {
+        ogc_system::report(format_args!(
+            "HBC: IOS pre-main incomplete: called={}, stage={}, result={}\n",
+            status.called, status.failed_stage, status.result
+        ));
+    }
+    // Pre-main already made the configuration request. Do not repeat it
+    // after an error. The application falls back to 4:3 if it is unreadable.
+    ogc_conf::get_aspect_ratio()
+}
+
+#[cfg(target_arch = "powerpc")]
+#[inline(never)]
+fn run_hbc(
+    _argc: i32,
+    _argv: *mut *mut u8,
+    init_started_at: u64,
+    #[cfg(not(feature = "startup-diagnostics"))] aspect: i32,
+) -> i32 {
+    use hbc_rs::platform::wiiload::{BootStage, mark_boot_stage};
+
     hbc_rs::platform::wiiload::initialize_log_target();
     hbc_rs::crash_report::initialize();
     hbc_rs::lastlog::initialize();
@@ -139,39 +191,34 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
         return -6;
     }
     install_return_stub();
-    let wiilaunch_init = ogc_wiilaunch::initialize();
-    if wiilaunch_init < 0 {
-        ogc_system::report(format_args!(
-            "HBC: Wii return-to-menu initialization failed: {wiilaunch_init}\n"
-        ));
-    }
     #[cfg(feature = "startup-diagnostics")]
     hbc_rs::platform::diagnostics::mark_fp_state("FP AFTER HEAP ON", "FP AFTER HEAP OFF");
 
+    #[cfg(feature = "startup-diagnostics")]
+    let aspect = initialize_reborn_services();
+
+    // Do not open a report socket before the inherited IOS descriptor sweep.
     #[cfg(all(
         feature = "startup-diagnostics",
         not(any(feature = "startup-conf-first", feature = "startup-framebuffer-probe"))
     ))]
     {
         hbc_rs::platform::diagnostics::begin_reporting();
-        if hbc_rs::platform::diagnostics::startup_checkpoint("STARTUP CHECKPOINT BEFORE SETTINGS")
+        if hbc_rs::platform::diagnostics::startup_checkpoint("STARTUP CHECKPOINT AFTER IOS SETUP")
             == Some(false)
         {
             hbc_rs::platform::diagnostics::mark("STARTUP CHECKPOINT SEND FAILED");
         }
     }
 
-    #[cfg(feature = "startup-diagnostics")]
-    hbc_rs::platform::diagnostics::local_marker("CONF START", false);
-    let conf_result = ogc_conf::init();
-    if conf_result < 0 {
+    if aspect < 0 {
         ogc_system::report(format_args!(
-            "HBC: Wii settings initialization failed: {conf_result}; using 4:3 viewport\n"
+            "HBC: Wii display aspect is unavailable: {aspect}; using 4:3 viewport\n"
         ));
         #[cfg(feature = "startup-diagnostics")]
         {
             hbc_rs::platform::diagnostics::local_marker(
-                &alloc::format!("CONF ERROR {conf_result}"),
+                &alloc::format!("CONF ERROR {aspect}"),
                 true,
             );
             hbc_rs::platform::diagnostics::hold();
@@ -182,12 +229,11 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
     }
     #[cfg(feature = "startup-diagnostics")]
     hbc_rs::platform::diagnostics::mark_fp_state("FP AFTER CONF ON", "FP AFTER CONF OFF");
-    let view_width =
-        if conf_result >= 0 && ogc_conf::get_aspect_ratio() == ogc_conf::CONF_ASPECT_16_9 as i32 {
-            hbc_rs::render::WIDE_LOGICAL_WIDTH
-        } else {
-            hbc_rs::render::LOGICAL_WIDTH
-        };
+    let view_width = if aspect == ogc_conf::CONF_ASPECT_16_9 as i32 {
+        hbc_rs::render::WIDE_LOGICAL_WIDTH
+    } else {
+        hbc_rs::render::LOGICAL_WIDTH
+    };
     #[cfg(feature = "debugger-network")]
     ogc_system::report(format_args!(
         "HBC_UI_EVENT v=1 name=viewport width={view_width} height=480\n"

@@ -6,14 +6,14 @@ C Reborn revision: `b6d3535c8d98a2ec9aad5c66926db688ca6c0595` (local source edit
 Coverage describes the recorded Rust implementation. Review and verification are separate:
 a build or host test does not prove source parity or real Wii behavior.
 
-Tracked areas: **429** — implemented: **41**, partial: **368**, open: **3**, out of scope: **17**.
+Tracked areas: **429** — implemented: **40**, partial: **369**, open: **3**, out of scope: **17**.
 
 Source review: **398 reviewed**, **0 pending**, **14 need follow-up**, **17 excluded**.
-Dolphin tested: **361**. Explicit hardware-pending state: **24**. This is not a count of every item needing hardware; see each next step.
+Dolphin tested: **362**. Explicit hardware-pending state: **23**. This is not a count of every item needing hardware; see each next step.
 
 | ID | Area | C reference | Rust reference | Coverage | Review | Verification | Next step |
 |---|---|---|---|---|---|---|---|
-| HBC-BOOT-01 | boot initialization | `source/main.c#main_pre` | `src/platform/startup.rs#pub fn initialize` | implemented | source_reviewed | hardware_pending | The startup trace in docs/startup-diagnostics.md records Rust Wii launch/CONF before VI, PAD after combined VI/GX, HBC settings and theme before WPAD, and the Rust network worker after controller initialization. Capture the last hardware checkpoint before changing the order. |
+| HBC-BOOT-01 | boot initialization | `source/main.c#main_pre` | `src/main.rs#fn initialize_reborn_services` | partial | source_reviewed | dolphin_tested | The normal DOL now runs the shared IOS pre-main before app startup: descriptor sweep, IOS and STM, CONF, then Wii return state. Diagnostic builds prepare guarded display first. Reborn separates VI and GX, with PAD, title/NAND setup and disc stop between them; Rust starts GX first. Verify that order and real Wii startup; emulator shutdown was not clean. |
 | HBC-BOOT-AUDIO-01 | clear console audio DMA before video | `source/main.c#main_pre` | `src/main.rs#fn main` | partial | source_reviewed | dolphin_tested | After shared DSP initialization Rust stops console audio DMA and clears its callback before video. Dolphin reports the DMA enable bit clear and shows the browser after a Reborn SD launch. Verify physical startup and inherited active DMA; unused console sample-rate calibration is omitted because its waits have no timeout. |
 | HBC-BOOT-USB-01 | early IOS USB stall recovery | `source/usbstart.c#usbstart_check` | `src/main.rs#fn main` | open | source_reviewed | hardware_pending | Major conditional gap: Reborn checks for stalled USB before title and NAND setup and can disable EHCI ports or try IOS80. Rust has no matching early gate. Capture the last startup marker with USB removed and in the reported failing configuration once hardware recovery is qualified. |
 | HBC-BOOT-02 | application frame loop | `source/main.c#main_real` | `src/main.rs#fn main` | implemented | source_reviewed | hardware_pending | Startup diagnostics stop painting and sending labels after the first HBC frame; the normal first frame now bounds its VI waits before copy and after queuing, and Dolphin verified both completed. Diagnostic frame waits retain their failure-reporting deadline. VI queue entry now masks interrupts. Verify continued rendering, report delivery and reset/power callbacks on Wii hardware. |

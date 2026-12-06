@@ -1,0 +1,179 @@
+{
+  "success": true,
+  "physical_wii_tested": false,
+  "dolphin_version": "2609a",
+  "scope": "Ordered DOL startup checkpoints, not shutdown, watchdog recovery, or physical boot.",
+  "c_dol_sha256": "a32c35c20e2a18ba3004aefbcea9ac10af555f0d068241e9332d6840b28fe5f6",
+  "rust_dol_sha256": {
+    "normal": "4fa153d3f23a689b0915c1c0da93e56a6885bb0adb1c37f651d65d348cabe11b",
+    "diagnostic": "ff32e2e7740b61da0048e4bde845e0f25c40f109157f72464e59d71caaa32d77"
+  },
+  "cases": [
+    {
+      "case": "reborn-ios-premain-order",
+      "success": true,
+      "result": 0,
+      "c_reference": {
+        "child_entry_verified": true,
+        "loaded_entry_bytes": "3c608000606340003c809001608400003ca0900160a529a08043000090440000",
+        "dolphin_exit_code": 0,
+        "capture_complete": true,
+        "startup_breakpoints": [
+          {
+            "address": "0x81330084",
+            "stop": "T0540:81330084;01:81685a18;",
+            "r3": 0
+          },
+          {
+            "address": "0x81438ef4",
+            "stop": "T0540:81438ef4;01:81685a18;",
+            "r3": 0
+          },
+          {
+            "address": "0x814452c0",
+            "stop": "T0540:814452c0;01:81685a08;",
+            "r3": 0
+          },
+          {
+            "address": "0x8144c934",
+            "stop": "T0540:8144c934;01:81685a08;",
+            "r3": 0
+          },
+          {
+            "address": "0x81438f54",
+            "stop": "T0540:81438f54;01:81685a08;",
+            "r3": 0
+          },
+          {
+            "address": "0x81342804",
+            "stop": "T0540:81342804;01:81685a18;",
+            "r3": 0
+          },
+          {
+            "address": "0x814342b8",
+            "stop": "T0540:814342b8;01:816859d0;",
+            "r3": 2170230308
+          }
+        ]
+      },
+      "rust_startup_order": {
+        "child_entry_verified": true,
+        "loaded_entry_bytes": "480000245f6172675f6172678132fc0000000019000000000000000000000000",
+        "dolphin_exit_code": -9,
+        "capture_complete": false,
+        "startup_breakpoints": [
+          {
+            "address": "0x80134110",
+            "stop": "T0540:80134110;01:817fff70;",
+            "r3": 3727487625
+          },
+          {
+            "address": "0x80130fb0",
+            "stop": "T0540:80130fb0;01:817fff70;",
+            "r3": 45106
+          },
+          {
+            "address": "0x8013105c",
+            "stop": "T0540:8013105c;01:817fff30;",
+            "r3": 0
+          },
+          {
+            "address": "0x80131154",
+            "stop": "T0540:80131154;01:817fff30;",
+            "r3": 31
+          },
+          {
+            "address": "0x8014a59c",
+            "stop": "T0540:8014a59c;01:817fff30;",
+            "r3": 0
+          },
+          {
+            "address": "0x8015a250",
+            "stop": "T0540:8015a250;01:817fff30;",
+            "r3": 0
+          },
+          {
+            "address": "0x801312d8",
+            "stop": "T0540:801312d8;01:817fff30;",
+            "r3": 0
+          },
+          {
+            "address": "0x80142e48",
+            "stop": "T0540:80142e48;01:817fff30;",
+            "r3": 0
+          },
+          {
+            "address": "0x80131304",
+            "stop": "T0540:80131304;01:817fff30;",
+            "r3": 0
+          },
+          {
+            "address": "0x80005d88",
+            "stop": "T0540:80005d88;01:817fff80;",
+            "r3": 12020473
+          },
+          {
+            "address": "0x8015918c",
+            "stop": "T0540:8015918c;01:817f0d40;",
+            "r3": 2172587360
+          }
+        ],
+        "error": "Dolphin did not save a screenshot after the Y hotkey",
+        "cleanup_error": "Dolphin required forced termination",
+        "failure_pc": 2149006648
+      },
+      "rust_browser_and_listener_retry": {
+        "child_entry_verified": true,
+        "loaded_entry_bytes": "480000245f6172675f6172678132fc0000000019000000000000000000000000",
+        "dolphin_exit_code": -9,
+        "capture_complete": true,
+        "startup_breakpoints": [
+          {
+            "address": "0x80131304",
+            "stop": "T0540:80131304;01:817fff30;",
+            "r3": 0
+          },
+          {
+            "address": "0x80005d88",
+            "stop": "T0540:80005d88;01:817fff80;",
+            "r3": 12020474
+          }
+        ],
+        "cleanup_error": "Dolphin required forced termination"
+      },
+      "diagnostic_display_before_pre_main": {
+        "child_entry_verified": true,
+        "capture_complete": true,
+        "startup_breakpoints": [
+          {
+            "address": "0x8000b2f0",
+            "stop": "T0540:8000b2f0;01:817fffa0;",
+            "r3": 1
+          },
+          {
+            "address": "0x80139170",
+            "stop": "T0540:80139170;01:817f1410;",
+            "r3": 2147559516
+          },
+          {
+            "address": "0x80162468",
+            "stop": "T0540:80162468;01:817f13d0;",
+            "r3": 2150498304
+          },
+          {
+            "address": "0x8014b060",
+            "stop": "T0540:8014b060;01:817f13d0;",
+            "r3": 2150498304
+          },
+          {
+            "address": "0x80088d28",
+            "stop": "T0540:80088d28;01:817f1460;",
+            "r3": 2172589816
+          }
+        ],
+        "dolphin_exit_code": -9,
+        "cleanup_error": "Dolphin required forced termination"
+      }
+    }
+  ]
+}
