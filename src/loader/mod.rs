@@ -595,21 +595,23 @@ mod tests {
 
     #[test]
     fn rejects_the_section_header_reported_by_the_wii_load_failure() {
-        let mut dol = vec![0u8; 0x100];
-        // The Wii reported offset 48 and size 48. Keep this malformed input
-        // rejected until the bytes read from the card are independently fixed.
-        put32(&mut dol, 0, 48);
-        put32(&mut dol, 0x48, 0x8000_4000);
-        put32(&mut dol, 0x90, 48);
-        put32(&mut dol, 0xe0, 0x8000_4000);
-        assert_eq!(
-            parse_dol(&dol, None),
-            Err(ParseError::DolHeaderOverlap {
-                section: 0,
-                offset: 48,
-                size: 48,
-            })
-        );
+        for value in [48, 64] {
+            let mut dol = vec![0u8; 0x100];
+            // Keep both header overlaps reported on Wii rejected. This tests
+            // validation, not whether storage returned the original data.
+            put32(&mut dol, 0, value);
+            put32(&mut dol, 0x48, 0x8000_4000);
+            put32(&mut dol, 0x90, value);
+            put32(&mut dol, 0xe0, 0x8000_4000);
+            assert_eq!(
+                parse_dol(&dol, None),
+                Err(ParseError::DolHeaderOverlap {
+                    section: 0,
+                    offset: value,
+                    size: value,
+                })
+            );
+        }
     }
 
     #[test]
