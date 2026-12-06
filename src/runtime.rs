@@ -149,6 +149,14 @@ impl AppRuntime {
         &self.catalog
     }
 
+    #[cfg(target_arch = "powerpc")]
+    pub(crate) fn replace_app_badges(
+        &mut self,
+        badges: alloc::collections::BTreeMap<String, crate::app_badges::Badge>,
+    ) {
+        self.controller.replace_app_badges(badges);
+    }
+
     pub fn settings(&self) -> &SettingsState {
         &self.settings
     }
@@ -238,6 +246,7 @@ impl AppRuntime {
     /// Apply settings loaded from NAND before the first rendered frame.
     pub fn load_settings(&mut self, settings: UserSettings) {
         self.controller.set_preferred_device(settings.device);
+        self.controller.set_app_badges_enabled(settings.new_badges);
         self.controller.sort = match settings.sort_order {
             1 => crate::catalog::SortOrder::ReleaseDate,
             2 => crate::catalog::SortOrder::Custom,
@@ -389,6 +398,7 @@ impl AppRuntime {
             crate::catalog::SortOrder::Custom => 2,
         };
         current.device = self.controller.preferred_device();
+        current.new_badges = self.controller.app_badges_enabled();
         current.selected_app = self.controller.selected_app.clone();
         current.browse_mode = if self.controller.browser_layout().columns > 1 {
             1
@@ -719,6 +729,7 @@ mod tests {
         runtime.load_settings(UserSettings {
             sort_order: 1,
             browse_mode: 1,
+            new_badges: false,
             selected_app: Some("b".into()),
             ..UserSettings::default()
         });

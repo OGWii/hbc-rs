@@ -352,6 +352,7 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
                         image.arguments,
                         ios_policy,
                         ExecutableOrigin::Storage,
+                        None,
                     ) {
                         startup
                             .runtime_mut()
@@ -692,6 +693,9 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
                             payload.args,
                             hbc_rs::loader::ios_launch_policy(false),
                             ExecutableOrigin::Wiiload,
+                            metadata
+                                .as_ref()
+                                .and_then(|metadata| core::str::from_utf8(metadata.name()).ok()),
                         ) {
                             startup.runtime_mut().show_notice(&notice);
                         }
@@ -2099,10 +2103,12 @@ fn transfer_executable(
     arguments: Vec<u8>,
     ios_policy: hbc_rs::loader::IosLaunchPolicy,
     origin: ExecutableOrigin,
+    caption: Option<&str>,
 ) -> Result<(), String> {
     use hbc_rs::platform::wiiload;
 
     let remote = matches!(origin, ExecutableOrigin::Wiiload);
+    let badge_launch = startup.badge_launch_name(&arguments, caption, bytes.as_slice(), remote);
     ogc_system::report(format_args!("HBC: staging executable in MEM2\n"));
     let launch = hbc_rs::loader::stage_launch(
         bytes,
@@ -2130,6 +2136,9 @@ fn transfer_executable(
             wiiload::record_upload_result("error", Some("not_wii_app"), &message);
         }
         return Err(message);
+    }
+    if let Some(name) = badge_launch {
+        startup.record_badge_launch(&name);
     }
     // Reborn publishes the accepted executable before it stops the listener.
     let upload_sequence = remote.then(wiiload::record_upload_launch);

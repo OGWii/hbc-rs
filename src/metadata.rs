@@ -44,6 +44,7 @@ pub struct UserSettings {
     pub device: i32,
     pub sort_order: i32,
     pub browse_mode: i32,
+    pub new_badges: bool,
     pub selected_app: Option<String>,
 }
 
@@ -53,6 +54,7 @@ impl Default for UserSettings {
             device: -1,
             sort_order: 0,
             browse_mode: 0,
+            new_badges: false,
             selected_app: None,
         }
     }
@@ -66,11 +68,18 @@ pub struct ThemeFont {
     pub size: Option<u32>,
     pub color: Option<Rgba>,
 }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ThemeBadgeColors {
+    pub fill: Option<Rgba>,
+    pub text: Option<Rgba>,
+}
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ThemeMetadata {
     pub description: Option<String>,
     pub languages: Vec<String>,
     pub progress_gradient: Option<[Rgba; 4]>,
+    pub badge_new: ThemeBadgeColors,
+    pub badge_updated: ThemeBadgeColors,
     pub default_font: ThemeFont,
     pub fonts: Vec<(Vec<String>, ThemeFont)>,
 }
@@ -179,6 +188,7 @@ pub fn parse_settings_xml(xml: &str) -> Result<UserSettings, String> {
         device: number(node, "device", -1),
         sort_order: number(node, "sort_order", 0),
         browse_mode: number(node, "browse_mode", 0),
+        new_badges: number(node, "new_badges", 0) == 1,
         selected_app: node
             .raw_text("app_sel")
             .map(|s| truncate_utf8_bytes(&s, 63)),
@@ -204,6 +214,17 @@ pub fn parse_theme_xml(xml: &str) -> Result<ThemeMetadata, String> {
         .raw_text("description")
         .map(|s| truncate_utf8_bytes(&s, 64));
     theme.default_font.color = node.find("font_color").and_then(parse_color);
+    let badge_colors = |tag| {
+        node.find(tag)
+            .map(|badge| ThemeBadgeColors {
+                fill: badge.find("fill").and_then(parse_color),
+                text: badge.find("text").and_then(parse_color),
+            })
+            .unwrap_or_default()
+    };
+    theme.badge_new = badge_colors("badge_new");
+    theme.badge_updated = badge_colors("badge_updated");
+
     theme.progress_gradient = node.find("progress_gradient").and_then(|g| {
         let vals = ["upper_left", "upper_right", "lower_right", "lower_left"];
         let colors: Option<Vec<_>> = vals
@@ -307,7 +328,7 @@ fn parse_color(node: &XmlNode) -> Option<Rgba> {
 }
 
 fn parse_font_targets(value: &str) -> Vec<String> {
-    const TARGETS: [&str; 7] = [
+    const TARGETS: [&str; 8] = [
         "label",
         "dlgtitle",
         "memo",
@@ -315,6 +336,7 @@ fn parse_font_targets(value: &str) -> Vec<String> {
         "appdesc",
         "button",
         "button_desel",
+        "badge",
     ];
     let start = value
         .bytes()

@@ -28,6 +28,8 @@ use crate::{
 const EXECUTABLE_SIZE_LIMIT: u64 = (EXECUTABLE_MEMORY.end - EXECUTABLE_MEMORY.start - 1) as u64;
 const THEME_SIZE_LIMIT: u64 = crate::theme::MAX_THEME_ARCHIVE_BYTES as u64;
 const BOOTMII_TITLE_ID: u64 = 0x0000_0001_0000_00fe;
+use super::app_badges::{self, Badges};
+
 const STORAGE_SCAN_STACK_SIZE: usize = 16 * 1024;
 // Keep storage work below the application main thread. The Rust LWP scheduler
 // preempts a running lower-priority thread when a higher-priority sleeper wakes.
@@ -62,6 +64,7 @@ struct StorageScanResult {
     volume: Option<Volume>,
     storage: Option<FatStorage>,
     catalog: Vec<AppEntry>,
+    app_badges: Badges,
     scan_error: Option<crate::catalog::ScanError<StorageError>>,
     mount_errors: [(Volume, Option<StorageError>); super::storage::DEVICE_COUNT],
     recovery_error: Option<ZipInstallError>,
@@ -72,6 +75,7 @@ struct MountScanResult {
     volume: Option<Volume>,
     storage: Option<FatStorage>,
     catalog: Vec<AppEntry>,
+    app_badges: Badges,
     scan_error: Option<crate::catalog::ScanError<StorageError>>,
     mount_errors: [(Volume, Option<StorageError>); super::storage::DEVICE_COUNT],
     recovery_error: Option<ZipInstallError>,
@@ -118,6 +122,7 @@ struct StorageScanStack([u8; STORAGE_SCAN_STACK_SIZE]);
 
 static STORAGE_SCAN_STATE: AtomicU8 = AtomicU8::new(STORAGE_SCAN_IDLE);
 static STORAGE_SCAN_PREFERENCE: AtomicI32 = AtomicI32::new(0);
+static STORAGE_SCAN_APP_BADGES: AtomicBool = AtomicBool::new(false);
 static STORAGE_SCAN_SHUTDOWN_OLD: AtomicBool = AtomicBool::new(false);
 static STORAGE_SCAN_STAGE: AtomicU8 = AtomicU8::new(STORAGE_STAGE_START);
 static mut STORAGE_SCAN_RESULT: MaybeUninit<StorageScanResult> = MaybeUninit::uninit();
@@ -133,11 +138,13 @@ struct ZipInstallRequest {
     directory: alloc::string::String,
     kind: crate::wiiload_zip::WiiloadZipKind,
     plan: crate::management::ExtractionPlan,
+    badges_enabled: bool,
 }
 
 struct ZipInstallResult {
     storage: FatStorage,
     catalog: Result<Vec<AppEntry>, ZipInstallError>,
+    app_badges: Badges,
     cleanup_error: Option<StorageError>,
 }
 
@@ -476,6 +483,7 @@ unsafe extern "C" fn zip_install_entry(_argument: *mut c_void) -> *mut c_void {
         directory,
         kind,
         plan,
+        badges_enabled,
     } = unsafe { addr_of_mut!(ZIP_INSTALL_REQUEST).read().assume_init_read() };
     let result = crate::archive::ZipArchive::parse_limited(
         &bytes,
@@ -489,9 +497,14 @@ unsafe extern "C" fn zip_install_entry(_argument: *mut c_void) -> *mut c_void {
         Ok(result) => (Ok(result.catalog), result.cleanup_error),
         Err(error) => (Err(error), None),
     };
+    let app_badges = catalog
+        .as_ref()
+        .map(|apps| app_badges::scan(&mut storage, apps, badges_enabled))
+        .unwrap_or_default();
     let result = ZipInstallResult {
         storage,
         catalog,
+        app_badges,
         cleanup_error,
     };
     unsafe { addr_of_mut!(ZIP_INSTALL_RESULT).write(MaybeUninit::new(result)) };
@@ -554,6 +567,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
                 volume: None,
                 storage: None,
                 catalog: Vec::new(),
+                app_badges: Badges::new(),
                 scan_error: None,
                 mount_errors: device_scan_order(0).map(|volume| (volume, None)),
                 recovery_error: None,
@@ -564,12 +578,13 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
         return null_mut();
     }
     let preference = STORAGE_SCAN_PREFERENCE.load(Ordering::Acquire);
-    let scan = mount_preferred_volume(preference);
+    let scan = mount_preferred_volume(preference, STORAGE_SCAN_APP_BADGES.load(Ordering::Acquire));
     STORAGE_SCAN_STAGE.store(STORAGE_STAGE_FINISH, Ordering::Release);
     let result = StorageScanResult {
         volume: scan.volume,
         storage: scan.storage,
         catalog: scan.catalog,
+        app_badges: scan.app_badges,
         scan_error: scan.scan_error,
         mount_errors: scan.mount_errors,
         recovery_error: scan.recovery_error,
@@ -652,6 +667,7 @@ impl WiiStartup {
                     directory,
                     kind,
                     plan: extraction,
+                    badges_enabled: self.runtime.controller().app_badges_enabled(),
                 };
                 ZIP_INSTALL_PROGRESS_BYTES.store(0, Ordering::Relaxed);
                 ZIP_INSTALL_TOTAL_BYTES.store(
@@ -707,6 +723,7 @@ impl WiiStartup {
         self.storage = Some(result.storage);
         let operation = result.catalog.map(|catalog| {
             self.runtime.replace_catalog(catalog);
+            self.runtime.replace_app_badges(result.app_badges);
             self.icon_textures.clear();
             self.attempted_icon_indices.clear();
         });
@@ -996,6 +1013,11 @@ impl WiiStartup {
         }
 
         STORAGE_SCAN_PREFERENCE.store(preference, Ordering::Release);
+        let badges_enabled = self.pending_settings.as_ref().map_or_else(
+            || self.runtime.controller().app_badges_enabled(),
+            |settings| settings.new_badges,
+        );
+        STORAGE_SCAN_APP_BADGES.store(badges_enabled, Ordering::Release);
         STORAGE_SCAN_STAGE.store(STORAGE_STAGE_START, Ordering::Release);
         STORAGE_SCAN_SHUTDOWN_OLD.store(shutdown_previous_mount, Ordering::Release);
         self.scan_requested_volume = requested_volume;
@@ -1042,6 +1064,7 @@ impl WiiStartup {
         self.volume = result.volume;
         self.storage = result.storage;
         self.runtime.replace_catalog(result.catalog);
+        self.runtime.replace_app_badges(result.app_badges);
         if let Some(settings) = self.pending_settings.take() {
             self.runtime.load_settings(settings);
         }
@@ -1074,6 +1097,7 @@ impl WiiStartup {
             self.storage = None;
             self.volume = None;
             self.runtime.replace_catalog(Vec::new());
+            self.runtime.replace_app_badges(Badges::new());
         } else if let Some(error) = result.scan_error {
             self.runtime.show_notice(&alloc::format!(
                 "Could not scan apps on this device ({error:?})."
@@ -1280,7 +1304,13 @@ impl WiiStartup {
     fn rescan_mounted_catalog(&mut self) -> Result<(), StartupError> {
         let storage = self.storage.as_mut().ok_or(StartupError::NoStorage)?;
         let catalog = scan_mounted_apps(storage).map_err(StartupError::CatalogScan)?;
+        let badges = app_badges::scan(
+            storage,
+            &catalog,
+            self.runtime.controller().app_badges_enabled(),
+        );
         self.runtime.replace_catalog(catalog);
+        self.runtime.replace_app_badges(badges);
         self.icon_textures.clear();
         self.attempted_icon_indices.clear();
         Ok(())
@@ -1444,6 +1474,39 @@ impl WiiStartup {
         }))
     }
 
+    pub fn badge_launch_name(
+        &self,
+        arguments: &[u8],
+        caption: Option<&str>,
+        bytes: &[u8],
+        remote: bool,
+    ) -> Option<String> {
+        if !self.runtime.controller().app_badges_enabled() {
+            return None;
+        }
+        let storage = self.storage.as_ref()?;
+        if remote {
+            // Reborn only resolves the caption against the installed SD app.
+            if self.volume != Some(Volume::Sd) {
+                return None;
+            }
+            let name = app_badges::matching_upload(storage, caption?, bytes).ok()??;
+            return Some(name.into());
+        }
+        let argv0 = core::str::from_utf8(arguments.split(|&byte| byte == 0).next()?).ok()?;
+        app_badges::local_launch_name(storage, argv0).map(String::from)
+    }
+
+    pub fn record_badge_launch(&mut self, name: &str) {
+        if let Some(storage) = self.storage.as_mut()
+            && let Err(error) = app_badges::note_run(storage, name)
+        {
+            ogc_system::report(format_args!(
+                "HBC: could not save app badge history: {error:?}\n"
+            ));
+        }
+    }
+
     pub fn executable_load_pending(&self) -> bool {
         self.pending_executable.is_some()
     }
@@ -1541,7 +1604,8 @@ impl WiiStartup {
             self.storage = None;
             self.volume = None;
         }
-        let scan = mount_preferred_volume(preferred);
+        let scan =
+            mount_preferred_volume(preferred, self.runtime.controller().app_badges_enabled());
         for (volume, error) in scan.mount_errors {
             if let Some(error) = error
                 .filter(|error| *error != StorageError::Fat(ogc_fat::FatError::DeviceUnavailable))
@@ -1554,6 +1618,7 @@ impl WiiStartup {
         self.runtime
             .set_active_device(scan.volume.map(Volume::settings_index));
         self.runtime.replace_catalog(scan.catalog);
+        self.runtime.replace_app_badges(scan.app_badges);
         self.icon_textures.clear();
         self.attempted_icon_indices.clear();
         let selected = scan.volume == Some(wanted);
@@ -1659,7 +1724,7 @@ pub enum StartupError {
     Recovery(ZipInstallError),
 }
 
-fn mount_preferred_volume(preference: i32) -> MountScanResult {
+fn mount_preferred_volume(preference: i32, badges_enabled: bool) -> MountScanResult {
     let order = device_scan_order(preference);
     let mut mount_errors = order.map(|volume| (volume, None));
     for (index, volume) in order.into_iter().enumerate() {
@@ -1685,6 +1750,7 @@ fn mount_preferred_volume(preference: i32) -> MountScanResult {
                 volume: Some(volume),
                 storage: Some(storage),
                 catalog: Vec::new(),
+                app_badges: Badges::new(),
                 scan_error: None,
                 mount_errors,
                 recovery_error,
@@ -1695,10 +1761,16 @@ fn mount_preferred_volume(preference: i32) -> MountScanResult {
             Ok(catalog) => (catalog, None),
             Err(error) => (Vec::new(), Some(error)),
         };
+        let app_badges = if scan_error.is_none() {
+            app_badges::scan(&mut storage, &catalog, badges_enabled)
+        } else {
+            Badges::new()
+        };
         return MountScanResult {
             volume: Some(volume),
             storage: Some(storage),
             catalog,
+            app_badges,
             scan_error,
             mount_errors,
             recovery_error: None,
@@ -1709,6 +1781,7 @@ fn mount_preferred_volume(preference: i32) -> MountScanResult {
         volume: None,
         storage: None,
         catalog: Vec::new(),
+        app_badges: Badges::new(),
         scan_error: None,
         mount_errors,
         recovery_error: None,

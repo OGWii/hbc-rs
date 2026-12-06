@@ -8,6 +8,7 @@
 extern crate alloc;
 
 pub mod app;
+mod app_badges;
 pub mod archive;
 pub mod catalog;
 pub mod controller_dashboard;

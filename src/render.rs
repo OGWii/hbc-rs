@@ -1519,6 +1519,65 @@ pub fn browser_frame_with_viewport(
     )
 }
 
+fn draw_app_badge(
+    frame: &mut Frame,
+    card: Rect,
+    badge: crate::app_badges::Badge,
+    theme: Option<&ThemeMetadata>,
+    language: crate::localization::Language,
+) -> f32 {
+    let (label, theme_colors, default_fill, default_text) = match badge {
+        crate::app_badges::Badge::New => (
+            "New",
+            theme.map(|t| &t.badge_new),
+            Color::rgb(0x4f, 0xa3, 0xe0),
+            Color::rgb(0x06, 0x2a, 0x44),
+        ),
+        crate::app_badges::Badge::Updated => (
+            "Updated",
+            theme.map(|t| &t.badge_updated),
+            Color::rgb(0xe8, 0xb0, 0x4a),
+            Color::rgb(0x3a, 0x26, 0x04),
+        ),
+    };
+    let label = language.text(label);
+    let fill = theme_colors
+        .and_then(|c| c.fill)
+        .map(color_from_rgba)
+        .unwrap_or(default_fill);
+    let text = theme_colors
+        .and_then(|c| c.text)
+        .map(color_from_rgba)
+        .unwrap_or(default_text);
+    let width = (label.chars().count() as f32 * 8.0 + 14.0).min(card.width - 16.0);
+    let x = card.right() - width - 8.0;
+    let y = card.y + 7.0;
+    frame.fill(rect(x + 2.0, y, width - 4.0, 18.0), fill);
+    frame.fill(rect(x, y + 2.0, 2.0, 14.0), fill);
+    frame.fill(rect(x + width - 2.0, y + 2.0, 2.0, 14.0), fill);
+    let mut style = theme_text_style(theme, "badge", text);
+    style.color = Some(text);
+    style.size = Some(style.size.unwrap_or(13).clamp(8, 13));
+    let font = style.file.is_some();
+    frame.set_text_style(style);
+    if font {
+        frame.text(x + width / 2.0, y + 2.0, label, 1.0, text, 15);
+        if let Some(text_run) = frame.text_runs.last_mut() {
+            text_run.center_align = true;
+        }
+    } else {
+        frame.text(
+            x + (width - label.chars().count() as f32 * 6.0) / 2.0,
+            y + 5.0,
+            label,
+            1.0,
+            text,
+            15,
+        );
+    }
+    width + 4.0
+}
+
 /// Build a frame using the active Wii language and HBC catalog fallback rules.
 pub fn browser_frame_with_language(
     controller: &AppController,
@@ -1622,6 +1681,19 @@ pub fn browser_frame_with_language(
                 if controller.screen != Screen::Browser {
                     continue;
                 }
+                let badge_width = if app.kind != crate::catalog::AppKind::Theme
+                    && let Some(badge) = controller.app_badge(&app.directory)
+                {
+                    draw_app_badge(
+                        &mut frame,
+                        rect(x, y, cell_w, cell_h),
+                        badge,
+                        theme,
+                        language,
+                    )
+                } else {
+                    0.0
+                };
                 let name = app
                     .metadata
                     .as_ref()
@@ -1633,7 +1705,8 @@ pub fn browser_frame_with_language(
                 let (text_x, name_y, description_y, text_width) =
                     (x + 156.0, y + 8.0, y + 36.0, cell_w - 168.0);
                 frame.set_text_style(theme_text_style(theme, "appname", text_color));
-                let max_chars = (text_width.max(6.0) / (6.0 * frame.text_scale)) as usize;
+                let max_chars =
+                    ((text_width - badge_width).max(6.0) / (6.0 * frame.text_scale)) as usize;
                 frame.text(text_x, name_y, name, 1.0, text_color, max_chars);
                 if app
                     .metadata
@@ -1834,8 +1907,8 @@ pub fn browser_frame_with_language(
                 bounds,
             );
             let bounds = frame.compact_button(
-                224.0,
-                310.0,
+                112.0,
+                306.0,
                 ButtonSize::Small,
                 controller.options_focus() == crate::app::OPTION_NETWORK_SETUP,
                 tr("Network setup"),
@@ -1845,6 +1918,24 @@ pub fn browser_frame_with_language(
                 PointerTarget::Option(crate::app::OPTION_NETWORK_SETUP),
                 bounds,
             );
+            let badge_choice = alloc::format!(
+                "{} {}",
+                tr("App badges:"),
+                tr(if controller.pending_app_badges() {
+                    "On"
+                } else {
+                    "Off"
+                })
+            );
+            let bounds = frame.compact_button(
+                328.0,
+                306.0,
+                ButtonSize::Small,
+                controller.options_focus() == crate::app::OPTION_APP_BADGES,
+                &badge_choice,
+                text_color,
+            );
+            frame.hit_target(PointerTarget::Option(crate::app::OPTION_APP_BADGES), bounds);
             let bounds = frame.button(
                 92.0,
                 340.0,
@@ -2988,6 +3079,51 @@ mod tests {
     }
 
     #[test]
+    fn badge_pills_fit_list_and_grid_and_do_not_mark_themes() {
+        use crate::{app::BrowserLayout, app_badges::Badge};
+        let mut catalog = [app("one"), app("two"), app("three")];
+        catalog[2].kind = crate::catalog::AppKind::Theme;
+        let mut controller = AppController::new();
+        controller.replace_app_badges(
+            [
+                (catalog[0].directory.clone(), Badge::New),
+                (catalog[1].directory.clone(), Badge::Updated),
+                (catalog[2].directory.clone(), Badge::New),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let no_badges = browser_frame_with_viewport(&controller, &catalog, None, LOGICAL_WIDTH);
+        assert!(
+            !no_badges
+                .text_runs
+                .iter()
+                .any(|run| run.value == "New" || run.value == "Updated")
+        );
+        controller.set_app_badges_enabled(true);
+        for columns in [1, 3] {
+            controller.set_browser_layout(BrowserLayout { columns, rows: 5 }, &catalog);
+            for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+                let frame = browser_frame_with_viewport(&controller, &catalog, None, width);
+                for label in ["New", "Updated"] {
+                    let labels: Vec<_> = frame
+                        .text_runs
+                        .iter()
+                        .filter(|run| run.value == label)
+                        .collect();
+                    assert_eq!(labels.len(), 1, "{label}");
+                    let run = labels[0];
+                    assert!(run.center_align);
+                    assert!(matches!(
+                        frame.hit_test(run.x, run.y),
+                        Some(PointerTarget::App(_))
+                    ));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn browser_description_stays_inside_its_app_row() {
         let mut entry = app("one");
         entry.metadata = Some(crate::metadata::AppMetadata {
@@ -3835,8 +3971,12 @@ mod tests {
         assert!(frame.commands.iter().any(|command| matches!(
             command,
                 FrameCommand::ThemeArt { art: ThemeArt::Button(ButtonSize::Small), bounds, .. }
-                    if *bounds == rect(224, 310, 200, 28)
+                    if *bounds == rect(112, 306, 200, 28)
         )));
+        assert!(frame.hit_targets.iter().any(|target| {
+            target.target == PointerTarget::Option(crate::app::OPTION_APP_BADGES)
+                && target.bounds == rect(328, 306, 200, 28)
+        }));
         for device_bounds in [
             rect(112, 96, 132, 48),
             rect(256, 96, 132, 48),

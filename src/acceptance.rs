@@ -9,6 +9,7 @@ fn expected_settings() -> UserSettings {
         device: 1,
         sort_order: 2,
         browse_mode: 1,
+        new_badges: false,
         selected_app: Some(String::from("sd:/apps/acceptance/boot.dol")),
     }
 }
@@ -1170,7 +1171,7 @@ fn metadata_settings() -> i32 {
 fn settings_state() -> i32 {
     use crate::settings::{SettingsInitializationError, decode_settings_xml, encode_settings_xml};
 
-    let expected_xml = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><hbc><device>1</device><sort_order>2</sort_order><browse_mode>1</browse_mode><app_sel>sd:/apps/acceptance/boot.dol</app_sel></hbc>";
+    let expected_xml = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><hbc><device>1</device><sort_order>2</sort_order><browse_mode>1</browse_mode><new_badges>0</new_badges><app_sel>sd:/apps/acceptance/boot.dol</app_sel></hbc>";
     let expected = expected_settings();
     if encode_settings_xml(&expected).as_deref().map(str::as_bytes) != Ok(expected_xml)
         || decode_settings_xml(expected_xml) != Ok(expected.clone())
@@ -1274,6 +1275,7 @@ fn settings_state() -> i32 {
         device: 4,
         sort_order: 1,
         browse_mode: 1,
+        new_badges: false,
         selected_app: Some(String::from("selected")),
     });
     if runtime.catalog().len() != 1
@@ -2971,6 +2973,7 @@ fn wii_startup_theme_api() -> i32 {
             device: 0,
             sort_order: 0,
             browse_mode: 0,
+            new_badges: false,
             selected_app: Some(String::from("ThemeProbe")),
         });
     let prepared_theme = match startup.prepare_selected_theme() {

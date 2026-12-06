@@ -1,8 +1,9 @@
 //! Hardware-independent application navigation state.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
 use crate::{
+    app_badges::Badge,
     catalog::{AppEntry, Filter, SortOrder, visible_entries},
     text_layout::wrap_lines,
 };
@@ -13,8 +14,9 @@ pub(crate) const OPTION_SORT_CUSTOM: usize = 7;
 pub(crate) const OPTION_NETWORK_SETUP: usize = 8;
 pub(crate) const OPTION_OK: usize = 9;
 pub(crate) const OPTION_BACK: usize = 10;
-const OPTION_FOCUS_ORDER: [usize; 11] = [0, 1, 4, 2, 3, 5, 6, 7, 9, 10, 8];
-const OPTION_ROWS: &[&[usize]] = &[&[0, 1, 4], &[2, 3], &[5, 6, 7], &[8], &[9, 10]];
+pub(crate) const OPTION_APP_BADGES: usize = 11;
+const OPTION_FOCUS_ORDER: [usize; 12] = [0, 1, 4, 2, 3, 5, 6, 7, 9, 10, 8, 11];
+const OPTION_ROWS: &[&[usize]] = &[&[0, 1, 4], &[2, 3], &[5, 6, 7], &[8, 11], &[9, 10]];
 
 /// Converts pointer movement into scroll pixels for a pressed memo area.
 /// Any scrollable memo can use this tracker; the view owns its scroll offset.
@@ -310,6 +312,9 @@ pub struct AppController {
     device_reselected: bool,
     pending_sort: SortOrder,
     options_focus: usize,
+    app_badges_enabled: bool,
+    pending_app_badges: bool,
+    app_badges: BTreeMap<String, Badge>,
     network_config: Option<crate::network_config::NetworkConfig>,
     network_ssid: Vec<u8>,
     network_key: Vec<u8>,
@@ -333,6 +338,29 @@ impl AppController {
     /// Return the catalog in the active filter and sort order.
     pub fn visible_apps<'a>(&self, catalog: &'a [AppEntry]) -> Vec<&'a AppEntry> {
         visible_entries(catalog, self.filter, self.sort)
+    }
+
+    pub fn app_badges_enabled(&self) -> bool {
+        self.app_badges_enabled
+    }
+
+    pub(crate) fn set_app_badges_enabled(&mut self, enabled: bool) {
+        self.app_badges_enabled = enabled;
+    }
+
+    pub(crate) fn pending_app_badges(&self) -> bool {
+        self.pending_app_badges
+    }
+
+    #[cfg(any(target_arch = "powerpc", test))]
+    pub(crate) fn replace_app_badges(&mut self, badges: BTreeMap<String, Badge>) {
+        self.app_badges = badges;
+    }
+
+    pub(crate) fn app_badge(&self, directory: &str) -> Option<Badge> {
+        self.app_badges_enabled
+            .then(|| self.app_badges.get(directory).copied())
+            .flatten()
     }
 
     pub fn selected_index(&self) -> usize {
@@ -1442,6 +1470,7 @@ impl AppController {
                         .clamp(0, crate::platform::storage::DEVICE_COUNT as i32 - 1),
                 };
                 self.pending_sort = self.sort;
+                self.pending_app_badges = self.app_badges_enabled;
                 self.options_focus = OPTION_BACK;
                 self.screen = Screen::Options;
                 Action::None
@@ -1497,6 +1526,7 @@ impl AppController {
                     | OPTION_SORT_DATE
                     | OPTION_SORT_CUSTOM
                     | OPTION_NETWORK_SETUP
+                    | OPTION_APP_BADGES
                     | OPTION_OK
                     | OPTION_BACK
             )
@@ -1539,6 +1569,12 @@ impl AppController {
         let mut next_row = row as isize + direction;
         while (0..OPTION_ROWS.len() as isize).contains(&next_row) {
             let items = OPTION_ROWS[next_row as usize];
+            // Keep Back/OK aligned with Network setup when returning upward.
+            let column = if self.options_focus == OPTION_BACK {
+                0
+            } else {
+                column
+            };
             if !items.is_empty() {
                 let mut candidate_column = column.min(items.len() - 1);
                 loop {
@@ -1576,7 +1612,13 @@ impl AppController {
                 self.pending_sort = SortOrder::Custom;
                 Action::None
             }
+            OPTION_APP_BADGES => {
+                self.pending_app_badges = !self.pending_app_badges;
+                Action::None
+            }
             OPTION_OK => {
+                let badges_changed = self.app_badges_enabled != self.pending_app_badges;
+                self.app_badges_enabled = self.pending_app_badges;
                 self.preferred_device = self.pending_device;
                 self.sort = self.pending_sort;
                 self.filter = match self.pending_sort {
@@ -1586,7 +1628,7 @@ impl AppController {
                 self.reconcile_selection(catalog);
                 self.screen = Screen::Browser;
                 Action::ApplyOptions {
-                    reselect_device: self.device_reselected,
+                    reselect_device: self.device_reselected || badges_changed,
                 }
             }
             OPTION_BACK => {
@@ -3214,6 +3256,32 @@ mod tests {
         controller.handle(Input::Up, &catalog);
         assert_eq!(controller.selected_app.as_deref(), Some("a"));
         assert_eq!(controller.selected_index(), 0);
+    }
+
+    #[test]
+    fn app_badges_are_opt_in_and_options_cancel_does_not_change_them() {
+        let mut controller = AppController::new();
+        assert!(!controller.app_badges_enabled());
+        for confirm in [false, true] {
+            controller.handle(Input::OpenOptions, &[]);
+            controller.handle(Input::Right, &[]);
+            controller.handle(Input::Right, &[]);
+            assert_eq!(controller.options_focus(), OPTION_APP_BADGES);
+            assert_eq!(controller.handle(Input::Confirm, &[]), Action::None);
+            assert!(controller.pending_app_badges());
+            assert!(!controller.app_badges_enabled());
+            if confirm {
+                assert_eq!(
+                    controller.handle_pointer(Some(PointerTarget::Option(OPTION_OK)), true, &[]),
+                    Action::ApplyOptions {
+                        reselect_device: true
+                    }
+                );
+            } else {
+                controller.handle(Input::Back, &[]);
+            }
+            assert_eq!(controller.app_badges_enabled(), confirm);
+        }
     }
 
     #[test]

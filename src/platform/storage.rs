@@ -548,6 +548,39 @@ impl FatStorage {
         Ok(true)
     }
 
+    pub(super) fn badge_file_modified(&self, path: &str) -> Result<i64, StorageError> {
+        let full = self.full_path(path)?;
+        let timestamp = ogc_fat::get_times(&full)
+            .map_err(StorageError::Fat)?
+            .modified
+            .unwrap_or(0);
+        i64::try_from(timestamp).map_err(|_| StorageError::InvalidPath)
+    }
+
+    pub(super) fn badge_media_present(&self) -> bool {
+        let source = match self.prefix {
+            "sd:" => ogc_fat::MountSource::Sd,
+            "usb:" => ogc_fat::MountSource::Usb,
+            "usb2:" => ogc_fat::MountSource::Usb2,
+            "carda:" => ogc_fat::MountSource::CardA,
+            "cardb:" => ogc_fat::MountSource::CardB,
+            _ => return false,
+        };
+        ogc_fat::device_is_inserted(source) == Ok(true)
+    }
+
+    pub(super) fn write_badge_file(&self, path: &str, bytes: &[u8]) -> Result<bool, StorageError> {
+        self.write_screenshot_file(path, bytes)
+    }
+
+    pub(super) fn remove_badge_file(&self, path: &str) -> Result<(), StorageError> {
+        let full = self.full_path(path)?;
+        match ogc_fat::remove_file(&full) {
+            Ok(()) | Err(ogc_fat::FatError::NotFound) => Ok(()),
+            Err(error) => Err(StorageError::Fat(error)),
+        }
+    }
+
     pub fn rename_path(&self, old_path: &str, new_path: &str) -> Result<(), StorageError> {
         let old_path = self.full_path(old_path)?;
         let new_path = self.full_path(new_path)?;

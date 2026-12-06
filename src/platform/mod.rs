@@ -2,6 +2,8 @@
 
 #[cfg(target_arch = "powerpc")]
 pub mod allocator;
+#[cfg(target_arch = "powerpc")]
+mod app_badges;
 #[cfg(all(feature = "startup-diagnostics", any(target_arch = "powerpc", test)))]
 pub mod diagnostics;
 #[cfg(any(target_arch = "powerpc", test))]
