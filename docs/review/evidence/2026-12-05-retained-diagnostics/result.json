@@ -1,0 +1,55 @@
+{
+  "success": true,
+  "cases": [
+    {
+      "case": "retained_log_positive",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "retained_crash_positive_and_clear",
+      "success": true,
+      "result": 0
+    }
+  ],
+  "reference_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "c_execution": "Pinned production serializers compiled on host",
+  "rust_execution": "Production readers and serializers in guarded Dolphin acceptance",
+  "rust_dol_sha256": "438e1a8af18940a4bce978fa9ee8627aeff8b574d8fe3078c7806fb2028a7b24",
+  "crash_sha256": "babd1b64e613406fef84a1c935cc4edf617990d49bc5b5c3f829f1980fbedce7",
+  "log_sha256": "256a106ad1712fb3ca62b9f0f36cb95fb8b4dc52d8278783128014d4d4bf9ce4",
+  "positive_status": {
+    "crash": {
+      "kind": "fatal",
+      "code": 7,
+      "reason": "reason??",
+      "app": "crash???",
+      "exception": 3,
+      "name": "DSI",
+      "pc": "80001234",
+      "lr": "80004321",
+      "msr": "80005678",
+      "cr": "00000001",
+      "ctr": "00000002",
+      "dar": "00000003",
+      "dsisr": "00000004",
+      "sp": "00000005",
+      "uptime_ms": 9876,
+      "frames": [
+        "8000beef",
+        "8000cafe"
+      ],
+      "way_out": "es_launch"
+    },
+    "lastlog": {
+      "why": "fatal",
+      "bytes": 19
+    }
+  },
+  "hbcl_body_hex": "4842434c203120666174616c2034333231206c6f673f3f3f0a6669727374206c696e650a7261773a2000ff0a",
+  "legacy_crash_clear": "C and Rust clear the report idempotently without clearing the retained log",
+  "rust_versioned_hbcc": "Decoded separately; no command issued",
+  "retained_memory": "208-byte crash block and 64-byte log header consumed; rest unchanged",
+  "tcp_tested": false,
+  "physical_wii_tested": false
+}

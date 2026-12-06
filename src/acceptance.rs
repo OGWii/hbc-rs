@@ -4,6 +4,8 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::{vec, vec::Vec};
 
+mod retained_diagnostics;
+
 fn expected_settings() -> UserSettings {
     UserSettings {
         device: 1,
@@ -26,6 +28,9 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
         return -22;
     }
     let case = unsafe { core::ffi::CStr::from_ptr(pointer.cast()) }.to_bytes();
+    if case == b"retained-diagnostics" {
+        return retained_diagnostics::run();
+    }
     if case == b"metadata-date" {
         return metadata_date();
     }

@@ -93,10 +93,12 @@ persistence remain separate checks. See HBC-CATALOG-BADGES-01.
    covers a partial argument read after a complete zlib stream.
    The [ZIP timeout comparison](evidence/2026-12-03-wiiload-timeout/README.md)
    covers the 10-second decline and the scope of HBCK keys.
-   Use a valid retained log and crash record to compare positive HBCL/HBCS
-   replies, then
-   verify legacy HBCC clear and the separate Rust command. The HBCN
-   target set and clear checks passed. The DOL-boot handoff runs did not
+   [Positive retained diagnostics](evidence/2026-12-05-retained-diagnostics/README.md)
+   now match pinned C host serializers against Rust in Dolphin. The
+   check covers valid HBCL/HBCS data, the optional WAY1 outcome, idempotent
+   legacy HBCC clear and distinct Rust command classification. Positive
+   TCP replies were not tested by that run. The HBCN target set and clear
+   checks passed. The DOL-boot handoff runs did not
    establish an app return. Use installed channel WADs in private Dolphin
    NANDs and keep Dolphin's `HBReload` hook disabled for the return check.
    Check the child log marker and the restored HBCS log target. Use the
