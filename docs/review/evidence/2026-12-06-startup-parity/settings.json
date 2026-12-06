@@ -1,7 +1,7 @@
 {
   "case": "startup-settings-before-catalog",
   "success": true,
-  "dol_sha256": "0ea4bc10dced4d724d4aa4ecedf3a282b074db9f5729b63e2ad789871a80bbe5",
+  "dol_sha256": "2427d752ee5f84e7e1a45cb3abe1d311c77e84b153b8e01baec1714605fb480f",
   "synthetic_title_directory": true,
   "installed_title_tested": false,
   "physical_wii_tested": false,

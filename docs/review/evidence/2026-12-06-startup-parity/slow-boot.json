@@ -1,0 +1,28 @@
+{
+  "success": true,
+  "physical_wii_tested": false,
+  "cases": [
+    {
+      "dol_sha256": "2427d752ee5f84e7e1a45cb3abe1d311c77e84b153b8e01baec1714605fb480f",
+      "case": "normal-boot-silent",
+      "feedback": [],
+      "feedback_in_capture": false,
+      "browser_scanout": true,
+      "feedback_cleared": true,
+      "success": true,
+      "result": 0
+    },
+    {
+      "dol_sha256": "850567cd9fea0986cf0c17e54c845e93126c2189e00fdf6f08cbb5e05d7bc1da",
+      "case": "slow-boot-feedback",
+      "feedback": [
+        "gfx"
+      ],
+      "feedback_in_capture": true,
+      "browser_scanout": true,
+      "feedback_cleared": true,
+      "success": true,
+      "result": 0
+    }
+  ]
+}

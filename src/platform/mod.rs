@@ -4,6 +4,8 @@
 pub mod allocator;
 #[cfg(target_arch = "powerpc")]
 mod app_badges;
+#[cfg(any(target_arch = "powerpc", test))]
+mod cpu_framebuffer;
 #[cfg(all(feature = "startup-diagnostics", any(target_arch = "powerpc", test)))]
 pub mod diagnostics;
 #[cfg(any(target_arch = "powerpc", test))]
@@ -31,6 +33,8 @@ pub mod renderer;
 pub mod settings;
 #[cfg(target_arch = "powerpc")]
 pub mod startup;
+#[cfg(all(not(feature = "startup-diagnostics"), any(target_arch = "powerpc", test)))]
+mod startup_feedback;
 #[cfg(any(target_arch = "powerpc", test))]
 mod startup_ipc;
 pub mod storage;

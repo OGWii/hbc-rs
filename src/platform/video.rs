@@ -80,6 +80,23 @@ impl VideoSystem {
         self.info
     }
 
+    /// Run application startup with CPU-only feedback after scanout is enabled.
+    /// The guard never escapes, so the worker relinquishes the XFB before the
+    /// caller can publish it or let GX copy to it.
+    fn with_startup_feedback<T>(&mut self, initialize: impl FnOnce() -> T) -> T {
+        #[cfg(not(feature = "startup-diagnostics"))]
+        let feedback = {
+            let uncached = ogc_core::mem_k0_to_k1(self.framebuffer as usize);
+            // SAFETY: The exclusive video borrow disallows using this XFB
+            // inside the startup closure; it has not been published yet.
+            unsafe { super::startup_feedback::Feedback::start(self, uncached, self.info) }
+        };
+        let initialized = initialize();
+        #[cfg(not(feature = "startup-diagnostics"))]
+        drop(feedback);
+        initialized
+    }
+
     /// Publish the framebuffer used by the Reborn screenshot request.
     pub fn publish_for_network_screenshot(&self) {
         super::wiiload::publish_screenshot_framebuffer(
@@ -595,6 +612,27 @@ pub fn initialize_for_hbc(widescreen: bool) -> Result<VideoSystem, VideoError> {
             Ok(video)
         },
     )
+}
+
+/// Set up the application display, then keep the CPU progress worker scoped
+/// to initialization. The caller cannot access or publish the XFB until it returns.
+pub fn initialize_hbc_application<T>(
+    widescreen: bool,
+    initialize: impl FnOnce() -> T,
+) -> Result<(VideoSystem, T), VideoError> {
+    use super::wiiload::{BootStage, mark_boot_stage};
+    let mut video = initialize_for_hbc(widescreen)?;
+    mark_boot_stage(BootStage::Video);
+    ogc_system::report(format_args!("HBC: video initialized\n"));
+    #[cfg(feature = "startup-diagnostics")]
+    super::diagnostics::mark("GX 2D SETUP");
+    video.configure_2d();
+    mark_boot_stage(BootStage::Gfx);
+    #[cfg(feature = "startup-diagnostics")]
+    super::diagnostics::mark("GX 2D READY");
+    ogc_system::report(format_args!("HBC: loading settings and theme\n"));
+    let startup = video.with_startup_feedback(initialize);
+    Ok((video, startup))
 }
 
 fn video_boot_stage(stage: &str) {

@@ -433,6 +433,11 @@ pub fn mark_boot_stage(stage: BootStage) {
     STARTUP_TIMINGS.record(stage, boot_elapsed_ms());
 }
 
+#[cfg(not(feature = "startup-diagnostics"))]
+pub(super) fn startup_progress() -> (u32, BootStage) {
+    (boot_elapsed_ms(), STARTUP_TIMINGS.latest())
+}
+
 pub fn set_boot_start_ticks(ticks: u64) {
     BOOT_START_MS.store(
         (ticks / (lwp_sys::TICKS_PER_SECOND / 1000)) as u32,

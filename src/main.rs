@@ -239,8 +239,16 @@ fn run_hbc(
     ));
     ogc_system::report(format_args!("HBC: initializing video\n"));
     let widescreen = view_width > hbc_rs::render::LOGICAL_WIDTH;
-    let video = match hbc_rs::platform::video::initialize_for_hbc(widescreen) {
-        Ok(video) => video,
+    let display = hbc_rs::platform::video::initialize_hbc_application(widescreen, || {
+        #[cfg(all(
+            feature = "startup-feedback-probe-stall",
+            not(feature = "startup-diagnostics")
+        ))]
+        ogc_lwp::sys::sleep_ticks(8 * ogc_lwp::sys::TICKS_PER_SECOND);
+        hbc_rs::platform::startup::WiiStartup::initialize(view_width, 480)
+    });
+    let (video, mut startup) = match display {
+        Ok(display) => display,
         Err(error) => {
             ogc_system::report(format_args!(
                 "HBC: video initialization failed: {error:?}\n"
@@ -262,18 +270,7 @@ fn run_hbc(
             return -2;
         }
     };
-    mark_boot_stage(BootStage::Video);
     video.publish_for_network_screenshot();
-    ogc_system::report(format_args!("HBC: video initialized\n"));
-    #[cfg(feature = "startup-diagnostics")]
-    hbc_rs::platform::diagnostics::mark("GX 2D SETUP");
-    video.configure_2d();
-    mark_boot_stage(BootStage::Gfx);
-    #[cfg(feature = "startup-diagnostics")]
-    hbc_rs::platform::diagnostics::mark("GX 2D READY");
-
-    ogc_system::report(format_args!("HBC: loading settings and theme\n"));
-    let mut startup = hbc_rs::platform::startup::WiiStartup::initialize(view_width, 480);
     mark_boot_stage(BootStage::Browser);
     ogc_system::report(format_args!("HBC: settings and theme loaded\n"));
     let now = ogc_system::time();

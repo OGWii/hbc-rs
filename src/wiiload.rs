@@ -559,7 +559,7 @@ pub fn stack_high_water_used_bytes(
 /// the Rust equivalents, in Rust's initialization order.
 #[cfg(any(target_arch = "powerpc", test))]
 #[repr(usize)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BootStage {
     Audio,
     Video,
@@ -570,6 +570,13 @@ pub enum BootStage {
     AppsThread,
     Browser,
     FirstFrame,
+}
+
+#[cfg(all(not(feature = "startup-diagnostics"), any(target_arch = "powerpc", test)))]
+impl BootStage {
+    pub(crate) const fn name(self) -> &'static str {
+        StartupTimings::NAMES[self as usize]
+    }
 }
 
 #[cfg(any(target_arch = "powerpc", test))]
@@ -602,6 +609,28 @@ impl StartupTimings {
             Ordering::Release,
             Ordering::Relaxed,
         );
+    }
+
+    #[cfg(not(feature = "startup-diagnostics"))]
+    pub(crate) fn latest(&self) -> BootStage {
+        const STAGES: [BootStage; StartupTimings::NAMES.len()] = [
+            BootStage::Audio,
+            BootStage::Video,
+            BootStage::Gfx,
+            BootStage::Theme,
+            BootStage::Settings,
+            BootStage::ControlsCursors,
+            BootStage::AppsThread,
+            BootStage::Browser,
+            BootStage::FirstFrame,
+        ];
+        STAGES
+            .into_iter()
+            .rev()
+            .find(|&stage| {
+                self.0[stage as usize].load(core::sync::atomic::Ordering::Acquire) != Self::MISSING
+            })
+            .unwrap_or(BootStage::Audio)
     }
 
     pub(crate) fn snapshot(&self) -> StartupSnapshot {
