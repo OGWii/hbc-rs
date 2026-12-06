@@ -1,0 +1,21 @@
+{
+  "case": "startup-settings-before-catalog",
+  "success": true,
+  "dol_sha256": "0ea4bc10dced4d724d4aa4ecedf3a282b074db9f5729b63e2ad789871a80bbe5",
+  "synthetic_title_directory": true,
+  "installed_title_tested": false,
+  "physical_wii_tested": false,
+  "checkpoints": [
+    "stage=title_ready source=direct",
+    "stage=settings_applied columns=4 sort=2",
+    "name=startup_scanout retrace=observed columns=4 sort=2",
+    "storage scan applied: volume=Some(Sd), apps=1"
+  ],
+  "cases": [
+    {
+      "case": "startup-settings-before-catalog",
+      "result": 0,
+      "success": true
+    }
+  ]
+}

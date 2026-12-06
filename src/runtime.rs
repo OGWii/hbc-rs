@@ -20,6 +20,7 @@ pub struct AppRuntime {
     catalog: Vec<AppEntry>,
     settings: SettingsState,
     settings_persistence_enabled: bool,
+    saved_selection_without_catalog: Option<String>,
     theme: Option<ThemeMetadata>,
     page_repeat: KeyRepeat<Input>,
     browser_repeat: BrowserRepeat,
@@ -52,6 +53,7 @@ impl AppRuntime {
             catalog,
             settings: SettingsState::default(),
             settings_persistence_enabled: true,
+            saved_selection_without_catalog: None,
             theme: None,
             // C HBC applies held page buttons once per frame.
             page_repeat: KeyRepeat::new(0, 1),
@@ -271,8 +273,22 @@ impl AppRuntime {
         self.settings_persistence_enabled = enabled;
     }
 
-    /// Apply settings loaded from NAND before the first rendered frame.
+    /// Apply the loaded browser configuration now, even before a catalog exists.
+    /// Only its saved app identity needs an authoritative catalog to resolve.
+    #[cfg(any(target_arch = "powerpc", test))]
+    pub(crate) fn load_startup_settings(&mut self, settings: UserSettings) {
+        let saved_selection = if self.catalog.is_empty() {
+            settings.selected_app.clone()
+        } else {
+            None
+        };
+        self.load_settings(settings);
+        self.saved_selection_without_catalog = saved_selection;
+    }
+
+    /// Apply settings loaded from NAND to the current catalog.
     pub fn load_settings(&mut self, settings: UserSettings) {
+        self.saved_selection_without_catalog = None;
         self.controller.set_preferred_device(settings.device);
         self.controller.set_app_badges_enabled(settings.new_badges);
         self.controller.set_edge_paging(settings.edge_paging);
@@ -302,6 +318,13 @@ impl AppRuntime {
     /// Replace a device-scan snapshot and keep selection inside the new list.
     pub fn replace_catalog(&mut self, catalog: Vec<AppEntry>) {
         self.catalog = catalog;
+        // An empty scan (no device, an empty volume, or a failed scan) cannot
+        // resolve the saved app. Do not clear it or roll back any user edits.
+        if !self.catalog.is_empty()
+            && let Some(saved) = self.saved_selection_without_catalog.take()
+        {
+            self.controller.selected_app = Some(saved);
+        }
         self.controller.reconcile_catalog(&self.catalog);
     }
 
@@ -474,7 +497,12 @@ impl AppRuntime {
         current.new_badges = self.controller.app_badges_enabled();
         current.edge_paging = self.controller.edge_paging();
         current.avatar_mii = self.controller.avatar_mii;
-        current.selected_app = self.controller.selected_app.clone();
+        current.selected_app = self
+            .controller
+            .selected_app
+            .as_ref()
+            .or(self.saved_selection_without_catalog.as_ref())
+            .cloned();
         current.browse_mode = if self.controller.browser_layout().columns > 1 {
             1
         } else {
@@ -994,6 +1022,74 @@ mod tests {
             runtime.controller().filter,
             crate::catalog::Filter::MetadataOnly
         );
+    }
+
+    #[test]
+    fn startup_settings_apply_before_the_first_catalog_and_survive_an_empty_scan() {
+        let mut runtime = AppRuntime::default();
+        let settings = UserSettings {
+            browse_mode: 1,
+            sort_order: 2,
+            device: 1,
+            new_badges: false,
+            edge_paging: false,
+            selected_app: Some("b".into()),
+            ..UserSettings::default()
+        };
+        runtime.load_startup_settings(settings.clone());
+        runtime.set_widescreen(true);
+        assert_eq!(runtime.controller().browser_layout().columns, 4);
+        assert_eq!(runtime.controller().sort, crate::catalog::SortOrder::Custom);
+        assert_eq!(runtime.controller().preferred_device(), 1);
+        assert!(!runtime.controller().app_badges_enabled());
+        assert!(!runtime.controller().edge_paging());
+        assert_eq!(runtime.controller().selected_app, None);
+        assert_eq!(runtime.settings().current(), &settings);
+
+        // Input and a failed/empty scan must not erase the saved identity.
+        runtime.update(&InputFrame::default());
+        runtime.replace_catalog(Vec::new());
+        runtime.update_pointer(None, true);
+        assert_eq!(runtime.settings().current(), &settings);
+        assert!(!runtime.settings().is_dirty());
+
+        runtime.replace_catalog(vec![app("a"), app("b")]);
+        runtime.update(&InputFrame::default());
+        assert_eq!(runtime.controller().selected_app.as_deref(), Some("b"));
+        assert!(!runtime.settings().is_dirty());
+    }
+
+    #[test]
+    fn arrival_of_the_first_catalog_does_not_replay_settings_over_user_edits() {
+        let mut runtime = AppRuntime::default();
+        runtime.load_startup_settings(UserSettings {
+            browse_mode: 1,
+            selected_app: Some("b".into()),
+            ..UserSettings::default()
+        });
+
+        runtime.update(&InputFrame {
+            pressed: vec![Input::ToggleBrowseMode],
+            ..InputFrame::default()
+        });
+        runtime.set_preferred_device(2);
+        assert_eq!(runtime.controller().browser_layout().columns, 1);
+        assert_eq!(
+            runtime.settings().current().selected_app.as_deref(),
+            Some("b")
+        );
+        runtime.replace_catalog(vec![app("a"), app("b")]);
+        assert_eq!(runtime.controller().browser_layout().columns, 1);
+        assert_eq!(runtime.settings().current().browse_mode, 0);
+        assert_eq!(runtime.settings().current().device, 2);
+        assert_eq!(runtime.controller().selected_app.as_deref(), Some("b"));
+
+        runtime.update(&InputFrame {
+            pressed: vec![Input::Up],
+            ..InputFrame::default()
+        });
+        runtime.replace_catalog(vec![app("a"), app("b")]);
+        assert_eq!(runtime.controller().selected_app.as_deref(), Some("a"));
     }
 
     #[test]

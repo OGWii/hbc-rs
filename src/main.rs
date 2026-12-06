@@ -1439,7 +1439,9 @@ fn run_hbc(
         }
         if first_frame {
             ogc_system::report(format_args!(
-                "HBC_UI_EVENT v=1 name=startup_scanout retrace=observed\n"
+                "HBC_UI_EVENT v=1 name=startup_scanout retrace=observed columns={} sort={}\n",
+                startup.runtime().controller().browser_layout().columns,
+                startup.runtime().settings().current().sort_order
             ));
             mark_boot_stage(BootStage::FirstFrame);
         }

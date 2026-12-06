@@ -733,7 +733,7 @@ pub struct WiiStartup {
     attempted_icon_indices: Vec<usize>,
     theme_textures: super::theme::ThemeTextures,
     widescreen: bool,
-    pending_settings: Option<UserSettings>,
+    startup_mii_pending: bool,
     scan_thread: Option<ogc_lwp::ThreadHandle>,
     scan_requested_volume: Option<Volume>,
     storage_presence: super::storage::StoragePresence,
@@ -907,6 +907,7 @@ impl WiiStartup {
         let bootmii_available = usb_ready && bootmii_ios_available();
         let preference = loaded_settings.device;
         let mut runtime = AppRuntime::new(Vec::new());
+        runtime.load_startup_settings(loaded_settings);
         runtime.set_settings_persistence_enabled(persistence_enabled);
         if let Some(message) = settings_error {
             runtime.show_notice_with_kind(&message, crate::app::NoticeKind::Warning);
@@ -915,6 +916,11 @@ impl WiiStartup {
         if let Some(theme) = loaded_theme {
             runtime.apply_theme(theme);
         }
+        ogc_system::report(format_args!(
+            "HBC_UI_EVENT v=1 name=startup_settings stage=settings_applied columns={} sort={}\n",
+            runtime.controller().browser_layout().columns,
+            runtime.settings().current().sort_order,
+        ));
         // Keep both NAND operations ahead of the Wii Remote IOS traffic.
         ogc_system::report(format_args!(
             "HBC_UI_EVENT v=1 name=video_boot stage=controls_start\n"
@@ -941,7 +947,7 @@ impl WiiStartup {
             attempted_icon_indices: Vec::new(),
             theme_textures,
             widescreen,
-            pending_settings: Some(loaded_settings),
+            startup_mii_pending: true,
             scan_thread: None,
             scan_requested_volume: None,
             storage_presence: super::storage::StoragePresence::default(),
@@ -1126,12 +1132,11 @@ impl WiiStartup {
         }
 
         STORAGE_SCAN_PREFERENCE.store(preference, Ordering::Release);
-        let badges_enabled = self.pending_settings.as_ref().map_or_else(
-            || self.runtime.controller().app_badges_enabled(),
-            |settings| settings.new_badges,
+        STORAGE_SCAN_APP_BADGES.store(
+            self.runtime.controller().app_badges_enabled(),
+            Ordering::Release,
         );
-        STORAGE_SCAN_APP_BADGES.store(badges_enabled, Ordering::Release);
-        STORAGE_SCAN_LOAD_MII_AVATAR.store(self.pending_settings.is_some(), Ordering::Release);
+        STORAGE_SCAN_LOAD_MII_AVATAR.store(self.startup_mii_pending, Ordering::Release);
         STORAGE_SCAN_STAGE.store(STORAGE_STAGE_START, Ordering::Release);
         STORAGE_SCAN_SHUTDOWN_OLD.store(shutdown_previous_mount, Ordering::Release);
         self.scan_requested_volume = requested_volume;
@@ -1177,13 +1182,13 @@ impl WiiStartup {
         let requested_volume = self.scan_requested_volume.take();
         self.volume = result.volume;
         self.storage = result.storage;
-        self.runtime.replace_catalog(result.catalog);
-        self.runtime.replace_app_badges(result.app_badges);
-        if let Some(settings) = self.pending_settings.take() {
-            self.runtime.load_settings(settings);
-        }
-        if !join_failed && let Some(entries) = result.miis {
-            self.runtime.seed_mii_avatar(entries);
+        if !join_failed {
+            self.runtime.replace_catalog(result.catalog);
+            self.runtime.replace_app_badges(result.app_badges);
+            if let Some(entries) = result.miis {
+                self.runtime.seed_mii_avatar(entries);
+                self.startup_mii_pending = false;
+            }
         }
         self.runtime.set_widescreen(self.widescreen);
         self.runtime

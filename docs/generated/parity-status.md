@@ -6,14 +6,15 @@ C Reborn revision: `b6d3535c8d98a2ec9aad5c66926db688ca6c0595` (local source edit
 Coverage describes the recorded Rust implementation. Review and verification are separate:
 a build or host test does not prove source parity or real Wii behavior.
 
-Tracked areas: **431** — implemented: **40**, partial: **374**, open: **0**, out of scope: **17**.
+Tracked areas: **432** — implemented: **41**, partial: **374**, open: **0**, out of scope: **17**.
 
-Source review: **400 reviewed**, **0 pending**, **14 need follow-up**, **17 excluded**.
-Dolphin tested: **369**. Explicit hardware-pending state: **21**. This is not a count of every item needing hardware; see each next step.
+Source review: **400 reviewed**, **0 pending**, **15 need follow-up**, **17 excluded**.
+Dolphin tested: **370**. Explicit hardware-pending state: **21**. This is not a count of every item needing hardware; see each next step.
 
 | ID | Area | C reference | Rust reference | Coverage | Review | Verification | Next step |
 |---|---|---|---|---|---|---|---|
 | HBC-BOOT-01 | boot initialization | `source/main.c#main_pre` | `src/platform/video.rs#pub fn initialize_for_hbc` | partial | source_reviewed | dolphin_tested | Dolphin verified VI, PAD, title/ISFS and disc submission before GX, then theme preparation, settings and controls before first scanout. Rust keeps both NAND operations ahead of WPAD to avoid IOS queue contention; it omits legacy updater identification. Verify physical startup. |
+| HBC-BOOT-SETTINGS-ORDER-01 | Apply saved browser settings before first scanout | `reborn:source/main.c#settings_load` | `src/runtime.rs#fn load_startup_settings` | implemented | needs_followup | dolphin_tested | In a private Dolphin profile a synthetic title data directory supplies saved grid and custom sort. Both are active at first scanout before the SD catalog arrives. Host tests cover empty scans, selection reconciliation and preserving early changes. Real installed-title ES and hardware remain untested. |
 | HBC-BOOT-RETURN-STUB-01 | return stub target at startup | `reborn:source/main.c#main_pre` | `src/platform/return_stub.rs#pub(super) fn initialize` | partial | source_reviewed | dolphin_tested | Dolphin verifies configured OHBC on installation and byte-identical preservation after a real SD launch from a different installed title. An SD child with no IOS reload returned to the browser. Matched Reborn C and Rust SD runs with IOS reload both stop at PC zero after selecting the right title. No Rust-specific failure is shown. Verify the return on Wii independently. |
 | HBC-BOOT-AUDIO-01 | clear console audio DMA before video | `source/main.c#main_pre` | `src/main.rs#fn main` | partial | source_reviewed | dolphin_tested | After shared DSP initialization Rust stops console audio DMA and clears its callback before video. Dolphin reports the DMA enable bit clear and shows the browser after a Reborn SD launch. Verify physical startup and inherited active DMA; unused console sample-rate calibration is omitted because its waits have no timeout. |
 | HBC-BOOT-USB-01 | early IOS USB stall recovery | `source/usbstart.c#usbstart_check` | `src/platform/usb_startup.rs#pub(super) fn check` | partial | source_reviewed | dolphin_tested | Normal Dolphin checks the real probe before title setup. A synthetic late reply exercises the deadline and boot into a GameCube-usable browser with SD; no live IOS stall or hardware USB is verified. Rust does not force-disable ports or reload IOS. |
