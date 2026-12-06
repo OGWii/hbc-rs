@@ -2378,11 +2378,13 @@ fn run_home_overlay(
     let mut action = Action::None;
     use hbc_rs::controller_dashboard::{
         HomeRosterAction, HomeRosterFocus, LiveControllerTest, LiveTestAction,
+        WiiRemoteDetailsTarget,
     };
     let mut roster_focus = HomeRosterFocus::default();
     let mut locator = None::<ControllerLocator>;
     let mut locate_status = None::<&'static str>;
     let mut live_test = None::<LiveControllerTest>;
+    let mut remote_details = None::<WiiRemoteDetailsTarget>;
     if dashboard.is_open() {
         overlay.focus_controllers();
     }
@@ -2451,6 +2453,34 @@ fn run_home_overlay(
                 overlay.focus_controllers();
             }
             let dashboard_was_open = dashboard.is_open();
+            let viewing_details = closing.is_none() && remote_details.is_some();
+            let leaving_details_home =
+                viewing_details && frame.pressed.contains(&hbc_rs::app::Input::Home);
+            if viewing_details && let Some(target) = remote_details {
+                use hbc_rs::app::Input;
+                let clicked_back = frame.pointer_pressed
+                    && frame.pointer.is_some_and(|point| {
+                        hbc_rs::render::remote_details_back_at(
+                            HOME_WIDTH,
+                            f32::from(point.x),
+                            f32::from(point.y),
+                        )
+                    });
+                if leaving_details_home
+                    || frame.pressed.contains(&Input::Back)
+                    || (frame.pointer.is_none() && frame.pressed.contains(&Input::Confirm))
+                    || clicked_back
+                {
+                    remote_details = None;
+                    if !leaving_details_home {
+                        dashboard.open_panel();
+                    }
+                    ogc_system::report(format_args!(
+                        "HBC_UI_EVENT v=1 name=controller_remote_details player={} open=0\n",
+                        target.slot + 1,
+                    ));
+                }
+            }
             let testing_input =
                 closing.is_none() && overlay.page() == Page::Strip && live_test.is_some();
             if testing_input && let Some(test) = live_test.as_mut() {
@@ -2501,24 +2531,25 @@ fn run_home_overlay(
                     LiveTestAction::Stay => {}
                 }
             }
-            let roster_action = if closing.is_none() && dashboard_was_open && !testing_input {
-                let confirm = if frame.pointer_pressed
-                    || frame.pressed.contains(&hbc_rs::app::Input::Confirm)
-                {
-                    frame.pointer.map_or(Some(roster_focus), |point| {
-                        hbc_rs::render::home_roster_button_at(
-                            HOME_WIDTH,
-                            f32::from(point.x),
-                            f32::from(point.y),
-                        )
-                    })
+            let roster_action =
+                if closing.is_none() && dashboard_was_open && !testing_input && !viewing_details {
+                    let confirm = if frame.pointer_pressed
+                        || frame.pressed.contains(&hbc_rs::app::Input::Confirm)
+                    {
+                        frame.pointer.map_or(Some(roster_focus), |point| {
+                            hbc_rs::render::home_roster_button_at(
+                                HOME_WIDTH,
+                                f32::from(point.x),
+                                f32::from(point.y),
+                            )
+                        })
+                    } else {
+                        None
+                    };
+                    roster_focus.update(&frame.pressed, confirm)
                 } else {
-                    None
+                    HomeRosterAction::Pass
                 };
-                roster_focus.update(&frame.pressed, confirm)
-            } else {
-                HomeRosterAction::Pass
-            };
             if locator.as_ref().is_some_and(|signal| signal.is_done(now)) {
                 locator = None;
                 locate_status = None;
@@ -2539,6 +2570,27 @@ fn run_home_overlay(
                         ogc_system::report(format_args!(
                             "HBC_UI_EVENT v=1 name=controller_input_test player={} open=1\n",
                             index + 1,
+                        ));
+                    }
+                    true
+                }
+                HomeRosterAction::Activate(HomeRosterFocus::More(index)) => {
+                    if let Some(target) = dashboard
+                        .slots()
+                        .get(usize::from(index))
+                        .copied()
+                        .flatten()
+                        .and_then(|player| WiiRemoteDetailsTarget::new(index, player))
+                        && let Some(channel) = target.channel(&snapshot)
+                    {
+                        dashboard.close_panel();
+                        remote_details = Some(target);
+                        let details = controller_remote_details(channel);
+                        ogc_system::report(format_args!(
+                            "HBC_UI_EVENT v=1 name=controller_remote_details player={} open=1 battery={:?} extension={:?}\n",
+                            index + 1,
+                            details.map(|details| details.battery_percent),
+                            details.map(|details| details.extension),
                         ));
                     }
                     true
@@ -2588,7 +2640,9 @@ fn run_home_overlay(
                     true
                 }
                 HomeRosterAction::Pass => {
-                    if testing_input {
+                    if viewing_details {
+                        !leaving_details_home
+                    } else if testing_input {
                         true
                     } else if closing.is_none() && overlay.page() == Page::Strip {
                         let previous_slots = *dashboard.slots();
@@ -2614,7 +2668,12 @@ fn run_home_overlay(
                 locator = None;
                 locate_status = None;
             }
-            if dashboard.is_open() != dashboard_was_open && live_test.is_none() && !testing_input {
+            if dashboard.is_open() != dashboard_was_open
+                && live_test.is_none()
+                && !testing_input
+                && remote_details.is_none()
+                && !viewing_details
+            {
                 roster_focus = Default::default();
                 overlay.focus_controllers();
             }
@@ -2896,6 +2955,16 @@ fn run_home_overlay(
                         locate_status,
                     );
                 } else if closing.is_none()
+                    && let Some(target) = remote_details
+                {
+                    hbc_rs::render::draw_wii_remote_details(
+                        &mut scene,
+                        target.slot,
+                        target
+                            .channel(&snapshot)
+                            .and_then(controller_remote_details),
+                    );
+                } else if closing.is_none()
                     && overlay.page() == Page::Strip
                     && let Some(test) = &live_test
                 {
@@ -2939,6 +3008,31 @@ fn run_home_overlay(
     });
     ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=home_overlay open=0\n"));
     result
+}
+
+#[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
+fn controller_remote_details(
+    channel: u8,
+) -> Option<hbc_rs::controller_dashboard::WiiRemoteDetails> {
+    use hbc_rs::controller_dashboard::{WiiRemoteDetails, WiiRemoteExtension};
+    let mut extension = 0;
+    let channel = i32::from(channel);
+    // SAFETY: The pointer addresses a writable u32 on this stack.
+    if unsafe { wpad_sys::probe(channel, &mut extension) } != wpad_sys::WPAD_ERR_NONE as i32 {
+        return None;
+    }
+    let extension = match extension {
+        wpad_sys::WPAD_EXP_NONE => WiiRemoteExtension::None,
+        wpad_sys::WPAD_EXP_NUNCHUK => WiiRemoteExtension::Nunchuk,
+        wpad_sys::WPAD_EXP_CLASSIC => WiiRemoteExtension::Classic,
+        wpad_sys::WPAD_EXP_GUITARHERO3 => WiiRemoteExtension::Guitar,
+        wpad_sys::WPAD_EXP_WIIBOARD => WiiRemoteExtension::BalanceBoard,
+        _ => WiiRemoteExtension::Unknown,
+    };
+    Some(WiiRemoteDetails::new(
+        wpad_sys::battery_level(channel),
+        extension,
+    ))
 }
 
 #[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]

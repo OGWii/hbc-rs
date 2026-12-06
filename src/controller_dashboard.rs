@@ -13,6 +13,7 @@ pub(crate) const SCAN_BLUETOOTH_LABEL: &str = "Scan Bluetooth";
 pub enum HomeRosterFocus {
     Find(u8),
     Test(u8),
+    More(u8),
     #[default]
     Scan,
     Disconnect,
@@ -26,9 +27,23 @@ pub enum HomeRosterAction {
 }
 
 impl HomeRosterFocus {
-    const CARDS: [[Self; 4]; 2] = [
-        [Self::Find(0), Self::Test(0), Self::Find(1), Self::Test(1)],
-        [Self::Find(2), Self::Test(2), Self::Find(3), Self::Test(3)],
+    const CARDS: [[Self; 6]; 2] = [
+        [
+            Self::Find(0),
+            Self::Test(0),
+            Self::More(0),
+            Self::Find(1),
+            Self::Test(1),
+            Self::More(1),
+        ],
+        [
+            Self::Find(2),
+            Self::Test(2),
+            Self::More(2),
+            Self::Find(3),
+            Self::Test(3),
+            Self::More(3),
+        ],
     ];
 
     pub fn buttons() -> impl Iterator<Item = Self> {
@@ -66,13 +81,14 @@ impl HomeRosterFocus {
                     *self = Self::default();
                     return HomeRosterAction::Pass;
                 };
-                let (row, col) = (index / 4, index % 4);
+                let columns = Self::CARDS[0].len();
+                let (row, col) = (index / columns, index % columns);
                 match direction {
                     Some(Input::Up) => Self::CARDS[row.saturating_sub(1)][col],
                     Some(Input::Down) if row == 0 => Self::CARDS[1][col],
                     Some(Input::Down) => Self::Scan,
                     Some(Input::Left) => Self::CARDS[row][col.saturating_sub(1)],
-                    Some(Input::Right) => Self::CARDS[row][(col + 1).min(3)],
+                    Some(Input::Right) => Self::CARDS[row][(col + 1).min(columns - 1)],
                     _ => *self,
                 }
             }
@@ -81,8 +97,8 @@ impl HomeRosterFocus {
     }
 }
 
-/// The audio test follows the assigned controller's channel, not its player number.
-pub fn speaker_test_channel(player: ogc_controller::RosterPlayer) -> Option<u8> {
+/// Select a Wii Remote by its physical channel, not its roster position.
+pub fn wii_remote_channel(player: RosterPlayer) -> Option<u8> {
     match (player.id.source, player.kind) {
         (
             ControllerSource::WiiBluetooth(channel @ 0..=3),
@@ -90,6 +106,73 @@ pub fn speaker_test_channel(player: ogc_controller::RosterPlayer) -> Option<u8> 
         ) => Some(channel),
         _ => None,
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WiiRemoteExtension {
+    None,
+    Nunchuk,
+    Classic,
+    Guitar,
+    BalanceBoard,
+    Unknown,
+}
+
+impl WiiRemoteExtension {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Nunchuk => "Nunchuk",
+            Self::Classic => "Classic Controller",
+            Self::Guitar => "Guitar",
+            Self::BalanceBoard => "Balance Board",
+            Self::Unknown => "Unknown",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WiiRemoteDetails {
+    pub battery_percent: u8,
+    pub extension: WiiRemoteExtension,
+}
+
+impl WiiRemoteDetails {
+    pub fn new(raw_battery: u8, extension: WiiRemoteExtension) -> Self {
+        Self {
+            battery_percent: (u16::from(raw_battery) * 100 / 208).min(100) as u8,
+            extension,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct WiiRemoteDetailsTarget {
+    pub slot: u8,
+    player: RosterPlayer,
+}
+
+impl WiiRemoteDetailsTarget {
+    pub fn new(slot: u8, player: RosterPlayer) -> Option<Self> {
+        wii_remote_channel(player)?;
+        Some(Self { slot, player })
+    }
+
+    /// Don't show telemetry from a new controller occupying the same channel.
+    pub fn channel(&self, snapshot: &ControllerSnapshot) -> Option<u8> {
+        let channel = wii_remote_channel(self.player)?;
+        (snapshot.controller_id(self.player.id.source) == Some(self.player.id)
+            && snapshot
+                .controllers()
+                .iter()
+                .any(|state| state.source == self.player.id.source && state.connected))
+        .then_some(channel)
+    }
+}
+
+/// The audio test follows the assigned controller's channel, not its player number.
+pub fn speaker_test_channel(player: ogc_controller::RosterPlayer) -> Option<u8> {
+    wii_remote_channel(player)
 }
 
 /// A live test is bound to the exact assigned controller, not a reused port.
@@ -352,6 +435,7 @@ mod tests {
             (Input::Up, Find(2)),
             (Input::Up, Find(0)),
             (Input::Right, Test(0)),
+            (Input::Right, More(0)),
             (Input::Right, Find(1)),
             (Input::Right, Test(1)),
             (Input::Down, Test(3)),
@@ -373,6 +457,41 @@ mod tests {
         assert_eq!(
             focus.update(&[Input::Home], Some(focus)),
             HomeRosterAction::Close
+        );
+    }
+
+    #[test]
+    fn details_are_scoped_to_a_supported_wii_remote_identity() {
+        let mut player = RosterPlayer {
+            id: ControllerId {
+                source: ControllerSource::WiiBluetooth(2),
+                generation: 3,
+            },
+            kind: ControllerKind::WiiRemote,
+        };
+        let target = WiiRemoteDetailsTarget::new(0, player).unwrap();
+        assert_eq!(target.slot, 0);
+        assert_eq!(target.channel(&ControllerSnapshot::empty()), None);
+        player.kind = ControllerKind::WiiUPro;
+        assert!(WiiRemoteDetailsTarget::new(0, player).is_none());
+    }
+
+    #[test]
+    fn details_use_reborn_battery_scale_and_extension_names() {
+        assert_eq!(
+            WiiRemoteDetails::new(0, WiiRemoteExtension::None).battery_percent,
+            0
+        );
+        let details = WiiRemoteDetails::new(104, WiiRemoteExtension::Classic);
+        assert_eq!(details.battery_percent, 50);
+        assert_eq!(details.extension.label(), "Classic Controller");
+        assert_eq!(
+            WiiRemoteDetails::new(208, WiiRemoteExtension::None).battery_percent,
+            100
+        );
+        assert_eq!(
+            WiiRemoteDetails::new(255, WiiRemoteExtension::Unknown).battery_percent,
+            100
         );
     }
 

@@ -8,7 +8,7 @@ use ogc_controller::{
 use super::{Color, Frame, Rect, rect};
 use crate::controller_dashboard::{
     ControllerDashboard, HomeRosterFocus, LiveControllerTest, LiveTestAction, SCAN_BLUETOOTH_LABEL,
-    has_locator,
+    WiiRemoteDetails, has_locator, wii_remote_channel,
 };
 
 const WHITE: Color = Color::rgb(249, 253, 255);
@@ -29,7 +29,7 @@ const CARD_Y: f32 = 34.0;
 const CARD_HEIGHT: f32 = 45.0;
 const CARD_INSET: f32 = 5.0;
 const CARD_STEP: f32 = CARD_HEIGHT + 5.0;
-const CARD_BUTTON_WIDTH: f32 = 58.0;
+const CARD_BUTTON_WIDTH: f32 = 49.0;
 const CARD_BUTTON_HEIGHT: f32 = 24.0;
 const CARD_DEVICE_Y: f32 = CARD_INSET + CARD_BUTTON_HEIGHT + 1.0;
 const TOOL_Y: f32 = 168.0;
@@ -46,13 +46,16 @@ fn panel_left(width: u16) -> f32 {
 pub fn home_roster_button_bounds(width: u16, page: HomeRosterFocus) -> Rect {
     let left = panel_left(width) + PADDING;
     match page {
-        HomeRosterFocus::Find(index) | HomeRosterFocus::Test(index) => {
+        HomeRosterFocus::Find(index)
+        | HomeRosterFocus::Test(index)
+        | HomeRosterFocus::More(index) => {
             let end = left + f32::from(index % 2) * (COLUMN + GAP) + COLUMN - CARD_INSET;
-            let button_offset = if matches!(page, HomeRosterFocus::Find(_)) {
-                CARD_BUTTON_WIDTH + CARD_INSET
-            } else {
-                0.0
+            let from_right = match page {
+                HomeRosterFocus::Find(_) => 2.0,
+                HomeRosterFocus::Test(_) => 1.0,
+                _ => 0.0,
             };
+            let button_offset = from_right * (CARD_BUTTON_WIDTH + CARD_INSET);
             rect(
                 end - CARD_BUTTON_WIDTH - button_offset,
                 PANEL_TOP + CARD_Y + f32::from(index / 2) * CARD_STEP + CARD_INSET,
@@ -171,6 +174,11 @@ pub fn draw_controller_roster_panel(
         for (target, value, enabled) in [
             (HomeRosterFocus::Find(index as u8), "Find", find_enabled),
             (HomeRosterFocus::Test(index as u8), "Test", test_enabled),
+            (
+                HomeRosterFocus::More(index as u8),
+                "More",
+                slot.and_then(wii_remote_channel).is_some(),
+            ),
         ] {
             home_roster_button(
                 frame,
@@ -270,6 +278,79 @@ fn draw_controller_pairing_help(frame: &mut Frame, x: f32, y: f32) {
     {
         label(frame, x, y + 23.0 + index as f32 * 16.0, value, 0.9, PALE);
     }
+}
+
+const DETAILS_WIDTH: f32 = 400.0;
+const DETAILS_TOP: f32 = 134.0;
+
+fn details_left(width: u16) -> f32 {
+    (f32::from(width) - DETAILS_WIDTH) / 2.0
+}
+
+fn remote_details_back_bounds(width: u16) -> Rect {
+    rect(details_left(width) + 12.0, DETAILS_TOP + 143.0, 124.0, 28.0)
+}
+
+pub fn remote_details_back_at(width: u16, x: f32, y: f32) -> bool {
+    let bounds = remote_details_back_bounds(width);
+    (bounds.x..bounds.right()).contains(&x) && (bounds.y..bounds.bottom()).contains(&y)
+}
+
+pub fn draw_wii_remote_details(frame: &mut Frame, slot: u8, details: Option<WiiRemoteDetails>) {
+    let x = details_left(frame.logical_width);
+    let y = DETAILS_TOP;
+    super::draw_home_gradient(
+        frame,
+        rect(x, y, DETAILS_WIDTH, 185.0),
+        [
+            super::Rgba(31, 70, 92, 255),
+            super::Rgba(19, 39, 51, 255),
+            super::Rgba(4, 10, 15, 255),
+            super::Rgba(18, 41, 55, 255),
+        ],
+    );
+    label(
+        frame,
+        x + 12.0,
+        y + 11.0,
+        &alloc::format!("Player {} Wii Remote", slot + 1),
+        1.4,
+        WHITE,
+    );
+    frame.fill(rect(x + 12.0, y + 43.0, DETAILS_WIDTH - 24.0, 1.0), KEY);
+    if let Some(details) = details {
+        for (offset, name, value) in [
+            (
+                58.0,
+                "Battery",
+                alloc::format!("{}%", details.battery_percent),
+            ),
+            (
+                88.0,
+                "Extension",
+                alloc::string::String::from(details.extension.label()),
+            ),
+        ] {
+            label(frame, x + 12.0, y + offset, name, 1.0, ROSTER_MUTED);
+            label(frame, x + 150.0, y + offset, &value, 1.0, WHITE);
+        }
+    } else {
+        label(
+            frame,
+            x + 12.0,
+            y + 58.0,
+            "Wii Remote unavailable",
+            1.0,
+            PALE,
+        );
+    }
+    home_roster_button(
+        frame,
+        remote_details_back_bounds(frame.logical_width),
+        "Back",
+        true,
+        true,
+    );
 }
 
 const LIVE_TOP: f32 = 78.0;
@@ -835,6 +916,54 @@ mod overlay_tests {
     }
 
     #[test]
+    fn remote_details_show_live_values_and_match_the_back_hitbox() {
+        let mut frame = Frame {
+            logical_width: 640,
+            text_file: Some("droidbold.ttf".into()),
+            ..Frame::default()
+        };
+        let details = WiiRemoteDetails::new(
+            104,
+            crate::controller_dashboard::WiiRemoteExtension::Nunchuk,
+        );
+        draw_wii_remote_details(&mut frame, 1, Some(details));
+        for label in [
+            "Player 2 Wii Remote",
+            "Battery",
+            "50%",
+            "Extension",
+            "Nunchuk",
+            "Back",
+        ] {
+            assert!(
+                frame.text_runs.iter().any(|run| run.value == label),
+                "{label}"
+            );
+        }
+        let back = remote_details_back_bounds(frame.logical_width);
+        assert!(remote_details_back_at(
+            frame.logical_width,
+            back.x + 1.0,
+            back.y + 1.0
+        ));
+        assert!(!remote_details_back_at(
+            frame.logical_width,
+            back.right(),
+            back.y + 1.0
+        ));
+
+        frame.text_runs.clear();
+        draw_wii_remote_details(&mut frame, 1, None);
+        assert!(
+            frame
+                .text_runs
+                .iter()
+                .any(|run| run.value == "Wii Remote unavailable")
+        );
+        assert!(!frame.text_runs.iter().any(|run| run.value == "50%"));
+    }
+
+    #[test]
     fn integrated_panel_labels_and_hitboxes_stay_above_home_strip() {
         let dashboard = ControllerDashboard::default();
         let mut frame = Frame {
@@ -888,6 +1017,9 @@ mod overlay_tests {
             let test = home_roster_button_bounds(frame.logical_width, HomeRosterFocus::Test(index));
             assert_eq!(find.y, test.y);
             assert_eq!(test.x - find.right(), CARD_INSET);
+            let more = home_roster_button_bounds(frame.logical_width, HomeRosterFocus::More(index));
+            assert_eq!(more.y, test.y);
+            assert_eq!(more.x - test.right(), CARD_INSET);
             let card_y = PANEL_TOP + CARD_Y + f32::from(index / 2) * CARD_STEP;
             assert!(test.bottom() < card_y + CARD_DEVICE_Y);
         }
