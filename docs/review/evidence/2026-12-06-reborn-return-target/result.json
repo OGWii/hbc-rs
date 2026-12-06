@@ -138,5 +138,58 @@
     "no_ios_reload_metadata_note": "The C title still requested IOS58 before child entry; not a no-reload control.",
     "conclusion": "Both reloaded builds reached child main, requested the same return title, then stopped at PC zero before the browser returned.",
     "physical_wii_tested": false
+  },
+  "dolphin_version_comparison": {
+    "origin": "Official macOS builds, signed by Stichting Dolphin Emulator",
+    "runs": [
+      {
+        "version": "2609b",
+        "wad_sha256": "5b8193fb3675f1bf96a5454de9f77de875bf937b05214531d5a9fd7d5654e225",
+        "app_dol_sha256": "19b27f8dc7b51708d05a4a35d479d482ea0a210eb8a391dbcbd306374b26ab29",
+        "child_main": "0x8000403c",
+        "requested_return_title": "0001000148434254",
+        "selected_return_title": true,
+        "another_ios58_launch": true,
+        "restored_browser": false,
+        "failure_pc": 0,
+        "pipe_wiimote_discovered": true,
+        "connected_pokken_discovered": true,
+        "mmu": true,
+        "download": "https://dl.dolphin-emu.org/releases/2609b/dolphin-2609b-universal.dmg",
+        "download_sha256": "d7a3464ae2b71106e9bce9f53dfdbf5a6a3df2637ee8f3f78234f77653eb0a64"
+      },
+      {
+        "version": "2609-356",
+        "wad_sha256": "5b8193fb3675f1bf96a5454de9f77de875bf937b05214531d5a9fd7d5654e225",
+        "app_dol_sha256": "19b27f8dc7b51708d05a4a35d479d482ea0a210eb8a391dbcbd306374b26ab29",
+        "child_main": "0x8000403c",
+        "requested_return_title": "0001000148434254",
+        "selected_return_title": true,
+        "another_ios58_launch": true,
+        "restored_browser": false,
+        "failure_pc": 0,
+        "pipe_wiimote_discovered": true,
+        "connected_pokken_discovered": true,
+        "mmu": true,
+        "download": "https://dl.dolphin-emu.org/builds/3c/5d/dolphin-master-2609-356-universal.dmg",
+        "download_sha256": "0545005665f1cddc018609e9f2a049978f9d0ed5b87698736e1fb5caafbe9b15"
+      }
+    ],
+    "physical_wii_tested": false,
+    "single_setting_control": {
+      "version": "2609-356",
+      "change": "Core.MMU True to False; all other config values matched after excluding the private SD path",
+      "wad_sha256": "5b8193fb3675f1bf96a5454de9f77de875bf937b05214531d5a9fd7d5654e225",
+      "app_dol_sha256": "19b27f8dc7b51708d05a4a35d479d482ea0a210eb8a391dbcbd306374b26ab29",
+      "child_main": "0x8000403c",
+      "events_in_order": [
+        "IOCTL_ES_LAUNCH 000000010000003a",
+        "IOCTL_ES_LAUNCH 0001000148434254",
+        "LaunchPPCTitle: Title context changed: 0001000148434254",
+        "Launching title 000000010000003a..."
+      ],
+      "restored_browser": false,
+      "failure_pc": 0
+    }
   }
 }

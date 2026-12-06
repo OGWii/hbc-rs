@@ -66,3 +66,29 @@ An extra C run with `no_ios_reload` in the SD metadata still issued an IOS58
 reload before child entry. It does not count as a no-reload test. The C
 handoff has a fallback that reloads IOS if a keyboard request remains
 pending; the probe did not check that branch directly.
+
+## Dolphin version and configuration comparison
+
+The [official downloads](https://dolphin-emu.org/download/) at the time of
+the test were stable 2609b and development 2609-356. Both ran alongside
+2609a. The runner's `--dolphin` flag selects the binary and records its
+reported version. The test used the same C WAD, SD app, metadata, copied NAND
+source and controller mapping as the 2609a control. Configuration files
+matched except for their per-run SD folder paths. There were no extra
+controller dependencies. Both builds detected the emulated input pipe and
+the connected Pokkén controllers. The automated input exercised the
+emulated Wii Remote, not the physical controllers.
+
+Both newer builds reproduced the same return stall. The app reached
+`main`, IOS selected the right channel, then another IOS58 launch was
+logged. The debugger observed PC zero, with no browser return.
+
+Dolphin's [user directory guide](https://dolphin-emu.org/docs/guides/controlling-global-user-directory/)
+documents `DOLPHIN_EMU_USERPATH` and `-u`. The C probe uses `-u` so it does
+not inherit or edit the usual profile. The
+[command-line config option](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/UICommon/CommandLineParse.cpp)
+provides per-run settings overrides. No global environment variable was set.
+
+Changing only memory-management emulation (`Core.MMU`) from on to off in
+2609-356 produced the same ordered IOS events and stopped again at PC zero.
+This does not exclude other Dolphin settings or identify a physical Wii fault.

@@ -118,6 +118,9 @@ def main():
     parser.add_argument('--temp-root', type=Path,
                         default=Path('/Volumes/SSD/WiiDev/tmp'),
                         help='Directory for the private Dolphin profile')
+    parser.add_argument('--dolphin', type=Path,
+                        default=Path('/Applications/Dolphin.app/Contents/MacOS/Dolphin'),
+                        help='Dolphin executable for a side-by-side version comparison')
     parser.add_argument('--dolphin-arch', choices=('arm64', 'x86_64'),
                         help='Architecture for the Dolphin executable')
     parser.add_argument('--app-dir', type=Path,
@@ -208,6 +211,8 @@ def main():
     parser.add_argument('--step-stub-entry-branch', action='store_true',
                         help='Apply the stub entry branch in the debugger to bypass Dolphin HBReload')
     args = parser.parse_args()
+    if not args.dolphin.is_file() or not os.access(args.dolphin, os.X_OK):
+        parser.error(f'Not an executable Dolphin binary: {args.dolphin}')
     if args.reference_wad_title and not (args.verify_app_entry and args.image.suffix.lower() == '.wad'):
         parser.error('--reference-wad-title requires a WAD and a child entry trace')
     if args.verify_return_stub_preserved and not (args.verify_app_entry and args.startup_breakpoint):
@@ -408,11 +413,12 @@ def main():
             hotkey_fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
             shutil.copytree(config, args.output / 'Config')
             with (args.output / 'console.log').open('w') as console:
-                command = [
-                    '/Applications/Dolphin.app/Contents/MacOS/Dolphin', '-b',
-                    '-u', str(profile), '-e', str(image)]
+                executable = [str(args.dolphin.resolve())]
                 if args.dolphin_arch:
-                    command[:0] = ['/usr/bin/arch', f'-{args.dolphin_arch}']
+                    executable[:0] = ['/usr/bin/arch', f'-{args.dolphin_arch}']
+                result['dolphin_version'] = subprocess.check_output(
+                    [*executable, '--version'], text=True, timeout=15).strip()
+                command = [*executable, '-b', '-u', str(profile), '-e', str(image)]
                 if args.controller_dashboard:
                     command += ['-C', 'Dolphin.Core.SIDevice0=0',
                                 '-C', 'Dolphin.Core.SIDevice2=6']
