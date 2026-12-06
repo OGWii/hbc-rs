@@ -27,7 +27,10 @@ def verify_video_boot_events(events, *, title_source=None, fifo_conflict=False):
                 raise RuntimeError(f'Unsafe disc handoff status: {event}')
             milestones.append('disc_drained')
     expected = ['vi_ready', 'pad_ready', 'title_ready', 'isfs_ready', 'disc_submitted', 'gx_start']
-    expected += ['disc_drained'] if fifo_conflict else ['gx_ready', 'scanout']
+    if fifo_conflict:
+        expected += ['disc_drained']
+    else:
+        expected += ['gx_ready', 'theme_resolved', 'settings_resolved', 'controls_start', 'scanout']
     if milestones != expected:
         raise RuntimeError(f'Expected video startup order {expected}; got {milestones}')
     return milestones

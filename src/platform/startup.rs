@@ -96,6 +96,91 @@ fn load_default_theme_textures(widescreen: bool) -> super::theme::ThemeTextures 
     textures
 }
 
+fn prepare_startup_theme(widescreen: bool) -> (Option<ThemeMetadata>, super::theme::ThemeTextures) {
+    use super::wiiload::{BootStage, mark_boot_stage};
+    #[cfg(feature = "startup-diagnostics")]
+    super::diagnostics::mark("NAND THEME LOAD");
+    let theme_archive = super::theme::load();
+    #[cfg(feature = "startup-diagnostics")]
+    super::diagnostics::mark("THEME FILE LOAD");
+    let prepared = match theme_archive {
+        Ok(Some(archive)) => {
+            #[cfg(feature = "startup-diagnostics")]
+            super::diagnostics::mark("THEME ZIP PARSE");
+            match crate::theme::ThemePackage::parse(&archive) {
+                Ok(package) => {
+                    #[cfg(feature = "startup-diagnostics")]
+                    super::diagnostics::mark("THEME TEXTURE BUILD");
+                    let textures = super::theme::ThemeTextures::load_for_viewport(
+                        Some((&package, &archive)),
+                        widescreen,
+                    );
+                    (Some(package.metadata), textures)
+                }
+                Err(error) => {
+                    ogc_system::report(format_args!(
+                        "HBC: could not read installed theme archive ({error:?}); using default theme\n"
+                    ));
+                    (None, load_default_theme_textures(widescreen))
+                }
+            }
+        }
+        Ok(None) => (None, load_default_theme_textures(widescreen)),
+        Err(error) => {
+            ogc_system::report(format_args!(
+                "HBC: could not load installed theme ({error:?}); using default theme\n"
+            ));
+            (None, load_default_theme_textures(widescreen))
+        }
+    };
+    #[cfg(feature = "startup-diagnostics")]
+    super::diagnostics::mark("THEME TEXTURES READY");
+    mark_boot_stage(BootStage::Theme);
+    ogc_system::report(format_args!(
+        "HBC_UI_EVENT v=1 name=video_boot stage=theme_resolved\n"
+    ));
+    prepared
+}
+
+fn load_startup_settings() -> (UserSettings, Option<String>, bool) {
+    use super::wiiload::{BootStage, mark_boot_stage};
+    #[cfg(feature = "startup-diagnostics")]
+    super::diagnostics::mark("NAND SETTINGS LOAD");
+    let default_settings = UserSettings::default();
+    let loaded = match settings::persistence_available() {
+        Ok(false) => (default_settings.clone(), None, false),
+        persistence => match crate::settings::load_or_create(
+            default_settings.clone(),
+            settings::load,
+            |error| matches!(error, settings::SettingsIoError::Missing),
+            settings::save,
+        ) {
+            Ok(settings) => (settings, None, persistence == Ok(true)),
+            Err(crate::settings::SettingsInitializationError::Load(error)) => (
+                default_settings,
+                Some(alloc::format!(
+                    "Could not load saved settings ({error:?}). HBC will not overwrite them."
+                )),
+                false,
+            ),
+            Err(crate::settings::SettingsInitializationError::Save(error)) => (
+                default_settings,
+                Some(alloc::format!(
+                    "Could not create initial saved settings ({error:?}). HBC will not overwrite them."
+                )),
+                false,
+            ),
+        },
+    };
+    #[cfg(feature = "startup-diagnostics")]
+    super::diagnostics::mark("NAND SETTINGS READY");
+    mark_boot_stage(BootStage::Settings);
+    ogc_system::report(format_args!(
+        "HBC_UI_EVENT v=1 name=video_boot stage=settings_resolved\n"
+    ));
+    loaded
+}
+
 fn scan_apps_and_record_duration(
     storage: &mut FatStorage,
     root: &str,
@@ -762,92 +847,31 @@ impl WiiStartup {
         // startup reads ahead of WPAD as well. WPAD can queue IOS work, and a
         // later synchronous ES or ISFS request made behind a full IPC queue can
         // return IPC_EQUEUEFULL (-8).
-        #[cfg(feature = "startup-diagnostics")]
-        super::diagnostics::mark("NAND SETTINGS LOAD");
-        let default_settings = UserSettings::default();
-        let (loaded_settings, settings_error, settings_persistence_enabled) =
-            match settings::persistence_available() {
-                Ok(false) => (default_settings.clone(), None, false),
-                persistence => match crate::settings::load_or_create(
-                    default_settings.clone(),
-                    settings::load,
-                    |error| matches!(error, settings::SettingsIoError::Missing),
-                    settings::save,
-                ) {
-                    Ok(settings) => (settings, None, persistence == Ok(true)),
-                    Err(crate::settings::SettingsInitializationError::Load(error)) => (
-                        default_settings,
-                        Some(alloc::format!(
-                            "Could not load saved settings ({error:?}). HBC will not overwrite them."
-                        )),
-                        false,
-                    ),
-                    Err(crate::settings::SettingsInitializationError::Save(error)) => (
-                        default_settings,
-                        Some(alloc::format!(
-                            "Could not create initial saved settings ({error:?}). HBC will not overwrite them."
-                        )),
-                        false,
-                    ),
-                },
-            };
-        #[cfg(feature = "startup-diagnostics")]
-        super::diagnostics::mark("NAND SETTINGS READY");
-        mark_boot_stage(BootStage::Settings);
         let widescreen = view_width > crate::render::LOGICAL_WIDTH;
-        #[cfg(feature = "startup-diagnostics")]
-        super::diagnostics::mark("NAND THEME LOAD");
-        let theme_archive = super::theme::load();
+        let (
+            (loaded_theme, theme_textures),
+            (loaded_settings, settings_error, persistence_enabled),
+        ) = super::startup_ipc::load_theme_before_settings(
+            || prepare_startup_theme(widescreen),
+            load_startup_settings,
+        );
         #[cfg(feature = "startup-diagnostics")]
         super::diagnostics::mark("BOOTMII TITLE CHECK");
         let bootmii_available = bootmii_ios_available();
         let preference = loaded_settings.device;
         let mut runtime = AppRuntime::new(Vec::new());
-        runtime.set_settings_persistence_enabled(settings_persistence_enabled);
+        runtime.set_settings_persistence_enabled(persistence_enabled);
         if let Some(message) = settings_error {
             runtime.show_notice_with_kind(&message, crate::app::NoticeKind::Warning);
         }
         runtime.set_widescreen(widescreen);
-        #[cfg(feature = "startup-diagnostics")]
-        super::diagnostics::mark("THEME FILE LOAD");
-        let (loaded_theme, theme_textures) = match theme_archive {
-            Ok(Some(archive)) => {
-                #[cfg(feature = "startup-diagnostics")]
-                super::diagnostics::mark("THEME ZIP PARSE");
-                match crate::theme::ThemePackage::parse(&archive) {
-                    Ok(package) => {
-                        #[cfg(feature = "startup-diagnostics")]
-                        super::diagnostics::mark("THEME TEXTURE BUILD");
-                        let textures = super::theme::ThemeTextures::load_for_viewport(
-                            Some((&package, &archive)),
-                            widescreen,
-                        );
-                        (Some(package.metadata), textures)
-                    }
-                    Err(error) => {
-                        ogc_system::report(format_args!(
-                            "HBC: could not read installed theme archive ({error:?}); using default theme\n"
-                        ));
-                        (None, load_default_theme_textures(widescreen))
-                    }
-                }
-            }
-            Ok(None) => (None, load_default_theme_textures(widescreen)),
-            Err(error) => {
-                ogc_system::report(format_args!(
-                    "HBC: could not load installed theme ({error:?}); using default theme\n"
-                ));
-                (None, load_default_theme_textures(widescreen))
-            }
-        };
-        #[cfg(feature = "startup-diagnostics")]
-        super::diagnostics::mark("THEME TEXTURES READY");
         if let Some(theme) = loaded_theme {
             runtime.apply_theme(theme);
         }
-        mark_boot_stage(BootStage::Theme);
-        // Reborn finishes theme_init before controls_init. Keep both the NAND
-        // read and texture decoding ahead of Wii Remote initialization.
+        // Keep both NAND operations ahead of the Wii Remote IOS traffic.
+        ogc_system::report(format_args!(
+            "HBC_UI_EVENT v=1 name=video_boot stage=controls_start\n"
+        ));
         if input::initialize(view_width, view_height).is_err() {
             runtime.show_notice_with_kind(
                 "Could not start Wii Remote services. GameCube controller input remains available.",

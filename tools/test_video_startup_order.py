@@ -20,7 +20,8 @@ SCANOUT = {'name': 'startup_scanout', 'retrace': 'observed'}
 
 class VideoStartupOrderTest(unittest.TestCase):
     def setUp(self):
-        self.stages = ['vi_ready', 'pad_ready', 'title_ready', 'isfs_ready', 'disc_submitted', 'gx_start', 'gx_ready']
+        self.early = ['vi_ready', 'pad_ready', 'title_ready', 'isfs_ready', 'disc_submitted', 'gx_start']
+        self.stages = self.early + ['gx_ready', 'theme_resolved', 'settings_resolved', 'controls_start']
 
     def test_stub_signature_alone_does_not_count_as_executable(self):
         self.assertEqual(hbc_stub_branch_offset(bytes.fromhex('48000010') + b'STUBHAXX'), 16)
@@ -49,6 +50,12 @@ class VideoStartupOrderTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Expected video startup order'):
             verify_video_boot_events([event(stage) for stage in stages] + [SCANOUT])
 
+    def test_rejects_settings_before_theme_or_controls_before_settings(self):
+        for late in (['gx_ready', 'settings_resolved', 'theme_resolved', 'controls_start'],
+                     ['gx_ready', 'theme_resolved', 'controls_start', 'settings_resolved']):
+            with self.subTest(late=late), self.assertRaisesRegex(RuntimeError, 'Expected video startup order'):
+                verify_video_boot_events([event(stage) for stage in self.early + late] + [SCANOUT])
+
     def test_rejects_disallowed_missing_and_duplicate_milestones(self):
         for stages in (self.stages[:-1], self.stages + ['gx_ready'],
                        [v if v != 'disc_submitted' else 'disc_rejected' for v in self.stages]):
@@ -66,11 +73,11 @@ class VideoStartupOrderTest(unittest.TestCase):
                 wait_for_video_boot(log, len(parent), 0.01)
 
     def test_fifo_conflict_requires_safe_disc_handoff_instead_of_scanout(self):
-        early = [event(stage) for stage in self.stages[:-1]]
+        early = [event(stage) for stage in self.early]
         drained = {'name': 'disc_handoff', 'status': 'drained'}
         self.assertEqual(
             verify_video_boot_events(early + [drained], fifo_conflict=True),
-            self.stages[:-1] + ['disc_drained'],
+            self.early + ['disc_drained'],
         )
         for tail in ([], [SCANOUT], [{'name': 'disc_handoff', 'status': 'pending'}]):
             with self.subTest(tail=tail), self.assertRaises(RuntimeError):

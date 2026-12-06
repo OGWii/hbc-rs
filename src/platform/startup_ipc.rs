@@ -52,6 +52,17 @@ pub(super) fn wait_until_idle(
     true
 }
 
+/// Complete theme preparation before loading settings, which can create
+/// defaults. A missing theme or an unavailable settings file is resolved
+/// independently by its caller.
+pub(super) fn load_theme_before_settings<Theme, Settings>(
+    load_theme: impl FnOnce() -> Theme,
+    load_settings: impl FnOnce() -> Settings,
+) -> (Theme, Settings) {
+    let theme = load_theme();
+    (theme, load_settings())
+}
+
 #[cfg(target_arch = "powerpc")]
 pub(super) static EARLY_NAND: Gate = Gate::new();
 
@@ -84,6 +95,47 @@ pub(super) fn guard_nand_handoff() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_run_settings_write_follows_theme_preparation() {
+        use core::cell::Cell;
+        let phase = Cell::new(0);
+        let (theme, settings) = load_theme_before_settings(
+            || {
+                assert_eq!(phase.replace(1), 0);
+                "decoded theme"
+            },
+            || {
+                crate::settings::load_or_create(
+                    crate::metadata::UserSettings::default(),
+                    || {
+                        assert_eq!(phase.replace(2), 1);
+                        Err("missing")
+                    },
+                    |error| *error == "missing",
+                    |_| {
+                        assert_eq!(phase.replace(3), 2);
+                        Ok(())
+                    },
+                )
+            },
+        );
+        assert_eq!(theme, "decoded theme");
+        assert_eq!(settings, Ok(crate::metadata::UserSettings::default()));
+        assert_eq!(phase.get(), 3);
+    }
+
+    #[test]
+    fn startup_preserves_both_results_when_either_read_fails() {
+        assert_eq!(
+            load_theme_before_settings(|| Err("bad theme"), || Ok("saved settings")),
+            (Err::<(), _>("bad theme"), Ok::<_, ()>("saved settings")),
+        );
+        assert_eq!(
+            load_theme_before_settings(|| Ok("theme"), || Err("settings unavailable")),
+            (Ok::<_, ()>("theme"), Err::<(), _>("settings unavailable")),
+        );
+    }
 
     #[test]
     fn recovery_can_seal_the_gate_before_nand_setup_starts() {

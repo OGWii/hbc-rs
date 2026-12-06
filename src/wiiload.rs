@@ -564,8 +564,8 @@ pub enum BootStage {
     Audio,
     Video,
     Gfx,
-    Settings,
     Theme,
+    Settings,
     ControlsCursors,
     AppsThread,
     Browser,
@@ -582,8 +582,8 @@ impl StartupTimings {
         "audio",
         "video",
         "gfx",
-        "settings",
         "theme",
+        "settings",
         "controls_cursors",
         "apps_thread",
         "browser",
@@ -1345,8 +1345,8 @@ mod tests {
             (BootStage::Audio, 0),
             (BootStage::Video, 12),
             (BootStage::Gfx, 13),
-            (BootStage::Settings, 20),
-            (BootStage::Theme, 65),
+            (BootStage::Theme, 20),
+            (BootStage::Settings, 65),
             (BootStage::ControlsCursors, 66),
             (BootStage::AppsThread, 67),
             (BootStage::Browser, 68),
@@ -1391,7 +1391,7 @@ mod tests {
                 crash: Some(String::from("{\"kind\":\"fatal\"}")),
                 upload: None,
             }),
-            r#"{"version":"1.2.3","proto":6,"ios":58,"ios_revision":6432,"ahbprot":true,"arena1_free":4096,"arena2_free":8192,"heap_free":1024,"tcp_stack_used":736,"tcp_stack_size":32768,"init_ms":2510,"scan_ms":82,"ip":"192.168.1.20","net_starts":2,"apps":17,"device":"usb2","inserted":["sd","usb2"],"log":"192.168.1.82:4405","lastlog":{"why":"fatal","bytes":5},"crash":{"kind":"fatal"},"upload":null,"network":"receiving","receive":{"completed":31,"total":64},"transfer_style":"scroll","time":1790100000,"uptime_ms":1234,"startup":{"audio":0,"video":12,"gfx":13,"settings":20,"theme":65,"controls_cursors":66,"apps_thread":67,"browser":68,"first_frame":99}}"#
+            r#"{"version":"1.2.3","proto":6,"ios":58,"ios_revision":6432,"ahbprot":true,"arena1_free":4096,"arena2_free":8192,"heap_free":1024,"tcp_stack_used":736,"tcp_stack_size":32768,"init_ms":2510,"scan_ms":82,"ip":"192.168.1.20","net_starts":2,"apps":17,"device":"usb2","inserted":["sd","usb2"],"log":"192.168.1.82:4405","lastlog":{"why":"fatal","bytes":5},"crash":{"kind":"fatal"},"upload":null,"network":"receiving","receive":{"completed":31,"total":64},"transfer_style":"scroll","time":1790100000,"uptime_ms":1234,"startup":{"audio":0,"video":12,"gfx":13,"theme":20,"settings":65,"controls_cursors":66,"apps_thread":67,"browser":68,"first_frame":99}}"#
         );
         assert_eq!(
             reborn_status_json(RebornStatusSnapshot {
