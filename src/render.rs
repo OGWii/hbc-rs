@@ -1758,6 +1758,72 @@ pub fn browser_frame_with_language(
                     frame.text(text_x, description_y, description, 1.0, MUTED, desc_chars);
                 }
             }
+            if controller.screen == Screen::Browser {
+                let target = PointerTarget::OpenMiiPicker;
+                let bounds = frame.compact_button(
+                    468.0,
+                    390.0,
+                    112.0,
+                    controller.pointer_target() == Some(target),
+                    controller
+                        .avatar_mii
+                        .and_then(|id| controller.mii_picker.name_of(id))
+                        .unwrap_or(tr("Miis (B)")),
+                    text_color,
+                );
+                frame.hit_target(target, bounds);
+            }
+        }
+        Screen::MiiPicker => {
+            frame.theme_art(rect(40, 46, 560, 356), ThemeArt::Dialog, false);
+            frame.set_text_style(theme_text_style(theme, "label", text_color));
+            frame.text(64.0, 62.0, tr("Choose a Mii"), 1.0, text_color, 30);
+            let picker = &controller.mii_picker;
+            frame.text_right(
+                576.0,
+                62.0,
+                &format!("{} / {}", picker.page() + 1, picker.pages()),
+                text_color,
+                12,
+            );
+            for (cell, entry) in picker.entries().iter().enumerate() {
+                let x = 62.0 + (cell % crate::mii_picker::COLUMNS) as f32 * 104.0;
+                let y = 110.0 + (cell / crate::mii_picker::COLUMNS) as f32 * 68.0;
+                let bounds = frame.compact_button(
+                    x,
+                    y,
+                    100.0,
+                    picker.focused_cell() == cell,
+                    &entry.name,
+                    text_color,
+                );
+                frame.hit_target(PointerTarget::MiiCell(cell), bounds);
+            }
+            if picker.pages() > 1 {
+                for (x, forward, caption) in
+                    [(66.0, false, tr("Previous")), (186.0, true, tr("Next"))]
+                {
+                    let target = PointerTarget::MiiPage { forward };
+                    let bounds = frame.compact_button(
+                        x,
+                        330.0,
+                        108.0,
+                        controller.pointer_target() == Some(target),
+                        caption,
+                        text_color,
+                    );
+                    frame.hit_target(target, bounds);
+                }
+            }
+            let bounds = frame.compact_button(
+                458.0,
+                330.0,
+                108.0,
+                controller.pointer_target() == Some(PointerTarget::MiiCancel),
+                tr("Back"),
+                text_color,
+            );
+            frame.hit_target(PointerTarget::MiiCancel, bounds);
         }
         Screen::MainMenu => {
             // A/B diagnosis of a first-frame regression: isolate only the

@@ -39,6 +39,8 @@ pub struct UpdateMetadata {
     pub hash: Option<String>,
 }
 
+pub use crate::mii_picker::MiiId;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UserSettings {
     pub device: i32,
@@ -47,6 +49,7 @@ pub struct UserSettings {
     pub new_badges: bool,
     pub edge_paging: bool,
     pub selected_app: Option<String>,
+    pub avatar_mii: Option<MiiId>,
 }
 
 impl Default for UserSettings {
@@ -58,6 +61,7 @@ impl Default for UserSettings {
             new_badges: false,
             edge_paging: false,
             selected_app: None,
+            avatar_mii: None,
         }
     }
 }
@@ -192,6 +196,10 @@ pub fn parse_settings_xml(xml: &str) -> Result<UserSettings, String> {
         browse_mode: number(node, "browse_mode", 0),
         new_badges: number(node, "new_badges", 0) == 1,
         edge_paging: number(node, "edge_paging", 0) == 1,
+        avatar_mii: node
+            .raw_text("avatar_mii")
+            .as_deref()
+            .and_then(MiiId::parse),
         selected_app: node
             .raw_text("app_sel")
             .map(|s| truncate_utf8_bytes(&s, 63)),

@@ -913,6 +913,32 @@ impl WiiStartup {
         startup
     }
 
+    /// Read the existing database only when the player requests the picker.
+    pub fn open_mii_picker(&mut self) {
+        use crate::mii_picker;
+        let path = alloc::ffi::CString::from(c"/shared2/menu/FaceLib/RFL_DB.dat");
+        match super::nand::read_file_wii(&path, mii_picker::DATABASE_BYTES) {
+            Ok(Some(bytes)) => match mii_picker::read_slots(&bytes) {
+                Ok(entries) if !entries.is_empty() => {
+                    ogc_system::report(format_args!(
+                        "HBC_UI_EVENT v=1 name=mii_picker open=1 entries={}\n",
+                        entries.len()
+                    ));
+                    self.runtime.show_mii_picker(entries);
+                }
+                Ok(_) => self.runtime.show_notice("No Miis in the Mii Channel."),
+                Err(_) => self
+                    .runtime
+                    .show_notice("The Mii database format is invalid."),
+            },
+            Ok(None) => self.runtime.show_notice("No Mii database found."),
+            Err(error) => {
+                ogc_system::report(format_args!("HBC: Mii database read failed: {error:?}\n"));
+                self.runtime.show_notice("Could not read the Mii database.");
+            }
+        }
+    }
+
     pub fn runtime(&self) -> &AppRuntime {
         &self.runtime
     }

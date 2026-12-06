@@ -67,6 +67,11 @@ pub fn encode_settings_xml(settings: &UserSettings) -> Result<String, SettingsCo
         }
         xml.push_str("</app_sel>");
     }
+    if let Some(id) = settings.avatar_mii {
+        use core::fmt::Write as _;
+        write!(&mut xml, "<avatar_mii>{id}</avatar_mii>")
+            .map_err(|_| SettingsCodecError::Allocation)?;
+    }
     xml.push_str("</hbc>");
     if xml.len() > MAX_SETTINGS_XML_SIZE - 1 {
         return Err(SettingsCodecError::TooLarge);
@@ -225,6 +230,7 @@ mod tests {
             new_badges: true,
             edge_paging: true,
             selected_app: Some("a<&\"b".into()),
+            avatar_mii: None,
         };
         let xml = encode_settings_xml(&settings).unwrap();
         assert!(xml.contains("a&lt;&amp;&quot;b"));

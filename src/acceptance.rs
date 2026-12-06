@@ -93,6 +93,7 @@ fn expected_settings() -> UserSettings {
         new_badges: false,
         edge_paging: false,
         selected_app: Some(String::from("sd:/apps/acceptance/boot.dol")),
+        avatar_mii: None,
     }
 }
 
@@ -1368,6 +1369,7 @@ fn settings_state() -> i32 {
         new_badges: false,
         edge_paging: false,
         selected_app: Some(String::from("selected")),
+        avatar_mii: None,
     });
     if runtime.catalog().len() != 1
         || runtime.controller().preferred_device() != 4
@@ -3068,6 +3070,7 @@ fn wii_startup_theme_api() -> i32 {
             new_badges: false,
             edge_paging: false,
             selected_app: Some(String::from("ThemeProbe")),
+            avatar_mii: None,
         });
     let prepared_theme = match startup.prepare_selected_theme() {
         Ok(theme) => theme,

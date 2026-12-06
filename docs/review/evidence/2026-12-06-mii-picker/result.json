@@ -1,0 +1,27 @@
+{
+  "success": true,
+  "physical_wii_tested": false,
+  "dolphin_version": "2609b source, 3a5b374, Linux headless",
+  "reborn_source": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "reborn_control_rerun": false,
+  "fixture_sha256": "59bee59638ec7f9ef7d947a9f6c5f22e1fd21d93276fa43042870be7146a813c",
+  "dol_sha256": "a164328731e0769dcec2cf149a969b0987a3ca87d48d08d1467167e8fe6fbbf8",
+  "cases": [
+    {
+      "case": "mii-picker-direct-dol",
+      "success": true,
+      "result": 0,
+      "entries": 20,
+      "pages": 2,
+      "reopened_with_selected_name": "Mii 17",
+      "selection_persisted": false,
+      "persistence_limit": "The standalone DOL cannot save NAND settings.",
+      "cancel_returned_to_browser": true,
+      "database_unchanged_in_both_runs": true,
+      "selection_frame_sha256": "7ffaadf5abcd541a67eaabab927682a8ca6bd9bb38d09d20a021f2c43bfe2ea4",
+      "cancel_frame_sha256": "ead0eac8b52144288d50373a791f605768dd6fbea52889fe1a59e3b5f4a23e00"
+    }
+  ],
+  "host_tests": 609,
+  "host_settings_save_and_reload": true
+}

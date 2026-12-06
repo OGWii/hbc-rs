@@ -25,6 +25,7 @@ pub mod loader;
 pub mod localization;
 pub mod management;
 pub mod metadata;
+mod mii_picker;
 pub mod netlog;
 pub mod network_config;
 #[cfg(any(target_arch = "powerpc", test))]

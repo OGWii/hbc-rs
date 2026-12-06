@@ -1704,6 +1704,37 @@ fn run_hbc(
                 }
                 continue;
             }
+            if action == hbc_rs::app::Action::OpenMiiPicker {
+                startup.open_mii_picker();
+                continue;
+            }
+            if action == hbc_rs::app::Action::SaveMiiChoice {
+                match startup
+                    .runtime_mut()
+                    .save_settings_if_dirty(hbc_rs::platform::settings::save)
+                {
+                    Ok(changed) => ogc_system::report(format_args!(
+                        "HBC_UI_EVENT v=1 name=mii_choice status=persisted changed={changed}\n"
+                    )),
+                    Err(hbc_rs::runtime::SettingsSaveError::PreviousLoadFailed) => {
+                        ogc_system::report(format_args!(
+                            "HBC_UI_EVENT v=1 name=mii_choice status=session_only\n"
+                        ));
+                        startup.runtime_mut().show_notice(
+                            "Mii selected for this session. Settings cannot be saved here.",
+                        );
+                    }
+                    Err(error) => {
+                        ogc_system::report(format_args!(
+                            "HBC: Mii selection save failed: {error:?}\n"
+                        ));
+                        startup
+                            .runtime_mut()
+                            .show_notice("Could not save the Mii choice.");
+                    }
+                }
+                continue;
+            }
             if let hbc_rs::app::Action::ApplyOptions { reselect_device } = action {
                 let device = startup.runtime().settings().current().device;
                 pending_options = (!apply_confirmed_options(&mut startup, device, reselect_device))
@@ -1876,6 +1907,10 @@ fn report_pointer_press(
         Some(hbc_rs::app::PointerTarget::NetworkOption(index)) => ("network_option", index as i32),
         Some(hbc_rs::app::PointerTarget::KeyboardKey(index)) => ("keyboard_key", index as i32),
         Some(hbc_rs::app::PointerTarget::NoticeConfirm) => ("notice_confirm", -1),
+        Some(hbc_rs::app::PointerTarget::OpenMiiPicker) => ("mii_picker", -1),
+        Some(hbc_rs::app::PointerTarget::MiiCell(cell)) => ("mii_cell", cell as i32),
+        Some(hbc_rs::app::PointerTarget::MiiPage { forward }) => ("mii_page", i32::from(forward)),
+        Some(hbc_rs::app::PointerTarget::MiiCancel) => ("mii_cancel", -1),
         None => ("none", -1),
     };
     match position {

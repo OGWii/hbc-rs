@@ -1,0 +1,311 @@
+//! Read only the visible Wii Mii slots. HBC never modifies the Mii database.
+
+use alloc::{string::String, vec::Vec};
+use core::fmt;
+
+pub(crate) const DATABASE_BYTES: usize = 0xbe6c0;
+const CHECKSUM_END: usize = 0x1f1e0;
+const SLOT_BYTES: usize = 74;
+const SLOT_COUNT: usize = 100;
+pub(crate) const COLUMNS: usize = 5;
+pub(crate) const PAGE_SIZE: usize = 3 * COLUMNS;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MiiId([u8; 8]);
+
+impl MiiId {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        if value.len() != 16 {
+            return None;
+        }
+        let mut bytes = [0; 8];
+        for (out, pair) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
+            *out = digit(pair[0])? * 16 + digit(pair[1])?;
+        }
+        Self::from_bytes(bytes)
+    }
+
+    fn from_bytes(bytes: [u8; 8]) -> Option<Self> {
+        (bytes != [0; 8]).then_some(Self(bytes))
+    }
+}
+
+fn digit(value: u8) -> Option<u8> {
+    match value {
+        b'0'..=b'9' => Some(value - b'0'),
+        b'a'..=b'f' => Some(value - b'a' + 10),
+        b'A'..=b'F' => Some(value - b'A' + 10),
+        _ => None,
+    }
+}
+
+impl fmt::Display for MiiId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for byte in self.0 {
+            write!(f, "{byte:02x}")?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct MiiEntry {
+    pub(crate) id: MiiId,
+    pub(crate) name: String,
+    favorite: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DatabaseError {
+    Format,
+}
+
+fn crc16(data: &[u8]) -> u16 {
+    let mut crc = 0u16;
+    for &byte in data {
+        crc ^= u16::from(byte) << 8;
+        for _ in 0..8 {
+            crc = (crc << 1) ^ if crc & 0x8000 != 0 { 0x1021 } else { 0 };
+        }
+    }
+    crc
+}
+
+pub(crate) fn read_slots(bytes: &[u8]) -> Result<Vec<MiiEntry>, DatabaseError> {
+    if bytes.len() != DATABASE_BYTES
+        || &bytes[..4] != b"RNOD"
+        || &bytes[0x1d00..0x1d04] != b"RNHD"
+        || crc16(&bytes[..CHECKSUM_END]) != 0
+    {
+        return Err(DatabaseError::Format);
+    }
+
+    let mut entries = Vec::new();
+    for slot in bytes[4..4 + SLOT_COUNT * SLOT_BYTES].chunks_exact(SLOT_BYTES) {
+        let Some(id) = MiiId::from_bytes(slot[0x18..0x20].try_into().unwrap()) else {
+            continue;
+        };
+        if entries.iter().any(|entry: &MiiEntry| entry.id == id) {
+            continue;
+        }
+        let units = slot[2..22]
+            .chunks_exact(2)
+            .map(|word| u16::from_be_bytes([word[0], word[1]]))
+            .take_while(|&word| word != 0);
+        let decoded: String = core::char::decode_utf16(units)
+            .map(|c| match c {
+                Ok(c) if !c.is_control() => c,
+                _ => '\u{fffd}',
+            })
+            .collect();
+        let name = decoded.trim();
+        entries.push(MiiEntry {
+            id,
+            name: if name.is_empty() {
+                "Unnamed".into()
+            } else {
+                name.into()
+            },
+            favorite: slot[1] & 1 != 0,
+        });
+    }
+    Ok(entries)
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Picker {
+    entries: Vec<MiiEntry>,
+    focus: usize,
+}
+
+impl Picker {
+    pub(crate) fn new(entries: Vec<MiiEntry>, saved: Option<MiiId>) -> Self {
+        let focus = entries
+            .iter()
+            .position(|item| Some(item.id) == saved)
+            .or_else(|| entries.iter().position(|item| item.favorite))
+            .unwrap_or(0);
+        Self { entries, focus }
+    }
+
+    pub(crate) fn entries(&self) -> &[MiiEntry] {
+        let begin = self.page() * PAGE_SIZE;
+        &self.entries[begin..(begin + PAGE_SIZE).min(self.entries.len())]
+    }
+
+    pub(crate) fn page(&self) -> usize {
+        self.focus / PAGE_SIZE
+    }
+
+    pub(crate) fn pages(&self) -> usize {
+        self.entries.len().div_ceil(PAGE_SIZE).max(1)
+    }
+
+    pub(crate) fn focused_cell(&self) -> usize {
+        self.focus % PAGE_SIZE
+    }
+
+    pub(crate) fn set_cell(&mut self, cell: usize) {
+        if cell < self.entries().len() {
+            self.focus = self.page() * PAGE_SIZE + cell;
+        }
+    }
+
+    pub(crate) fn page_by(&mut self, delta: isize) {
+        let page = (self.page() as isize + delta).rem_euclid(self.pages() as isize) as usize;
+        if !self.entries.is_empty() {
+            self.focus = (page * PAGE_SIZE + self.focused_cell()).min(self.entries.len() - 1);
+        }
+    }
+
+    pub(crate) fn move_cell(&mut self, horizontal: isize, vertical: isize) {
+        let cell = self.focused_cell();
+        let column = (cell % COLUMNS) as isize + horizontal;
+        let row = (cell / COLUMNS) as isize + vertical;
+        if row < 0 {
+            return;
+        }
+        if (0..COLUMNS as isize).contains(&column) {
+            let next = row as usize * COLUMNS + column as usize;
+            if next < self.entries().len() {
+                self.set_cell(next);
+                return;
+            }
+        }
+        if horizontal != 0 && self.pages() > 1 {
+            self.page_by(horizontal);
+            let edge = if horizontal > 0 { 0 } else { COLUMNS - 1 };
+            self.set_cell((row as usize * COLUMNS + edge).min(self.entries().len() - 1));
+        }
+    }
+
+    pub(crate) fn name_of(&self, id: MiiId) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|mii| mii.id == id)
+            .map(|mii| mii.name.as_str())
+    }
+
+    pub(crate) fn chosen(&self) -> Option<MiiId> {
+        self.entries.get(self.focus).map(|mii| mii.id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        app::{Action, Input, Screen},
+        platform::input::InputFrame,
+        runtime::AppRuntime,
+        settings::{decode_settings_xml, encode_settings_xml},
+    };
+    use alloc::{format, vec};
+
+    #[test]
+    fn reads_utf16_name_and_creation_id_and_rejects_a_damaged_database() {
+        let mut fixture = vec![0; DATABASE_BYTES];
+        fixture[0..4].copy_from_slice(b"RNOD");
+        fixture[0x1d00..0x1d04].copy_from_slice(b"RNHD");
+        fixture[6..16].copy_from_slice(b"\0M\0i\0i\0 \0A");
+        fixture[28..36].copy_from_slice(&[0x80, 0, 1, 0, 0xc0, 0xff, 0xee, 0]);
+        // Independent Python binascii.crc_hqx vector for these exact bytes.
+        fixture[0x1f1de..0x1f1e0].copy_from_slice(&[0xcc, 0xc9]);
+        let entries = read_slots(&fixture).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "Mii A");
+        assert_eq!(format!("{}", entries[0].id), "80000100c0ffee00");
+        fixture[6] ^= 1;
+        assert_eq!(read_slots(&fixture), Err(DatabaseError::Format));
+        assert_eq!(read_slots(&fixture[..36]), Err(DatabaseError::Format));
+    }
+
+    #[test]
+    fn opening_and_canceling_leave_settings_unchanged_but_selection_survives_reload() {
+        fn press(runtime: &mut AppRuntime, input: Input) -> Vec<Action> {
+            runtime.update(&InputFrame {
+                pressed: vec![input],
+                ..InputFrame::default()
+            })
+        }
+
+        let entries: Vec<_> = (0..20)
+            .map(|i| MiiEntry {
+                id: MiiId([0x80, 0, 1, i, 0xc0, 0xff, 0xee, 0]),
+                name: format!("Mii {:02}", i + 1),
+                favorite: false,
+            })
+            .collect();
+        let mut runtime = AppRuntime::new(Vec::new());
+        assert_eq!(press(&mut runtime, Input::Back), [Action::OpenMiiPicker]);
+        let before = runtime.settings().current().clone();
+        runtime.show_mii_picker(entries.clone());
+        assert_eq!(runtime.controller().mii_picker.pages(), 2);
+        press(&mut runtime, Input::NextPage);
+        assert_eq!(runtime.controller().mii_picker.entries()[0].name, "Mii 16");
+        press(&mut runtime, Input::Back);
+        assert_eq!(runtime.controller().screen, Screen::Browser);
+        assert_eq!(runtime.settings().current(), &before);
+        assert_eq!(runtime.settings().current().avatar_mii, None);
+
+        runtime.show_mii_picker(entries.clone());
+        press(&mut runtime, Input::NextPage);
+        press(&mut runtime, Input::Right);
+        assert_eq!(press(&mut runtime, Input::Confirm), [Action::SaveMiiChoice]);
+        let mut saved = String::new();
+        assert_eq!(
+            runtime.save_settings_if_dirty(|settings| {
+                saved = encode_settings_xml(settings).unwrap();
+                Ok::<_, ()>(())
+            }),
+            Ok(true)
+        );
+        assert!(saved.contains("<avatar_mii>80000110c0ffee00</avatar_mii>"));
+        let mut restarted = AppRuntime::new(Vec::new());
+        restarted.load_settings(decode_settings_xml(saved.as_bytes()).unwrap());
+        restarted.show_mii_picker(entries);
+        assert_eq!(restarted.controller().mii_picker.page(), 1);
+        assert_eq!(restarted.controller().mii_picker.focused_cell(), 1);
+        assert!(!restarted.settings().is_dirty());
+    }
+
+    #[test]
+    fn rendered_grid_pointer_targets_select_the_visible_cell() {
+        let mut runtime = AppRuntime::new(Vec::new());
+        let browser = crate::render::browser_frame(runtime.controller(), &[]);
+        assert_eq!(
+            runtime.update_pointer(browser.hit_test(500.0, 402.0), true),
+            [Action::OpenMiiPicker]
+        );
+        let id = MiiId::parse("80000100c0ffee00").unwrap();
+        runtime.show_mii_picker(vec![MiiEntry {
+            id,
+            name: "Mii 01".into(),
+            favorite: false,
+        }]);
+        runtime.update_pointer(None, false);
+        let picker = crate::render::browser_frame(runtime.controller(), &[]);
+        assert_eq!(picker.hit_test(180.0, 120.0), None);
+        assert_eq!(
+            runtime.update_pointer(picker.hit_test(84.0, 120.0), true),
+            [Action::SaveMiiChoice]
+        );
+        assert_eq!(runtime.settings().current().avatar_mii, Some(id));
+    }
+
+    #[test]
+    fn malformed_and_empty_ids_are_not_persisted() {
+        for value in [
+            "",
+            "0000000000000000",
+            "80000100c0ffee0!",
+            "80000100c0ffee000",
+        ] {
+            let xml = format!("<hbc><avatar_mii>{value}</avatar_mii></hbc>");
+            assert_eq!(
+                decode_settings_xml(xml.as_bytes()).unwrap().avatar_mii,
+                None
+            );
+        }
+    }
+}

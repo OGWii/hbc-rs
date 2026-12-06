@@ -160,6 +160,11 @@ impl AppRuntime {
         self.controller.replace_app_badges(badges);
     }
 
+    #[cfg(any(target_arch = "powerpc", test))]
+    pub(crate) fn show_mii_picker(&mut self, entries: Vec<crate::mii_picker::MiiEntry>) {
+        self.controller.show_mii_picker(entries);
+    }
+
     pub fn settings(&self) -> &SettingsState {
         &self.settings
     }
@@ -263,6 +268,7 @@ impl AppRuntime {
             crate::catalog::SortOrder::ReleaseDate => crate::catalog::Filter::MetadataOnly,
         };
         self.controller.selected_app = settings.selected_app.clone();
+        self.controller.avatar_mii = settings.avatar_mii;
         self.controller.set_browser_layout(
             crate::app::BrowserLayout {
                 columns: if settings.browse_mode == 1 { 3 } else { 1 },
@@ -445,6 +451,7 @@ impl AppRuntime {
         current.device = self.controller.preferred_device();
         current.new_badges = self.controller.app_badges_enabled();
         current.edge_paging = self.controller.edge_paging();
+        current.avatar_mii = self.controller.avatar_mii;
         current.selected_app = self.controller.selected_app.clone();
         current.browse_mode = if self.controller.browser_layout().columns > 1 {
             1

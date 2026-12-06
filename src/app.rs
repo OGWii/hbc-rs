@@ -84,6 +84,7 @@ pub enum Screen {
     NetworkSettings,
     NetworkScan,
     NetworkKeyboard,
+    MiiPicker,
     About,
     Notice,
 }
@@ -130,6 +131,10 @@ pub enum PointerTarget {
     NetworkOption(usize),
     KeyboardKey(usize),
     NoticeConfirm,
+    OpenMiiPicker,
+    MiiCell(usize),
+    MiiPage { forward: bool },
+    MiiCancel,
 }
 
 /// Work for a hardware or service layer to perform after a state transition.
@@ -138,6 +143,8 @@ pub enum Action {
     #[default]
     None,
     LaunchSelected,
+    OpenMiiPicker,
+    SaveMiiChoice,
     ApplyTheme,
     DeleteSelected,
     LaunchBootMii,
@@ -333,9 +340,38 @@ pub struct AppController {
     keyboard_shift: bool,
     keyboard_target_key: bool,
     pointer_target: Option<PointerTarget>,
+    pub(crate) avatar_mii: Option<crate::mii_picker::MiiId>,
+    pub(crate) mii_picker: crate::mii_picker::Picker,
 }
 
 impl AppController {
+    pub(crate) fn show_mii_picker(&mut self, entries: Vec<crate::mii_picker::MiiEntry>) {
+        self.mii_picker = crate::mii_picker::Picker::new(entries, self.avatar_mii);
+        self.screen = Screen::MiiPicker;
+        self.ignore_pointer_once = true;
+    }
+
+    fn handle_mii_picker(&mut self, input: Input) -> Action {
+        match input {
+            Input::Back | Input::Home => self.screen = Screen::Browser,
+            Input::Left => self.mii_picker.move_cell(-1, 0),
+            Input::Right => self.mii_picker.move_cell(1, 0),
+            Input::Up => self.mii_picker.move_cell(0, -1),
+            Input::Down => self.mii_picker.move_cell(0, 1),
+            Input::PreviousPage => self.mii_picker.page_by(-1),
+            Input::NextPage => self.mii_picker.page_by(1),
+            Input::Confirm => {
+                if let Some(id) = self.mii_picker.chosen() {
+                    self.avatar_mii = Some(id);
+                    self.screen = Screen::Browser;
+                    return Action::SaveMiiChoice;
+                }
+            }
+            _ => {}
+        }
+        Action::None
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -1195,6 +1231,7 @@ impl AppController {
             Screen::NetworkSettings => self.handle_network_settings(input),
             Screen::NetworkScan => self.handle_network_scan(input),
             Screen::NetworkKeyboard => self.handle_network_keyboard(input),
+            Screen::MiiPicker => self.handle_mii_picker(input),
             Screen::About => match input {
                 Input::Back | Input::Confirm => {
                     self.screen = if cfg!(feature = "legacy-main-menu") {
@@ -1275,6 +1312,25 @@ impl AppController {
         };
         self.reconcile_selection(catalog);
         match (self.screen, target) {
+            (Screen::Browser, PointerTarget::OpenMiiPicker) if pressed => Action::OpenMiiPicker,
+            (Screen::MiiPicker, PointerTarget::MiiCell(cell)) => {
+                if cell < self.mii_picker.entries().len() {
+                    self.mii_picker.set_cell(cell);
+                    if pressed {
+                        return self.handle_mii_picker(Input::Confirm);
+                    }
+                }
+                Action::None
+            }
+            (Screen::MiiPicker, PointerTarget::MiiPage { forward }) if pressed => self
+                .handle_mii_picker(if forward {
+                    Input::NextPage
+                } else {
+                    Input::PreviousPage
+                }),
+            (Screen::MiiPicker, PointerTarget::MiiCancel) if pressed => {
+                self.handle_mii_picker(Input::Back)
+            }
             (Screen::Browser, PointerTarget::App(index)) => {
                 let visible = self.visible_apps(catalog);
                 if let Some(entry) = visible.get(index) {
@@ -1425,6 +1481,7 @@ impl AppController {
 
     fn handle_browser(&mut self, input: Input, catalog: &[AppEntry]) -> Action {
         match input {
+            Input::Back => Action::OpenMiiPicker,
             Input::Home => {
                 self.screen = Screen::MainMenu;
                 self.menu_focus = 0;
