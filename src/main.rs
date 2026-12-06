@@ -59,7 +59,7 @@ fn initialize_reborn_services() -> i32 {
         let label = match stage {
             0 => "IOS INHERITED CLOSE",
             2 => "IOS SERVICES INIT",
-            4 => "STM INIT",
+            3 => "STM HANDLER",
             5 => "CONF START",
             6 => "WII RETURN STATE",
             _ => return,
@@ -328,6 +328,11 @@ fn run_hbc(
         hbc_rs::platform::diagnostics::runtime_stage(1, "RUNTIME LOOP ENTER");
         let first_frame = !display_ready;
         if let Some(request) = hbc_rs::platform::lifecycle::take_request() {
+            if request == hbc_rs::platform::lifecycle::ExitRequest::PowerOff {
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=system_power_request\n"
+                ));
+            }
             hbc_rs::platform::lifecycle::defer_exit(&mut deferred_exit, request);
         }
         #[cfg(feature = "debugger-network")]

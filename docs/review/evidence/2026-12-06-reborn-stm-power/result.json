@@ -1,0 +1,62 @@
+{
+  "success": true,
+  "physical_wii_tested": false,
+  "dolphin_version": "2609a",
+  "scope": "Virtual Wii power button, HBC callback and guest-driven Dolphin shutdown.",
+  "hbc_base": "7f14e4592ac2d948ccdbb622f2b61070f8ef9625",
+  "sdk_fix": "18e2f488a8bdba421d02b4a49107640fea4e15c9",
+  "artifact_sha256": {
+    "baseline": "8ed6fd3c144f905a9df4e6e50c612f9cc7399f4d5b823253222aceb813475be8",
+    "reborn_c": "a32c35c20e2a18ba3004aefbcea9ac10af555f0d068241e9332d6840b28fe5f6",
+    "rust_sd": "002d052ae324ef57ff8bbbd0b187188f857e064685beefced2bef3ee13ef41bf",
+    "rust_diagnostic": "673617060cda5b862ad2fd393a47c8170090ea2f354347e557e062253e468bd8",
+    "rust_installed": "d4cde5579c5e41c6d91152ac17d1522e0ecc4ed21d4d50939ae638bdc2a67124"
+  },
+  "cases": [
+    {
+      "case": "reborn-virtual-power-shutdown",
+      "success": true,
+      "result": 0,
+      "baseline": {
+        "success": false,
+        "host_signal_seen": true,
+        "guest_stm_poweroff": false,
+        "application_power_request": false,
+        "exit_code": -9,
+        "forced": true
+      },
+      "reborn_c": {
+        "success": true,
+        "host_signal_seen": true,
+        "guest_stm_poweroff": true,
+        "application_power_request": false,
+        "exit_code": 0,
+        "forced": false
+      },
+      "rust_sd": {
+        "success": true,
+        "host_signal_seen": true,
+        "guest_stm_poweroff": true,
+        "application_power_request": true,
+        "exit_code": 0,
+        "forced": false
+      },
+      "rust_diagnostic": {
+        "success": true,
+        "host_signal_seen": true,
+        "guest_stm_poweroff": true,
+        "application_power_request": true,
+        "exit_code": 0,
+        "forced": false
+      },
+      "rust_installed": {
+        "success": true,
+        "host_signal_seen": true,
+        "guest_stm_poweroff": true,
+        "application_power_request": true,
+        "exit_code": 0,
+        "forced": false
+      }
+    }
+  ]
+}

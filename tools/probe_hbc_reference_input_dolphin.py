@@ -23,7 +23,7 @@ from dolphin_test_support import (
 )
 from dolphin_capture_config import configure_capture_profile
 from capture_startup_frames import yuyv_png
-from video_startup_probe import wait_for_video_boot
+from video_startup_probe import verify_dolphin_power_shutdown, wait_for_video_boot
 from test_channel_wad_dolphin import capture_screenshot
 from test_hbc_ui_dolphin import (
     RemotePipe, configure_profile, make_sd_fixture, parse_events, run_network_settings,
@@ -156,6 +156,8 @@ def main():
                         help='Check that execution reaches the selected DOL entry with its loaded bytes')
     parser.add_argument('--verify-video-startup-order', action='store_true',
                         help='Verify the Rust DOL orders VI, PAD, title/ISFS and disc setup before GX')
+    parser.add_argument('--verify-power-shutdown', action='store_true',
+                        help='Require a guest STM poweroff and clean Dolphin exit after SIGTERM')
     parser.add_argument('--expected-startup-title', choices=('direct', 'installed'),
                         help='Also check which NAND title directory path was selected')
     parser.add_argument('--inject-gx-fifo-conflict', type=lambda value: int(value, 0),
@@ -272,6 +274,8 @@ def main():
         not args.verify_app_entry or args.verify_startup_watchdog_return or args.capture_startup_xfbs
     ):
         parser.error('video startup order requires --verify-app-entry in a separate probe run')
+    if args.verify_power_shutdown and not args.verify_app_entry:
+        parser.error('--verify-power-shutdown requires a verified child entry')
     if args.expected_startup_title and not args.verify_video_startup_order:
         parser.error('--expected-startup-title requires the video startup probe')
     if args.inject_gx_fifo_conflict is not None and (
@@ -1025,7 +1029,14 @@ def main():
             log = profile / 'Logs/dolphin.log'
             if log.is_file():
                 shutil.copy2(log, args.output / 'dolphin.log')
+            if args.verify_power_shutdown and result.get('child_entry_verified'):
+                result['power_shutdown'] = verify_dolphin_power_shutdown(
+                    (args.output / 'console.log').read_bytes(), result['dolphin_exit_code'],
+                    'cleanup_error' in result)
+                print(json.dumps(result['power_shutdown']), flush=True)
             (args.output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+            if args.verify_power_shutdown and not result.get('power_shutdown', {}).get('success'):
+                raise RuntimeError('Dolphin did not verify guest poweroff after SIGTERM')
 
 
 if __name__ == '__main__':

@@ -563,6 +563,7 @@ dependencies = [
  "ogc-report-protocol",
  "ogc-sha",
  "ogc-si",
+ "ogc-stm",
  "ogc-sys",
  "ogc-sysbase",
  "ogc-video-sys",

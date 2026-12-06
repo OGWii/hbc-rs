@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from dolphin_test_support import hbc_stub_branch_offset
-from video_startup_probe import verify_video_boot_events, wait_for_video_boot
+from video_startup_probe import verify_dolphin_power_shutdown, verify_video_boot_events, wait_for_video_boot
 
 
 def event(stage):
@@ -22,6 +22,16 @@ class VideoStartupOrderTest(unittest.TestCase):
     def setUp(self):
         self.early = ['vi_ready', 'pad_ready', 'title_ready', 'isfs_ready', 'disc_submitted', 'gx_start']
         self.stages = self.early + ['gx_ready', 'theme_resolved', 'settings_resolved', 'controls_start']
+
+    def test_power_shutdown_requires_guest_stm_after_signal_and_clean_exit(self):
+        poweroff = b'IOCTL_STM_IDLE or IOCTL_STM_SHUTDOWN received, shutting down'
+        signal = b'A signal was received. A second signal will force Dolphin to stop.'
+        self.assertTrue(verify_dolphin_power_shutdown(signal + poweroff, 0, False)['success'])
+        failures = [(poweroff + signal, 0, False), (signal, 0, False),
+                    (signal + poweroff, -9, True), (signal + poweroff, -11, False)]
+        for log, code, forced in failures:
+            with self.subTest(code=code, forced=forced):
+                self.assertFalse(verify_dolphin_power_shutdown(log, code, forced)['success'])
 
     def test_stub_signature_alone_does_not_count_as_executable(self):
         self.assertEqual(hbc_stub_branch_offset(bytes.fromhex('48000010') + b'STUBHAXX'), 16)

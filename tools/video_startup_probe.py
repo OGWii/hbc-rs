@@ -52,3 +52,14 @@ def wait_for_video_boot(log, child_offset, timeout, *, title_source=None, fifo_c
             return verify_video_boot_events(events, title_source=title_source, fifo_conflict=fifo_conflict)
         time.sleep(0.1)
     raise RuntimeError(f'No child {terminal_event} during video startup probe: {events[-12:]}')
+
+
+def verify_dolphin_power_shutdown(console, status, forced):
+    """Require a guest STM poweroff after the host's first shutdown signal."""
+    _, signal, after_signal = console.partition(b'A signal was received.')
+    before_poweroff, terminal, _ = after_signal.partition(
+        b'IOCTL_STM_IDLE or IOCTL_STM_SHUTDOWN received, shutting down')
+    return {'success': bool(terminal) and status == 0 and not forced,
+            'host_signal_seen': bool(signal), 'guest_stm_poweroff': bool(terminal),
+            'application_power_request': b'name=system_power_request' in before_poweroff,
+            'exit_code': status, 'forced': forced}

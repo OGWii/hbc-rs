@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 from dolphin_test_support import Debugger, hbc_stub_branch_offset, installed_title, write_dolphin_config
-from video_startup_probe import wait_for_video_boot
+from video_startup_probe import verify_dolphin_power_shutdown, wait_for_video_boot
 
 
 def tap(fd, button):
@@ -258,10 +258,14 @@ def main():
                         default=Path('/Volumes/SSD/WiiDev/Devtools/Wiiload-rs/target/release/wiiload-rs'))
     parser.add_argument('--verify-video-startup-order', action='store_true',
                         help='Verify installed-title and NAND setup before GX and first scanout')
+    parser.add_argument('--verify-power-shutdown', action='store_true',
+                        help='Verify guest power callback and clean Dolphin exit after SIGTERM')
     parser.add_argument('--startup-timeout', type=int, default=180)
     args = parser.parse_args()
     normal_launch = args.self_load_dol is not None or args.storage_dol is not None
     network_test = args.priiloader_recovery or normal_launch
+    if args.verify_power_shutdown and not args.verify_video_startup_order:
+        parser.error('--verify-power-shutdown requires the installed startup probe')
     if args.verify_video_startup_order and network_test:
         parser.error('Run installed startup order separately from network/recovery tests')
     if network_test and not args.host:
@@ -477,6 +481,14 @@ def main():
                         result['success'] = False
                         result['cleanup_error'] = 'Dolphin required forced termination'
                     result['dolphin_exit_code'] = process.returncode
+                if args.verify_power_shutdown and result.get('video_startup_order'):
+                    power = verify_dolphin_power_shutdown(
+                        (args.output / 'dolphin.log').read_bytes(), result['dolphin_exit_code'],
+                        'cleanup_error' in result)
+                    result['power_shutdown'] = power
+                    if not (power['success'] and power['application_power_request']):
+                        result['success'] = False
+                        result['error'] = 'Installed guest did not verify the power callback and shutdown'
                 log_path = profile / 'Logs/dolphin.log'
                 if log_path.is_file():
                     shutil.copy2(log_path, args.output / 'dolphin.log')
