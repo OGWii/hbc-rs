@@ -1,0 +1,32 @@
+{
+  "success": true,
+  "dol_sha256": "d0688c974991e866a4e224cd149519fdbdc869569ec06683c3cb9291b54f1403",
+  "hardware_tested": false,
+  "cases": [
+    {
+      "case": "badges_new_and_updated",
+      "success": true,
+      "result": 0,
+      "events": [
+        "HBC_UI_EVENT v=1 name=app_badges new=2 updated=1"
+      ]
+    },
+    {
+      "case": "badge_local_launch_records_history",
+      "success": true,
+      "result": 0,
+      "events": [
+        "HBC_UI_EVENT v=1 name=app_badges new=2 updated=1",
+        "HBC_UI_EVENT v=1 name=app_badge_launch recorded=1"
+      ]
+    },
+    {
+      "case": "badge_clears_after_reopening_same_sd",
+      "success": true,
+      "result": 0,
+      "events": [
+        "HBC_UI_EVENT v=1 name=app_badges new=2 updated=0"
+      ]
+    }
+  ]
+}

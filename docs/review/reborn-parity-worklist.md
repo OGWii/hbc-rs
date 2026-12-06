@@ -41,13 +41,14 @@ checks the reply and malformed queries. HBCS now also reports a changing
 `uptime_ms`. Broadcast discovery and the IOS source address length still need
 physical Wii checks; a current C control remains open.
 
-App badges are a confirmed functional gap at the pinned C revision, not a
-safety exception. Track the contract under `HBC-CATALOG-BADGES-01`. Keep
-history in one per-device component shared by the existing catalog and launch
-paths; the browser should display the result, not read the history itself.
-Compare a first scan, an unchanged launch, an update, and a custom-sort
-rewrite with the C channel before claiming parity. Include a failed scan
-and a removed volume to verify that neither prunes history.
+Optional **New/Updated app badges** now use one launch-history component per
+volume, shared by scanning and launching. The pinned C host fixture covers
+first scan, unchanged launch, genuine and sort-only metadata changes,
+incomplete scans, and matching versus unrelated uploads. The
+[badge Dolphin run](evidence/2026-12-06-app-badges/README.md) shows both badge
+types and confirms that launching an installed app clears its badge on the
+same emulated SD. Real SD/USB removal and installed-channel settings
+persistence remain separate checks. See HBC-CATALOG-BADGES-01.
 
 1. **Verify the connected HOME overlay against Reborn.**
    Rust now pauses the browser, preserves the displayed frame, stops rumble,
