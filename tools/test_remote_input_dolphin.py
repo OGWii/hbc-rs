@@ -63,6 +63,10 @@ def send_reborn_keys(host, payload):
         raise RuntimeError("HBCK key reply failed")
 
 
+class IncompleteStatusReply(RuntimeError):
+    """The connection closed before a complete HBCS reply arrived."""
+
+
 def reborn_status(host):
     with socket.create_connection((host, 4299), timeout=5) as connection:
         connection.settimeout(5)
@@ -73,7 +77,7 @@ def reborn_status(host):
             while len(data) < length:
                 chunk = connection.recv(length - len(data))
                 if not chunk:
-                    raise RuntimeError("truncated Reborn status reply")
+                    raise IncompleteStatusReply("truncated Reborn status reply")
                 data.extend(chunk)
             return bytes(data)
 
@@ -701,7 +705,19 @@ def main():
         while time.monotonic()<deadline:
             if process.poll() is not None:
                 raise RuntimeError("Dolphin exited before the HBC listener became ready")
-            if args.reborn_startup_timing or args.wiiload_metadata_lifetime or args.wiiload_no_args or args.wiiload_receive_results or args.reborn_theme_control or args.reborn_transfer_style or args.reborn_file or args.reborn_screen or args.reborn_hardware_info or args.reborn_netlog or args.reborn_lastlog_empty or args.reborn_crash_empty or args.reborn_netlog_app:
+            if args.reborn_startup_timing:
+                # Read the whole response: closing after the header can reset
+                # a client that is still draining the previous request.
+                try:
+                    first_startup_status = reborn_status(args.host)
+                except (OSError, IncompleteStatusReply):
+                    time.sleep(.15)
+                    continue
+                if "first_frame" in first_startup_status.get("startup", {}):
+                    break
+                time.sleep(.1)
+                continue
+            if args.wiiload_metadata_lifetime or args.wiiload_no_args or args.wiiload_receive_results or args.reborn_theme_control or args.reborn_transfer_style or args.reborn_file or args.reborn_screen or args.reborn_hardware_info or args.reborn_netlog or args.reborn_lastlog_empty or args.reborn_crash_empty or args.reborn_netlog_app:
                 try:
                     with socket.create_connection((args.host, 4299), timeout=.5) as probe:
                         probe.sendall(b"HBCS".ljust(16, b"\0"))
@@ -719,16 +735,9 @@ def main():
             time.sleep(.25)
         else: raise RuntimeError("guest listener did not become ready")
         if args.reborn_startup_timing:
-            while time.monotonic() < deadline:
-                first = reborn_status(args.host)
-                if "first_frame" in first.get("startup", {}):
-                    break
-                time.sleep(.1)
-            else:
-                raise RuntimeError("HBCS did not report first_frame")
             time.sleep(.15)
             second = reborn_status(args.host)
-            result.update(validate_rust_startup_timings(first, second))
+            result.update(validate_rust_startup_timings(first_startup_status, second))
             result["cases"] = [{"case": "status-startup-timing", "success": True, "result": 0}]
             result["success"] = True
             raise ReferenceComplete

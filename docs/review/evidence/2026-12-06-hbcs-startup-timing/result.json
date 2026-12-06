@@ -1,0 +1,42 @@
+{
+  "success": true,
+  "dol_sha256": "fcabfae204bcb6de72e4943704e25ed93b8dff42d1069118467a5074f91498da",
+  "startup_ms": {
+    "audio": 2,
+    "video": 83,
+    "gfx": 83,
+    "settings": 83,
+    "theme": 665,
+    "controls_cursors": 665,
+    "apps_thread": 665,
+    "browser": 665,
+    "first_frame": 700
+  },
+  "uptime_ms": [
+    922,
+    1097
+  ],
+  "cases": [
+    {
+      "case": "status-startup-timing",
+      "success": true,
+      "result": 0
+    }
+  ],
+  "rust_revision": "9ecacb77aff6ddc3ef2e908a7549be957b8512d6",
+  "sdk_revision": "60fbf704cdac0c83bd9a72d680047745f78b36bf",
+  "reborn_source_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "control": {
+    "dol_sha256": "a32c35c20e2a18ba3004aefbcea9ac10af555f0d068241e9332d6840b28fe5f6",
+    "cases": [
+      {
+        "case": "reborn-lastlog-empty",
+        "success": true,
+        "result": 0
+      }
+    ],
+    "scope": "HBCS and HBCL transport"
+  },
+  "emulator": "Dolphin 2609a (macOS)",
+  "hardware_tested": false
+}
