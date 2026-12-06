@@ -9,7 +9,7 @@ a build or host test does not prove source parity or real Wii behavior.
 Tracked areas: **417** — implemented: **35**, partial: **363**, open: **2**, out of scope: **17**.
 
 Source review: **386 reviewed**, **0 pending**, **14 need follow-up**.
-Dolphin tested: **350**. Wii evidence explicitly pending: **374**. Other states may also need Wii evidence; see each next step.
+Dolphin tested: **351**. Wii evidence explicitly pending: **375**. Other states may also need Wii evidence; see each next step.
 
 | ID | Area | C reference | Rust reference | Coverage | Review | Verification | Next step |
 |---|---|---|---|---|---|---|---|
@@ -429,7 +429,7 @@ Dolphin tested: **350**. Wii evidence explicitly pending: **374**. Other states 
 | HBC-API-HBCK-PACE-01 | HBCK overlay key pacing | `reborn-sdk:hbc_agent/overlay.c#read_input` | `src/reborn_keys.rs#KeyPacer::next` | partial | source_reviewed | host_tested | Host tests cover the twelve-frame wait and closed-menu behavior. Full Reborn overlay and Wii timing remain open. |
 | HBC-API-HBCK-MERGE-01 | HBCK main loop input delivery | `reborn-sdk:hbc_agent/overlay.c#read_input` | `src/platform/wiiload.rs#pub fn merge_reborn_keys` | partial | source_reviewed | dolphin_tested | Dolphin verifies network delivery into the live Test page and HOME close during playback. Physical Wii behavior remains open. |
 | HBC-DEVNET-DISCOVERY-01 | UDP HBCU discovery | `reborn:source/discover.c#discover_poll` | `src/platform/wiiload.rs#fn poll_discovery` | partial | needs_followup | dolphin_tested | Dolphin verifies a reply and rejects invalid version and oversized queries. Host tests cover subnet and service-port rejection. Confirm broadcast and IOS source-address length on real Wii; compare with current C in Dolphin. |
-| HBC-CONTROLLERS-HOME-01 | HOME controller panel and roster | `reborn-sdk:hbc_agent/ov_ui.c#build_wm` | `src/render/controller_dashboard.rs#pub fn draw_controller_roster_panel` | partial | needs_followup | target_checked | Dolphin checks roster joining, discovery submission and return to HOME. First run timed out on HOME reopen; the repeat passed. The UI now explains Bluetooth pairing, Wii Remote SYNC pairing, and L+R reconnect. The console SYNC input uses Wii guest search; the Find Controllers action uses general Bluetooth HID search. This code change has a Wii target build, but physical Wii pairing, current C remote details and settings, and complete UI parity remain open. |
+| HBC-CONTROLLERS-HOME-01 | HOME controller panel and roster | `reborn-sdk:hbc_agent/ov_ui.c#build_wm` | `src/render/controller_dashboard.rs#pub fn draw_controller_roster_panel` | partial | needs_followup | dolphin_tested | Dolphin verified Wii Remote More with a bare Remote and a Nunchuk, battery reporting, and return to the roster. Earlier roster, discovery and return checks are documented in the Controllers UI plan. Physical Wii battery reporting, extension hotplug, pairing, broader settings, and complete UI parity remain open. |
 
 ## State definitions
 

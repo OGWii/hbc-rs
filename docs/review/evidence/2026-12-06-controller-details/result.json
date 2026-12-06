@@ -1,0 +1,30 @@
+{
+  "success": true,
+  "build": "a0c5c637bc1f60e8574038a347de548a7d1cdbcc",
+  "dol_sha256": "6eed3273c802b6d74c7d35f17e4cbdacd4616b75b04e102cb06260bb28599bd1",
+  "hardware_tested": false,
+  "cases": [
+    {
+      "case": "remote_details_bare_and_back",
+      "success": true,
+      "result": 0,
+      "events": [
+        "HBC_UI_EVENT v=1 name=home_controllers open=1",
+        "HBC_UI_EVENT v=1 name=controller_remote_details player=2 open=1 battery=Some(48) extension=Some(None)",
+        "HBC_UI_EVENT v=1 name=home_controllers open=0",
+        "HBC_UI_EVENT v=1 name=controller_remote_details player=2 open=0",
+        "HBC_UI_EVENT v=1 name=home_controllers open=1"
+      ]
+    },
+    {
+      "case": "remote_details_nunchuk",
+      "success": true,
+      "result": 0,
+      "events": [
+        "HBC_UI_EVENT v=1 name=home_controllers open=1",
+        "HBC_UI_EVENT v=1 name=controller_remote_details player=2 open=1 battery=Some(48) extension=Some(Nunchuk)",
+        "HBC_UI_EVENT v=1 name=home_controllers open=0"
+      ]
+    }
+  ]
+}

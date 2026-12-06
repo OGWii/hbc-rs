@@ -19,12 +19,15 @@ Reference: HBC Reborn `b6d3535c8d98a2ec9aad5c66926db688ca6c0595`,
   Controllers focus. Test opens the assigned controller's live button and
   analog view. Hold B to return without losing ordinary B presses from the
   test; Wii Remotes can open the speaker test by holding + and - together.
-  Back from speaker testing returns to live input. Bluetooth scan, pairing
-  help, and remote disconnect remain below the cards.
+  Back from speaker testing returns to live input. More shows battery and
+  extension status for an assigned Wii Remote. Bluetooth scan, pairing help,
+  and remote disconnect remain below the cards.
 - The roster still owns controller assignment and release. The HOME flow
   handles navigation, and reuses the same roster and discovery worker for
   both entry points. The legacy-menu build retains its standalone dashboard.
-- The panel does not add Reborn's full More or Settings controls.
+- The [Dolphin details run](evidence/2026-12-06-controller-details/README.md)
+  covers an emulated bare Remote and Nunchuk. More is read-only; Reborn's
+  broader calibration and Settings controls are not implemented here.
   Dolphin tests navigation and presentation, not physical pairing.
 
 ## Earlier implementation notes
