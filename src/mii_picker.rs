@@ -523,9 +523,21 @@ mod tests {
                 metadata: None,
             })
             .collect();
+        let catalog_bounds = |frame: &crate::render::Frame| {
+            frame
+                .commands
+                .iter()
+                .filter_map(|command| match command {
+                    crate::render::FrameCommand::AppCard { bounds, .. }
+                    | crate::render::FrameCommand::PageArrow { bounds, .. } => Some(*bounds),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
         for (width, columns) in [
             (LOGICAL_WIDTH, 1),
             (LOGICAL_WIDTH, 3),
+            (WIDE_LOGICAL_WIDTH, 1),
             (WIDE_LOGICAL_WIDTH, 4),
         ] {
             let mut runtime = AppRuntime::new(catalog.clone());
@@ -533,10 +545,41 @@ mod tests {
                 avatar_mii: Some(id(1)),
                 ..Default::default()
             });
-            runtime.seed_mii_avatar(entries.clone());
             let mut controller = runtime.controller().clone();
             controller.set_browser_layout(crate::app::BrowserLayout { columns, rows: 5 }, &catalog);
+            let no_avatar = browser_frame_with_viewport(&controller, &catalog, None, width);
+            controller.mii_picker = Picker::new(entries.clone(), Some(id(1)));
             let frame = browser_frame_with_viewport(&controller, &catalog, None, width);
+            assert_eq!(catalog_bounds(&frame), catalog_bounds(&no_avatar));
+            let cards: Vec<_> = frame
+                .hit_targets
+                .iter()
+                .filter(|hit| matches!(hit.target, PointerTarget::App(_)))
+                .collect();
+            let expected_card_width = if columns == 1 { 432.0 } else { 144.0 };
+            assert_eq!(
+                cards[0].bounds.x,
+                (f32::from(width) - columns as f32 * expected_card_width) / 2.0
+            );
+            let drawn_cards: Vec<_> = frame
+                .commands
+                .iter()
+                .filter_map(|command| match command {
+                    crate::render::FrameCommand::AppCard { bounds, .. } => Some(*bounds),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(cards.len(), drawn_cards.len());
+            for (card, bounds) in cards.iter().zip(drawn_cards) {
+                assert_eq!(card.bounds, bounds);
+                assert_eq!(
+                    frame.hit_test(
+                        bounds.x + bounds.width / 2.0,
+                        bounds.y + bounds.height / 2.0
+                    ),
+                    Some(card.target)
+                );
+            }
             let avatar = frame
                 .hit_targets
                 .iter()
@@ -557,7 +600,10 @@ mod tests {
                     .filter(|h| h.target != avatar.target)
                     .all(|h| { avatar.bounds.intersect(h.bounds).is_none() })
             );
-            let point = [avatar.bounds.x + 40.0, avatar.bounds.y + 80.0];
+            let point = [
+                avatar.bounds.x + avatar.bounds.width / 2.0,
+                avatar.bounds.y + avatar.bounds.height / 2.0,
+            ];
             assert_eq!(
                 controller.handle_pointer(frame.hit_test(point[0], point[1]), true, &catalog),
                 Action::OpenMiiPicker

@@ -1701,6 +1701,42 @@ fn draw_app_badge(
     width + 4.0
 }
 
+// Work in the same centered canvas as the app cards. Leave the real
+// screen edge and card edge clear, and stay below the left paging arrow and
+// above the footer. Widescreen moves the canvas (including this target) once.
+fn browser_avatar_gutter(first_card_x: f32, logical_width: u16) -> Option<Rect> {
+    let inset = f32::from(logical_width - LOGICAL_WIDTH) / 2.0;
+    let gutter_width = (first_card_x + inset - 24.0).min(96.0);
+    (gutter_width >= 48.0).then(|| rect(12.0 - inset, 264.0, gutter_width, 136.0))
+}
+
+fn draw_browser_avatar(frame: &mut Frame, appearance: crate::mii_picker::Appearance, bounds: Rect) {
+    frame.mii_preview = crate::mii_preview::build(appearance, 0.0);
+    let [min_x, min_y, max_x, max_y] = frame.mii_preview.iter().fold(
+        [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ],
+        |[min_x, min_y, max_x, max_y], vertex| {
+            let [x, y, _] = vertex.position;
+            [min_x.min(x), min_y.min(y), max_x.max(x), max_y.max(y)]
+        },
+    );
+    let scale =
+        ((bounds.width - 8.0) / (max_x - min_x)).min((bounds.height - 8.0) / (max_y - min_y));
+    let center_x = (min_x + max_x) / 2.0;
+    let center_y = (min_y + max_y) / 2.0;
+    for vertex in &mut frame.mii_preview {
+        vertex.position[0] =
+            bounds.x + bounds.width / 2.0 + (vertex.position[0] - center_x) * scale;
+        vertex.position[1] =
+            bounds.y + bounds.height / 2.0 + (vertex.position[1] - center_y) * scale;
+    }
+    frame.commands.push(FrameCommand::MiiPreview);
+}
+
 /// Build a frame using the active Wii language and HBC catalog fallback rules.
 pub fn browser_frame_with_language(
     controller: &AppController,
@@ -1742,34 +1778,21 @@ pub fn browser_frame_with_language(
         | Screen::WiiloadInstalling
         | Screen::WiiloadReceiving
         | Screen::ExecutableLoading => {
-            let avatar = controller.mii_picker.avatar(controller.avatar_mii);
-            let with_avatar = avatar.is_some();
-            let previous_y = if with_avatar { 120 } else { 192 };
-            let next_x = if with_avatar { 568 } else { 552 };
-            if navigation.has_previous() {
-                frame.page_arrow(
-                    rect(24, previous_y, 64, 64),
-                    true,
-                    controller.pointer_target() == Some(PointerTarget::Page { forward: false }),
-                );
-                if controller.screen == Screen::Browser {
-                    frame.hit_target(
-                        PointerTarget::Page { forward: false },
-                        rect(24, previous_y, 64, 64),
+            for (visible, forward, x) in [
+                (navigation.has_previous(), false, 24),
+                (navigation.has_next(), true, 552),
+            ] {
+                if visible {
+                    let target = PointerTarget::Page { forward };
+                    let bounds = rect(x, 192, 64, 64);
+                    frame.page_arrow(
+                        bounds,
+                        !forward,
+                        controller.pointer_target() == Some(target),
                     );
-                }
-            }
-            if navigation.has_next() {
-                frame.page_arrow(
-                    rect(next_x, 192, 64, 64),
-                    false,
-                    controller.pointer_target() == Some(PointerTarget::Page { forward: true }),
-                );
-                if controller.screen == Screen::Browser {
-                    frame.hit_target(
-                        PointerTarget::Page { forward: true },
-                        rect(next_x, 192, 64, 64),
-                    );
+                    if controller.screen == Screen::Browser {
+                        frame.hit_target(target, bounds);
+                    }
                 }
             }
             let columns = layout.columns.max(1);
@@ -1777,14 +1800,9 @@ pub fn browser_frame_with_language(
             let grid = columns > 1;
             let cell_w = if grid { 144.0 } else { 432.0 };
             let cell_h = 64.0;
-            let wide_grid = columns > 3 && logical_width == WIDE_LOGICAL_WIDTH;
-            let start_x = if with_avatar && wide_grid {
-                78.0
-            } else if with_avatar {
-                128.0
-            } else {
-                (640.0 - cell_w * columns as f32) / 2.0
-            };
+            // Reborn centers the row/grid. Our independent avatar must fit
+            // around it, not move cards or their interactive bounds.
+            let start_x = (f32::from(LOGICAL_WIDTH) - cell_w * columns as f32) / 2.0;
             for (index, app) in page.iter().enumerate() {
                 let col = index % columns;
                 let row = index / columns;
@@ -1795,12 +1813,10 @@ pub fn browser_frame_with_language(
                 let y = 64.0 + row as f32 * cell_h;
                 let is_selected = index == selected
                     && controller.selected_app.as_deref() == Some(app.directory.as_str());
-                frame.app_card(rect(x, y, cell_w, cell_h), grid, is_selected);
+                let bounds = rect(x, y, cell_w, cell_h);
+                frame.app_card(bounds, grid, is_selected);
                 if controller.screen == Screen::Browser {
-                    frame.hit_target(
-                        PointerTarget::App(page_start + index),
-                        rect(x, y, cell_w, cell_h),
-                    );
+                    frame.hit_target(PointerTarget::App(page_start + index), bounds);
                 }
                 let icon_bounds = rect(x + 8.0, y + 8.0, 128.0, 48.0);
                 if app.has_icon
@@ -1818,13 +1834,7 @@ pub fn browser_frame_with_language(
                 let badge_width = if app.kind != crate::catalog::AppKind::Theme
                     && let Some(badge) = controller.app_badge(&app.directory)
                 {
-                    draw_app_badge(
-                        &mut frame,
-                        rect(x, y, cell_w, cell_h),
-                        badge,
-                        theme,
-                        language,
-                    )
+                    draw_app_badge(&mut frame, bounds, badge, theme, language)
                 } else {
                     0.0
                 };
@@ -1842,34 +1852,32 @@ pub fn browser_frame_with_language(
                 let max_chars =
                     ((text_width - badge_width).max(6.0) / (6.0 * frame.text_scale)) as usize;
                 frame.text(text_x, name_y, name, 1.0, text_color, max_chars);
-                if app
+                if let Some(description) = app
                     .metadata
                     .as_ref()
                     .and_then(|meta| meta.short_description.as_deref())
-                    .is_some_and(|description| !description.is_empty())
+                    .filter(|description| !description.is_empty())
                 {
-                    let description = app
-                        .metadata
-                        .as_ref()
-                        .and_then(|meta| meta.short_description.as_deref())
-                        .unwrap_or_default();
-                    frame.set_text_style(theme_text_style(theme, "appdesc", MUTED));
+                    frame.set_text_style(theme_text_style(theme, "appdesc", text_color));
                     let desc_chars = (text_width.max(6.0) / (6.0 * frame.text_scale)) as usize;
-                    frame.text(text_x, description_y, description, 1.0, MUTED, desc_chars);
+                    frame.text(
+                        text_x,
+                        description_y,
+                        description,
+                        1.0,
+                        text_color,
+                        desc_chars,
+                    );
                 }
             }
             if controller.screen == Screen::Browser {
                 let target = PointerTarget::OpenMiiPicker;
-                if let Some(avatar) = avatar {
-                    let x = if wide_grid { 10.0 } else { 70.0 };
-                    frame.mii_preview = crate::mii_preview::build(avatar.appearance, x);
-                    // Scale the picker model into Reborn's browser-side avatar area.
-                    for vertex in &mut frame.mii_preview {
-                        vertex.position[0] = x + (vertex.position[0] - x) * 1.65;
-                        vertex.position[1] = 212.0 + (vertex.position[1] - 271.0) * 1.65;
-                    }
-                    frame.commands.push(FrameCommand::MiiPreview);
-                    frame.hit_target(target, rect(x - 48.0, 196.0, 96.0, 208.0));
+                let gutter = browser_avatar_gutter(start_x, logical_width);
+                if let (Some(avatar), Some(bounds)) =
+                    (controller.mii_picker.avatar(controller.avatar_mii), gutter)
+                {
+                    draw_browser_avatar(&mut frame, avatar.appearance, bounds);
+                    frame.hit_target(target, bounds);
                 } else {
                     let bounds = frame.compact_button(
                         468.0,
@@ -3395,7 +3403,9 @@ mod tests {
             },
             ..Default::default()
         };
-        let frame = browser_frame_with_theme(&AppController::new(), &[entry], Some(&theme));
+        let catalog = [entry];
+        let controller = AppController::new();
+        let frame = browser_frame_with_theme(&controller, &catalog, Some(&theme));
         let name = frame
             .text_runs
             .iter()
@@ -3409,6 +3419,26 @@ mod tests {
         assert_eq!(name.y, 72.0);
         assert_eq!(description.y, 100.0);
         assert!(description.y < 64.0 + 64.0);
+        assert_eq!(description.color, name.color);
+        assert!(description.color.red > 200);
+
+        let theme = ThemeMetadata {
+            fonts: vec![(
+                vec![String::from("appdesc")],
+                crate::metadata::ThemeFont {
+                    color: Some(crate::metadata::Rgba(255, 210, 170, 255)),
+                    ..Default::default()
+                },
+            )],
+            ..theme
+        };
+        let frame = browser_frame_with_theme(&controller, &catalog, Some(&theme));
+        let description = frame
+            .text_runs
+            .iter()
+            .find(|run| run.value == "A short description")
+            .unwrap();
+        assert_eq!(description.color, Color::rgb(255, 210, 170));
     }
 
     #[test]

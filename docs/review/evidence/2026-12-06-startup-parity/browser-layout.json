@@ -1,0 +1,46 @@
+{
+  "success": true,
+  "dol_sha256": "7495957077f57e98581271e09299d9ad041da18a79fb107f94afdbd08b244b9f",
+  "measurements": {
+    "standard": [
+      {
+        "width": 640,
+        "height": 480,
+        "left": 118,
+        "right": 523,
+        "description_bright_pixels": 338
+      },
+      {
+        "width": 640,
+        "height": 480,
+        "left": 118,
+        "right": 523,
+        "description_bright_pixels": 338
+      }
+    ],
+    "wide": [
+      {
+        "width": 640,
+        "height": 480,
+        "left": 161,
+        "right": 479,
+        "description_bright_pixels": 285
+      },
+      {
+        "width": 640,
+        "height": 480,
+        "left": 161,
+        "right": 479,
+        "description_bright_pixels": 285
+      }
+    ]
+  },
+  "physical_wii_tested": false,
+  "cases": [
+    {
+      "case": "browser-avatar-independent-layout",
+      "success": true,
+      "result": 0
+    }
+  ]
+}
