@@ -317,6 +317,9 @@ impl AppHomeOverlay {
             Page::Dev => DEV_LABELS.get(index).copied().unwrap_or(""),
             Page::Exit => EXIT_LABELS.get(index).copied().unwrap_or(""),
             Page::Hbc => HBC_LABELS.get(index).copied().unwrap_or(""),
+            Page::WiiMote if index == 0 && self.hbc_bootmii.is_some() => {
+                crate::controller_dashboard::SCAN_BLUETOOTH_LABEL
+            }
             Page::WiiMote if index < WM_LABELS.len() => WM_LABELS[index],
             Page::WiiMote => {
                 let channel = index - WM_LABELS.len();
@@ -486,10 +489,7 @@ impl AppHomeOverlay {
                     }
                 }
                 if self.page == Page::WiiMote && self.selected >= WM_LABELS.len() {
-                    self.test_channel = (self.selected - WM_LABELS.len()) as u8;
-                    self.page = Page::SpeakerTest;
-                    self.selected = 0;
-                    self.speaker_status = "";
+                    self.show_speaker_test((self.selected - WM_LABELS.len()) as u8);
                     return Ok(FrameAction::None);
                 }
                 if let Some(request) = self.request_for_selection() {
@@ -536,6 +536,19 @@ impl AppHomeOverlay {
     pub fn focus_controllers(&mut self) {
         self.show_strip();
         self.selected = 4;
+    }
+
+    /// Open the existing sound test for a currently connected Wii Remote.
+    pub fn show_speaker_test(&mut self, channel: u8) -> bool {
+        if !self.is_open() || self.remotes.get(usize::from(channel)) != Some(&true) {
+            return false;
+        }
+        self.test_channel = channel;
+        self.page = Page::SpeakerTest;
+        self.selected = 0;
+        self.confirm = None;
+        self.speaker_status = "";
+        true
     }
 
     pub fn tick_input_frame(
@@ -1203,7 +1216,7 @@ mod tests {
 
         assert_eq!(ui.tick(Some(Key::Confirm), false), Ok(FrameAction::None));
         assert_eq!(ui.page(), Page::WiiMote);
-        assert_eq!(ui.item_label(ui.selected()), "Pair Controllers");
+        assert_eq!(ui.item_label(ui.selected()), "Scan Bluetooth");
         assert_eq!(ui.tick(Some(Key::Back), false), Ok(FrameAction::None));
         assert_eq!(ui.page(), Page::Strip);
         assert_eq!(ui.selected(), 4);

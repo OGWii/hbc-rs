@@ -51,6 +51,18 @@ pub fn take_console_sync_press() -> bool {
 
 /// Stop the pointer owner's rumble before the HOME menu takes over.
 #[cfg(target_arch = "powerpc")]
+pub fn controller_is_current(id: ogc_controller::ControllerId) -> bool {
+    // SAFETY: the application calls this on the same thread as the input scan.
+    unsafe { (&*core::ptr::addr_of!(CONTROLLER_MANAGER)).is_current(id) }
+}
+
+#[cfg(target_arch = "powerpc")]
+pub fn set_controller_locator(id: ogc_controller::ControllerId, player: u8, active: bool) -> bool {
+    // SAFETY: input scanning and output commands share the main-thread manager.
+    unsafe { (&mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER)).set_locator(id, player, active) }
+}
+
+#[cfg(target_arch = "powerpc")]
 pub fn stop_pointer_rumble() {
     let owner = POINTER_OWNER.load(Ordering::Acquire);
     if owner >= 0 {

@@ -12,7 +12,22 @@ Reference: HBC Reborn `b6d3535c8d98a2ec9aad5c66926db688ca6c0595`,
 `src/home_overlay_app.rs`, `src/main.rs`, `src/controller_dashboard.rs`,
 `src/render/controller_dashboard.rs`, and `src/platform/input.rs`.
 
-## Current state
+## Shared Controllers entry
+
+- The HOME button and the existing controller shortcut open the same four-slot
+  roster over the Reborn-style HOME strip. Leaving the roster restores
+  Controllers focus. Test opens the assigned controller's live button and
+  analog view. Hold B to return without losing ordinary B presses from the
+  test; Wii Remotes can open the speaker test by holding + and - together.
+  Back from speaker testing returns to live input. Bluetooth scan, pairing
+  help, and remote disconnect remain below the cards.
+- The roster still owns controller assignment and release. The HOME flow
+  handles navigation, and reuses the same roster and discovery worker for
+  both entry points. The legacy-menu build retains its standalone dashboard.
+- The panel does not add Reborn's full More or Settings controls.
+  Dolphin tests navigation and presentation, not physical pairing.
+
+## Earlier implementation notes
 
 - Reborn uses a two-column grid of four remote cards, each with Find and More,
   plus Settings. More contains status, rumble, speaker, test, calibration,

@@ -771,6 +771,8 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
                 startup.runtime().controller().screen,
                 hbc_rs::app::Screen::Browser | hbc_rs::app::Screen::MainMenu
             );
+            #[cfg(not(feature = "legacy-main-menu"))]
+            let can_open = can_open && browser_presented && deferred_exit.is_none();
             if update_controller_dashboard(&mut controller_dashboard, &snapshot, can_open) {
                 frame = hbc_rs::platform::input::InputFrame::default();
             }
@@ -779,20 +781,21 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
         }
         #[cfg(not(feature = "legacy-main-menu"))]
         let home_action = if browser_presented
-            && !controller_dashboard.is_open()
             && deferred_exit.is_none()
             && startup.runtime().controller().screen == hbc_rs::app::Screen::Browser
-            && frame.pressed.contains(&hbc_rs::app::Input::Home)
+            && (controller_dashboard.is_open() || frame.pressed.contains(&hbc_rs::app::Input::Home))
         {
             frame = hbc_rs::platform::input::InputFrame::default();
-            match run_home_overlay(
+            let result = run_home_overlay(
                 &video,
                 &mut startup,
                 &mut controller_dashboard,
                 &mut remote_input,
                 &mut reborn_keys,
                 &mut deferred_exit,
-            ) {
+            );
+            controller_dashboard.close_panel();
+            match result {
                 Ok(action) => action,
                 Err(message) => {
                     startup
@@ -2195,6 +2198,7 @@ fn update_controller_dashboard_with_request(
 ) -> bool {
     let was_open = controller_dashboard.is_open();
     let old_slots = *controller_dashboard.slots();
+    let old_connections = *controller_dashboard.connections();
     let sync_pressed = hbc_rs::platform::input::take_console_sync_press();
     let (consumed, search) = controller_dashboard.update(
         snapshot,
@@ -2203,44 +2207,125 @@ fn update_controller_dashboard_with_request(
         home_find_request.is_none(),
     );
     let open = controller_dashboard.is_open();
-    if was_open != open || open && old_slots != *controller_dashboard.slots() {
-        let (wired, wireless) = controller_dashboard.slots().iter().enumerate().fold(
-            (0u8, 0u8),
-            |(wired, wireless), (index, player)| match player {
-                Some(player)
-                    if matches!(
-                        player.id.source,
-                        ogc_controller::ControllerSource::GameCube(_)
-                    ) =>
-                {
-                    (wired | (1 << index), wireless)
-                }
-                Some(_) => (wired, wireless | (1 << index)),
-                None => (wired, wireless),
-            },
-        );
+    if was_open != open
+        || open
+            && (old_slots != *controller_dashboard.slots()
+                || old_connections != *controller_dashboard.connections())
+    {
+        let (wired, wireless, unknown) = controller_dashboard
+            .slots()
+            .iter()
+            .zip(controller_dashboard.connections())
+            .enumerate()
+            .fold(
+                (0u8, 0u8, 0u8),
+                |(wired, wireless, unknown), (index, (slot, link))| {
+                    use ogc_controller::ControllerConnection::*;
+                    let bit = 1 << index;
+                    match (slot, link) {
+                        (None, _) => (wired, wireless, unknown),
+                        (_, Wired) => (wired | bit, wireless, unknown),
+                        (_, Wireless) => (wired, wireless | bit, unknown),
+                        (_, Unknown) => (wired, wireless, unknown | bit),
+                    }
+                },
+            );
         ogc_system::report(format_args!(
-            "HBC_UI_EVENT v=1 name=controller_dashboard open={} wired={} wireless={}\n",
+            "HBC_UI_EVENT v=1 name=controller_dashboard open={} wired={wired} wireless={wireless} unknown={unknown}\n",
             u8::from(open),
-            wired,
-            wireless,
         ));
     }
     if search {
-        let diagnostics = wpad_sys::bluetooth_diagnostics();
-        let accepted = if sync_pressed {
-            wpad_sys::search() == wpad_sys::WPAD_ERR_NONE as i32
-        } else {
-            diagnostics.searching
-                || wpad_sys::search_bluetooth_hid() == wpad_sys::WPAD_ERR_NONE as i32
-        };
-        controller_dashboard.discovery_requested(accepted, diagnostics.hci_command_failures);
-        ogc_system::report(format_args!(
-            "HBC_UI_EVENT v=1 name=controller_discovery accepted={}\n",
-            u8::from(accepted)
-        ));
+        start_controller_discovery(controller_dashboard, sync_pressed);
     }
     consumed
+}
+
+#[cfg(target_arch = "powerpc")]
+fn start_controller_discovery(
+    dashboard: &mut hbc_rs::controller_dashboard::ControllerDashboard,
+    wii_guest: bool,
+) -> bool {
+    let diagnostics = wpad_sys::bluetooth_diagnostics();
+    let accepted = if wii_guest {
+        wpad_sys::search() == wpad_sys::WPAD_ERR_NONE as i32
+    } else {
+        diagnostics.searching || wpad_sys::search_bluetooth_hid() == wpad_sys::WPAD_ERR_NONE as i32
+    };
+    dashboard.discovery_requested(accepted, diagnostics.hci_command_failures);
+    ogc_system::report(format_args!(
+        "HBC_UI_EVENT v=1 name=controller_discovery accepted={}\n",
+        u8::from(accepted)
+    ));
+    accepted
+}
+
+#[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
+struct ControllerLocator {
+    id: ogc_controller::ControllerId,
+    player: u8,
+    deadline: u64,
+    speaker: Option<hbc_rs::platform::remote_speaker::Playback>,
+}
+
+#[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
+impl ControllerLocator {
+    fn start(
+        id: ogc_controller::ControllerId,
+        player: u8,
+        now: u64,
+        startup: &mut hbc_rs::platform::startup::WiiStartup,
+    ) -> Result<Self, &'static str> {
+        use hbc_rs::{
+            platform::{input, remote_speaker::Playback},
+            remote_speaker::{Sound, TestFormat},
+        };
+        if !input::controller_is_current(id) {
+            return Err("That controller is no longer connected.");
+        }
+        let speaker = if let ogc_controller::ControllerSource::WiiBluetooth(channel) = id.source {
+            Some(Playback::start(
+                channel,
+                Sound::Tune(TestFormat::Adpcm),
+                startup,
+            )?)
+        } else {
+            if !input::set_controller_locator(id, player, true) {
+                return Err("Could not signal that controller.");
+            }
+            None
+        };
+        Ok(Self {
+            id,
+            player,
+            speaker,
+            deadline: now.saturating_add(2 * ogc_lwp::sys::TICKS_PER_SECOND),
+        })
+    }
+
+    fn is_done(&self, now: u64) -> bool {
+        now >= self.deadline
+            || !hbc_rs::platform::input::controller_is_current(self.id)
+            || self
+                .speaker
+                .as_ref()
+                .is_some_and(|stream| !stream.pending())
+    }
+}
+
+#[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
+impl Drop for ControllerLocator {
+    fn drop(&mut self) {
+        if self.speaker.is_none() && hbc_rs::platform::input::controller_is_current(self.id) {
+            let stopped =
+                hbc_rs::platform::input::set_controller_locator(self.id, self.player, false);
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=controller_find_stop player={} submitted={}\n",
+                self.player,
+                u8::from(stopped),
+            ));
+        }
+    }
 }
 
 #[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
@@ -2280,15 +2365,23 @@ fn run_home_overlay(
         .map(|address| format!("{}", core::net::Ipv4Addr::from(address)))
         .unwrap_or_else(|| String::from("Not initialized"));
     let mut action = Action::None;
-    let mut find_requested = false;
-    use hbc_rs::controller_dashboard::{HomeRosterAction, HomeRosterPage};
-    let mut roster_page = HomeRosterPage::default();
+    use hbc_rs::controller_dashboard::{
+        HomeRosterAction, HomeRosterFocus, LiveControllerTest, LiveTestAction,
+    };
+    let mut roster_focus = HomeRosterFocus::default();
+    let mut locator = None::<ControllerLocator>;
+    let mut locate_status = None::<&'static str>;
+    let mut live_test = None::<LiveControllerTest>;
+    if dashboard.is_open() {
+        overlay.focus_controllers();
+    }
     let mut speaker = None::<hbc_rs::platform::remote_speaker::Playback>;
     let strip_entered_at = ogc_lwp::sys::now_ticks();
     let mut panel_entered_at = strip_entered_at;
     let mut closing = None::<(AppHomeOverlay, ClosePhase, u64)>;
     let remaining = |elapsed| slide_remaining(elapsed, ogc_lwp::sys::TICKS_PER_SECOND);
     ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=home_overlay open=1\n"));
+    let mut reported_panel_open = false;
     let result = (|| {
         while overlay.is_open() || closing.is_some() {
             if let Some(request) = lifecycle::take_request() {
@@ -2318,45 +2411,11 @@ fn run_home_overlay(
                 let height = hbc_rs::render::LOGICAL_HEIGHT;
                 pointer.y = home_axis(pointer.y, height, height);
             }
-            let dashboard_was_open = dashboard.is_open();
-            let pair_info_consumed = closing.is_none() && dashboard_was_open && {
-                let before = roster_page;
-                let confirm = if frame.pressed.contains(&hbc_rs::app::Input::Confirm) {
-                    frame.pointer.map_or(Some(before), |point| {
-                        hbc_rs::render::home_roster_button_at(
-                            HOME_WIDTH,
-                            before,
-                            f32::from(point.x),
-                            f32::from(point.y),
-                        )
-                    })
-                } else {
-                    None
-                };
-                let action = roster_page.update(&frame.pressed, confirm);
-                let info_open = roster_page == HomeRosterPage::PairInfo;
-                if (before == HomeRosterPage::PairInfo) != info_open {
-                    ogc_system::report(format_args!(
-                        "HBC_UI_EVENT v=1 name=controller_pair_info open={}\n",
-                        u8::from(info_open),
-                    ));
-                }
-                find_requested |= action == HomeRosterAction::Scan;
-                action == HomeRosterAction::Consumed
+            let network_sound = if closing.is_none() {
+                wiiload::merge_reborn_keys(keys, true, &mut frame)
+            } else {
+                None
             };
-            let dashboard_consumed = pair_info_consumed
-                || (closing.is_none()
-                    && update_controller_dashboard_with_request(
-                        dashboard,
-                        &snapshot,
-                        true,
-                        Some(find_requested),
-                    ));
-            if dashboard.is_open() != dashboard_was_open {
-                roster_page = Default::default();
-                overlay.focus_controllers();
-            }
-            find_requested = false;
             let mut remotes = [false; 4];
             for controller in snapshot.controllers() {
                 if let ogc_controller::ControllerSource::WiiBluetooth(channel) = controller.source
@@ -2371,6 +2430,183 @@ fn run_home_overlay(
                 }
             }
             overlay.set_remotes(remotes);
+            let now = ogc_lwp::sys::now_ticks();
+            if overlay.speaker_channel().is_some()
+                && live_test
+                    .as_ref()
+                    .is_some_and(|test| test.sample(&snapshot).is_none())
+            {
+                cancel_home_speaker(speaker.take());
+                overlay.focus_controllers();
+            }
+            let dashboard_was_open = dashboard.is_open();
+            let testing_input =
+                closing.is_none() && overlay.page() == Page::Strip && live_test.is_some();
+            if testing_input && let Some(test) = live_test.as_mut() {
+                let speaker_channel = live_test_speaker_channel(test, &snapshot);
+                let speaker_held = speaker_channel.is_some_and(|channel| {
+                    let buttons = wpad_sys::buttons_held(i32::from(channel));
+                    let remote = wpad_sys::WPAD_BUTTON_PLUS | wpad_sys::WPAD_BUTTON_MINUS;
+                    let classic =
+                        wpad_sys::WPAD_CLASSIC_BUTTON_PLUS | wpad_sys::WPAD_CLASSIC_BUTTON_MINUS;
+                    buttons & remote == remote || buttons & classic == classic
+                });
+                let clicked = frame
+                    .pointer
+                    .filter(|_| frame.pointer_pressed)
+                    .and_then(|point| {
+                        hbc_rs::render::live_test_button_at(
+                            HOME_WIDTH,
+                            f32::from(point.x),
+                            f32::from(point.y),
+                        )
+                    });
+                let back_held = frame.held.contains(&hbc_rs::app::Input::Back);
+                let gesture = test.update(
+                    now / (ogc_lwp::sys::TICKS_PER_SECOND / 1000),
+                    back_held,
+                    speaker_held,
+                );
+                match clicked.unwrap_or(gesture) {
+                    LiveTestAction::Back => {
+                        ogc_system::report(format_args!(
+                            "HBC_UI_EVENT v=1 name=controller_input_test player={} open=0\n",
+                            test.slot + 1
+                        ));
+                        live_test = None;
+                        dashboard.open_panel();
+                    }
+                    LiveTestAction::Speaker => {
+                        if let Some(channel) = speaker_channel
+                            && overlay.show_speaker_test(channel)
+                        {
+                            panel_entered_at = now;
+                            ogc_system::report(format_args!(
+                                "HBC_UI_EVENT v=1 name=home_remote_test channel={channel} open=1 player={}\n",
+                                test.slot + 1
+                            ));
+                        }
+                    }
+                    LiveTestAction::Stay => {}
+                }
+            }
+            let roster_action = if closing.is_none() && dashboard_was_open && !testing_input {
+                let confirm = if frame.pointer_pressed
+                    || frame.pressed.contains(&hbc_rs::app::Input::Confirm)
+                {
+                    frame.pointer.map_or(Some(roster_focus), |point| {
+                        hbc_rs::render::home_roster_button_at(
+                            HOME_WIDTH,
+                            f32::from(point.x),
+                            f32::from(point.y),
+                        )
+                    })
+                } else {
+                    None
+                };
+                roster_focus.update(&frame.pressed, confirm)
+            } else {
+                HomeRosterAction::Pass
+            };
+            if locator.as_ref().is_some_and(|signal| signal.is_done(now)) {
+                locator = None;
+                locate_status = None;
+            }
+            let dashboard_consumed = match roster_action {
+                HomeRosterAction::Close => {
+                    dashboard.close_panel();
+                    // Give HOME to the overlay, so it dismisses both the roster and strip.
+                    false
+                }
+                HomeRosterAction::Activate(HomeRosterFocus::Test(index)) => {
+                    if let Some(player) =
+                        dashboard.slots().get(usize::from(index)).copied().flatten()
+                        && input::controller_is_current(player.id)
+                    {
+                        dashboard.close_panel();
+                        live_test = Some(LiveControllerTest::new(player, index));
+                        ogc_system::report(format_args!(
+                            "HBC_UI_EVENT v=1 name=controller_input_test player={} open=1\n",
+                            index + 1,
+                        ));
+                    }
+                    true
+                }
+                HomeRosterAction::Activate(HomeRosterFocus::Scan) => {
+                    locate_status = None;
+                    start_controller_discovery(dashboard, false);
+                    true
+                }
+                HomeRosterAction::Activate(HomeRosterFocus::Disconnect) => {
+                    if remotes.iter().any(|&on| on) {
+                        drop(locator.take());
+                        locate_status = Some(if let Err(error) = disconnect_home_remotes() {
+                            ogc_system::report(format_args!("HBC HOME: {error}\n"));
+                            "Could not disconnect all Wii Remotes."
+                        } else {
+                            "Wii Remote disconnect requested."
+                        });
+                    }
+                    true
+                }
+                HomeRosterAction::Activate(HomeRosterFocus::Find(index)) => {
+                    drop(locator.take());
+                    let slot = usize::from(index);
+                    locate_status = match dashboard.slots().get(slot).copied().flatten() {
+                        Some(player)
+                            if hbc_rs::controller_dashboard::has_locator(
+                                player,
+                                dashboard.connections()[slot],
+                            ) =>
+                        {
+                            match ControllerLocator::start(player.id, index + 1, now, startup) {
+                                Ok(signal) => {
+                                    locator = Some(signal);
+                                    ogc_system::report(format_args!(
+                                        "HBC_UI_EVENT v=1 name=controller_find player={} submitted=1\n",
+                                        index + 1,
+                                    ));
+                                    Some("Signaling controller…")
+                                }
+                                Err(message) => Some(message),
+                            }
+                        }
+                        Some(_) => Some("This controller has no supported locator."),
+                        None => Some("No controller in this slot."),
+                    };
+                    true
+                }
+                HomeRosterAction::Pass => {
+                    if testing_input {
+                        true
+                    } else if closing.is_none() && overlay.page() == Page::Strip {
+                        let previous_slots = *dashboard.slots();
+                        let consumed = update_controller_dashboard_with_request(
+                            dashboard,
+                            &snapshot,
+                            true,
+                            Some(false),
+                        );
+                        if dashboard_was_open
+                            && frame.pressed.contains(&hbc_rs::app::Input::Back)
+                            && *dashboard.slots() == previous_slots
+                        {
+                            dashboard.close_panel();
+                        }
+                        consumed
+                    } else {
+                        false
+                    }
+                }
+            };
+            if !dashboard.is_open() {
+                locator = None;
+                locate_status = None;
+            }
+            if dashboard.is_open() != dashboard_was_open && live_test.is_none() && !testing_input {
+                roster_focus = Default::default();
+                overlay.focus_controllers();
+            }
             if let Some(stream) = &speaker {
                 if dashboard_consumed
                     || overlay.speaker_channel() != Some(stream.channel())
@@ -2391,7 +2627,6 @@ fn run_home_overlay(
                     speaker = None;
                 }
             }
-            let now = ogc_lwp::sys::now_ticks();
             let mut strip_remaining = remaining(now.saturating_sub(strip_entered_at));
             let mut panel_remaining = if overlay.page() != Page::Strip {
                 remaining(now.saturating_sub(panel_entered_at))
@@ -2405,7 +2640,6 @@ fn run_home_overlay(
             {
                 use hbc_rs::{app::Input, remote_speaker::Sound};
                 let page_before = overlay.page();
-                let network_sound = wiiload::merge_reborn_keys(keys, true, &mut frame);
                 let mut sound = None;
                 if let Some(channel) = overlay.speaker_channel() {
                     let down = wpad_sys::buttons_down(i32::from(channel));
@@ -2513,21 +2747,13 @@ fn run_home_overlay(
                             Ok(())
                         }
                         Request::FindRemotes => {
-                            find_requested = true;
-                            Ok(())
-                        }
-                        Request::DisconnectRemotes => (0..4).try_for_each(|channel| {
-                            if (unsafe { wpad_sys::probe(channel, core::ptr::null_mut()) })
-                                == wpad_sys::WPAD_ERR_NONE as i32
-                                && wpad_sys::disconnect(channel) != wpad_sys::WPAD_ERR_NONE as i32
-                            {
-                                return Err(format!(
-                                    "Could not disconnect Wii Remote {}.",
-                                    channel + 1
-                                ));
+                            if start_controller_discovery(dashboard, false) {
+                                Ok(())
+                            } else {
+                                Err("Could not start Bluetooth scan.".into())
                             }
-                            Ok(())
-                        }),
+                        }
+                        Request::DisconnectRemotes => disconnect_home_remotes(),
                         Request::Screenshot if startup.has_storage() => {
                             home_overlay::save_screenshot_image(&image, |bytes| {
                                 startup.save_screenshot_png(bytes)
@@ -2557,7 +2783,20 @@ fn run_home_overlay(
                         .complete(request, operation)
                         .map_err(|error| format!("HOME action completion failed: {error:?}."))?;
                 }
-                if !overlay.is_open()
+                if overlay.is_open()
+                    && live_test.is_some()
+                    && page_before == Page::SpeakerTest
+                    && overlay.page() == Page::WiiMote
+                {
+                    overlay.focus_controllers();
+                } else if overlay.is_open()
+                    && page_before == Page::Strip
+                    && overlay.page() == Page::WiiMote
+                {
+                    roster_focus = HomeRosterFocus::default();
+                    overlay.focus_controllers();
+                    dashboard.open_panel();
+                } else if !overlay.is_open()
                     || (page_before != Page::Strip && overlay.page() == Page::Strip)
                 {
                     let phase = if page_before == Page::Strip {
@@ -2585,6 +2824,13 @@ fn run_home_overlay(
                         }
                     }
                 }
+            }
+            if reported_panel_open != dashboard.is_open() {
+                reported_panel_open = dashboard.is_open();
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=home_controllers open={}\n",
+                    u8::from(reported_panel_open),
+                ));
             }
             let mut presented_close = None;
             let visible_overlay = if let Some((saved, phase, started)) = &closing {
@@ -2634,7 +2880,19 @@ fn run_home_overlay(
                     hbc_rs::render::draw_controller_roster_panel(
                         &mut scene,
                         dashboard,
-                        roster_page,
+                        roster_focus,
+                        &remotes,
+                        locate_status,
+                    );
+                } else if closing.is_none()
+                    && overlay.page() == Page::Strip
+                    && let Some(test) = &live_test
+                {
+                    hbc_rs::render::draw_live_controller_test(
+                        &mut scene,
+                        test,
+                        &snapshot,
+                        live_test_speaker_channel(test, &snapshot).is_some(),
                     );
                 }
                 scene
@@ -2661,6 +2919,7 @@ fn run_home_overlay(
         }
         Ok(action)
     })();
+    drop(locator);
     cancel_home_speaker(speaker);
     let result = hbc_rs::home_overlay_host::finish_overlay(result, || {
         video
@@ -2669,6 +2928,34 @@ fn run_home_overlay(
     });
     ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=home_overlay open=0\n"));
     result
+}
+
+#[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
+fn live_test_speaker_channel(
+    test: &hbc_rs::controller_dashboard::LiveControllerTest,
+    snapshot: &ogc_controller::ControllerSnapshot,
+) -> Option<u8> {
+    let state = test.sample(snapshot)?;
+    hbc_rs::controller_dashboard::speaker_test_channel(ogc_controller::RosterPlayer {
+        kind: state.kind,
+        ..test.player
+    })
+}
+
+#[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
+fn disconnect_home_remotes() -> Result<(), String> {
+    let mut first_error = None;
+    for channel in 0..4 {
+        if (unsafe { wpad_sys::probe(channel, core::ptr::null_mut()) })
+            == wpad_sys::WPAD_ERR_NONE as i32
+            && wpad_sys::disconnect(channel) != wpad_sys::WPAD_ERR_NONE as i32
+        {
+            first_error.get_or_insert(channel);
+        }
+    }
+    first_error.map_or(Ok(()), |channel| {
+        Err(format!("Could not disconnect Wii Remote {}.", channel + 1))
+    })
 }
 
 #[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]

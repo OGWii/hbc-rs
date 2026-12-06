@@ -1,9 +1,15 @@
 //! Controller dashboard layout and original controller silhouettes.
 
-use ogc_controller::{ControllerKind, ControllerSource, RosterPlayer};
+use ogc_controller::{
+    Buttons, ControllerCapabilities, ControllerConnection, ControllerKind, ControllerSnapshot,
+    ControllerSource, RosterPlayer,
+};
 
 use super::{Color, Frame, Rect, rect};
-use crate::controller_dashboard::{ControllerDashboard, HomeRosterPage};
+use crate::controller_dashboard::{
+    ControllerDashboard, HomeRosterFocus, LiveControllerTest, LiveTestAction, SCAN_BLUETOOTH_LABEL,
+    has_locator,
+};
 
 const WHITE: Color = Color::rgb(249, 253, 255);
 const INK: Color = Color::rgb(17, 46, 66);
@@ -15,54 +21,74 @@ const NAVY: Color = Color::rgb(8, 28, 45);
 const KEY: Color = Color::rgb(27, 63, 85);
 const ROSTER_MUTED: Color = Color::rgb(163, 191, 208);
 const PANEL_WIDTH: f32 = 568.0;
-const PANEL_TOP: f32 = 128.0;
+const PANEL_TOP: f32 = 68.0;
 const PADDING: f32 = 12.0;
 const GAP: f32 = 12.0;
 const COLUMN: f32 = (PANEL_WIDTH - 2.0 * PADDING - GAP) / 2.0;
+const CARD_Y: f32 = 34.0;
+const CARD_HEIGHT: f32 = 45.0;
+const CARD_INSET: f32 = 5.0;
+const CARD_STEP: f32 = CARD_HEIGHT + 5.0;
+const CARD_BUTTON_WIDTH: f32 = 58.0;
+const CARD_BUTTON_HEIGHT: f32 = 24.0;
+const CARD_DEVICE_Y: f32 = CARD_INSET + CARD_BUTTON_HEIGHT + 1.0;
+const TOOL_Y: f32 = 168.0;
+const ACTION_Y: f32 = TOOL_Y + 25.0;
+const ACTION_STEP: f32 = 34.0;
+const STATUS_Y: f32 = 261.0;
+const BACK_Y: f32 = 282.0;
+const PANEL_HEIGHT: f32 = 305.0;
 
 fn panel_left(width: u16) -> f32 {
     ((f32::from(width) - PANEL_WIDTH) / 2.0).max(0.0)
 }
 
-pub fn home_roster_button_bounds(width: u16, page: HomeRosterPage) -> Rect {
-    let left = panel_left(width);
+pub fn home_roster_button_bounds(width: u16, page: HomeRosterFocus) -> Rect {
+    let left = panel_left(width) + PADDING;
     match page {
-        HomeRosterPage::PairControllers => rect(left + PADDING, PANEL_TOP + 137.0, COLUMN, 30.0),
-        HomeRosterPage::PairInfoButton => rect(
-            left + PADDING + COLUMN + GAP,
-            PANEL_TOP + 137.0,
+        HomeRosterFocus::Find(index) | HomeRosterFocus::Test(index) => {
+            let end = left + f32::from(index % 2) * (COLUMN + GAP) + COLUMN - CARD_INSET;
+            let button_offset = if matches!(page, HomeRosterFocus::Find(_)) {
+                CARD_BUTTON_WIDTH + CARD_INSET
+            } else {
+                0.0
+            };
+            rect(
+                end - CARD_BUTTON_WIDTH - button_offset,
+                PANEL_TOP + CARD_Y + f32::from(index / 2) * CARD_STEP + CARD_INSET,
+                CARD_BUTTON_WIDTH,
+                CARD_BUTTON_HEIGHT,
+            )
+        }
+        HomeRosterFocus::Scan | HomeRosterFocus::Disconnect => rect(
+            left,
+            PANEL_TOP
+                + ACTION_Y
+                + if page == HomeRosterFocus::Scan {
+                    0.0
+                } else {
+                    ACTION_STEP
+                },
             COLUMN,
-            30.0,
+            29.0,
         ),
-        HomeRosterPage::PairInfo => rect(left + PADDING, PANEL_TOP + 195.0, COLUMN, 30.0),
     }
 }
 
-pub fn home_roster_button_at(
-    width: u16,
-    page: HomeRosterPage,
-    x: f32,
-    y: f32,
-) -> Option<HomeRosterPage> {
-    let buttons: &[HomeRosterPage] = if page == HomeRosterPage::PairInfo {
-        &[HomeRosterPage::PairInfo]
-    } else {
-        &[
-            HomeRosterPage::PairControllers,
-            HomeRosterPage::PairInfoButton,
-        ]
-    };
-    buttons.iter().copied().find(|&button| {
+pub fn home_roster_button_at(width: u16, x: f32, y: f32) -> Option<HomeRosterFocus> {
+    HomeRosterFocus::buttons().find(|&button| {
         let rect = home_roster_button_bounds(width, button);
         (rect.x..rect.right()).contains(&x) && (rect.y..rect.bottom()).contains(&y)
     })
 }
 
-/// Draw the roster or its pairing instructions over the HOME backdrop.
+/// Draw controller assignment and setup together over the HOME backdrop.
 pub fn draw_controller_roster_panel(
     frame: &mut Frame,
     dashboard: &ControllerDashboard,
-    page: HomeRosterPage,
+    focus: HomeRosterFocus,
+    remotes: &[bool; 4],
+    status: Option<&str>,
 ) {
     let x = panel_left(frame.logical_width);
     let y = PANEL_TOP;
@@ -70,7 +96,7 @@ pub fn draw_controller_roster_panel(
     let right_column = left_column + COLUMN + GAP;
     super::draw_home_gradient(
         frame,
-        rect(x, y, PANEL_WIDTH, 244.0),
+        rect(x, y, PANEL_WIDTH, PANEL_HEIGHT),
         [
             super::Rgba(31, 70, 92, 255),
             super::Rgba(19, 39, 51, 255),
@@ -78,44 +104,14 @@ pub fn draw_controller_roster_panel(
             super::Rgba(18, 41, 55, 255),
         ],
     );
-    if page == HomeRosterPage::PairInfo {
-        label(frame, left_column, y + 6.0, "Pair Info", 1.5, WHITE);
-        pairing_section(
-            frame,
-            left_column,
-            y + 44.0,
-            "Bluetooth controller",
-            &[
-                "Select Pair Controllers to start the scan.",
-                "Put the controller in pairing mode.",
-            ],
-        );
-        pairing_section(
-            frame,
-            left_column,
-            y + 109.0,
-            "Wii Remote",
-            &[
-                "On Controllers, press the red SYNC button on the Wii.",
-                "Then press the SYNC button on the Wii Remote.",
-            ],
-        );
-        home_roster_button(
-            frame,
-            home_roster_button_bounds(frame.logical_width, page),
-            "Back",
-            true,
-        );
-        return;
-    }
     label(frame, left_column, y + 6.0, "Controllers", 1.5, WHITE);
     for (index, slot) in dashboard.slots().iter().enumerate() {
         let left = [left_column, right_column][index % 2];
-        let top = y + 35.0 + (index / 2) as f32 * 43.0;
+        let top = y + CARD_Y + (index / 2) as f32 * CARD_STEP;
         let connected = slot.is_some();
         super::draw_home_gradient(
             frame,
-            rect(left, top, COLUMN, 38.0),
+            rect(left, top, COLUMN, CARD_HEIGHT),
             if connected {
                 [
                     super::Rgba(83, 121, 143, 245),
@@ -134,7 +130,7 @@ pub fn draw_controller_roster_panel(
         );
         super::draw_home_gradient(
             frame,
-            rect(left + 1.0, top + 1.0, COLUMN - 2.0, 36.0),
+            rect(left + 1.0, top + 1.0, COLUMN - 2.0, CARD_HEIGHT - 2.0),
             if connected {
                 [
                     super::Rgba(0, 5, 10, 200),
@@ -152,79 +148,372 @@ pub fn draw_controller_roster_panel(
             },
         );
         let player = ["Player 1", "Player 2", "Player 3", "Player 4"][index];
-        label(frame, left + 10.0, top + 3.0, player, 1.0, ROSTER_MUTED);
-        let name = slot.map_or("Not connected", |player| device_art(player.kind).0);
+        label(frame, left + 10.0, top + 6.0, player, 1.0, ROSTER_MUTED);
+        let name = slot.map_or_else(
+            || "Not connected".into(),
+            |player| {
+                let name = device_art(player.kind).0;
+                let link = connection_label(dashboard.connections()[index], player.id.source);
+                alloc::format!("{name} ({link})")
+            },
+        );
         label(
             frame,
             left + 10.0,
-            top + 19.0,
-            name,
-            1.0,
+            top + CARD_DEVICE_Y,
+            &name,
+            0.87,
             if connected { WHITE } else { ROSTER_MUTED },
         );
+        let find_enabled =
+            slot.is_some_and(|player| has_locator(player, dashboard.connections()[index]));
+        let test_enabled = connected;
+        for (target, value, enabled) in [
+            (HomeRosterFocus::Find(index as u8), "Find", find_enabled),
+            (HomeRosterFocus::Test(index as u8), "Test", test_enabled),
+        ] {
+            home_roster_button(
+                frame,
+                home_roster_button_bounds(frame.logical_width, target),
+                value,
+                focus == target,
+                enabled,
+            );
+        }
     }
-    if let Some(status) = dashboard.status() {
-        label(frame, left_column, y + 119.0, status, 1.0, PALE);
-    }
-    for (target, caption) in [
-        (HomeRosterPage::PairControllers, "Pair Controllers"),
-        (HomeRosterPage::PairInfoButton, "Pair Info"),
+    label(
+        frame,
+        left_column,
+        y + 136.0,
+        "Find signals supported controllers. Test shows live input.",
+        0.95,
+        PALE,
+    );
+    frame.fill(rect(left_column, y + 159.0, COLUMN * 2.0 + GAP, 1.0), KEY);
+    label(
+        frame,
+        left_column,
+        y + TOOL_Y,
+        "Controller Tools",
+        1.1,
+        WHITE,
+    );
+
+    draw_controller_pairing_help(frame, right_column, y + TOOL_Y);
+    for (target, value, enabled) in [
+        (HomeRosterFocus::Scan, SCAN_BLUETOOTH_LABEL, true),
+        (
+            HomeRosterFocus::Disconnect,
+            "Disconnect remotes",
+            remotes.iter().any(|&on| on),
+        ),
     ] {
         home_roster_button(
             frame,
             home_roster_button_bounds(frame.logical_width, target),
-            caption,
-            page == target,
+            value,
+            focus == target,
+            enabled,
         );
+    }
+    if let Some(status) = status.or_else(|| dashboard.status()) {
+        label(frame, left_column, y + STATUS_Y, status, 1.0, PALE);
     }
     label(
         frame,
-        right_column,
-        y + 173.0,
-        "Press HOME to close Controllers.",
+        left_column,
+        y + BACK_Y,
+        "Press B or HOME to go back.",
         1.0,
         ROSTER_MUTED,
     );
-    label(
-        frame,
-        left_column,
-        y + 204.0,
-        "Reconnect: Press L+R on each controller in player order.",
-        1.0,
-        PALE,
-    );
 }
 
-fn home_roster_button(frame: &mut Frame, bounds: Rect, value: &str, focused: bool) {
+fn home_roster_button(frame: &mut Frame, bounds: Rect, value: &str, focused: bool, enabled: bool) {
     let shades = if focused {
         super::draw_home_focus_glow(frame, bounds);
-        [138, 104, 85, 64]
-    } else {
+        if enabled {
+            [138, 104, 85, 64]
+        } else {
+            [62, 53, 45, 37]
+        }
+    } else if enabled {
         [74, 54, 38, 26]
+    } else {
+        [42, 34, 28, 22]
     };
     super::draw_home_gradient(frame, bounds, shades.map(|s| super::Rgba(s, s, s, 255)));
     centered(
         frame,
         bounds.x + bounds.width / 2.0,
-        bounds.y + 7.0,
+        bounds.y + (bounds.height - 15.0) / 2.0,
         value,
         1.0,
-        if focused { WHITE } else { ROSTER_MUTED },
+        if focused && enabled {
+            WHITE
+        } else {
+            ROSTER_MUTED
+        },
     );
 }
 
-fn pairing_section(frame: &mut Frame, x: f32, y: f32, heading: &str, lines: &[&str]) {
-    frame.fill(rect(x, y + 2.0, 2.0, 7.0), BLUE);
-    label(frame, x + 8.0, y, heading, 1.0, WHITE);
-    for (index, line) in lines.iter().enumerate() {
+fn draw_controller_pairing_help(frame: &mut Frame, x: f32, y: f32) {
+    label(frame, x, y, "Controller Pairing", 1.1, WHITE);
+    for (index, value) in [
+        "Enter pairing mode, then scan.",
+        "Wii Remote: press red SYNC on both",
+        "the Wii console and the remote.",
+        "Reconnect: press L+R in player order.",
+    ]
+    .iter()
+    .enumerate()
+    {
+        label(frame, x, y + 23.0 + index as f32 * 16.0, value, 0.9, PALE);
+    }
+}
+
+const LIVE_TOP: f32 = 78.0;
+const LIVE_WIDTH: f32 = PANEL_WIDTH;
+const LIVE_FOOTER_Y: f32 = LIVE_TOP + 230.0;
+const LIVE_HIGHLIGHT: Color = Color::rgb(111, 210, 255);
+
+fn live_test_controls(width: u16) -> [(LiveTestAction, Rect); 2] {
+    let x = panel_left(width) + PADDING;
+    [
+        (LiveTestAction::Back, rect(x, LIVE_FOOTER_Y, 144.0, 28.0)),
+        (
+            LiveTestAction::Speaker,
+            rect(x + 154.0, LIVE_FOOTER_Y, 216.0, 28.0),
+        ),
+    ]
+}
+
+pub fn live_test_button_at(width: u16, x: f32, y: f32) -> Option<LiveTestAction> {
+    live_test_controls(width)
+        .into_iter()
+        .find_map(|(action, bounds)| {
+            ((bounds.x..bounds.right()).contains(&x) && (bounds.y..bounds.bottom()).contains(&y))
+                .then_some(action)
+        })
+}
+
+const DPAD: [(&str, Buttons); 4] = [
+    ("Up", Buttons::UP),
+    ("Down", Buttons::DOWN),
+    ("Left", Buttons::LEFT),
+    ("Right", Buttons::RIGHT),
+];
+const FACE: [(&str, Buttons); 4] = [
+    ("A", Buttons::A),
+    ("B", Buttons::B),
+    ("X", Buttons::X),
+    ("Y", Buttons::Y),
+];
+const STANDARD_BUTTONS: [(&str, Buttons); 21] = [
+    FACE[0],
+    FACE[1],
+    FACE[2],
+    FACE[3],
+    ("Start", Buttons::START),
+    ("Select", Buttons::SELECT),
+    ("HOME", Buttons::HOME),
+    DPAD[0],
+    DPAD[1],
+    DPAD[2],
+    DPAD[3],
+    ("L Stick", Buttons::L_STICK),
+    ("R Stick", Buttons::R_STICK),
+    ("Capture", Buttons::CAPTURE),
+    ("L", Buttons::L),
+    ("R", Buttons::R),
+    ("ZL", Buttons::ZL),
+    ("ZR", Buttons::ZR),
+    ("SL", Buttons::SL),
+    ("SR", Buttons::SR),
+    ("Z", Buttons::Z),
+];
+const GAMECUBE_BUTTONS: [(&str, Buttons); 12] = [
+    FACE[0],
+    FACE[1],
+    FACE[2],
+    FACE[3],
+    ("L", Buttons::L),
+    ("R", Buttons::R),
+    ("Z", Buttons::Z),
+    DPAD[0],
+    DPAD[1],
+    DPAD[2],
+    DPAD[3],
+    ("Start", Buttons::START),
+];
+const WII_REMOTE_BUTTONS: [(&str, Buttons); 13] = [
+    FACE[0],
+    FACE[1],
+    ("1", Buttons::X),
+    ("2", Buttons::Y),
+    ("+", Buttons::START),
+    ("-", Buttons::SELECT),
+    ("HOME", Buttons::HOME),
+    DPAD[0],
+    DPAD[1],
+    DPAD[2],
+    DPAD[3],
+    ("C", Buttons::L),
+    ("Z", Buttons::Z),
+];
+
+fn test_buttons(
+    kind: ControllerKind,
+    caps: ControllerCapabilities,
+) -> &'static [(&'static str, Buttons)] {
+    match kind {
+        ControllerKind::GameCube => &GAMECUBE_BUTTONS,
+        ControllerKind::WiiRemote if caps.expansion => &WII_REMOTE_BUTTONS,
+        ControllerKind::WiiRemote => &WII_REMOTE_BUTTONS[..11],
+        _ => &STANDARD_BUTTONS,
+    }
+}
+
+fn draw_live_stick(frame: &mut Frame, x: f32, y: f32, name: &str, axis: (i16, i16)) {
+    const SIDE: f32 = 65.0;
+    let mid = SIDE / 2.0;
+    let norm = |value: i16| f32::from(value).clamp(-32767.0, 32767.0) / 32767.0;
+    frame.fill(rect(x, y, SIDE, SIDE), KEY);
+    frame.fill(rect(x + 1.0, y + 1.0, SIDE - 2.0, SIDE - 2.0), NAVY);
+    frame.fill(rect(x + mid, y + 1.0, 1.0, SIDE - 2.0), KEY);
+    frame.fill(rect(x + 1.0, y + mid, SIDE - 2.0, 1.0), KEY);
+    let dot_x = x + mid + norm(axis.0) * (mid - 5.0);
+    let dot_y = y + mid - norm(axis.1) * (mid - 5.0);
+    frame.fill(rect(dot_x - 3.5, dot_y - 3.5, 7.0, 7.0), LIVE_HIGHLIGHT);
+    centered(frame, x + mid, y + SIDE + 4.0, name, 0.8, PALE);
+}
+
+pub fn draw_live_controller_test(
+    frame: &mut Frame,
+    test: &LiveControllerTest,
+    snapshot: &ControllerSnapshot,
+    speaker_available: bool,
+) {
+    let x = panel_left(frame.logical_width);
+    let y = LIVE_TOP;
+    let left = x + PADDING;
+    let right = left + 354.0;
+    let state = test.sample(snapshot);
+    super::draw_home_gradient(
+        frame,
+        rect(x, y, LIVE_WIDTH, 282.0),
+        [
+            super::Rgba(31, 70, 92, 255),
+            super::Rgba(19, 39, 51, 255),
+            super::Rgba(4, 10, 15, 255),
+            super::Rgba(18, 41, 55, 255),
+        ],
+    );
+    label(
+        frame,
+        left,
+        y + 8.0,
+        &alloc::format!("Player {} Test", test.slot + 1),
+        1.5,
+        WHITE,
+    );
+    label(
+        frame,
+        left,
+        y + 38.0,
+        device_art(test.player.kind).0,
+        1.0,
+        PALE,
+    );
+    if let Some(state) = state {
+        let caps = snapshot
+            .metadata(state.source)
+            .unwrap_or_default()
+            .capabilities;
+        label(frame, left, y + 68.0, "Buttons", 1.1, WHITE);
+        for (index, &(name, button)) in test_buttons(state.kind, caps).iter().enumerate() {
+            let x = left + (index % 7) as f32 * 48.0;
+            let y = y + 91.0 + (index / 7) as f32 * 33.0;
+            let held = state.buttons.contains(button);
+            frame.fill(
+                rect(x, y, 44.0, 25.0),
+                if held { LIVE_HIGHLIGHT } else { KEY },
+            );
+            centered(
+                frame,
+                x + 22.0,
+                y + 5.0,
+                name,
+                0.79,
+                if held { INK } else { PALE },
+            );
+        }
+        label(frame, right, y + 68.0, "Sticks & Triggers", 1.1, WHITE);
+        let axes = state.axes;
+        let mut x = right;
+        for (enabled, name, axis) in [
+            (caps.left_stick, "Left", (axes.left_x, axes.left_y)),
+            (
+                caps.right_stick,
+                if state.kind == ControllerKind::GameCube {
+                    "C Stick"
+                } else {
+                    "Right"
+                },
+                (axes.right_x, axes.right_y),
+            ),
+        ] {
+            if enabled {
+                draw_live_stick(frame, x, y + 93.0, name, axis);
+                x += 82.0;
+            }
+        }
+        if caps.triggers {
+            for (index, (name, value)) in [("L", axes.left_trigger), ("R", axes.right_trigger)]
+                .into_iter()
+                .enumerate()
+            {
+                let y = y + 179.0 + index as f32 * 17.0;
+                label(frame, right, y, name, 0.85, PALE);
+                frame.fill(rect(right + 22.0, y + 5.0, 125.0, 5.0), KEY);
+                if value != 0 {
+                    frame.fill(
+                        rect(right + 22.0, y + 5.0, 125.0 * f32::from(value) / 255.0, 5.0),
+                        LIVE_HIGHLIGHT,
+                    );
+                }
+            }
+        } else if !caps.left_stick && !caps.right_stick {
+            label(
+                frame,
+                right,
+                y + 95.0,
+                "No analog inputs",
+                0.9,
+                ROSTER_MUTED,
+            );
+        }
+    } else {
+        label(frame, left, y + 81.0, "Controller disconnected", 1.1, WHITE);
         label(
             frame,
-            x + 8.0,
-            y + 15.0 + index as f32 * 13.0,
-            line,
-            1.0,
+            left,
+            y + 105.0,
+            "Return to Controllers to select a device.",
+            0.95,
             PALE,
         );
+    }
+    for (action, bounds) in live_test_controls(frame.logical_width) {
+        match action {
+            LiveTestAction::Back => {
+                home_roster_button(frame, bounds, "Back  (Hold B)", false, true)
+            }
+            LiveTestAction::Speaker if speaker_available => {
+                home_roster_button(frame, bounds, "Speaker Test (Hold + and -)", false, true);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -297,7 +586,14 @@ pub fn controller_dashboard_frame(width: u16, dashboard: &ControllerDashboard) -
                 centered(&mut frame, center, 137.0, "Auto by port", 1.5, MUTED);
             }
         }
-        player_card(&mut frame, x, card_width, index + 1, *player);
+        player_card(
+            &mut frame,
+            x,
+            card_width,
+            index + 1,
+            *player,
+            dashboard.connections()[index],
+        );
     }
     let full_roster = dashboard.is_full();
     if let Some(status) = dashboard.status() {
@@ -348,11 +644,26 @@ fn pairing_summary(frame: &mut Frame, x: f32, y: f32) {
     );
 }
 
-fn player_card(frame: &mut Frame, x: f32, width: f32, player: usize, entry: Option<RosterPlayer>) {
+fn connection_label(connection: ControllerConnection, source: ControllerSource) -> &'static str {
+    match (connection, source) {
+        (ControllerConnection::Wired, ControllerSource::UsbHid(_)) => "Wired USB",
+        (ControllerConnection::Wired, _) => "Wired",
+        (ControllerConnection::Wireless, _) => "Wireless",
+        (ControllerConnection::Unknown, _) => "Link unknown",
+    }
+}
+
+fn player_card(
+    frame: &mut Frame,
+    x: f32,
+    width: f32,
+    player: usize,
+    entry: Option<RosterPlayer>,
+    connection: ControllerConnection,
+) {
     let center = x + width / 2.0;
     let y = 166.0;
     let height = 150.0;
-    let wired = entry.is_some_and(|entry| matches!(entry.id.source, ControllerSource::GameCube(_)));
     let outline = if entry.is_some() { BLUE } else { BORDER };
     frame.fill(rect(x, y, width, height), outline);
     frame.fill(rect(x + 2.0, y + 2.0, width - 4.0, height - 4.0), WHITE);
@@ -371,14 +682,20 @@ fn player_card(frame: &mut Frame, x: f32, width: f32, player: usize, entry: Opti
         silhouette(frame, center, y + 61.0, art, 3.0, INK, PALE);
         centered(frame, center, y + 99.0, device, 1.5, INK);
 
-        let status = if wired {
-            frame.fill(rect(x + 2.0, y + 123.0, width - 4.0, 25.0), KEY);
-            ("Wired Port", WHITE)
+        let (background, foreground) = if connection == ControllerConnection::Wired {
+            (KEY, WHITE)
         } else {
-            frame.fill(rect(x + 2.0, y + 123.0, width - 4.0, 25.0), PALE);
-            ("Joined", BLUE)
+            (PALE, BLUE)
         };
-        centered(frame, center, y + 130.0, status.0, 1.5, status.1);
+        frame.fill(rect(x + 2.0, y + 123.0, width - 4.0, 25.0), background);
+        centered(
+            frame,
+            center,
+            y + 130.0,
+            connection_label(connection, entry.id.source),
+            1.5,
+            foreground,
+        );
     } else {
         centered(
             frame,
@@ -402,6 +719,8 @@ fn device_art(kind: ControllerKind) -> (&'static str, &'static [&'static str]) {
         ControllerKind::JoyConLeft | ControllerKind::JoyConRight => ("Joy-Con", JOY_CON),
         ControllerKind::JoyConPair => ("Joy-Con Pair", GAMEPAD),
         ControllerKind::XboxOne => ("Xbox Pad", GAMEPAD),
+        ControllerKind::GenericUsbHid => ("USB HID", GAMEPAD),
+        ControllerKind::GenericBluetoothHid => ("Bluetooth HID", GAMEPAD),
         _ => ("Gamepad", GAMEPAD),
     }
 }
@@ -477,62 +796,110 @@ mod overlay_tests {
     use super::*;
 
     #[test]
-    fn home_roster_separates_pairing_help_from_reconnect() {
-        let mut dashboard = ControllerDashboard::default();
-        dashboard.discovery_requested(true, 0);
-        let face = crate::font::ThemeFontFace::parse(
-            "droidbold.ttf".into(),
-            include_bytes!("../../assets/droidbold.ttf").to_vec(),
-        )
-        .unwrap();
-        for page in [
-            HomeRosterPage::PairControllers,
-            HomeRosterPage::PairInfoButton,
-            HomeRosterPage::PairInfo,
-        ] {
-            let mut frame = Frame {
-                logical_width: 640,
-                text_file: Some("droidbold.ttf".into()),
-                ..Frame::default()
-            };
-            draw_controller_roster_panel(&mut frame, &dashboard, page);
-            let has = |label| frame.text_runs.iter().any(|run| run.value == label);
-            let is_roster = page != HomeRosterPage::PairInfo;
-            for player in ["Player 1", "Player 2", "Player 3", "Player 4"] {
-                assert_eq!(has(player), is_roster);
-            }
-            assert_eq!(
-                has("Reconnect: Press L+R on each controller in player order."),
-                is_roster
+    fn disconnected_input_test_shows_back_without_live_or_speaker_controls() {
+        let test = LiveControllerTest::new(
+            RosterPlayer {
+                id: ogc_controller::ControllerId {
+                    source: ControllerSource::WiiBluetooth(0),
+                    generation: 1,
+                },
+                kind: ControllerKind::WiiRemote,
+            },
+            1,
+        );
+        let mut frame = Frame {
+            logical_width: 640,
+            text_file: Some("droidbold.ttf".into()),
+            ..Frame::default()
+        };
+        draw_live_controller_test(&mut frame, &test, &ControllerSnapshot::empty(), false);
+        for value in ["Player 2 Test", "Controller disconnected", "Back  (Hold B)"] {
+            assert!(
+                frame.text_runs.iter().any(|run| run.value == value),
+                "{value}"
             );
-            assert_eq!(has("Pair Controllers"), is_roster);
-            assert!(!has("Press Down to scan."));
-            assert_eq!(has("Put the controller in pairing mode."), !is_roster);
-            assert_eq!(
-                has("Then press the SYNC button on the Wii Remote."),
-                !is_roster
-            );
-            let button = home_roster_button_bounds(frame.logical_width, page);
-            let caption = match page {
-                HomeRosterPage::PairControllers => "Pair Controllers",
-                HomeRosterPage::PairInfoButton => "Pair Info",
-                HomeRosterPage::PairInfo => "Back",
-            };
-            let run = frame
+        }
+        assert!(
+            !frame
                 .text_runs
                 .iter()
-                .find(|run| run.value == caption && run.center_align)
-                .unwrap();
-            assert_eq!(run.x, button.x + button.width / 2.0);
+                .any(|run| run.value == "Buttons" || run.value.contains("Speaker Test"))
+        );
+        for (action, bounds) in live_test_controls(frame.logical_width) {
             assert_eq!(
-                home_roster_button_at(frame.logical_width, page, run.x, run.y),
-                Some(page)
+                live_test_button_at(frame.logical_width, bounds.x + 1.0, bounds.y + 1.0),
+                Some(action)
             );
-            for run in &frame.text_runs {
-                let width = face.measure_width(&run.value, run.size) * run.scale;
-                let right = run.x + if run.center_align { width / 2.0 } else { width };
-                assert!(right <= 604.0, "clipped label: {}", run.value);
+            assert!(bounds.bottom() < 384.0);
+        }
+    }
+
+    #[test]
+    fn integrated_panel_labels_and_hitboxes_stay_above_home_strip() {
+        let dashboard = ControllerDashboard::default();
+        let mut frame = Frame {
+            logical_width: 640,
+            text_file: Some("droidbold.ttf".into()),
+            ..Frame::default()
+        };
+        draw_controller_roster_panel(
+            &mut frame,
+            &dashboard,
+            HomeRosterFocus::Scan,
+            &[true, false, false, false],
+            None,
+        );
+        let buttons: alloc::vec::Vec<_> = HomeRosterFocus::buttons().collect();
+        for (index, &button) in buttons.iter().enumerate() {
+            let hit = home_roster_button_bounds(frame.logical_width, button);
+            assert_eq!(
+                home_roster_button_at(frame.logical_width, hit.x + 10.0, hit.y + 10.0),
+                Some(button)
+            );
+            assert!(hit.x >= 32.0 && hit.right() <= 608.0 && hit.bottom() < 384.0);
+            for &other in &buttons[..index] {
+                let other = home_roster_button_bounds(frame.logical_width, other);
+                assert!(
+                    hit.x >= other.right()
+                        || hit.right() <= other.x
+                        || hit.y >= other.bottom()
+                        || hit.bottom() <= other.y
+                );
             }
+        }
+        assert_eq!(
+            frame
+                .text_runs
+                .iter()
+                .filter(|run| run.value == "Find")
+                .count(),
+            4
+        );
+        assert_eq!(
+            frame
+                .text_runs
+                .iter()
+                .filter(|run| run.value == "Test")
+                .count(),
+            4
+        );
+        for index in 0..4 {
+            let find = home_roster_button_bounds(frame.logical_width, HomeRosterFocus::Find(index));
+            let test = home_roster_button_bounds(frame.logical_width, HomeRosterFocus::Test(index));
+            assert_eq!(find.y, test.y);
+            assert_eq!(test.x - find.right(), CARD_INSET);
+            let card_y = PANEL_TOP + CARD_Y + f32::from(index / 2) * CARD_STEP;
+            assert!(test.bottom() < card_y + CARD_DEVICE_Y);
+        }
+        for value in [
+            SCAN_BLUETOOTH_LABEL,
+            "Disconnect remotes",
+            "Controller Pairing",
+        ] {
+            assert!(
+                frame.text_runs.iter().any(|run| run.value == value),
+                "{value}"
+            );
         }
     }
 }

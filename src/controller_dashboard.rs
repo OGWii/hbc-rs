@@ -1,60 +1,178 @@
 //! HBC controller dashboard state. The application owns scanning and drawing.
 
 use ogc_controller::{
-    Buttons, ControllerId, ControllerKind, ControllerRoster, ControllerSnapshot, ControllerSource,
-    ControllerState, RosterAction,
+    Buttons, ControllerConnection, ControllerId, ControllerKind, ControllerRoster,
+    ControllerSnapshot, ControllerSource, ControllerState, RosterAction, RosterPlayer,
 };
 
 use crate::app::Input;
 
+pub(crate) const SCAN_BLUETOOTH_LABEL: &str = "Scan Bluetooth";
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum HomeRosterPage {
+pub enum HomeRosterFocus {
+    Find(u8),
+    Test(u8),
     #[default]
-    PairControllers,
-    PairInfoButton,
-    PairInfo,
+    Scan,
+    Disconnect,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HomeRosterAction {
     Pass,
-    Consumed,
-    Scan,
+    Activate(HomeRosterFocus),
+    Close,
 }
 
-impl HomeRosterPage {
-    /// Pair Info owns input until the user returns to the roster.
+impl HomeRosterFocus {
+    const CARDS: [[Self; 4]; 2] = [
+        [Self::Find(0), Self::Test(0), Self::Find(1), Self::Test(1)],
+        [Self::Find(2), Self::Test(2), Self::Find(3), Self::Test(3)],
+    ];
+
+    pub fn buttons() -> impl Iterator<Item = Self> {
+        Self::CARDS
+            .into_iter()
+            .flatten()
+            .chain([Self::Scan, Self::Disconnect])
+    }
+
     pub fn update(&mut self, pressed: &[Input], confirm: Option<Self>) -> HomeRosterAction {
-        if *self == Self::PairInfo {
-            if confirm.is_some() || pressed.contains(&Input::Back) || pressed.contains(&Input::Home)
-            {
-                *self = Self::PairInfoButton;
-            }
-            return HomeRosterAction::Consumed;
+        if pressed.contains(&Input::Home) {
+            return HomeRosterAction::Close;
         }
-        match confirm {
-            Some(Self::PairControllers) => {
-                *self = Self::PairControllers;
-                return HomeRosterAction::Scan;
-            }
-            Some(Self::PairInfoButton) => {
-                *self = Self::PairInfo;
-                return HomeRosterAction::Consumed;
-            }
-            _ => {}
+        if pressed.contains(&Input::Back) {
+            return HomeRosterAction::Pass;
         }
-        if pressed.contains(&Input::Left) {
-            *self = Self::PairControllers;
-        } else if pressed.contains(&Input::Right) {
-            *self = Self::PairInfoButton;
+        if let Some(target) = confirm {
+            *self = target;
+            return HomeRosterAction::Activate(target);
         }
+        let direction = pressed
+            .iter()
+            .find(|&&key| matches!(key, Input::Up | Input::Down | Input::Left | Input::Right));
+        *self = match (*self, direction) {
+            (Self::Scan, Some(Input::Up)) => Self::Find(2),
+            (Self::Scan, Some(Input::Down)) => Self::Disconnect,
+            (Self::Disconnect, Some(Input::Up)) => Self::Scan,
+            (Self::Scan | Self::Disconnect, _) => *self,
+            (target, direction) => {
+                let Some(index) = Self::CARDS
+                    .into_iter()
+                    .flatten()
+                    .position(|button| button == target)
+                else {
+                    *self = Self::default();
+                    return HomeRosterAction::Pass;
+                };
+                let (row, col) = (index / 4, index % 4);
+                match direction {
+                    Some(Input::Up) => Self::CARDS[row.saturating_sub(1)][col],
+                    Some(Input::Down) if row == 0 => Self::CARDS[1][col],
+                    Some(Input::Down) => Self::Scan,
+                    Some(Input::Left) => Self::CARDS[row][col.saturating_sub(1)],
+                    Some(Input::Right) => Self::CARDS[row][(col + 1).min(3)],
+                    _ => *self,
+                }
+            }
+        };
         HomeRosterAction::Pass
+    }
+}
+
+/// The audio test follows the assigned controller's channel, not its player number.
+pub fn speaker_test_channel(player: ogc_controller::RosterPlayer) -> Option<u8> {
+    match (player.id.source, player.kind) {
+        (
+            ControllerSource::WiiBluetooth(channel @ 0..=3),
+            ControllerKind::WiiRemote | ControllerKind::WiiClassic,
+        ) => Some(channel),
+        _ => None,
+    }
+}
+
+/// A live test is bound to the exact assigned controller, not a reused port.
+#[derive(Clone, Copy, Debug)]
+pub struct LiveControllerTest {
+    pub player: RosterPlayer,
+    pub slot: u8,
+    back_since_ms: Option<u64>,
+    speaker_since_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveTestAction {
+    Stay,
+    Back,
+    Speaker,
+}
+
+impl LiveControllerTest {
+    pub const HOLD_MS: u64 = 650;
+
+    pub fn new(player: RosterPlayer, slot: u8) -> Self {
+        Self {
+            player,
+            slot,
+            back_since_ms: None,
+            speaker_since_ms: None,
+        }
+    }
+
+    pub fn sample(&self, snapshot: &ControllerSnapshot) -> Option<ControllerState> {
+        (snapshot.controller_id(self.player.id.source) == Some(self.player.id))
+            .then(|| {
+                snapshot
+                    .controllers()
+                    .iter()
+                    .copied()
+                    .find(|state| state.source == self.player.id.source && state.connected)
+            })
+            .flatten()
+    }
+
+    pub fn update(&mut self, now_ms: u64, back_held: bool, speaker_held: bool) -> LiveTestAction {
+        let ready = |since: &mut Option<u64>, held| {
+            if held {
+                now_ms.saturating_sub(*since.get_or_insert(now_ms)) >= Self::HOLD_MS
+            } else {
+                *since = None;
+                false
+            }
+        };
+        if ready(&mut self.back_since_ms, back_held) {
+            LiveTestAction::Back
+        } else if ready(&mut self.speaker_since_ms, speaker_held) {
+            self.speaker_since_ms = None;
+            LiveTestAction::Speaker
+        } else {
+            LiveTestAction::Stay
+        }
+    }
+}
+
+pub fn has_locator(player: ogc_controller::RosterPlayer, link: ControllerConnection) -> bool {
+    match player.id.source {
+        ControllerSource::GameCube(_) | ControllerSource::UsbGameCube { .. } => {
+            link == ControllerConnection::Wired
+        }
+        ControllerSource::WiiBluetooth(_) => speaker_test_channel(player).is_some(),
+        ControllerSource::BluetoothHid(_) | ControllerSource::BluetoothHidPair(..) => matches!(
+            player.kind,
+            ControllerKind::SwitchPro
+                | ControllerKind::JoyConLeft
+                | ControllerKind::JoyConRight
+                | ControllerKind::JoyConPair
+        ),
+        _ => false,
     }
 }
 
 #[derive(Default)]
 pub struct ControllerDashboard {
     roster: ControllerRoster,
+    connections: [ControllerConnection; 4],
     open: bool,
     discovery: Discovery,
 }
@@ -75,8 +193,23 @@ impl ControllerDashboard {
         self.open
     }
 
+    pub fn open_panel(&mut self) {
+        self.open = true;
+        if !matches!(self.discovery, Discovery::Scanning { .. }) {
+            self.discovery = Discovery::Idle;
+        }
+    }
+
+    pub fn close_panel(&mut self) {
+        self.open = false;
+    }
+
     pub fn slots(&self) -> &[Option<ogc_controller::RosterPlayer>; 4] {
         self.roster.slots()
+    }
+
+    pub fn connections(&self) -> &[ControllerConnection; 4] {
+        &self.connections
     }
 
     pub fn is_full(&self) -> bool {
@@ -138,12 +271,18 @@ impl ControllerDashboard {
                 .filter(|_| state.connected)
                 .map(|id| (id, *state))
         });
-        self.update_roster(
+        let result = self.update_roster(
             connected,
             sync_pressed,
             can_open && (sync_pressed || opens_dashboard(snapshot)),
             allow_find_shortcuts,
-        )
+        );
+        self.connections = self.roster.slots().map(|player| {
+            player.map_or(ControllerConnection::Unknown, |player| {
+                snapshot.connection(player.id.source)
+            })
+        });
+        result
     }
 
     fn update_roster(
@@ -156,10 +295,7 @@ impl ControllerDashboard {
         if !self.open {
             self.roster.sync_presence(connected);
             if open_requested {
-                self.open = true;
-                if !matches!(self.discovery, Discovery::Scanning { .. }) {
-                    self.discovery = Discovery::Idle;
-                }
+                self.open_panel();
                 return (true, sync_pressed && !self.is_full());
             }
             return (false, false);
@@ -209,36 +345,114 @@ mod tests {
     use super::*;
 
     #[test]
-    fn home_pair_button_starts_scan_without_opening_help() {
-        let mut page = HomeRosterPage::default();
-        assert_eq!(page.update(&[], Some(page)), HomeRosterAction::Scan);
-        assert_eq!(page, HomeRosterPage::PairControllers);
-        assert_eq!(page.update(&[Input::Right], None), HomeRosterAction::Pass);
-        assert_eq!(page, HomeRosterPage::PairInfoButton);
-        assert_eq!(page.update(&[], Some(page)), HomeRosterAction::Consumed);
-        assert_eq!(page, HomeRosterPage::PairInfo);
+    fn home_roster_navigates_between_adjacent_find_and_test_buttons() {
+        use HomeRosterFocus::*;
+        let mut focus = HomeRosterFocus::default();
+        for (direction, target) in [
+            (Input::Up, Find(2)),
+            (Input::Up, Find(0)),
+            (Input::Right, Test(0)),
+            (Input::Right, Find(1)),
+            (Input::Right, Test(1)),
+            (Input::Down, Test(3)),
+            (Input::Down, Scan),
+            (Input::Down, Disconnect),
+            (Input::Up, Scan),
+        ] {
+            assert_eq!(focus.update(&[direction], None), HomeRosterAction::Pass);
+            assert_eq!(focus, target);
+        }
+        assert_eq!(
+            focus.update(&[], Some(Test(3))),
+            HomeRosterAction::Activate(Test(3))
+        );
+        assert_eq!(
+            focus.update(&[Input::Back], Some(Scan)),
+            HomeRosterAction::Pass
+        );
+        assert_eq!(
+            focus.update(&[Input::Home], Some(focus)),
+            HomeRosterAction::Close
+        );
     }
 
     #[test]
-    fn home_roster_pair_info_returns_to_the_roster_and_consumes_back() {
-        let mut page = HomeRosterPage::default();
-        assert_eq!(page.update(&[Input::Down], None), HomeRosterAction::Pass);
+    fn audio_test_targets_wii_remote_channel_and_not_gamecube_port() {
+        let player = |source, kind| ogc_controller::RosterPlayer {
+            id: ControllerId {
+                source,
+                generation: 1,
+            },
+            kind,
+        };
         assert_eq!(
-            page.update(&[], Some(HomeRosterPage::PairInfoButton)),
-            HomeRosterAction::Consumed
+            speaker_test_channel(player(
+                ControllerSource::WiiBluetooth(3),
+                ControllerKind::WiiRemote
+            )),
+            Some(3)
         );
-        assert_eq!(page, HomeRosterPage::PairInfo);
         assert_eq!(
-            page.update(&[Input::Down], None),
-            HomeRosterAction::Consumed
+            speaker_test_channel(player(
+                ControllerSource::GameCube(3),
+                ControllerKind::GameCube
+            )),
+            None
         );
-        assert_eq!(page, HomeRosterPage::PairInfo);
-        assert_eq!(
-            page.update(&[Input::Back], None),
-            HomeRosterAction::Consumed
+    }
+
+    #[test]
+    fn live_test_holds_leave_short_presses_available_for_testing() {
+        use LiveTestAction::*;
+        let mut test = LiveControllerTest::new(
+            ogc_controller::RosterPlayer {
+                id: ControllerId {
+                    source: ControllerSource::GameCube(0),
+                    generation: 1,
+                },
+                kind: ControllerKind::GameCube,
+            },
+            0,
         );
-        assert_eq!(page, HomeRosterPage::PairInfoButton);
-        assert_eq!(page.update(&[Input::Home], None), HomeRosterAction::Pass);
+        assert_eq!(test.update(0, true, false), Stay);
+        assert_eq!(test.update(649, true, false), Stay);
+        assert_eq!(test.update(650, false, false), Stay);
+        assert_eq!(test.update(700, true, false), Stay);
+        assert_eq!(test.update(1350, true, true), Back);
+        assert_eq!(test.update(1400, false, true), Stay);
+        assert_eq!(test.update(2050, false, true), Speaker);
+        let mut unidentified = ControllerSnapshot::empty();
+        unidentified.push(controller(
+            ControllerSource::GameCube(0),
+            Buttons::A,
+            Buttons::A,
+        ));
+        assert!(test.sample(&unidentified).is_none());
+    }
+
+    #[test]
+    fn locator_availability_requires_known_output_support() {
+        let player = |source, kind| ogc_controller::RosterPlayer {
+            id: ControllerId {
+                source,
+                generation: 1,
+            },
+            kind,
+        };
+        let pad = player(ControllerSource::GameCube(0), ControllerKind::GameCube);
+        assert!(has_locator(pad, ControllerConnection::Wired));
+        assert!(!has_locator(pad, ControllerConnection::Wireless));
+        assert!(has_locator(
+            player(
+                ControllerSource::BluetoothHid(0),
+                ControllerKind::JoyConLeft
+            ),
+            ControllerConnection::Wireless
+        ));
+        assert!(!has_locator(
+            player(ControllerSource::UsbHid(0), ControllerKind::GenericUsbHid),
+            ControllerConnection::Wired
+        ));
     }
 
     fn controller(source: ControllerSource, held: Buttons, down: Buttons) -> ControllerState {
