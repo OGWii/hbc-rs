@@ -1338,7 +1338,20 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
         #[cfg(feature = "startup-diagnostics")]
         hbc_rs::platform::diagnostics::runtime_stage(256, "RUNTIME VI RETRACE DONE");
         #[cfg(not(feature = "startup-diagnostics"))]
-        video.wait_vsync();
+        if first_frame {
+            use hbc_rs::platform::video::STARTUP_RETRACE_TIMEOUT_US;
+            if !ogc_video::wait_vsync_timeout_us(STARTUP_RETRACE_TIMEOUT_US) {
+                ogc_system::report(format_args!(
+                    "HBC: first queued framebuffer VI retrace timed out\n"
+                ));
+                return -4;
+            }
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=startup_scanout retrace=observed\n"
+            ));
+        } else {
+            video.wait_vsync();
+        }
         // Give the lower-priority storage worker a bounded slice after each
         // visible frame. Sleeping the main thread for 1 ms lets the worker run,
         // then the timer wake makes priority-64 main preempt priority-62 storage.

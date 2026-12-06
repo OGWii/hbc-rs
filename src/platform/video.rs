@@ -9,6 +9,9 @@ use crate::png::GxRgba8Texture;
 static TRACE_FIRST_PRESENT: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(true);
 
+/// Maximum time to wait for each initial frame retrace without blocking forever.
+pub const STARTUP_RETRACE_TIMEOUT_US: u64 = 1_000_000;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FramebufferInfo {
     pub width: u16,
@@ -398,22 +401,31 @@ impl VideoSystem {
             super::diagnostics::mark("GX DRAW WAIT DONE");
             super::diagnostics::mark("VI RETRACE WAIT START");
         }
-        #[cfg(feature = "startup-diagnostics")]
-        {
-            if trace {
-                super::diagnostics::mark("VI RETRACE POLL START");
+        if trace || cfg!(feature = "startup-diagnostics") {
+            #[cfg(feature = "startup-diagnostics")]
+            {
+                if trace {
+                    super::diagnostics::mark("VI RETRACE POLL START");
+                }
+                super::diagnostics::runtime_stage(8192, "PRESENT VI WAIT START");
             }
-            super::diagnostics::runtime_stage(8192, "PRESENT VI WAIT START");
-            if !ogc_video::wait_vsync_timeout_us(1_000_000) {
+            if !ogc_video::wait_vsync_timeout_us(STARTUP_RETRACE_TIMEOUT_US) {
+                if trace {
+                    ogc_system::report(format_args!("HBC: first pre-copy VI retrace timed out\n"));
+                }
                 return Err(VideoError::ViRetraceTimeout);
             }
-            if trace {
-                super::diagnostics::mark("VI POLL RETRACE SEEN");
+            #[cfg(feature = "startup-diagnostics")]
+            {
+                if trace {
+                    super::diagnostics::mark("VI POLL RETRACE SEEN");
+                }
+                super::diagnostics::runtime_stage(16384, "PRESENT VI WAIT DONE");
             }
-            super::diagnostics::runtime_stage(16384, "PRESENT VI WAIT DONE");
+        } else {
+            // Keep normal steady-state pacing on the interrupt wait queue.
+            self.wait_vsync();
         }
-        #[cfg(not(feature = "startup-diagnostics"))]
-        self.wait_vsync();
         if trace {
             ogc_system::report(format_args!("HBC: first VI retrace wait complete\n"));
             ogc_system::report(format_args!("HBC: first XFB copy starting\n"));

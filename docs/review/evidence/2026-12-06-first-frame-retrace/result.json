@@ -1,0 +1,19 @@
+{
+  "success": true,
+  "hardware_tested": false,
+  "failure_path_injected": false,
+  "dol_sha256": "e5b0ddc207e8fad62adb4161083faf7a3553104f2f485b0817f6b6e0039a8576",
+  "cases": [
+    {
+      "case": "normal_first_frame_scanout",
+      "success": true,
+      "result": 0,
+      "events": [
+        "HBC: first VI retrace wait starting",
+        "HBC: first VI retrace wait complete",
+        "HBC: first framebuffer queued for scanout",
+        "HBC_UI_EVENT v=1 name=startup_scanout retrace=observed"
+      ]
+    }
+  ]
+}
