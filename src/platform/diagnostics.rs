@@ -544,9 +544,95 @@ mod wii {
             Ordering::Release,
         );
         unsafe { ogc_video::configure(&mut mode) };
+        record_vi("cpu_before_flush");
         mark("CPU VIDEO READY");
         hold();
+        record_vi("cpu_after_retrace");
+        #[cfg(feature = "startup-vi-latch-probe")]
+        check_vi_latch();
         Ok(())
+    }
+
+    /// Capture VI state without painting, allocating, or opening a network socket.
+    pub fn record_vi(stage: &str) {
+        let (retrace, regs) = {
+            let saved_irq = ogc_irq::irq_disable();
+            let snapshot = (ogc_video::retrace_count(), ogc_video::read_register_snapshot());
+            ogc_irq::irq_restore(saved_irq);
+            snapshot
+        };
+        use core::fmt::Write;
+        let mut line = ViTraceLine {
+            bytes: [0; 192],
+            len: 0,
+        };
+        if write!(
+            &mut line,
+            "HBC_VI v=1 stage={stage} retrace={retrace} control={:04x} vertical={:04x} top={:04x}:{:04x} bottom={:04x}:{:04x} current={:08x} next={:08x}",
+            regs.control,
+            regs.vertical_timing,
+            regs.top_field_high,
+            regs.top_field_low,
+            regs.bottom_field_high,
+            regs.bottom_field_low,
+            regs.current_framebuffer,
+            regs.next_framebuffer,
+        )
+        .is_ok()
+            && let Ok(line) = core::str::from_utf8(&line.bytes[..line.len])
+        {
+            record_stage(line, false);
+            ogc_system::report(format_args!("{line}\n"));
+        }
+    }
+
+    struct ViTraceLine {
+        bytes: [u8; 192],
+        len: usize,
+    }
+
+    impl core::fmt::Write for ViTraceLine {
+        fn write_str(&mut self, value: &str) -> core::fmt::Result {
+            let end = self.len + value.len();
+            let output = self.bytes.get_mut(self.len..end).ok_or(core::fmt::Error)?;
+            output.copy_from_slice(value.as_bytes());
+            self.len = end;
+            Ok(())
+        }
+    }
+
+    #[cfg(feature = "startup-vi-latch-probe")]
+    fn check_vi_latch() {
+        let vertical = || ogc_video::read_register_snapshot().vertical_timing;
+        let saved_irq = ogc_irq::irq_disable();
+        let initial = vertical();
+        ogc_video::set_black(true);
+        let staged = vertical();
+        ogc_video::flush();
+        let flushed = vertical();
+        ogc_video::set_black(false);
+        let overwritten = vertical();
+        ogc_irq::irq_restore(saved_irq);
+        let black_retrace = ogc_video::wait_vsync_timeout_us(100_000);
+        let black = vertical();
+        let staged_retrace = ogc_video::wait_vsync_timeout_us(100_000);
+        let still_black = vertical();
+        ogc_video::flush();
+        let visible_retrace = ogc_video::wait_vsync_timeout_us(100_000);
+        let visible = vertical();
+        let passed = initial & 0xfff0 != 0
+            && staged == initial
+            && flushed == initial
+            && overwritten == initial
+            && black_retrace
+            && black & 0xfff0 == 0
+            && staged_retrace
+            && black == still_black
+            && visible_retrace
+            && visible == initial;
+        ogc_system::report(format_args!(
+            "HBC_VI_LATCH v=1 passed={passed} initial={initial:04x} staged={staged:04x} flushed={flushed:04x} overwritten={overwritten:04x} black={black:04x} still_black={still_black:04x} visible={visible:04x}\n"
+        ));
     }
 
     /// Startup labels are written by the main thread. Panic reporting uses a
@@ -1224,7 +1310,7 @@ pub fn mark_fp_value(msr: u32, enabled: &'static str, disabled: &'static str) {
 #[cfg(target_arch = "powerpc")]
 pub use wii::{
     arm_recovery, begin_reporting, begin_runtime_trace, capture_gx_framebuffer, complete, event,
-    fail, hold, initialize, local_marker, mark, recover, runtime_stage, sample_frame,
+    fail, hold, initialize, local_marker, mark, record_vi, recover, runtime_stage, sample_frame,
     set_gx_framebuffer_info, startup_checkpoint,
 };
 

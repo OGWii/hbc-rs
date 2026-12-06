@@ -1,0 +1,2 @@
+HBC_UI_EVENT v=1 name=startup_scanout retrace=observed columns=1 sort=0
+HBC: storage scan applied: volume=Some(Sd), apps=1

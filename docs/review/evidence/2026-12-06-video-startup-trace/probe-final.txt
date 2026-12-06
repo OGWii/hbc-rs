@@ -1,0 +1,10 @@
+HBC_VI v=1 stage=cpu_before_flush retrace=0 control=0001 vertical=0006 top=0000:0000 bottom=0000:0000 current=00000000 next=00000000
+HBC_VI v=1 stage=cpu_after_retrace retrace=90 control=0001 vertical=0f06 top=006c:03a0 bottom=006c:08a0 current=c06c03a0 next=c06c03a0
+HBC_VI_LATCH v=1 passed=true initial=0f06 staged=0f06 flushed=0f06 overwritten=0f06 black=0006 still_black=0006 visible=0f06
+HBC_VI v=1 stage=before_ios retrace=93 control=0001 vertical=0f06 top=006c:03a0 bottom=006c:08a0 current=c06c03a0 next=c06c03a0
+HBC_VI v=1 stage=after_ios retrace=93 control=0001 vertical=0f06 top=006c:03a0 bottom=006c:08a0 current=c06c03a0 next=c06c03a0
+HBC_VI v=1 stage=vi_config_retrace retrace=94 control=0001 vertical=0f06 top=006c:03a0 bottom=006c:08a0 current=c06c03a0 next=c06c03a0
+HBC_VI v=1 stage=first_gx_present retrace=151 control=0001 vertical=0f06 top=006c:03a0 bottom=006c:08a0 current=c06c03a0 next=c06c03a0
+HBC_VI v=1 stage=first_scanout retrace=332 control=0001 vertical=0f06 top=0075:63a0 bottom=0075:68a0 current=807563a0 next=807563a0
+HBC_UI_EVENT v=1 name=startup_scanout retrace=observed columns=1 sort=0
+HBC: storage scan applied: volume=Some(Sd), apps=1

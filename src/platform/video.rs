@@ -683,6 +683,8 @@ fn prepare_vi(widescreen: bool) -> Result<PreparedVi, VideoError> {
     if !ogc_video::wait_vsync_timeout_us(STARTUP_RETRACE_TIMEOUT_US) {
         return Err(VideoError::ViConfigureRetraceTimeout);
     }
+    #[cfg(feature = "startup-diagnostics")]
+    super::diagnostics::record_vi("vi_config_retrace");
     #[cfg(feature = "startup-framebuffer-probe")]
     super::diagnostics::event(&alloc::format!(
         "VI CONFIG READBACK mode={} fb={}x{} xfb={} scan={}x{} origin={},{} current={:p} next={:p} retraces={}",

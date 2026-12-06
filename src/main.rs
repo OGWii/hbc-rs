@@ -194,7 +194,12 @@ fn run_hbc(
     hbc_rs::platform::diagnostics::mark_fp_state("FP AFTER HEAP ON", "FP AFTER HEAP OFF");
 
     #[cfg(feature = "startup-diagnostics")]
-    let aspect = initialize_reborn_services();
+    let aspect = {
+        hbc_rs::platform::diagnostics::record_vi("before_ios");
+        let aspect = initialize_reborn_services();
+        hbc_rs::platform::diagnostics::record_vi("after_ios");
+        aspect
+    };
 
     // Do not open a report socket before the inherited IOS descriptor sweep.
     #[cfg(all(
@@ -1340,6 +1345,8 @@ fn run_hbc(
         #[cfg(feature = "startup-diagnostics")]
         hbc_rs::platform::diagnostics::runtime_stage(128, "RUNTIME GX PRESENT DONE");
         if first_frame {
+            #[cfg(feature = "startup-diagnostics")]
+            hbc_rs::platform::diagnostics::record_vi("first_gx_present");
             ogc_system::report(format_args!(
                 "HBC: first scene rendered and copied to XFB\n"
             ));
@@ -1416,6 +1423,7 @@ fn run_hbc(
         }
         #[cfg(feature = "startup-diagnostics")]
         if first_frame {
+            hbc_rs::platform::diagnostics::record_vi("first_scanout");
             hbc_rs::platform::diagnostics::complete();
             #[cfg(feature = "startup-conf-first")]
             start_wiiload_receiver(&mut startup);
