@@ -3,12 +3,14 @@
 pub(super) fn initialize<Vi, Display, VideoError, DiscError>(
     prepare_vi: impl FnOnce() -> Result<Vi, VideoError>,
     initialize_pad: impl FnOnce(),
+    prepare_nand: impl FnOnce(),
     submit_disc_stop: impl FnOnce() -> Result<(), DiscError>,
     report_disc_error: impl FnOnce(DiscError),
     start_gx: impl FnOnce(Vi) -> Result<Display, VideoError>,
 ) -> Result<Display, VideoError> {
     let vi = prepare_vi()?;
     initialize_pad();
+    prepare_nand();
     if let Err(error) = submit_disc_stop() {
         report_disc_error(error);
     }
@@ -32,6 +34,7 @@ mod tests {
                 vi
             },
             || calls.borrow_mut().push(("pad", 0)),
+            || calls.borrow_mut().push(("nand", 0)),
             || {
                 calls.borrow_mut().push(("disc", 0));
                 disc
@@ -51,7 +54,7 @@ mod tests {
             run(Ok(123), Ok(()), Ok(456)),
             (
                 Ok(456),
-                alloc::vec![("vi", 0), ("pad", 0), ("disc", 0), ("gx", 123)]
+                alloc::vec![("vi", 0), ("pad", 0), ("nand", 0), ("disc", 0), ("gx", 123)]
             )
         );
     }
@@ -73,6 +76,7 @@ mod tests {
                 alloc::vec![
                     ("vi", 0),
                     ("pad", 0),
+                    ("nand", 0),
                     ("disc", 0),
                     ("disc_error", -22),
                     ("gx", 123)
@@ -87,7 +91,7 @@ mod tests {
             run(Ok(123), Ok(()), Err(-33)),
             (
                 Err(-33),
-                alloc::vec![("vi", 0), ("pad", 0), ("disc", 0), ("gx", 123)]
+                alloc::vec![("vi", 0), ("pad", 0), ("nand", 0), ("disc", 0), ("gx", 123)]
             )
         );
     }

@@ -522,7 +522,7 @@ pub fn initialize(widescreen: bool) -> Result<VideoSystem, VideoError> {
     initialize_gx(prepare_vi(widescreen)?)
 }
 
-/// Start HBC's display with controller and disc setup between VI and GX.
+/// Start HBC's display with PAD, title/ISFS and disc setup between VI and GX.
 pub fn initialize_for_hbc(widescreen: bool) -> Result<VideoSystem, VideoError> {
     super::display_startup::initialize(
         || {
@@ -534,6 +534,7 @@ pub fn initialize_for_hbc(widescreen: bool) -> Result<VideoSystem, VideoError> {
             super::input::initialize_pad();
             video_boot_stage("pad_ready");
         },
+        super::settings::prepare_startup_nand,
         || {
             super::disc::start_stop()?;
             video_boot_stage("disc_submitted");

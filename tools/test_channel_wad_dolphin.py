@@ -11,7 +11,8 @@ import socket
 import subprocess
 import tempfile
 import time
-from dolphin_test_support import Debugger, installed_title, write_dolphin_config
+from dolphin_test_support import Debugger, hbc_stub_branch_offset, installed_title, write_dolphin_config
+from video_startup_probe import wait_for_video_boot
 
 
 def tap(fd, button):
@@ -255,10 +256,14 @@ def main():
                         help='Add no_ios_reload to the SD app metadata')
     parser.add_argument('--sender', type=Path,
                         default=Path('/Volumes/SSD/WiiDev/Devtools/Wiiload-rs/target/release/wiiload-rs'))
+    parser.add_argument('--verify-video-startup-order', action='store_true',
+                        help='Verify installed-title and NAND setup before GX and first scanout')
     parser.add_argument('--startup-timeout', type=int, default=180)
     args = parser.parse_args()
     normal_launch = args.self_load_dol is not None or args.storage_dol is not None
     network_test = args.priiloader_recovery or normal_launch
+    if args.verify_video_startup_order and network_test:
+        parser.error('Run installed startup order separately from network/recovery tests')
     if network_test and not args.host:
         parser.error('Network tests require --host')
     if (args.priiloader_recovery and normal_launch) or (args.self_load_dol and args.storage_dol):
@@ -278,15 +283,16 @@ def main():
               'elf_sha256': hashlib.sha256(args.elf.read_bytes()).hexdigest(),
               'physical_wii_tested': False, 'milestones': []}
     selected_dol = args.self_load_dol or args.storage_dol
-    if normal_launch:
+    if normal_launch or args.verify_video_startup_order:
         manifest = json.loads((args.wad.parent / 'manifest.json').read_text())
-        for path in (args.wad, args.elf, selected_dol):
+        for path in filter(None, (args.wad, args.elf, selected_dol)):
             expected = manifest['files'][path.name]
             if path.stat().st_size != expected['size'] or hashlib.sha256(path.read_bytes()).hexdigest() != expected['sha256']:
                 raise RuntimeError(f'Package identity mismatch: {path.name}')
         if manifest['features'] != ['debugger-network']:
-            raise RuntimeError('Use the normal debugger-network package for self-load')
-        result['dol_sha256'] = manifest['files'][selected_dol.name]['sha256']
+            raise RuntimeError('Use the matching normal debugger-network channel package')
+        if selected_dol is not None:
+            result['dol_sha256'] = manifest['files'][selected_dol.name]['sha256']
         result['build_manifest'] = manifest
     names = {}
     for line in subprocess.check_output(['/opt/devkitpro/devkitPPC/bin/powerpc-eabi-nm', '-C', str(args.elf)], text=True).splitlines():
@@ -356,12 +362,14 @@ def main():
             (config / 'Hotkeys.ini').write_text(
                 '[Hotkeys]\nDevice = Pipe/0/priiloader-return\n'
                 'General/Take Screenshot = `Button Y`\n')
+        if network_test or args.verify_video_startup_order:
             (config / 'Logger.ini').write_text(
                 '[Options]\nWriteToFile=True\n' +
                 ('Verbosity=5\n' if args.ui_acceptance else 'Verbosity=4\n') +
                 '[Logs]\nOSREPORT=True\nCORE=True\nBOOT=True\n'
                 'PI=True\nIOS_STM=True\nIOS_ES=True\nCI=True\nIOS_NET=True\n'
                 'IOS_WIIMOTE=True\nWiimote=True\n')
+        if network_test:
             pipes = profile / 'Pipes'
             pipes.mkdir(exist_ok=True)
             pipe = pipes / 'priiloader-return'
@@ -405,16 +413,22 @@ def main():
                         debug.breakpoint(address, False)
                         result['milestones'].append({'symbol': name, 'address': f'{address:08x}'})
                         if name == 'main':
+                            child_log_offset = (args.output / 'dolphin.log').stat().st_size
                             initial_stub = debug.memory(0x80001800, 5216)
                             (args.output / 'stub-before.bin').write_bytes(initial_stub)
                     expected = (Path(__file__).resolve().parents[1] / 'assets/return_stub.bin').read_bytes()
                     actual = debug.memory(0x80001800, len(expected))
                     result['return_stub_sha256'] = hashlib.sha256(actual).hexdigest()
                     (args.output / 'stub-after.bin').write_bytes(actual)
-                    caller_stub = initial_stub[4:12] == b'STUBHAXX'
+                    caller_stub = hbc_stub_branch_offset(initial_stub) is not None
                     result['caller_stub_present'] = caller_stub
                     if actual != (initial_stub if caller_stub else expected):
                         raise RuntimeError('Return stub does not match the production install or preserve rule')
+                    if args.verify_video_startup_order:
+                        debug.send('c')
+                        result['video_startup_order'] = wait_for_video_boot(
+                            args.output / 'dolphin.log', child_log_offset,
+                            args.startup_timeout, title_source='installed')
                     if args.priiloader_recovery:
                         # The recovery-validation WAD holds before app loading.
                         # Its deadline must return through System Menu so

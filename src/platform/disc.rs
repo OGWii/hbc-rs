@@ -42,17 +42,10 @@ impl DiscStopState {
     fn wait_for_fence(
         &self,
         timeout_ticks: u64,
-        mut now: impl FnMut() -> u64,
-        mut service: impl FnMut(),
+        now: impl FnMut() -> u64,
+        service: impl FnMut(),
     ) -> bool {
-        let start = now();
-        while self.pending() {
-            if now().wrapping_sub(start) >= timeout_ticks {
-                return false;
-            }
-            service();
-        }
-        true
+        super::startup_ipc::wait_until_idle(|| self.pending(), timeout_ticks, now, service)
     }
 
     fn opened(&self, result: i32) -> Option<i32> {

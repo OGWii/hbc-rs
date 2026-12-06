@@ -29,6 +29,8 @@ pub mod renderer;
 pub mod settings;
 #[cfg(target_arch = "powerpc")]
 pub mod startup;
+#[cfg(any(target_arch = "powerpc", test))]
+mod startup_ipc;
 pub mod storage;
 #[cfg(target_arch = "powerpc")]
 pub mod theme;
@@ -44,3 +46,10 @@ pub mod control;
 
 #[cfg(target_arch = "powerpc")]
 pub mod remote_speaker;
+
+/// Keep startup IPC buffers resident until IOS has finished with them.
+#[cfg(target_arch = "powerpc")]
+pub fn guard_startup_handoff() {
+    startup_ipc::guard_nand_handoff();
+    disc::guard_startup_handoff();
+}

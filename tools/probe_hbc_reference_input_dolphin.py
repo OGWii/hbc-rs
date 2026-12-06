@@ -18,10 +18,12 @@ from dolphin_test_support import (
     Debugger,
     copy_private_tree,
     dol_entry_offset,
+    hbc_stub_branch_offset,
     write_dolphin_config,
 )
 from dolphin_capture_config import configure_capture_profile
 from capture_startup_frames import yuyv_png
+from video_startup_probe import wait_for_video_boot
 from test_channel_wad_dolphin import capture_screenshot
 from test_hbc_ui_dolphin import (
     RemotePipe, configure_profile, make_sd_fixture, parse_events, run_network_settings,
@@ -40,45 +42,6 @@ def sha256_file(path):
         for chunk in iter(lambda: source.read(1024 * 1024), b''):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-def verify_video_boot_events(events, *, fifo_conflict=False):
-    """Require one completed VI → PAD → DI submission → GX → scanout sequence."""
-    milestones = []
-    for event in events:
-        if event['name'] == 'video_boot':
-            milestones.append(event.get('stage'))
-        elif event['name'] == 'startup_scanout':
-            if event.get('retrace') != 'observed':
-                raise RuntimeError(f'Unexpected scanout status: {event}')
-            milestones.append('scanout')
-        elif event['name'] == 'disc_handoff':
-            if event.get('status') != 'drained':
-                raise RuntimeError(f'Unsafe disc handoff status: {event}')
-            milestones.append('disc_drained')
-    expected = ['vi_ready', 'pad_ready', 'disc_submitted', 'gx_start']
-    expected += ['disc_drained'] if fifo_conflict else ['gx_ready', 'scanout']
-    if milestones != expected:
-        raise RuntimeError(f'Expected video startup order {expected}; got {milestones}')
-    return milestones
-
-
-def wait_for_video_boot(log, child_offset, timeout, *, fifo_conflict=False):
-    deadline = time.monotonic() + timeout
-    events = []
-    terminal_event = 'disc_handoff' if fifo_conflict else 'startup_scanout'
-    while time.monotonic() < deadline:
-        with log.open('rb') as stream:
-            stream.seek(child_offset)
-            # A writer can append while this file is being read. Check only complete lines.
-            complete_lines, _, _ = stream.read().rpartition(b'\n')
-            events = parse_events(complete_lines.decode(errors='replace'))
-        if any(event['name'] == terminal_event for event in events):
-            if fifo_conflict and b'video initialization failed: GxFifo(AlreadyActive)' not in complete_lines:
-                raise RuntimeError('The forced GX FIFO conflict was not observed')
-            return verify_video_boot_events(events, fifo_conflict=fifo_conflict)
-        time.sleep(0.1)
-    raise RuntimeError(f'No child {terminal_event} during video startup probe: {events[-12:]}')
 
 
 def capture_startup_xfbs(args, debug, connection):
@@ -192,7 +155,9 @@ def main():
     parser.add_argument('--verify-app-entry', action='store_true',
                         help='Check that execution reaches the selected DOL entry with its loaded bytes')
     parser.add_argument('--verify-video-startup-order', action='store_true',
-                        help='Verify the Rust DOL orders VI, PAD and disc submission before GX and scanout')
+                        help='Verify the Rust DOL orders VI, PAD, title/ISFS and disc setup before GX')
+    parser.add_argument('--expected-startup-title', choices=('direct', 'installed'),
+                        help='Also check which NAND title directory path was selected')
     parser.add_argument('--inject-gx-fifo-conflict', type=lambda value: int(value, 0),
                         metavar='ACTIVE_FLAG_ADDRESS',
                         help='For the video startup probe, reserve the GX FIFO artificially '
@@ -307,6 +272,8 @@ def main():
         not args.verify_app_entry or args.verify_startup_watchdog_return or args.capture_startup_xfbs
     ):
         parser.error('video startup order requires --verify-app-entry in a separate probe run')
+    if args.expected_startup_title and not args.verify_video_startup_order:
+        parser.error('--expected-startup-title requires the video startup probe')
     if args.inject_gx_fifo_conflict is not None and (
         not args.verify_video_startup_order or not args.startup_breakpoint
     ):
@@ -633,8 +600,8 @@ def main():
                                 raise RuntimeError('SDK handoff did not reach the loader stub')
                             if args.step_stub_entry_branch:
                                 entry = int.from_bytes(stub[:4], 'big')
-                                displacement = entry & 0x03fffffc
-                                if entry & 0xfc000003 != 0x48000000 or not 0x10 <= displacement < 0x1800:
+                                displacement = hbc_stub_branch_offset(stub)
+                                if displacement is None:
                                     raise RuntimeError(f'Invalid loader stub entry: {entry:#010x}')
                                 destination = 0x80001800 + displacement
                                 if debug.command(f'P40={destination:08x}') != 'OK':
@@ -672,6 +639,7 @@ def main():
                     if args.verify_video_startup_order:
                         result['video_startup_order'] = wait_for_video_boot(
                             console_path, child_log_offset, args.startup_timeout,
+                            title_source=args.expected_startup_title,
                             fifo_conflict=args.inject_gx_fifo_conflict is not None)
                         print('Verified child video startup: ' +
                               ', '.join(result['video_startup_order']), flush=True)

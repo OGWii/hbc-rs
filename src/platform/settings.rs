@@ -195,6 +195,49 @@ pub(crate) fn persistence_available() -> Result<bool, SettingsIoError> {
     title_data_directory().map(TitleDataDirectory::persistence_available)
 }
 
+/// Prime just the ES title directory cache and the ISFS service. File reads,
+/// recovery and writes remain in their existing settings/theme paths.
+pub(super) fn prepare_startup_nand() {
+    let Some(_lease) = super::startup_ipc::EARLY_NAND.enter() else {
+        return;
+    };
+    let title = TITLE_DIR_CACHE
+        .warm_up(resolve_title_data_directory)
+        .map(TitleDataDirectory::persistence_available);
+    match title {
+        Ok(persistent) => {
+            let source = if persistent { "installed" } else { "direct" };
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=video_boot stage=title_ready source={source}\n"
+            ));
+        }
+        Err(error) => {
+            ogc_system::report(format_args!("HBC: early title lookup failed: {error:?}\n"));
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=video_boot stage=title_failed\n"
+            ));
+        }
+    }
+
+    // Reborn attempts ISFS even when title lookup fails. Neither result
+    // changes the later retry or safe default policy.
+    #[cfg(feature = "startup-diagnostics")]
+    super::diagnostics::local_marker("EARLY ISFS INIT", false);
+    let result = isfs::initialize();
+    if result < 0 {
+        ogc_system::report(format_args!(
+            "HBC: early ISFS initialization failed: {result}\n"
+        ));
+        ogc_system::report(format_args!(
+            "HBC_UI_EVENT v=1 name=video_boot stage=isfs_failed\n"
+        ));
+    } else {
+        ogc_system::report(format_args!(
+            "HBC_UI_EVENT v=1 name=video_boot stage=isfs_ready\n"
+        ));
+    }
+}
+
 pub(crate) fn title_data_file_path(name: &str) -> Result<CString, SettingsIoError> {
     #[cfg(feature = "startup-diagnostics")]
     super::diagnostics::mark("TITLE DIR CACHE READ");

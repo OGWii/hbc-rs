@@ -246,7 +246,7 @@ fn run_hbc(
             ogc_system::report(format_args!(
                 "HBC: video initialization failed: {error:?}\n"
             ));
-            hbc_rs::platform::disc::guard_startup_handoff();
+            hbc_rs::platform::guard_startup_handoff();
             #[cfg(feature = "startup-diagnostics")]
             {
                 use hbc_rs::platform::video::VideoError;

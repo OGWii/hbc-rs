@@ -109,6 +109,7 @@ impl TitleDataDirectoryCache {
 
     fn get_or_init(
         &self,
+        cache_failures: bool,
         resolve: impl FnOnce() -> Result<TitleDataDirectory, TitlePathError>,
     ) -> Result<TitleDataDirectory, TitlePathError> {
         let mut resolve = Some(resolve);
@@ -147,6 +148,10 @@ impl TitleDataDirectoryCache {
                             unsafe { *self.directory.get() = directory.bytes };
                             self.state.store(READY, Ordering::Release);
                         }
+                        Err(error) if !cache_failures => {
+                            self.state.store(UNINITIALIZED, Ordering::Release);
+                            return Err(error);
+                        }
                         Err(TitlePathError::Es(error)) if error == IPC_EQUEUEFULL => {
                             self.state.store(UNINITIALIZED, Ordering::Release);
                             return Err(TitlePathError::Es(error));
@@ -182,7 +187,16 @@ impl CachedTitleDataDirectory {
         &self,
         resolve: impl FnOnce() -> Result<TitleDataDirectory, TitlePathError>,
     ) -> Result<TitleDataDirectory, TitlePathError> {
-        self.0.get_or_init(resolve)
+        self.0.get_or_init(true, resolve)
+    }
+
+    /// Reuse an early success but let normal settings startup retry a failure.
+    #[cfg(any(target_arch = "powerpc", test))]
+    pub(crate) fn warm_up(
+        &self,
+        resolve: impl FnOnce() -> Result<TitleDataDirectory, TitlePathError>,
+    ) -> Result<TitleDataDirectory, TitlePathError> {
+        self.0.get_or_init(false, resolve)
     }
 }
 
@@ -312,6 +326,23 @@ mod tests {
             second.file_path("theme.zip").unwrap().as_bytes(),
             b"/title/00010001/48424345/data/theme.zip"
         );
+    }
+
+    #[test]
+    fn early_lookup_failures_do_not_poison_normal_settings_startup() {
+        for error in [TitlePathError::Es(-7), TitlePathError::InvalidPath] {
+            let cache = CachedTitleDataDirectory::new();
+            assert_eq!(cache.warm_up(|| Err(error)), Err(error));
+            let recovered = cache.get_or_init(|| Ok(title_data_directory())).unwrap();
+            assert_eq!(cache.get_or_init(|| unreachable!()), Ok(recovered));
+        }
+    }
+
+    #[test]
+    fn early_lookup_success_is_reused_without_another_es_call() {
+        let cache = CachedTitleDataDirectory::new();
+        let directory = cache.warm_up(|| Ok(title_data_directory())).unwrap();
+        assert_eq!(cache.get_or_init(|| unreachable!()), Ok(directory));
     }
 
     #[test]

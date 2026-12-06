@@ -4,11 +4,15 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from probe_hbc_reference_input_dolphin import verify_video_boot_events, wait_for_video_boot
+from dolphin_test_support import hbc_stub_branch_offset
+from video_startup_probe import verify_video_boot_events, wait_for_video_boot
 
 
 def event(stage):
-    return {'name': 'video_boot', 'stage': stage}
+    result = {'name': 'video_boot', 'stage': stage}
+    if stage == 'title_ready':
+        result['source'] = 'direct'
+    return result
 
 
 SCANOUT = {'name': 'startup_scanout', 'retrace': 'observed'}
@@ -16,14 +20,32 @@ SCANOUT = {'name': 'startup_scanout', 'retrace': 'observed'}
 
 class VideoStartupOrderTest(unittest.TestCase):
     def setUp(self):
-        self.stages = ['vi_ready', 'pad_ready', 'disc_submitted', 'gx_start', 'gx_ready']
+        self.stages = ['vi_ready', 'pad_ready', 'title_ready', 'isfs_ready', 'disc_submitted', 'gx_start', 'gx_ready']
+
+    def test_stub_signature_alone_does_not_count_as_executable(self):
+        self.assertEqual(hbc_stub_branch_offset(bytes.fromhex('48000010') + b'STUBHAXX'), 16)
+        for instruction in ('00000000', '48000004', '48000012', '48000011', '48001800'):
+            with self.subTest(instruction=instruction):
+                self.assertIsNone(hbc_stub_branch_offset(bytes.fromhex(instruction) + b'STUBHAXX'))
+        self.assertIsNone(hbc_stub_branch_offset(bytes.fromhex('48000010') + b'notastub'))
+
+    def test_direct_fallback_does_not_pass_installed_title_probe(self):
+        events = [event(stage) for stage in self.stages] + [SCANOUT]
+        verify_video_boot_events(events, title_source='direct')
+        with self.assertRaisesRegex(RuntimeError, 'Unexpected title directory source'):
+            verify_video_boot_events(events, title_source='installed')
+
+    def test_isfs_failure_does_not_pass_as_ready(self):
+        stages = [stage if stage != 'isfs_ready' else 'isfs_failed' for stage in self.stages]
+        with self.assertRaisesRegex(RuntimeError, 'Expected video startup order'):
+            verify_video_boot_events([event(stage) for stage in stages] + [SCANOUT])
 
     def test_accepts_only_complete_order_through_retrace(self):
         events = [event(stage) for stage in self.stages] + [SCANOUT]
         self.assertEqual(verify_video_boot_events(events), self.stages + ['scanout'])
 
     def test_rejects_pad_and_disc_after_gx(self):
-        stages = ['vi_ready', 'gx_start', 'gx_ready', 'pad_ready', 'disc_submitted']
+        stages = ['vi_ready', 'gx_start', 'gx_ready', 'pad_ready', 'title_ready', 'isfs_ready', 'disc_submitted']
         with self.assertRaisesRegex(RuntimeError, 'Expected video startup order'):
             verify_video_boot_events([event(stage) for stage in stages] + [SCANOUT])
 

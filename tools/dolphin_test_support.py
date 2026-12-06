@@ -23,6 +23,17 @@ def dol_entry_offset(dol, length=32):
     raise ValueError('DOL entry is outside a valid text section')
 
 
+def hbc_stub_branch_offset(stub):
+    """Check the signature and forward relative branch required by HBC."""
+    if stub[4:12] != b'STUBHAXX':
+        return None
+    entry = int.from_bytes(stub[:4], 'big')
+    displacement = entry & 0x03fffffc
+    if entry & 0xfc000003 == 0x48000000 and 0x10 <= displacement < 0x1800:
+        return displacement
+    return None
+
+
 def installed_title(profile, title):
     """Validate a title already present in a disposable NAND copy. No install."""
     import hashlib
