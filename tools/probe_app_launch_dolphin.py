@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import time
 
@@ -15,6 +16,91 @@ from dolphin_capture_config import configure_capture_profile
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+LEGACY_SC_VECTOR = 0x80000c00
+LEGACY_SC_WORDS = (
+    0x7D3243A6, 0x7D5343A6, 0x7D30FAA6, 0x612A0008, 0x7D50FBA6,
+    0x4C00012C, 0x7C0004AC, 0x7D30FBA6, 0x7D3242A6, 0x7D5342A6,
+    0x4C000064,
+)
+PPC_SC = 0x44000002
+PPC_B = 0x48000000
+HBC_EXECUTABLE_START = 0x80003400
+HBC_EXECUTABLE_END = 0x8132FC00
+
+
+def branch_to(instruction_address, target_address):
+    displacement = target_address - instruction_address
+    if displacement % 4 or not -(1 << 25) <= displacement < (1 << 25):
+        raise ValueError("Fixture entry is out of range for a PowerPC branch")
+    return PPC_B | (displacement & 0x03FFFFFC)
+
+
+def strict_syscall_stub(address, entry):
+    """Read all legacy vector words, then execute sc and enter the child.
+
+    A mismatch stays in a local loop so the child cannot falsely report a
+    successful startup using a different inherited handler. No RAM is written.
+    """
+    compare_words = 13
+    tail_words = 3  # sc, branch to the original entry, failure loop
+    table = address + 4 * (compare_words + tail_words)
+    return (
+        0x3C800000 | (LEGACY_SC_VECTOR >> 16),   # lis r4, vector high
+        0x60840000 | (LEGACY_SC_VECTOR & 0xFFFF),  # ori r4, r4, vector low
+        0x3CA00000 | (table >> 16),              # lis r5, expected table high
+        0x60A50000 | (table & 0xFFFF),           # ori r5, r5, table low
+        0x38C00000 | len(LEGACY_SC_WORDS),       # li r6, word count
+        0x7CC903A6,                             # mtctr r6
+        0x80E40000,                             # compare: lwz r7, 0(r4)
+        0x81050000,                             # lwz r8, 0(r5)
+        0x7C074000,                             # cmpw r7, r8
+        0x40820018,                             # bne failure (+24)
+        0x38840004,                             # addi r4, r4, 4
+        0x38A50004,                             # addi r5, r5, 4
+        0x4200FFE8,                             # bdnz compare (-24)
+        PPC_SC,
+        branch_to(address + 4 * (compare_words + 1), entry),
+        PPC_B,                                  # failure: b failure
+        *LEGACY_SC_WORDS,
+    )
+
+
+def early_syscall_child(dol, verify_legacy_vector=False):
+    """Add an early sc text stub before an HBC test DOL's original entry."""
+    data = bytearray(dol)
+    if len(data) < 0x100:
+        raise ValueError("Test child has no padded DOL header")
+
+    def word(at):
+        return struct.unpack_from(">I", data, at)[0]
+
+    def set_word(at, value):
+        struct.pack_into(">I", data, at, value)
+
+    sections = [(word(0x48 + 4 * i), word(0x90 + 4 * i)) for i in range(18)]
+    entry = word(0xe0)
+    if not any(addr <= entry < addr + sz for addr, sz in sections[:7]):
+        raise ValueError("Test child entry is not in a text section")
+    slot = next((i for i, (_, sz) in enumerate(sections[:7]) if sz == 0), None)
+    if slot is None:
+        raise ValueError("Test child must have a spare text section")
+    end = max(addr + sz for addr, sz in [*sections, (word(0xd8), word(0xdc))])
+    stub = (end + 31) & ~31
+    words = (strict_syscall_stub(stub, entry) if verify_legacy_vector
+             else (PPC_SC, branch_to(stub + 4, entry)))
+    payload = struct.pack(f">{len(words)}I", *words)
+    if stub < HBC_EXECUTABLE_START or stub + len(payload) > HBC_EXECUTABLE_END:
+        raise ValueError("No safe fixture address for the complete early syscall stub")
+    while len(data) % 32:
+        data.append(0)
+    set_word(4 * slot, len(data))
+    set_word(0x48 + 4 * slot, stub)
+    set_word(0x90 + 4 * slot, len(payload))
+    set_word(0xe0, stub)
+    data.extend(payload)
+    return data
 
 
 def wait_for(process, log, pattern, after=0, timeout=60):
@@ -67,6 +153,8 @@ def run(args, size):
         fixture = apps / "launch-fixture"
         fixture.mkdir(parents=True)
         source = args.child.read_bytes()
+        if args.early_syscall:
+            source = early_syscall_child(source, args.verify_legacy_vector)
         if size < len(source):
             raise ValueError("Fixture size must fit the source DOL")
         with (fixture / "boot.dol").open("wb") as target:
@@ -137,13 +225,23 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--sd-source", type=Path, help="Copy the exact SD fixture from a previous result")
     parser.add_argument("--dolphin", default="dolphin-2609b")
+    parser.add_argument("--early-syscall", action="store_true",
+                        help="Make the synthetic child execute sc before its normal entry")
+    parser.add_argument("--verify-legacy-vector", action="store_true",
+                        help="Require the exact legacy cache-sync vector before executing sc")
     parser.add_argument("--bytes", type=int, nargs="+", default=[3145728, 8388608])
     args = parser.parse_args()
+    if args.verify_legacy_vector and not args.early_syscall:
+        parser.error("--verify-legacy-vector requires --early-syscall")
+    if args.sd_source and args.early_syscall:
+        parser.error("--early-syscall requires generating a new synthetic SD fixture")
     if os.environ.get("HBC_PRIVATE_NET") != os.readlink("/proc/self/ns/net"):
         parser.error("Use the WeeToolz private Dolphin network wrapper")
     args.output = args.output.resolve()
     args.output.mkdir()
-    result = {"scope": "Dolphin only", "dol_sha256": digest(args.dol), "runs": []}
+    result = {"scope": "Dolphin only", "dol_sha256": digest(args.dol),
+              "early_syscall": args.early_syscall, "verify_legacy_vector": args.verify_legacy_vector,
+              "runs": []}
     for size in args.bytes:
         result["runs"].append(run(args, size))
         (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n")

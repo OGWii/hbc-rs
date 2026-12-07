@@ -9,6 +9,24 @@ use core::ffi::c_void;
 use core::ops::Range;
 use core::ptr;
 
+const SYSCALL_VECTOR: usize = 0x8000_0c00;
+// Classic libogc cache-sync syscall ABI, also installed by C Reborn.
+// Keep this self-contained: HBC's code and stack are about to be cleared.
+const LEGACY_SYSCALL_HANDLER: [u32; 11] = [
+    0x7d32_43a6, // mtsprg2 r9
+    0x7d53_43a6, // mtsprg3 r10
+    0x7d30_faa6, // mfspr r9, HID0
+    0x612a_0008, // ori r10, r9, 8 (invalidate instruction cache)
+    0x7d50_fba6, // mtspr HID0, r10
+    0x4c00_012c, // isync
+    0x7c00_04ac, // sync
+    0x7d30_fba6, // mtspr HID0, r9
+    0x7d32_42a6, // mfsprg2 r9
+    0x7d53_42a6, // mfsprg3 r10
+    0x4c00_0064, // rfi
+];
+const _: () = assert!(core::mem::size_of_val(&LEGACY_SYSCALL_HANDLER) <= 0x100);
+
 const MEM2_START: usize = 0x9000_0000;
 const MEM2_END: usize = 0x9400_0000;
 
@@ -213,6 +231,7 @@ __hbc_launch_trampoline_start:
     bctr
     .globl __hbc_launch_trampoline_end
 __hbc_launch_trampoline_end:
+
     "#,
     argument_hi = const LAUNCH_ARGUMENT_ADDRESS >> 16,
     argument_lo = const LAUNCH_ARGUMENT_ADDRESS & 0xffff,
@@ -405,7 +424,8 @@ pub fn stage_launch(
 ///
 /// `image` must come from `stage_launch`. The caller must stop HBC-owned worker
 /// threads and unmount storage first.
-/// The prior external IRQ vector is restored before the executable starts.
+/// The prior runtime IRQ vectors are restored and the legacy cache-sync
+/// syscall vector is installed before the executable starts.
 /// The executable's crt0 must install any required handlers and set its stack
 /// before it enables interrupts. The selected policy can restore AHB access
 /// after reload.
@@ -490,6 +510,19 @@ pub unsafe fn transfer_control(image: LaunchImage, policy: super::IosLaunchPolic
             options(nostack)
         );
         ogc_irq::restore_runtime_exception_vectors();
+        // Reborn installs this vector at handoff because some compressed
+        // loaders issue sc before installing their own exception handlers.
+        // Neither an inherited handler nor one pointing into this HBC remains
+        // a valid ABI after the trampoline overwrites executable memory.
+        let vector = SYSCALL_VECTOR as *mut u32;
+        let vector_len = core::mem::size_of_val(&LEGACY_SYSCALL_HANDLER) as u32;
+        ptr::copy_nonoverlapping(
+            LEGACY_SYSCALL_HANDLER.as_ptr(),
+            vector,
+            LEGACY_SYSCALL_HANDLER.len(),
+        );
+        ogc_cache::dc_flush_range(vector.cast(), vector_len);
+        ogc_cache::ic_invalidate_range(vector.cast(), vector_len);
     }
 
     // SAFETY: The copied trampoline is a leaf routine in the reserved MEM2

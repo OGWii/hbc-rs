@@ -96,6 +96,23 @@ def x11_remote():
         x11.XCloseDisplay(display)
 
 
+def bare_pointer_pixels(path):
+    """Find the stock white finger on the uncluttered middle of the fixture browser."""
+    from PIL import Image
+
+    with Image.open(path) as image:
+        rgb = image.convert('RGB')
+        pixels = rgb.load()
+        w, h = rgb.size
+        white = [(x, y) for y in range(round(h * .35), round(h * .72))
+                 for x in range(round(w * .22), round(w * .85))
+                 if min(pixels[x, y]) >= 240]
+    if not white:
+        return None
+    return {'x': round(sum(x for x, _ in white) / len(white)),
+            'y': round(sum(y for _, y in white) / len(white)), 'white_pixels': len(white)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('dol', 'out', 'sd', 'mii'):
@@ -111,6 +128,7 @@ def main():
     mode.add_argument('--save-faces', choices=['save', 'missing', 'invalid', 'preserve'],
                       help='Exercise Save Mii faces on a writable clone of the fixture SD')
     mode.add_argument('--mii-movements', action='store_true', help='Exercise native rendering of procedural moves and poses')
+    mode.add_argument('--wii-ir', action='store_true', help='Verify a bare emulated Wii Remote pointer')
     mode.add_argument('--mii-carry', action='store_true', help='Exercise A+B carry with an emulated Wii Remote and working IR')
     mode.add_argument('--native-mii', action='store_true',
                       help='Expect an SD native Mii resource and capture browser/playground/picker')
@@ -145,16 +163,16 @@ def main():
                    '[Input]\nBackgroundInput=True\n[Audio]\nBackend=No audio output\n'
                    '[Interface]\nUsePanicHandlers=False\nConfirmStop=False\n')
     pipe = configure_profile(profile, ini, sd)
-    if args.mii_carry:
+    if args.mii_carry or args.wii_ir:
         (config / 'WiimoteNew.ini').write_text(
             '[Wiimote1]\nDevice = XInput2/0/Virtual core pointer\n'
             'Buttons/A = `Click 1`\nButtons/B = `Click 3`\nButtons/+ = E\nButtons/- = Q\n'
             'IR/Up = `Cursor Y-`\nIR/Down = `Cursor Y+`\n'
             'IR/Left = `Cursor X-`\nIR/Right = `Cursor X+`\n'
             'IR/Hide = H\n'
-            'Extension = Nunchuk\n'
+            f'Extension = {"None" if args.wii_ir else "Nunchuk"}\n'
         )
-    if not (args.remote_reset or args.mii_carry):
+    if not (args.remote_reset or args.mii_carry or args.wii_ir):
         ini.write_text(ini.read_text().replace('Wiimote1 = 1', 'Wiimote1 = 0'))
     (config / 'GCPadNew.ini').write_text(
         '[GCPad1]\nDevice = Pipe/0/hbc-ui-remote\nButtons/B = `Button B`\n'
@@ -173,7 +191,7 @@ def main():
              '-C', 'Dolphin.Display.Fullscreen=True', '-C', 'Dolphin.Core.PauseOnPanic=False'],
             stdout=log, stderr=log, env=dict(os.environ, XDG_CACHE_HOME=str(out / 'cache')))
         try:
-            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source)
+            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir)
             if hashlib.sha256(args.dol.read_bytes()).hexdigest() != dol_hash:
                 raise RuntimeError('The DOL changed during the probe')
             result['dol_sha256'] = dol_hash
@@ -188,7 +206,7 @@ def main():
             os.close(pipe)
 
 
-def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source):
+def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir):
     def log_text():
         return log_path.read_text(errors='replace')
 
@@ -235,6 +253,31 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
 
     wait('receiver state changed to Listening')
     time.sleep(.7)
+    if wii_ir:
+        with x11_remote() as remote:
+            remote.button('hide', True)
+            snap('pointer-hidden')
+            remote.axes(.30, .47)
+            remote.button('hide', False)
+            try:
+                wait('name=pointer_ready', timeout=6)
+            finally:
+                snap('pointer-left')
+            remote.axes(.70, .53)
+            snap('pointer-right')
+            remote.button('hide', True)
+            snap('pointer-hidden-again')
+        pictures = ['pointer-hidden.png', 'pointer-left.png', 'pointer-right.png',
+                    'pointer-hidden-again.png']
+        first_hidden, left, right, last_hidden = [bare_pointer_pixels(out / p) for p in pictures]
+        if first_hidden is not None or left is None or right is None or last_hidden is not None:
+            raise RuntimeError('Expected finger to appear, move, and disappear in fixture screenshots')
+        if min(left['white_pixels'], right['white_pixels']) < 100 or right['x'] - left['x'] < 100:
+            raise RuntimeError('Expected substantial rightward movement of the onscreen finger')
+        return {'success': True, 'cases': [{
+            'case': 'bare-wii-remote-ir', 'success': True, 'result': 0,
+            'pictures': pictures, 'finger_pixel_positions': [left, right],
+        }]}
     if remote_reset:
         expect('h', 'name=home_overlay open=1')
         keys('ll')
