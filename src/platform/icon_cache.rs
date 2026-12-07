@@ -1,0 +1,92 @@
+//! Small bounded cache for the browser's decoded icons and failed reads.
+
+use alloc::vec::Vec;
+
+// Two full widescreen grid pages (4 columns × 5 rows) fit at once.
+// At 24 KiB per RGBA8 icon this costs at most 960 KiB of MEM2.
+const CAPACITY: usize = 40;
+
+pub(crate) struct IconCache<T> {
+    entries: Vec<(usize, Option<T>)>,
+}
+
+impl<T> Default for IconCache<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<T> IconCache<T> {
+    pub(crate) fn get(&self, index: usize) -> Option<&T> {
+        self.entries
+            .iter()
+            .find(|(key, _)| *key == index)?
+            .1
+            .as_ref()
+    }
+
+    pub(crate) fn needs_load(&self, index: usize) -> bool {
+        !self.entries.iter().any(|(key, _)| *key == index)
+    }
+
+    pub(crate) fn retain_recent_page(&mut self, visible: impl Fn(usize) -> bool) {
+        // Stable partition without allocating: keep currently visible icons
+        // at the back, where insertion will not evict them.
+        let mut next_hidden = 0;
+        for position in 0..self.entries.len() {
+            if !visible(self.entries[position].0) {
+                self.entries[next_hidden..=position].rotate_right(1);
+                next_hidden += 1;
+            }
+        }
+    }
+
+    pub(crate) fn insert(&mut self, index: usize, texture: Option<T>) {
+        if !self.needs_load(index) {
+            return;
+        }
+        if self.entries.len() == CAPACITY {
+            self.entries.remove(0);
+        } else if self.entries.try_reserve(1).is_err() {
+            return;
+        }
+        self.entries.push((index, texture));
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounds_memory_without_evicting_the_visible_page() {
+        let mut cache = IconCache::default();
+        for index in 0..CAPACITY {
+            cache.insert(index, Some(index));
+        }
+        cache.retain_recent_page(|index| index < 20);
+        for index in CAPACITY..CAPACITY + 20 {
+            cache.insert(index, Some(index));
+        }
+        assert_eq!(cache.entries.len(), CAPACITY);
+        assert!((0..20).all(|index| cache.get(index) == Some(&index)));
+        assert!((20..40).all(|index| cache.needs_load(index)));
+        assert!((40..60).all(|index| cache.get(index) == Some(&index)));
+    }
+
+    #[test]
+    fn remembers_failed_reads_until_catalog_replacement() {
+        let mut cache = IconCache::<usize>::default();
+        cache.insert(4, None);
+        assert!(!cache.needs_load(4));
+        assert_eq!(cache.get(4), None);
+        cache.clear();
+        assert!(cache.needs_load(4));
+    }
+}

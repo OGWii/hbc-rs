@@ -4,7 +4,6 @@ use alloc::vec::Vec;
 
 use crate::{
     platform::{
-        startup::IconTexture,
         theme::ThemeTextures,
         video::{VideoError, VideoSystem},
     },
@@ -70,38 +69,53 @@ pub fn layout_memos(
 /// # Safety
 /// The caller must keep GX initialized and keep all supplied textures alive until GX has
 /// completed its reads from this frame.
-pub unsafe fn draw_frame(
+pub unsafe fn draw_frame<'a>(
     video: &VideoSystem,
     frame: &Frame,
-    icons: &[IconTexture],
+    icon_texture: impl Fn(usize) -> Option<&'a crate::png::GxRgba8Texture>,
     theme: &ThemeTextures,
 ) -> Result<(), VideoError> {
     video.begin_frame();
     unsafe { draw_background(video, frame, theme)? };
-    unsafe { draw_contents(video, frame, icons, theme, true) }
+    unsafe { draw_contents(video, frame, icon_texture, theme, true) }
 }
 
-/// Draw a modal over the saved framebuffer with the normal HBC text and shape pipeline.
+/// Draw HOME over a saved framebuffer, or a solid background if capture failed.
 ///
 /// # Safety
 /// Keep the backdrop and fonts alive through the subsequent GX presentation.
 pub unsafe fn draw_over_backdrop(
     video: &VideoSystem,
     frame: &Frame,
-    backdrop: &crate::png::GxRgba8Texture,
+    backdrop: Option<&crate::png::GxRgba8Texture>,
     theme: &ThemeTextures,
 ) -> Result<(), VideoError> {
     video.begin_frame();
     let info = video.info();
     unsafe {
-        video.draw_texture(
-            backdrop,
-            0.0,
-            0.0,
-            f32::from(info.width),
-            f32::from(info.height),
-        )?;
-        draw_contents(video, frame, &[], theme, false)
+        if let Some(backdrop) = backdrop {
+            video.draw_texture(
+                backdrop,
+                0.0,
+                0.0,
+                f32::from(info.width),
+                f32::from(info.height),
+            )?;
+        } else {
+            video.draw_solid_rect(
+                0.0,
+                0.0,
+                f32::from(info.width),
+                f32::from(info.height),
+                ogc_gx::GxColor {
+                    r: 0,
+                    g: 0,
+                    b: 0,
+                    a: 255,
+                },
+            )?;
+        }
+        draw_contents(video, frame, |_| None, theme, false)
     }
 }
 
@@ -183,10 +197,10 @@ unsafe fn draw_background(
     Ok(())
 }
 
-unsafe fn draw_contents(
+unsafe fn draw_contents<'a>(
     video: &VideoSystem,
     frame: &Frame,
-    icons: &[IconTexture],
+    icon_texture: impl Fn(usize) -> Option<&'a crate::png::GxRgba8Texture>,
     theme: &ThemeTextures,
     background_fill_drawn: bool,
 ) -> Result<(), VideoError> {
@@ -315,10 +329,7 @@ unsafe fn draw_contents(
                 catalog_index,
                 bounds,
             } => {
-                let icon = icons
-                    .iter()
-                    .find(|icon| icon.catalog_index == catalog_index);
-                let Some(icon) = icon else {
+                let Some(icon) = icon_texture(catalog_index) else {
                     continue;
                 };
                 let Some(bounds) = map_rect(
@@ -331,13 +342,7 @@ unsafe fn draw_contents(
                     continue;
                 };
                 unsafe {
-                    video.draw_texture(
-                        &icon.texture,
-                        bounds.x,
-                        bounds.y,
-                        bounds.width,
-                        bounds.height,
-                    )?;
+                    video.draw_texture(icon, bounds.x, bounds.y, bounds.width, bounds.height)?;
                 }
             }
             FrameCommand::StatusIndicator { indicator, bounds } => {

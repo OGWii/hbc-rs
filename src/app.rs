@@ -5,7 +5,7 @@ use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use crate::{
     app_badges::Badge,
     browser_navigation::edge_step,
-    catalog::{AppEntry, Filter, SortOrder, visible_entries},
+    catalog::{AppEntry, CatalogView, Filter, SortOrder, VisibleEntries},
     text_layout::wrap_memo_lines,
 };
 
@@ -378,7 +378,11 @@ impl AppController {
 
     /// Return the catalog in the active filter and sort order.
     pub fn visible_apps<'a>(&self, catalog: &'a [AppEntry]) -> Vec<&'a AppEntry> {
-        visible_entries(catalog, self.filter, self.sort)
+        self.ordered_apps(catalog.into()).iter().collect()
+    }
+
+    pub(crate) fn ordered_apps<'a>(&self, catalog: CatalogView<'a>) -> VisibleEntries<'a> {
+        catalog.visible(self.filter, self.sort)
     }
 
     pub fn app_badges_enabled(&self) -> bool {
@@ -1022,7 +1026,8 @@ impl AppController {
     }
 
     /// Keep the selected app identity valid after a catalog refresh.
-    pub fn reconcile_catalog(&mut self, catalog: &[AppEntry]) {
+    pub fn reconcile_catalog<'a>(&mut self, catalog: impl Into<CatalogView<'a>>) {
+        let catalog = catalog.into();
         self.reconcile_selection(catalog);
         self.refresh_detail_scroll_limit(catalog);
     }
@@ -1032,7 +1037,12 @@ impl AppController {
     }
 
     /// Set list or grid dimensions without losing the selected app identity.
-    pub fn set_browser_layout(&mut self, layout: BrowserLayout, catalog: &[AppEntry]) {
+    pub fn set_browser_layout<'a>(
+        &mut self,
+        layout: BrowserLayout,
+        catalog: impl Into<CatalogView<'a>>,
+    ) {
+        let catalog = catalog.into();
         self.layout = BrowserLayout {
             columns: layout.columns.max(1),
             rows: layout.rows.max(1),
@@ -1041,7 +1051,7 @@ impl AppController {
     }
 
     /// Set the grid width used when the user toggles from list mode.
-    pub fn set_grid_columns(&mut self, columns: usize, catalog: &[AppEntry]) {
+    pub fn set_grid_columns<'a>(&mut self, columns: usize, catalog: impl Into<CatalogView<'a>>) {
         self.grid_columns = columns.max(3);
         if self.layout.columns > 1 {
             self.set_browser_layout(
@@ -1060,10 +1070,10 @@ impl AppController {
     }
 
     pub fn page_navigation(&self, catalog: &[AppEntry]) -> PageNavigation {
-        self.page_navigation_for_count(self.visible_apps(catalog).len())
+        self.page_navigation_for_count(self.ordered_apps(catalog.into()).len())
     }
 
-    fn page_navigation_for_count(&self, visible_count: usize) -> PageNavigation {
+    pub(crate) fn page_navigation_for_count(&self, visible_count: usize) -> PageNavigation {
         PageNavigation {
             start: self.page_start(),
             capacity: self.layout.page_capacity(),
@@ -1073,17 +1083,16 @@ impl AppController {
 
     /// Return the current page in the active filter and sort order.
     pub fn visible_page<'a>(&self, catalog: &'a [AppEntry]) -> Vec<&'a AppEntry> {
-        let visible = self.visible_apps(catalog);
-        let start = self.page_start().min(visible.len());
-        let end = start
-            .saturating_add(self.layout.page_capacity())
-            .min(visible.len());
-        visible[start..end].to_vec()
+        self.ordered_apps(catalog.into())
+            .page(self.page_start(), self.layout.page_capacity())
+            .map(|(_, entry)| entry)
+            .collect()
     }
 
     /// Apply one logical input and keep the selected identity valid for the
     /// current visible catalog. Selection does not wrap at either end.
-    pub fn handle(&mut self, input: Input, catalog: &[AppEntry]) -> Action {
+    pub fn handle<'a>(&mut self, input: Input, catalog: impl Into<CatalogView<'a>>) -> Action {
+        let catalog = catalog.into();
         self.reconcile_selection(catalog);
         self.refresh_detail_scroll_limit(catalog);
 
@@ -1290,14 +1299,15 @@ impl AppController {
         self.handle_pointer_frame(target, None, activate, false, catalog)
     }
 
-    pub fn handle_pointer_frame(
+    pub fn handle_pointer_frame<'a>(
         &mut self,
         target: Option<PointerTarget>,
         pointer_y: Option<i16>,
         pressed: bool,
         held: bool,
-        catalog: &[AppEntry],
+        catalog: impl Into<CatalogView<'a>>,
     ) -> Action {
+        let catalog = catalog.into();
         if core::mem::replace(&mut self.ignore_pointer_once, false) {
             return Action::None;
         }
@@ -1332,10 +1342,14 @@ impl AppController {
                 self.handle_mii_picker(Input::Back)
             }
             (Screen::Browser, PointerTarget::App(index)) => {
-                let visible = self.visible_apps(catalog);
+                let visible = self.ordered_apps(catalog);
                 if let Some(entry) = visible.get(index) {
-                    self.selected_app = Some(entry.directory.clone());
-                    self.reconcile_selection(catalog);
+                    if self.selected_index != index
+                        || self.selected_app.as_deref() != Some(entry.directory.as_str())
+                    {
+                        self.selected_index = index;
+                        self.selected_app = Some(entry.directory.clone());
+                    }
                     if pressed {
                         return self.handle(Input::Confirm, catalog);
                     }
@@ -1479,7 +1493,7 @@ impl AppController {
         }
     }
 
-    fn handle_browser(&mut self, input: Input, catalog: &[AppEntry]) -> Action {
+    fn handle_browser(&mut self, input: Input, catalog: CatalogView<'_>) -> Action {
         match input {
             Input::Back => Action::OpenMiiPicker,
             Input::Home => {
@@ -1674,7 +1688,7 @@ impl AppController {
         }
     }
 
-    fn activate_option(&mut self, index: usize, catalog: &[AppEntry]) -> Action {
+    fn activate_option(&mut self, index: usize, catalog: CatalogView<'_>) -> Action {
         if index < crate::platform::storage::DEVICE_COUNT {
             self.pending_device = index as i32;
             self.device_reselected = true;
@@ -1729,7 +1743,7 @@ impl AppController {
         }
     }
 
-    fn handle_options(&mut self, input: Input, catalog: &[AppEntry]) -> Action {
+    fn handle_options(&mut self, input: Input, catalog: CatalogView<'_>) -> Action {
         match input {
             Input::Back | Input::OpenOptions => {
                 self.screen = Screen::Browser;
@@ -1920,8 +1934,8 @@ impl AppController {
         }
     }
 
-    fn move_selection(&mut self, catalog: &[AppEntry], forward: bool, step: usize) {
-        let visible = self.visible_apps(catalog);
+    fn move_selection(&mut self, catalog: CatalogView<'_>, forward: bool, step: usize) {
+        let visible = self.ordered_apps(catalog);
         if visible.is_empty() {
             self.selected_index = 0;
             self.selected_app = None;
@@ -1934,11 +1948,11 @@ impl AppController {
         } else {
             self.selected_index.saturating_sub(step)
         };
-        self.selected_app = Some(visible[self.selected_index].directory.clone());
+        self.selected_app = Some(visible.get(self.selected_index).unwrap().directory.clone());
     }
 
-    fn move_browser_edge(&mut self, catalog: &[AppEntry], forward: bool) -> Action {
-        let visible = self.visible_apps(catalog);
+    fn move_browser_edge(&mut self, catalog: CatalogView<'_>, forward: bool) -> Action {
+        let visible = self.ordered_apps(catalog);
         let target = edge_step(
             self.selected_index,
             visible.len(),
@@ -1951,7 +1965,7 @@ impl AppController {
         }
         let old_page = self.page_start();
         self.selected_index = target;
-        self.selected_app = Some(visible[target].directory.clone());
+        self.selected_app = Some(visible.get(target).unwrap().directory.clone());
         match self.page_start().cmp(&old_page) {
             core::cmp::Ordering::Less => Action::PreviousPage,
             core::cmp::Ordering::Greater => Action::NextPage,
@@ -1959,8 +1973,8 @@ impl AppController {
         }
     }
 
-    fn move_page(&mut self, catalog: &[AppEntry], forward: bool) -> Action {
-        let visible = self.visible_apps(catalog);
+    fn move_page(&mut self, catalog: CatalogView<'_>, forward: bool) -> Action {
+        let visible = self.ordered_apps(catalog);
         if visible.is_empty() {
             return Action::None;
         }
@@ -1979,7 +1993,7 @@ impl AppController {
             return Action::None;
         }
         self.selected_index = next_start;
-        self.selected_app = Some(visible[next_start].directory.clone());
+        self.selected_app = Some(visible.get(next_start).unwrap().directory.clone());
         if forward {
             Action::NextPage
         } else {
@@ -2010,7 +2024,7 @@ impl AppController {
         };
     }
 
-    fn refresh_detail_scroll_limit(&mut self, catalog: &[AppEntry]) {
+    fn refresh_detail_scroll_limit(&mut self, catalog: CatalogView<'_>) {
         if self.screen != Screen::AppDetails
             || self.detail_scroll_app.as_deref() == self.selected_app.as_deref()
         {
@@ -2033,11 +2047,17 @@ impl AppController {
         self.detail_scroll_app = self.selected_app.clone();
     }
 
-    fn reconcile_selection(&mut self, catalog: &[AppEntry]) {
-        let visible = self.visible_apps(catalog);
+    fn reconcile_selection(&mut self, catalog: CatalogView<'_>) {
+        let visible = self.ordered_apps(catalog);
         if visible.is_empty() {
             self.selected_index = 0;
             self.selected_app = None;
+            return;
+        }
+        if visible
+            .get(self.selected_index)
+            .is_some_and(|entry| self.selected_app.as_deref() == Some(entry.directory.as_str()))
+        {
             return;
         }
         if let Some(index) = self
@@ -2050,7 +2070,7 @@ impl AppController {
             // HBC focuses the first entry when the selected app is not in the
             // current filtered view or has disappeared from the catalog.
             self.selected_index = 0;
-            self.selected_app = Some(visible[self.selected_index].directory.clone());
+            self.selected_app = Some(visible.get(self.selected_index).unwrap().directory.clone());
         }
     }
 }

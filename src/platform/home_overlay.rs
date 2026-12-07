@@ -25,7 +25,7 @@ pub enum ScreenshotActionError<E> {
 }
 
 /// One production screenshot pipeline shared by HBC and application hosts.
-/// Storage is checked before the expensive EFB readback and rechecked by the
+/// Storage is checked before the framebuffer capture and encoding and rechecked by the
 /// caller's save backend when the bytes are committed.
 #[cfg(target_arch = "powerpc")]
 pub fn capture_and_save_screenshot<E>(
@@ -37,19 +37,19 @@ pub fn capture_and_save_screenshot<E>(
         return Err(ScreenshotActionError::NoStorage);
     }
     let image = video
-        .capture_efb_rgba()
+        .snapshot_display()
+        .and_then(|snapshot| snapshot.rgba())
         .map_err(ScreenshotActionError::Capture)?;
-    save_screenshot_image(&image, save)
+    save_screenshot_image(image, save)
 }
 
 /// Save an already captured browser frame with the normal screenshot encoder.
 #[cfg(target_arch = "powerpc")]
 pub fn save_screenshot_image<E>(
-    image: &crate::png::RgbaImage,
+    image: crate::png::RgbaImage,
     save: impl FnOnce(&[u8]) -> Result<alloc::string::String, E>,
 ) -> Result<alloc::string::String, ScreenshotActionError<E>> {
-    let bytes = crate::png::encode_rgba_png(image.width, image.height, &image.pixels)
-        .map_err(ScreenshotActionError::Encode)?;
+    let bytes = crate::png::encode_owned_rgba_png(image).map_err(ScreenshotActionError::Encode)?;
     save(&bytes).map_err(ScreenshotActionError::Save)
 }
 

@@ -15,11 +15,11 @@ mod display_startup;
 #[cfg(any(target_arch = "powerpc", test))]
 mod draw_state;
 pub mod home_overlay;
+#[cfg(any(target_arch = "powerpc", test))]
+mod icon_cache;
 pub mod input;
 pub mod lifecycle;
 pub mod nand;
-#[cfg(any(target_arch = "powerpc", test))]
-mod return_stub;
 #[cfg(target_arch = "powerpc")]
 pub mod network_config;
 pub mod network_restart;
@@ -29,11 +29,16 @@ pub mod network_scan;
 mod projection;
 #[cfg(target_arch = "powerpc")]
 pub mod renderer;
+#[cfg(any(target_arch = "powerpc", test))]
+mod return_stub;
 #[cfg(target_arch = "powerpc")]
 pub mod settings;
 #[cfg(target_arch = "powerpc")]
 pub mod startup;
-#[cfg(all(not(feature = "startup-diagnostics"), any(target_arch = "powerpc", test)))]
+#[cfg(all(
+    not(feature = "startup-diagnostics"),
+    any(target_arch = "powerpc", test)
+))]
 mod startup_feedback;
 #[cfg(any(target_arch = "powerpc", test))]
 mod startup_ipc;

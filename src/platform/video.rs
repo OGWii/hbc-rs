@@ -25,6 +25,16 @@ pub struct DisplaySnapshot {
 }
 
 impl DisplaySnapshot {
+    /// Build the HOME backdrop without allocating a linear RGBA frame.
+    pub fn gx_backdrop(&self) -> Result<GxRgba8Texture, crate::png::PngError> {
+        GxRgba8Texture::from_yuyv(
+            self.info.width,
+            self.info.height,
+            usize::from(self.info.width).next_multiple_of(16) * 2,
+            &self.bytes,
+        )
+    }
+
     pub fn rgba(&self) -> Result<crate::png::RgbaImage, VideoError> {
         let width = usize::from(self.info.width);
         let height = usize::from(self.info.height);
@@ -38,22 +48,14 @@ impl DisplaySnapshot {
             .ok_or(VideoError::InvalidCaptureDimensions)?;
         let mut pixels = alloc::vec::Vec::new();
         pixels
-            .try_reserve_exact(width * height * 4)
+            // Reserve the per-row PNG filter bytes so screenshot encoding
+            // can expand this buffer in place, without a second allocation.
+            .try_reserve_exact((width * 4 + 1) * height)
             .map_err(|_| VideoError::CaptureAllocation)?;
         for row in source.chunks_exact(stride) {
-            for &[y0, cb, y1, cr] in row[..width * 2].as_chunks::<4>().0 {
-                let cb = i32::from(cb) - 128;
-                let cr = i32::from(cr) - 128;
-                for y in [y0, y1] {
-                    // The same YUYV conversion as the Reborn overlay screenshot.
-                    let luma = 298 * (i32::from(y) - 16);
-                    let channel = |value: i32| ((luma + value + 128) >> 8).clamp(0, 255) as u8;
-                    pixels.extend_from_slice(&[
-                        channel(409 * cr),
-                        channel(-100 * cb - 208 * cr),
-                        channel(516 * cb),
-                        255,
-                    ]);
+            for &pair in row[..width * 2].as_chunks::<4>().0 {
+                for pixel in 0..2 {
+                    pixels.extend_from_slice(&crate::png::yuyv_pixel(pair, pixel));
                 }
             }
         }

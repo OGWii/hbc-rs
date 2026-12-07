@@ -15,8 +15,32 @@ const IDAT: [u8; 4] = *b"IDAT";
 const IEND: [u8; 4] = *b"IEND";
 const TRNS: [u8; 4] = *b"tRNS";
 
-/// Encode a bounded top-to-bottom RGBA image as a PNG using filter type zero.
+/// Encode a bounded top-to-bottom RGBA image as a compressed PNG.
 pub fn encode_rgba_png(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>, PngError> {
+    let (row_bytes, filtered_len) = screenshot_lengths(width, height, pixels.len())?;
+    let mut filtered = Vec::new();
+    filtered
+        .try_reserve_exact(filtered_len)
+        .map_err(|_| PngError::AllocationFailed)?;
+    filtered.extend_from_slice(pixels);
+    encode_png_in_place(width, height, row_bytes, filtered_len, filtered)
+}
+
+/// Encode the capture buffers in place to avoid a second full-screen input.
+#[cfg(target_arch = "powerpc")]
+pub(crate) fn encode_owned_rgba_png(image: RgbaImage) -> Result<Vec<u8>, PngError> {
+    let (row_bytes, filtered_len) =
+        screenshot_lengths(image.width, image.height, image.pixels.len())?;
+    encode_png_in_place(
+        image.width,
+        image.height,
+        row_bytes,
+        filtered_len,
+        image.pixels,
+    )
+}
+
+fn screenshot_lengths(width: u32, height: u32, len: usize) -> Result<(usize, usize), PngError> {
     const MAX_SCREENSHOT_DIMENSION: u32 = 1024;
     if width == 0
         || height == 0
@@ -25,42 +49,41 @@ pub fn encode_rgba_png(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>
     {
         return Err(PngError::InvalidDimensions);
     }
-    let row_bytes = usize::try_from(width)
-        .ok()
-        .and_then(|width| width.checked_mul(4))
-        .ok_or(PngError::InvalidDimensions)?;
-    let expected_len = row_bytes
-        .checked_mul(usize::try_from(height).map_err(|_| PngError::InvalidDimensions)?)
-        .ok_or(PngError::InvalidDimensions)?;
-    if pixels.len() != expected_len {
+    let row_bytes = width as usize * 4;
+    if len != row_bytes * height as usize {
         return Err(PngError::InvalidDimensions);
     }
+    Ok((row_bytes, (row_bytes + 1) * height as usize))
+}
 
-    let filtered_len = row_bytes
-        .checked_add(1)
-        .and_then(|scanline| scanline.checked_mul(height as usize))
-        .ok_or(PngError::InvalidDimensions)?;
-    let mut filtered = Vec::new();
+fn encode_png_in_place(
+    width: u32,
+    height: u32,
+    row_bytes: usize,
+    filtered_len: usize,
+    mut filtered: Vec<u8>,
+) -> Result<Vec<u8>, PngError> {
     filtered
-        .try_reserve_exact(filtered_len)
+        .try_reserve_exact(height as usize)
         .map_err(|_| PngError::AllocationFailed)?;
-    for row in pixels.chunks_exact(row_bytes) {
-        filtered.push(0);
-        filtered.extend_from_slice(row);
+    filtered.resize(filtered_len, 0);
+    for row in (0..height as usize).rev() {
+        let src = row * row_bytes;
+        let dst = row * (row_bytes + 1);
+        // Move backwards so each left-hand input pixel is still unfiltered.
+        for x in (0..row_bytes).rev() {
+            let left = x.checked_sub(4).map_or(0, |x| filtered[src + x]);
+            filtered[dst + 1 + x] = filtered[src + x].wrapping_sub(left);
+        }
+        filtered[dst] = 1; // PNG Sub filter
     }
-    let deflate_blocks = filtered.len().div_ceil(65_535);
-    let zlib_len = filtered_len
-        .checked_add(
-            deflate_blocks
-                .checked_mul(5)
-                .ok_or(PngError::InputTooLarge)?,
-        )
-        .and_then(|length| length.checked_add(6))
-        .ok_or(PngError::InputTooLarge)?;
-    let idat_len = u32::try_from(zlib_len).map_err(|_| PngError::InputTooLarge)?;
+
+    let bound = zlib_rs::compress_bound(filtered_len);
+    const INITIAL_COMPRESSED_LIMIT: usize = 384 * 1024;
+    let mut limit = bound.min(INITIAL_COMPRESSED_LIMIT);
     let mut output = Vec::new();
     output
-        .try_reserve_exact(zlib_len.checked_add(57).ok_or(PngError::InputTooLarge)?)
+        .try_reserve_exact(limit.checked_add(57).ok_or(PngError::InputTooLarge)?)
         .map_err(|_| PngError::AllocationFailed)?;
     output.extend_from_slice(PNG_SIGNATURE);
     let mut header = [0; 13];
@@ -68,39 +91,38 @@ pub fn encode_rgba_png(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>
     header[4..8].copy_from_slice(&height.to_be_bytes());
     header[8..13].copy_from_slice(&[8, 6, 0, 0, 0]);
     append_png_chunk(&mut output, &IHDR, &header)?;
-    output.extend_from_slice(&idat_len.to_be_bytes());
+
+    let offset = output.len();
+    output.extend_from_slice(&[0; 4]);
     output.extend_from_slice(&IDAT);
-    let mut crc = crc32fast::Hasher::new();
-    crc.update(&IDAT);
-    let zlib_header = [0x78, 0x01];
-    output.extend_from_slice(&zlib_header);
-    crc.update(&zlib_header);
-    let mut adler_a = 1u32;
-    let mut adler_b = 0u32;
-    let block_count = filtered.len().div_ceil(65_535);
-    for (index, block) in filtered.chunks(65_535).enumerate() {
-        let is_final = index + 1 == block_count;
-        let length = block.len() as u16;
-        let block_header = [
-            u8::from(is_final),
-            length as u8,
-            (length >> 8) as u8,
-            (!length) as u8,
-            ((!length) >> 8) as u8,
-        ];
-        output.extend_from_slice(&block_header);
-        output.extend_from_slice(block);
-        crc.update(&block_header);
-        crc.update(block);
-        for byte in block {
-            adler_a = (adler_a + u32::from(*byte)) % 65_521;
-            adler_b = (adler_b + adler_a) % 65_521;
+    let payload = output.len();
+    let length = loop {
+        output.resize(payload + limit, 0);
+        let (compressed, status) = zlib_rs::compress_slice(
+            &mut output[payload..],
+            &filtered,
+            zlib_rs::DeflateConfig::new(1),
+        );
+        match status {
+            zlib_rs::ReturnCode::Ok => break compressed.len(),
+            zlib_rs::ReturnCode::BufError if limit < bound => {
+                // Most UI captures fit the first allocation. High-entropy
+                // frames retry once with the compressor's advertised bound.
+                output.truncate(payload);
+                output
+                    .try_reserve_exact(bound.checked_add(16).ok_or(PngError::InputTooLarge)?)
+                    .map_err(|_| PngError::AllocationFailed)?;
+                limit = bound;
+            }
+            zlib_rs::ReturnCode::MemError => return Err(PngError::AllocationFailed),
+            _ => return Err(PngError::CompressionFailed),
         }
-    }
-    let adler = ((adler_b << 16) | adler_a).to_be_bytes();
-    output.extend_from_slice(&adler);
-    crc.update(&adler);
-    output.extend_from_slice(&crc.finalize().to_be_bytes());
+    };
+    output.truncate(payload + length);
+    let idat_len = u32::try_from(length).map_err(|_| PngError::InputTooLarge)?;
+    output[offset..offset + 4].copy_from_slice(&idat_len.to_be_bytes());
+    let crc = crc32fast::hash(&output[offset + 4..]);
+    output.extend_from_slice(&crc.to_be_bytes());
     append_png_chunk(&mut output, &IEND, &[])?;
     Ok(output)
 }
@@ -164,21 +186,53 @@ pub struct GxRgba8Texture {
 
 impl GxRgba8Texture {
     pub fn from_image(image: &RgbaImage) -> Result<Self, PngError> {
-        let width = u16::try_from(image.width).map_err(|_| PngError::InvalidTextureDimensions)?;
-        let height = u16::try_from(image.height).map_err(|_| PngError::InvalidTextureDimensions)?;
-        let tiled = to_gx_rgba8(image)?;
-        if tiled.len() % GX_TEXTURE_BLOCK_SIZE != 0 {
+        let (width, height) = rgba_dimensions(image)?;
+        Self::from_pixels(width, height, |x, y| {
+            let i = (y * usize::from(width) + x) * 4;
+            image.pixels[i..i + 4].try_into().unwrap()
+        })
+    }
+
+    /// Convert padded YUYV scanout directly into one owned GX texture.
+    #[cfg(any(test, target_arch = "powerpc"))]
+    pub(crate) fn from_yuyv(
+        width: u16,
+        height: u16,
+        stride: usize,
+        source: &[u8],
+    ) -> Result<Self, PngError> {
+        if width == 0
+            || height == 0
+            || !width.is_multiple_of(2)
+            || stride < usize::from(width) * 2
+            || stride
+                .checked_mul(usize::from(height))
+                .is_none_or(|len| len > source.len())
+        {
             return Err(PngError::InvalidTextureDimensions);
         }
+        Self::from_pixels(width, height, |x, y| {
+            let pair_offset = y * stride + (x / 2) * 4;
+            yuyv_pixel(
+                source[pair_offset..pair_offset + 4].try_into().unwrap(),
+                x % 2,
+            )
+        })
+    }
+
+    fn from_pixels(
+        width: u16,
+        height: u16,
+        pixel: impl FnMut(usize, usize) -> [u8; 4],
+    ) -> Result<Self, PngError> {
         let mut blocks = Vec::new();
         blocks
-            .try_reserve_exact(tiled.len() / GX_TEXTURE_BLOCK_SIZE)
+            .try_reserve_exact(gx_rgba8_len(width, height)? / GX_TEXTURE_BLOCK_SIZE)
             .map_err(|_| PngError::AllocationFailed)?;
-        for bytes in tiled.as_chunks::<GX_TEXTURE_BLOCK_SIZE>().0 {
-            let mut block = [0; GX_TEXTURE_BLOCK_SIZE];
-            block.copy_from_slice(bytes);
-            blocks.push(GxTextureBlock(block));
-        }
+        for_each_gx_tile(width, height, pixel, |ar, gb| {
+            blocks.push(GxTextureBlock(ar));
+            blocks.push(GxTextureBlock(gb));
+        });
         let texture = Self {
             width,
             height,
@@ -220,6 +274,16 @@ impl GxRgba8Texture {
 
 /// Decode an app icon with the exact dimensions used by the HBC channel.
 pub fn decode_hbc_app_icon(data: &[u8]) -> Result<GxRgba8Texture, PngError> {
+    GxRgba8Texture::from_image(&decode_hbc_app_icon_image(data)?)
+}
+
+/// Validate the complete PNG at catalog scan time without tiling a throwaway
+/// GX texture. The icon loader uses the same decode and dimension checks.
+pub(crate) fn validate_hbc_app_icon(data: &[u8]) -> Result<(), PngError> {
+    decode_hbc_app_icon_image(data).map(|_| ())
+}
+
+fn decode_hbc_app_icon_image(data: &[u8]) -> Result<RgbaImage, PngError> {
     let image = decode_png(
         data,
         PngLimits {
@@ -232,7 +296,7 @@ pub fn decode_hbc_app_icon(data: &[u8]) -> Result<GxRgba8Texture, PngError> {
     if image.width != HBC_APP_ICON_WIDTH || image.height != HBC_APP_ICON_HEIGHT {
         return Err(PngError::InvalidDimensions);
     }
-    GxRgba8Texture::from_image(&image)
+    Ok(image)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -254,6 +318,7 @@ pub enum PngError {
     InvalidScanline,
     InvalidPaletteIndex,
     AllocationFailed,
+    CompressionFailed,
     InvalidTextureDimensions,
 }
 
@@ -316,45 +381,85 @@ pub fn decode_png(data: &[u8], limits: PngLimits) -> Result<RgbaImage, PngError>
 
 /// Reorder RGBA8 pixels into GX's 4x4 tiled RGBA8 texture layout.
 pub fn to_gx_rgba8(image: &RgbaImage) -> Result<Vec<u8>, PngError> {
-    let width = usize::try_from(image.width).map_err(|_| PngError::InvalidTextureDimensions)?;
-    let height = usize::try_from(image.height).map_err(|_| PngError::InvalidTextureDimensions)?;
-    let expected_len = width
-        .checked_mul(height)
-        .and_then(|pixels| pixels.checked_mul(4))
-        .ok_or(PngError::InvalidTextureDimensions)?;
-    if image.width == 0 || image.height == 0 || image.pixels.len() != expected_len {
-        return Err(PngError::InvalidTextureDimensions);
-    }
-    let tiled_len = width
-        .checked_add(3)
-        .and_then(|width| (width & !3).checked_mul(height.checked_add(3)? & !3))
-        .and_then(|pixels| pixels.checked_mul(4))
-        .ok_or(PngError::InvalidTextureDimensions)?;
+    let (width, height) = rgba_dimensions(image)?;
     let mut output = Vec::new();
     output
-        .try_reserve_exact(tiled_len)
+        .try_reserve_exact(gx_rgba8_len(width, height)?)
         .map_err(|_| PngError::AllocationFailed)?;
+    for_each_gx_tile(
+        width,
+        height,
+        |x, y| {
+            let i = (y * usize::from(width) + x) * 4;
+            image.pixels[i..i + 4].try_into().unwrap()
+        },
+        |ar, gb| {
+            output.extend_from_slice(&ar);
+            output.extend_from_slice(&gb);
+        },
+    );
+    Ok(output)
+}
+
+fn rgba_dimensions(image: &RgbaImage) -> Result<(u16, u16), PngError> {
+    let width = u16::try_from(image.width).map_err(|_| PngError::InvalidTextureDimensions)?;
+    let height = u16::try_from(image.height).map_err(|_| PngError::InvalidTextureDimensions)?;
+    let len = usize::from(width)
+        .checked_mul(usize::from(height))
+        .and_then(|pixels| pixels.checked_mul(4));
+    if width == 0 || height == 0 || len != Some(image.pixels.len()) {
+        return Err(PngError::InvalidTextureDimensions);
+    }
+    Ok((width, height))
+}
+
+fn gx_rgba8_len(width: u16, height: u16) -> Result<usize, PngError> {
+    usize::from(width)
+        .next_multiple_of(4)
+        .checked_mul(usize::from(height).next_multiple_of(4))
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or(PngError::InvalidTextureDimensions)
+}
+
+fn for_each_gx_tile(
+    width: u16,
+    height: u16,
+    mut pixel: impl FnMut(usize, usize) -> [u8; 4],
+    mut write: impl FnMut([u8; GX_TEXTURE_BLOCK_SIZE], [u8; GX_TEXTURE_BLOCK_SIZE]),
+) {
+    let (width, height) = (usize::from(width), usize::from(height));
     for tile_y in (0..height).step_by(4) {
         for tile_x in (0..width).step_by(4) {
             // GX stores each 4x4 tile as an A/R plane followed by a G/B plane.
-            for [first, second] in [[3, 0], [1, 2]] {
-                for row in 0..4 {
-                    for column in 0..4 {
-                        let x = tile_x + column;
-                        let y = tile_y + row;
-                        let pair = if x < width && y < height {
-                            let offset = (y * width + x) * 4;
-                            [image.pixels[offset + first], image.pixels[offset + second]]
-                        } else {
-                            [0, 0]
-                        };
-                        output.extend_from_slice(&pair);
-                    }
+            let mut ar = [0; GX_TEXTURE_BLOCK_SIZE];
+            let mut gb = [0; GX_TEXTURE_BLOCK_SIZE];
+            for row in 0..4.min(height - tile_y) {
+                for column in 0..4.min(width - tile_x) {
+                    let [r, g, b, a] = pixel(tile_x + column, tile_y + row);
+                    let i = (row * 4 + column) * 2;
+                    ar[i..i + 2].copy_from_slice(&[a, r]);
+                    gb[i..i + 2].copy_from_slice(&[g, b]);
                 }
             }
+            write(ar, gb);
         }
     }
-    Ok(output)
+}
+
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) fn yuyv_pixel([y0, cb, y1, cr]: [u8; 4], pixel: usize) -> [u8; 4] {
+    let cb = i32::from(cb) - 128;
+    let cr = i32::from(cr) - 128;
+    let y = if pixel == 0 { y0 } else { y1 };
+    // The same YUYV conversion as the Reborn overlay screenshot.
+    let luma = 298 * (i32::from(y) - 16);
+    let channel = |value: i32| ((luma + value + 128) >> 8).clamp(0, 255) as u8;
+    [
+        channel(409 * cr),
+        channel(-100 * cb - 208 * cr),
+        channel(516 * cb),
+        255,
+    ]
 }
 
 fn parse_chunks(data: &[u8], limits: PngLimits) -> Result<Chunks, PngError> {
@@ -889,18 +994,41 @@ mod tests {
         assert_eq!(read_u32(&encoded, 16).unwrap(), 2);
         assert_eq!(read_u32(&encoded, 20).unwrap(), 1);
         assert_eq!(read_u32(&encoded, 29).unwrap(), 0xf422_7f8a);
-        assert_eq!(
-            &encoded[41..61],
-            &[
-                0x78, 0x01, 0x01, 0x09, 0x00, 0xf6, 0xff, 0x00, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc,
-                0xde, 0xf0, 0x0d, 0xa9, 0x04, 0x39,
-            ]
-        );
-        assert_eq!(read_u32(&encoded, 61).unwrap(), 0x5c51_6bba);
         let decoded = decode_png(&encoded, PngLimits::default()).unwrap();
         assert_eq!(decoded.width, 2);
         assert_eq!(decoded.height, 1);
         assert_eq!(decoded.pixels, pixels);
+    }
+
+    #[test]
+    fn screenshot_encoding_shrinks_flat_ui_frames_and_roundtrips() {
+        let mut pixels = alloc::vec![[85, 140, 180, 255]; 640 * 480].into_flattened();
+        pixels[640 * 4 * 239..640 * 4 * 241].fill(255);
+        let encoded = encode_rgba_png(640, 480, &pixels).unwrap();
+        assert!(encoded.len() < pixels.len() / 20);
+        assert_eq!(
+            decode_png(&encoded, PngLimits::default()).unwrap().pixels,
+            pixels
+        );
+    }
+
+    #[test]
+    fn screenshot_encoding_bounds_incompressible_frames() {
+        let mut seed = 0xac33_5482_u32;
+        let pixels: Vec<u8> = (0..640 * 480 * 4)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed as u8
+            })
+            .collect();
+        let encoded = encode_rgba_png(640, 480, &pixels).unwrap();
+        assert!(encoded.len() <= zlib_rs::compress_bound(pixels.len() + 480) + 57);
+        assert_eq!(
+            decode_png(&encoded, PngLimits::default()).unwrap().pixels,
+            pixels
+        );
     }
 
     #[test]
@@ -1062,6 +1190,51 @@ mod tests {
     }
 
     #[test]
+    fn tiles_yuyv_directly_with_chroma_stride_and_transparent_edge_padding() {
+        let rows: [[u8; 8]; 3] = [
+            [16, 128, 235, 128, 23, 24, 25, 26],
+            [81, 90, 81, 240, 27, 28, 29, 30],
+            [145, 54, 145, 34, 31, 32, 33, 34],
+        ];
+        let source = rows.as_flattened();
+        let expected = RgbaImage {
+            width: 2,
+            height: 3,
+            pixels: [
+                [0, 0, 0, 255],
+                [255, 255, 255, 255],
+                [255, 0, 0, 255],
+                [255, 0, 0, 255],
+                [0, 255, 1, 255],
+                [0, 255, 1, 255],
+            ]
+            .concat(),
+        };
+        let texture = GxRgba8Texture::from_yuyv(2, 3, 8, source).unwrap();
+        assert_eq!((texture.width, texture.height), (2, 3));
+        assert_eq!(texture.as_ptr() as usize & 31, 0);
+        assert_eq!(texture.as_bytes(), to_gx_rgba8(&expected).unwrap());
+    }
+
+    #[test]
+    fn yuyv_backdrop_rejects_invalid_or_incomplete_scanout() {
+        let bytes = [0; 24];
+        for (width, height, stride, source) in [
+            (0, 3, 8, &bytes[..]),
+            (2, 0, 8, &bytes[..]),
+            (3, 3, 8, &bytes[..]),
+            (2, 3, 3, &bytes[..]),
+            (2, 3, 8, &bytes[..23]),
+            (2, 3, usize::MAX, &bytes[..]),
+        ] {
+            assert!(matches!(
+                GxRgba8Texture::from_yuyv(width, height, stride, source),
+                Err(PngError::InvalidTextureDimensions)
+            ));
+        }
+    }
+
+    #[test]
     fn decodes_only_the_fixed_hbc_app_icon_dimensions() {
         let raw = vec![0; (1 + HBC_APP_ICON_WIDTH as usize * 4) * HBC_APP_ICON_HEIGHT as usize];
         let texture =
@@ -1074,6 +1247,16 @@ mod tests {
             decode_hbc_app_icon(&png(4, 4, 8, 6, 0, &[0; 68])),
             Err(PngError::InvalidDimensions)
         ));
+    }
+
+    #[test]
+    fn catalog_icon_validation_still_rejects_corrupt_pixels() {
+        let bytes = png(HBC_APP_ICON_WIDTH, HBC_APP_ICON_HEIGHT, 8, 6, 0, &[0; 12]);
+        assert!(validate_hbc_app_icon(&bytes).is_err());
+        assert_eq!(
+            validate_hbc_app_icon(&bytes),
+            decode_hbc_app_icon(&bytes).map(|_| ())
+        );
     }
 
     #[test]
