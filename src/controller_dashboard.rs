@@ -739,6 +739,7 @@ fn connection_failure_label(failure: ConnectionFailure) -> alloc::string::String
             Source::Reply => "Auth reply",
             Source::AuthenticationComplete => "Auth done",
             Source::SimplePairingComplete => "SSP done",
+            Source::Encryption => "Encryption",
             Source::Disconnect => "Auth disconnect",
             Source::Timeout => "Auth timeout",
         };
@@ -762,6 +763,12 @@ fn connection_failure_label(failure: ConnectionFailure) -> alloc::string::String
         return match failure.detail {
             ConnectionFailureDetail::Hci(code) => {
                 alloc::format!("{name}: {source} 0x{code:02X}, {step}, SSP {mode}.")
+            }
+            ConnectionFailureDetail::Timeout if trace.source == Source::Encryption => {
+                alloc::format!("{name}: Encryption timed out, SSP {mode}.")
+            }
+            ConnectionFailureDetail::InvalidReply if trace.source == Source::Encryption => {
+                alloc::format!("{name}: Encryption not enabled, SSP {mode}.")
             }
             _ => alloc::format!("{name}: {source}, {step}, SSP {mode}."),
         };
