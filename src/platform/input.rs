@@ -142,6 +142,92 @@ pub fn resume_usb_keyboard_after_handoff_failure() {
     usb_discovery::start();
 }
 
+/// Exercise the shipped USB handoff and browser input mapping with fake
+/// lists, descriptors and reports; never open a real USB device.
+#[cfg(all(target_arch = "powerpc", feature = "emulator-acceptance"))]
+pub(crate) fn usb_controller_hotplug_probe() -> i32 {
+    use crate::{
+        app::Screen,
+        catalog::{AppEntry, AppKind},
+        runtime::AppRuntime,
+    };
+    use ogc_controller::{UsbHotplugProbeStage::*, run_usb_hotplug_probe};
+
+    let mut runtime = AppRuntime::default();
+    runtime.replace_catalog(
+        (0..6)
+            .map(|index| AppEntry {
+                directory: alloc::format!("usb-probe-{index}"),
+                kind: AppKind::Dol,
+                size: 256,
+                has_icon: false,
+                metadata: None,
+            })
+            .collect(),
+    );
+    let _ = runtime.update(&InputFrame::default());
+    let mut stick_mapper = DigitalStickMapper::<MAX_CONTROLLERS>::new();
+    let result = run_usb_hotplug_probe(|stage, snapshot| {
+        let mut mapped = MappedInput::default();
+        map_additional_controllers(snapshot, &mut mapped, &mut stick_mapper)
+            .map_err(|_| "USB input mapping")?;
+        // An independent synthetic PAD navigation command must keep
+        // working both while IOS would own an old report and during close.
+        match stage {
+            WaitingForLateReport => map_pad(0x0008, &mut mapped.down),
+            WaitingForClose => map_pad(0x0004, &mut mapped.down),
+            _ => {}
+        }
+        let frame = InputFrame {
+            pressed: inputs(mapped.down),
+            held: inputs(mapped.held),
+            released: inputs(mapped.up),
+            ..InputFrame::default()
+        };
+        let expected = match stage {
+            InitialNeutral | WaitingForLateReport => 0,
+            Held | Detached | WaitingForClose | ReplugHeld | ReplugNeutral => 1,
+            ReplugPressed => 2,
+        };
+        if stage == Detached
+            && (!frame.released.contains(&Input::Down) || frame.held.contains(&Input::Down))
+        {
+            return Err("browser did not release unplugged direction");
+        }
+        if stage == ReplugHeld
+            && (frame.pressed.contains(&Input::Down) || frame.held.contains(&Input::Down))
+        {
+            return Err("held button from replacement escaped its neutral gate");
+        }
+        if stage == ReplugNeutral && frame.released.contains(&Input::Down) {
+            return Err("replugged connection-time hold emitted a stray release");
+        }
+        let _ = runtime.update(&frame);
+        if runtime.controller().screen != Screen::Browser
+            || runtime.controller().selected_index() != expected
+        {
+            ogc_system::report(format_args!(
+                "FAIL USB hotplug stage {stage:?}: browser selection {} expected {expected}\n",
+                runtime.controller().selected_index(),
+            ));
+            return Err("browser was not responsive to expected input");
+        }
+        Ok(())
+    });
+    match result {
+        Ok(()) => {
+            ogc_system::report(format_args!(
+                "PASS simulated USB detach, late completion, close, replug and browser input\n"
+            ));
+            0
+        }
+        Err(failure) => {
+            ogc_system::report(format_args!("FAIL simulated USB hotplug: {failure}\n"));
+            -1
+        }
+    }
+}
+
 /// Exercise the shipped decoder and input merge, without submitting USB I/O.
 #[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
 pub(crate) fn usb_keyboard_mapping_probe() -> i32 {

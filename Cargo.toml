@@ -11,7 +11,7 @@ path = "src/bin/emulator_acceptance.rs"
 required-features = ["emulator-acceptance"]
 
 [features]
-emulator-acceptance = []
+emulator-acceptance = ["ogc-controller/usb-hotplug-probe"]
 startup-diagnostics = ["dep:ogc-report-protocol"]
 startup-conf-first = ["startup-diagnostics"]
 startup-framebuffer-probe = ["startup-diagnostics"]

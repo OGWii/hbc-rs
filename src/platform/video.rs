@@ -174,7 +174,7 @@ impl VideoSystem {
         pixels
             .try_reserve_exact(byte_len)
             .map_err(|_| VideoError::CaptureAllocation)?;
-        if !unsafe { ogc_gx::finish_frame_and_wait() } {
+        if !wait_for_gx("capture_gx") {
             return Err(VideoError::GxDrawTimeout);
         }
         for y in 0..height {
@@ -269,10 +269,11 @@ impl VideoSystem {
 
     /// Once the first XFB is queued, wait for its next scanout boundary.
     pub fn wait_for_scanout(&self) -> Result<(), VideoError> {
+        let started = ogc_lwp::sys::now_ticks();
         if wait_for_retrace() {
             Ok(())
         } else {
-            report_wait_failure("post_copy_vi");
+            report_wait_failure("post_copy_vi", started);
             Err(VideoError::ViPostCopyRetraceTimeout)
         }
     }
@@ -480,7 +481,7 @@ impl VideoSystem {
         }
         #[cfg(feature = "startup-diagnostics")]
         super::diagnostics::runtime_stage(2048, "PRESENT GX WAIT START");
-        if !unsafe { ogc_gx::finish_frame_and_wait() } {
+        if !wait_for_gx("draw_gx") {
             if trace {
                 ogc_system::report(format_args!("HBC: first GX draw wait timed out\n"));
             }
@@ -488,7 +489,6 @@ impl VideoSystem {
             if trace {
                 super::diagnostics::mark("GX DRAW WAIT FAILED");
             }
-            report_wait_failure("draw_gx");
             return Err(VideoError::GxDrawTimeout);
         }
         #[cfg(feature = "startup-diagnostics")]
@@ -508,11 +508,12 @@ impl VideoSystem {
         }
         #[cfg(feature = "startup-diagnostics")]
         super::diagnostics::runtime_stage(8192, "PRESENT VI WAIT START");
+        let retrace_started = ogc_lwp::sys::now_ticks();
         if !wait_for_retrace() {
             if trace {
                 ogc_system::report(format_args!("HBC: first pre-copy VI retrace timed out\n"));
             }
-            report_wait_failure("pre_copy_vi");
+            report_wait_failure("pre_copy_vi", retrace_started);
             return Err(VideoError::ViRetraceTimeout);
         }
         #[cfg(feature = "startup-diagnostics")]
@@ -538,7 +539,7 @@ impl VideoSystem {
             ogc_system::report(format_args!("HBC: first XFB copy queued\n"));
             ogc_system::report(format_args!("HBC: first XFB copy wait starting\n"));
         }
-        if !unsafe { ogc_gx::finish_frame_and_wait() } {
+        if !wait_for_gx("copy_gx") {
             if trace {
                 ogc_system::report(format_args!("HBC: first XFB copy wait timed out\n"));
             }
@@ -546,7 +547,6 @@ impl VideoSystem {
             if trace {
                 super::diagnostics::mark("GX COPY WAIT FAILED");
             }
-            report_wait_failure("copy_gx");
             return Err(VideoError::GxCopyTimeout);
         }
         if trace {
@@ -952,11 +952,24 @@ fn wait_for_retrace() -> bool {
     )
 }
 
-fn report_wait_failure(stage: &str) {
+/// Direct frame and screenshot callers share one diagnostic boundary. On
+/// failure, log while the old VI/CP state is intact, before any GX abort.
+fn wait_for_gx(stage: &'static str) -> bool {
+    let started = ogc_lwp::sys::now_ticks();
+    // SAFETY: All callers own the initialized GX producer.
+    let completed = unsafe { ogc_gx::finish_frame_and_wait() };
+    if !completed {
+        report_wait_failure(stage, started);
+    }
+    completed
+}
+
+fn report_wait_failure(stage: &str, started: u64) {
+    let elapsed_ticks = ogc_lwp::sys::now_ticks().wrapping_sub(started);
     let gx = ogc_gx::pipeline_snapshot();
     let vi = ogc_video::read_register_snapshot();
     ogc_system::report(format_args!(
-        "HBC_UI_EVENT v=1 name=video_wait_timeout stage={stage} retraces={} black_requested={} gx={gx:x?} vi={vi:x?}\n",
+        "HBC_UI_EVENT v=1 name=video_wait_timeout stage={stage} elapsed_ticks={elapsed_ticks} retraces={} black_requested={} gx={gx:x?} vi={vi:x?}\n",
         ogc_video::retrace_count(),
         ogc_video::snapshot().black,
     ));
@@ -982,8 +995,9 @@ pub fn shutdown() {
     ogc_video::set_black(true);
     ogc_video::flush();
     for _ in 0..4 {
+        let started = ogc_lwp::sys::now_ticks();
         if !wait_for_retrace() {
-            report_wait_failure("shutdown_vi");
+            report_wait_failure("shutdown_vi", started);
             break;
         }
     }

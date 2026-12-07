@@ -1454,7 +1454,15 @@ fn run_hbc(
                 }
             }
             #[cfg(not(feature = "startup-diagnostics"))]
-            hbc_rs::platform::video::shutdown();
+            {
+                // Never start another frame after losing GX completion; DMA
+                // may still own resources until the shutdown sequence stops it.
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=presentation_aborted error={_error:?} first_frame={}\n",
+                    u8::from(first_frame),
+                ));
+                hbc_rs::platform::video::shutdown();
+            }
             return -4;
         }
         if fade_alpha.is_some() {
