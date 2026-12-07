@@ -292,7 +292,13 @@ fn run_hbc(
     hbc_rs::platform::wiiload::initialize_transfer_style(ogc_lwp::sys::now_ticks() as u32);
     #[cfg(not(feature = "startup-conf-first"))]
     start_wiiload_receiver(&mut startup);
+    use hbc_rs::render::BlackFade;
     let mut display_ready = false;
+    let mut fade_step = if cfg!(feature = "startup-diagnostics") {
+        BlackFade::FromBlack.frames()
+    } else {
+        0
+    };
     let mut init_duration_ms = None;
     let mut frames_since_storage_scan = 0u8;
     let mut pending_zip: Option<(Vec<u8>, String)> = None;
@@ -400,6 +406,12 @@ fn run_hbc(
             startup.apply_native_mii(&video);
         }
         if let Some(result) = startup.poll_selected_theme() {
+            if result.is_ok() && display_ready && !cfg!(feature = "startup-diagnostics") {
+                // Do not black out the display while the worker can still
+                // stall in storage or decode. Fade only a completed change.
+                fade_out_if_visible(Some(&video), "theme");
+                fade_step = 0;
+            }
             report_local_theme_result(&mut startup, result);
         }
         startup.poll_icon_load();
@@ -417,6 +429,7 @@ fn run_hbc(
                     startup.runtime_mut().finish_executable_loading();
                     let ios_policy = image.ios_policy;
                     if let Err(notice) = transfer_executable(
+                        display_ready.then_some(&video),
                         &mut startup,
                         image.bytes,
                         image.plan,
@@ -694,7 +707,9 @@ fn run_hbc(
                 hbc_rs::platform::lifecycle::ExitRequest::PowerOff => ogc_system::SYS_POWEROFF,
                 hbc_rs::platform::lifecycle::ExitRequest::Restart => ogc_system::SYS_RESTART,
             };
-            if let Err(message) = exit_to_system(&mut startup, reset) {
+            if let Err(message) =
+                exit_to_system(display_ready.then_some(&video), &mut startup, reset)
+            {
                 startup
                     .runtime_mut()
                     .show_notice_with_kind(&message, hbc_rs::app::NoticeKind::Error);
@@ -765,6 +780,11 @@ fn run_hbc(
                     Ok(hbc_rs::wiiload_zip::WiiloadZipClassification::Theme { .. }) => {
                         match startup.start_received_zip(payload.data) {
                             Ok(()) => {
+                                if display_ready && !cfg!(feature = "startup-diagnostics") {
+                                    // The previous theme still occupies the displayed XFB.
+                                    fade_out_if_visible(Some(&video), "theme");
+                                    fade_step = 0;
+                                }
                                 hbc_rs::platform::wiiload::record_upload_result("theme", None, "");
                                 ogc_system::report(format_args!("HBC: received theme applied\n"));
                             }
@@ -810,6 +830,7 @@ fn run_hbc(
                 match plan {
                     Ok(plan) => {
                         if let Err(notice) = transfer_executable(
+                            display_ready.then_some(&video),
                             &mut startup,
                             hbc_rs::loader::LaunchSource::from_vec(payload.data),
                             plan,
@@ -890,20 +911,28 @@ fn run_hbc(
         if first_frame {
             ogc_system::report(format_args!("HBC: first controller scan complete\n"));
         }
-        hbc_rs::platform::wiiload::merge_remote_input(&mut remote_input, &mut frame);
-        let _ = hbc_rs::platform::wiiload::merge_reborn_keys(
-            &mut reborn_keys,
-            matches!(
-                startup.runtime().controller().screen,
-                hbc_rs::app::Screen::MainMenu | hbc_rs::app::Screen::MiiPlayground
-            ),
-            &mut frame,
-        );
-        if let Some(snapshot) = controller_snapshot {
-            let can_open = matches!(
-                startup.runtime().controller().screen,
-                hbc_rs::app::Screen::Browser | hbc_rs::app::Screen::MainMenu
+        let fade_alpha = BlackFade::FromBlack.alpha(fade_step);
+        if fade_alpha.is_some() {
+            // Poll physical hardware but defer remote input acknowledgments
+            // and do not dispatch controls until the visible scene is ready.
+            frame = hbc_rs::platform::input::InputFrame::default();
+        } else {
+            hbc_rs::platform::wiiload::merge_remote_input(&mut remote_input, &mut frame);
+            let _ = hbc_rs::platform::wiiload::merge_reborn_keys(
+                &mut reborn_keys,
+                matches!(
+                    startup.runtime().controller().screen,
+                    hbc_rs::app::Screen::MainMenu | hbc_rs::app::Screen::MiiPlayground
+                ),
+                &mut frame,
             );
+        }
+        if let Some(snapshot) = controller_snapshot {
+            let can_open = fade_alpha.is_none()
+                && matches!(
+                    startup.runtime().controller().screen,
+                    hbc_rs::app::Screen::Browser | hbc_rs::app::Screen::MainMenu
+                );
             #[cfg(not(feature = "legacy-main-menu"))]
             let can_open = can_open && browser_presented && deferred_exit.is_none();
             if update_controller_dashboard(&mut controller_dashboard, &snapshot, can_open) {
@@ -913,7 +942,8 @@ fn run_hbc(
             frame = hbc_rs::platform::input::InputFrame::default();
         }
         #[cfg(not(feature = "legacy-main-menu"))]
-        let home_action = if browser_presented
+        let home_action = if fade_alpha.is_none()
+            && browser_presented
             && deferred_exit.is_none()
             && startup.runtime().controller().screen == hbc_rs::app::Screen::Browser
             && (controller_dashboard.is_open() || frame.pressed.contains(&hbc_rs::app::Input::Home))
@@ -1184,6 +1214,9 @@ fn run_hbc(
         if controller_dashboard.is_open() {
             scene = controller_dashboard_scene(&mut controller_dashboard, startup.logical_width());
         }
+        if let Some(alpha) = fade_alpha {
+            scene.dim_to_black(alpha);
+        }
         if first_frame {
             ogc_system::report(format_args!("HBC: first GX scene drawing starting\n"));
         }
@@ -1212,7 +1245,7 @@ fn run_hbc(
             ogc_system::report(format_args!("HBC: frame rendering failed: {error:?}\n"));
             #[cfg(feature = "startup-diagnostics")]
             if hbc_rs::platform::diagnostics::fail("GX RENDER ERROR")
-                && let Err(message) = exit_to_system(&mut startup, ogc_system::SYS_RESTART)
+                && let Err(message) = exit_to_system(None, &mut startup, ogc_system::SYS_RESTART)
             {
                 hbc_rs::platform::diagnostics::fail(&message);
             }
@@ -1230,7 +1263,7 @@ fn run_hbc(
                 hbc_rs::platform::diagnostics::test_square_origin(info.width, info.height)
             else {
                 if hbc_rs::platform::diagnostics::fail("GX TEST RECT BOUNDS")
-                    && let Err(message) = exit_to_system(&mut startup, ogc_system::SYS_RESTART)
+                    && let Err(message) = exit_to_system(None, &mut startup, ogc_system::SYS_RESTART)
                 {
                     hbc_rs::platform::diagnostics::fail(&message);
                 }
@@ -1256,7 +1289,7 @@ fn run_hbc(
             .is_err()
             {
                 if hbc_rs::platform::diagnostics::fail("GX TEST RECT ERROR")
-                    && let Err(message) = exit_to_system(&mut startup, ogc_system::SYS_RESTART)
+                    && let Err(message) = exit_to_system(None, &mut startup, ogc_system::SYS_RESTART)
                 {
                     hbc_rs::platform::diagnostics::fail(&message);
                 }
@@ -1278,7 +1311,7 @@ fn run_hbc(
                 }
                 Err(_) => {
                     if hbc_rs::platform::diagnostics::fail("GX EFB READBACK TIMEOUT")
-                        && let Err(message) = exit_to_system(&mut startup, ogc_system::SYS_RESTART)
+                        && let Err(message) = exit_to_system(None, &mut startup, ogc_system::SYS_RESTART)
                     {
                         hbc_rs::platform::diagnostics::fail(&message);
                     }
@@ -1350,7 +1383,9 @@ fn run_hbc(
             if let Some(reset) = reset {
                 // A successful reset never returns. Never publish completed
                 // before the hardware has actually changed execution state.
-                if let Err(mut message) = exit_to_system(&mut startup, reset) {
+                if let Err(mut message) =
+                    exit_to_system(display_ready.then_some(&video), &mut startup, reset)
+                {
                     if hbc_rs::platform::wiiload::status()
                         == hbc_rs::wiiload::ReceiverStatus::Stopped
                     {
@@ -1399,7 +1434,8 @@ fn run_hbc(
         }
         #[cfg(not(feature = "legacy-main-menu"))]
         {
-            browser_presented = !controller_dashboard.is_open()
+            browser_presented = fade_alpha.is_none()
+                && !controller_dashboard.is_open()
                 && screen_after_input == hbc_rs::app::Screen::Browser;
         }
         if let Err(_error) = unsafe { video.present() } {
@@ -1412,7 +1448,7 @@ fn run_hbc(
                     _ => "GX DRAW DONE TIMEOUT",
                 };
                 if hbc_rs::platform::diagnostics::fail(message)
-                    && let Err(message) = exit_to_system(&mut startup, ogc_system::SYS_RESTART)
+                    && let Err(message) = exit_to_system(None, &mut startup, ogc_system::SYS_RESTART)
                 {
                     hbc_rs::platform::diagnostics::fail(&message);
                 }
@@ -1420,6 +1456,14 @@ fn run_hbc(
             #[cfg(not(feature = "startup-diagnostics"))]
             hbc_rs::platform::video::shutdown();
             return -4;
+        }
+        if fade_alpha.is_some() {
+            fade_step += 1;
+            if fade_step == BlackFade::FromBlack.frames() {
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=display_fade direction=in state=complete frames={fade_step}\n"
+                ));
+            }
         }
         #[cfg(feature = "startup-diagnostics")]
         hbc_rs::platform::diagnostics::runtime_stage(128, "RUNTIME GX PRESENT DONE");
@@ -1451,7 +1495,7 @@ fn run_hbc(
                 }
                 if !video.framebuffer_has_test_square() {
                     if hbc_rs::platform::diagnostics::fail("GX TEST SQUARE MISSING")
-                        && let Err(message) = exit_to_system(&mut startup, ogc_system::SYS_RESTART)
+                        && let Err(message) = exit_to_system(None, &mut startup, ogc_system::SYS_RESTART)
                     {
                         hbc_rs::platform::diagnostics::fail(&message);
                     }
@@ -1493,7 +1537,7 @@ fn run_hbc(
             ogc_system::report(format_args!("HBC: first queued framebuffer scanout failed: {error:?}\n"));
             #[cfg(feature = "startup-diagnostics")]
             if hbc_rs::platform::diagnostics::fail("VI FRAME RETRACE TIMEOUT")
-                && let Err(message) = exit_to_system(&mut startup, ogc_system::SYS_RESTART)
+                && let Err(message) = exit_to_system(None, &mut startup, ogc_system::SYS_RESTART)
             {
                 hbc_rs::platform::diagnostics::fail(&message);
             }
@@ -1556,7 +1600,7 @@ fn run_hbc(
         hbc_rs::platform::diagnostics::runtime_stage(512, "RUNTIME WORKER SLICE DONE");
         #[cfg(feature = "startup-diagnostics")]
         if hbc_rs::platform::diagnostics::sample_frame()
-            && let Err(message) = exit_to_system(&mut startup, ogc_system::SYS_RESTART)
+            && let Err(message) = exit_to_system(None, &mut startup, ogc_system::SYS_RESTART)
         {
             hbc_rs::platform::diagnostics::fail(&message);
         }
@@ -1946,6 +1990,7 @@ fn run_hbc(
                         );
                         continue;
                     }
+                    fade_out_if_visible(display_ready.then_some(&video), "bootmii");
                     if ogc_ios::launch_new_ios(254) < 0 {
                         // WPAD and storage are already stopped. Return to the
                         // System Menu instead of leaving HBC without input.
@@ -1955,7 +2000,9 @@ fn run_hbc(
                     hbc_rs::platform::video::shutdown();
                     reset_system(reset);
                 }
-                if let Err(message) = exit_to_system(&mut startup, reset) {
+                if let Err(message) =
+                    exit_to_system(display_ready.then_some(&video), &mut startup, reset)
+                {
                     startup
                         .runtime_mut()
                         .show_notice_with_kind(&message, hbc_rs::app::NoticeKind::Error);
@@ -2452,6 +2499,7 @@ enum ExecutableOrigin {
 
 #[cfg(target_arch = "powerpc")]
 fn transfer_executable(
+    video: Option<&hbc_rs::platform::video::VideoSystem>,
     startup: &mut hbc_rs::platform::startup::WiiStartup,
     bytes: hbc_rs::loader::LaunchSource,
     plan: hbc_rs::loader::LoadPlan,
@@ -2507,6 +2555,7 @@ fn transfer_executable(
         }
         return Err(message);
     }
+    fade_out_if_visible(video, "application");
     ogc_system::report(format_args!("HBC: transferring executable control\n"));
     hbc_rs::platform::video::shutdown();
     unsafe { hbc_rs::loader::transfer_control(launch, ios_policy) }
@@ -2514,6 +2563,7 @@ fn transfer_executable(
 
 #[cfg(target_arch = "powerpc")]
 fn exit_to_system(
+    video: Option<&hbc_rs::platform::video::VideoSystem>,
     startup: &mut hbc_rs::platform::startup::WiiStartup,
     reset: u32,
 ) -> Result<(), String> {
@@ -2521,6 +2571,7 @@ fn exit_to_system(
         .map_err(|error| format!("Could not save settings. System exit stopped: {error:?}."))?;
     prepare_services_for_handoff(startup, hbc_rs::platform::lifecycle::Handoff::SystemExit)
         .map_err(|error| format!("{error}. System exit stopped."))?;
+    fade_out_if_visible(video, "exit");
     hbc_rs::platform::video::shutdown();
     // A reset that returns did not complete. Report it to the terminal caller.
     ogc_system::report(format_args!(
@@ -2529,6 +2580,25 @@ fn exit_to_system(
     // Video shutdown disabled GP FIFO reads. Do not resume drawing if a
     // terminal system reset unexpectedly returns to this runtime.
     reset_system(reset)
+}
+
+#[cfg(target_arch = "powerpc")]
+fn fade_out_if_visible(video: Option<&hbc_rs::platform::video::VideoSystem>, reason: &str) {
+    if cfg!(feature = "startup-diagnostics") {
+        return;
+    }
+    let Some(video) = video else { return };
+    ogc_system::report(format_args!(
+        "HBC_UI_EVENT v=1 name=display_fade direction=out state=start reason={reason}\n"
+    ));
+    match hbc_rs::platform::renderer::fade_display_to_black(video) {
+        Ok(()) => ogc_system::report(format_args!(
+            "HBC_UI_EVENT v=1 name=display_fade direction=out state=complete reason={reason} frames=32\n"
+        )),
+        Err(error) => ogc_system::report(format_args!(
+            "HBC: display fade skipped for {reason}: {error:?}\n"
+        )),
+    }
 }
 
 #[cfg(target_arch = "powerpc")]

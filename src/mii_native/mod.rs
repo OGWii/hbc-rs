@@ -4,6 +4,8 @@ use crate::{mii_playground::Style, png::RgbaImage, render::Rect};
 use alloc::vec::Vec;
 
 pub(crate) mod authored_body;
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) mod avatar;
 mod face;
 mod geometry;
 pub(crate) mod motion;
@@ -184,6 +186,7 @@ pub(crate) struct Draw {
     pub bounds: Rect,
     pub head_only: bool,
     pub browser_avatar: bool,
+    pub browser_pointer: Option<[f32; 2]>,
 }
 
 #[derive(Clone, Copy)]

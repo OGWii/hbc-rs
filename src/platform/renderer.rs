@@ -83,7 +83,74 @@ pub unsafe fn draw_frame<'a>(
     );
     video.begin_frame();
     unsafe { draw_background(video, frame, theme)? };
-    unsafe { draw_contents(video, frame, icon_texture, theme, true) }
+    unsafe {
+        draw_contents(video, frame, icon_texture, theme, true)?;
+        draw_black_overlay(video, frame.black_overlay_alpha)
+    }
+}
+
+unsafe fn draw_black_overlay(video: &VideoSystem, alpha: u8) -> Result<(), VideoError> {
+    if alpha == 0 {
+        return Ok(());
+    }
+    let info = video.info();
+    unsafe {
+        video.draw_solid_rect(
+            0.0,
+            0.0,
+            f32::from(info.width),
+            f32::from(info.height),
+            ogc_gx::GxColor {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: alpha,
+            },
+        )
+    }
+}
+
+/// Fade the last completely presented view to black, above the entire image.
+/// If the transition cannot be rendered, normal handoff can still continue.
+pub fn fade_display_to_black(video: &VideoSystem) -> Result<(), VideoError> {
+    use crate::render::BlackFade;
+    let backdrop = video
+        .snapshot_display()?
+        .gx_backdrop()
+        .map_err(VideoError::Texture)?;
+    let info = video.info();
+    let fade = BlackFade::ToBlack;
+    for frame in 0..fade.frames() {
+        let Some(alpha) = fade.alpha(frame) else {
+            break;
+        };
+        video.begin_frame();
+        // Draw the original image on every frame. Repeatedly darkening the
+        // previous XFB would compound alpha and reach black too soon.
+        let result = unsafe {
+            video
+                .draw_texture(
+                    &backdrop,
+                    0.0,
+                    0.0,
+                    f32::from(info.width),
+                    f32::from(info.height),
+                )
+                .and_then(|()| draw_black_overlay(video, alpha))
+                .and_then(|()| video.present())
+        };
+        if let Err(error) = result {
+            // GX may still reference our texture. The same failure in the
+            // ordinary frame loop is terminal: quiesce before reusing any
+            // graphics memory, and do not attempt another fade.
+            ogc_system::report(format_args!(
+                "HBC: display fade rendering failed: {error:?}\n"
+            ));
+            super::video::shutdown();
+            ogc_system::exit(-4);
+        }
+    }
+    Ok(())
 }
 
 /// Draw HOME over a saved framebuffer, or a solid background if capture failed.

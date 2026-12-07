@@ -1,0 +1,18 @@
+{
+  "success": true,
+  "cases": [
+    {
+      "case": "fade-child-handoff",
+      "success": true,
+      "result": 0
+    }
+  ],
+  "marks": [
+    "name=display_fade direction=out state=start reason=application",
+    "name=display_fade direction=out state=complete reason=application frames=32",
+    "HBC: transferring executable control",
+    "name=gx_shutdown cp_control=0000",
+    "name=startup_scanout"
+  ],
+  "dol_sha256": "129001724a411dcbe1831b862d02ccbcccddb3c11324c5d486ad6ae25bafb7c9"
+}

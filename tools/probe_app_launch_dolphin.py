@@ -227,7 +227,9 @@ def run(args, size):
         )
         try:
             wait_for(process, log, rb"storage scan applied: volume=Some\(Sd\), apps=1\b")
-            if args.expect_network_stop_timeout:
+            if args.expect_fade:
+                wait_for(process, log, rb"name=display_fade direction=in state=complete frames=31")
+            if args.expect_network_stop_timeout or args.expect_fade:
                 wait_for(process, log, rb"Wiiload receiver state changed to Listening")
             os.write(fifo, b"PRESS Z\n")
             time.sleep(.8)
@@ -258,7 +260,22 @@ def run(args, size):
     validated = timing(data, b"HBC: selected executable read and validated", retry_offset)
     transfer = timing(data, b"HBC: transferring executable control")
     first_child_frame = timing(data, b"name=startup_scanout", after_transfer)
+    fade_result = {}
+    if args.expect_fade:
+        startup_end = b"name=display_fade direction=in state=complete frames=31"
+        fade_start = b"name=display_fade direction=out state=start reason=application"
+        fade_end = b"name=display_fade direction=out state=complete reason=application frames=32"
+        ordered = [data.find(marker) for marker in (
+            startup_end, b"HBC: reading selected executable", fade_start, fade_end,
+            b"HBC: transferring executable control", b"name=gx_shutdown",
+        )]
+        if any(offset < 0 for offset in ordered) or ordered != sorted(ordered):
+            raise AssertionError(f"Unexpected fade or GX handoff ordering: {ordered}")
+        fade_result["fade_in_frames"] = 31
+        fade_result["fade_out_frames"] = 32
+        fade_result["fade_out_ms"] = (timing(data, fade_end) - timing(data, fade_start)) % 3_600_000
     return {
+        **fade_result,
         "bytes": size, "sd_sha256": sd_sha,
         "network_stop_timeout_retried": args.expect_network_stop_timeout,
         "read_timeout_retried": args.expect_read_timeout,
@@ -281,6 +298,8 @@ def main():
                         help="Make the synthetic child execute sc before its normal entry")
     parser.add_argument("--verify-legacy-vector", action="store_true",
                         help="Require the exact legacy cache-sync vector before executing sc")
+    parser.add_argument("--expect-fade", action="store_true",
+                        help="Wait for the Reborn startup fade and verify the launch exit fade")
     fault = parser.add_mutually_exclusive_group()
     fault.add_argument("--expect-network-stop-timeout", action="store_true",
                         help="Use a launch-cleanup-validation DOL and assert refusal, then retry")

@@ -132,6 +132,8 @@ def main():
     mode.add_argument('--network-scan', choices=['normal', 'delayed'],
                       help='Verify Scan Networks and listener recovery with emulated input')
     mode.add_argument('--mii-carry', action='store_true', help='Exercise A+B carry with an emulated Wii Remote and working IR')
+    mode.add_argument('--mii-swap', choices=['with-fx', 'no-fx'],
+                      help='Exercise native browser idle and Mii switching with generated assets')
     mode.add_argument('--native-mii', action='store_true',
                       help='Expect an SD native Mii resource and capture browser/playground/picker')
     parser.add_argument('--mii-motion-source', choices=['sd', 'authored', 'builtin', 'invalid'],
@@ -187,9 +189,13 @@ def main():
         remote_config = config / 'WiimoteNew.ini'
         with remote_config.open('a') as config_file:
             config_file.write('IR/Hide = 1\n')
+    if args.mii_swap:
+        (config / 'WiimoteNew.ini').write_text(''.join(
+            f'[Wiimote{index}]\nSource = 0\n' for index in range(1, 5)))
     (config / 'GCPadNew.ini').write_text(
         '[GCPad1]\nDevice = Pipe/0/hbc-ui-remote\nButtons/B = `Button B`\n'
-        'Triggers/R = `Button R`\nD-Pad/Right = `Button D_RIGHT`\n')
+        'Triggers/R = `Button R`\nD-Pad/Right = `Button D_RIGHT`\n'
+        + ('Buttons/A = `Button A`\n' if args.mii_swap else ''))
     (config / 'Logger.ini').write_text(
         '[Options]\nWriteToFile=True\nWriteToConsole=True\nVerbosity=4\n[Logs]\nOSREPORT=True\n')
     configure_capture_profile(profile)
@@ -206,7 +212,7 @@ def main():
              *aspect],
             stdout=log, stderr=log, env=dict(os.environ, XDG_CACHE_HOME=str(out / 'cache')))
         try:
-            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan)
+            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap)
             if hashlib.sha256(args.dol.read_bytes()).hexdigest() != dol_hash:
                 raise RuntimeError('The DOL changed during the probe')
             result['dol_sha256'] = dol_hash
@@ -221,7 +227,7 @@ def main():
             os.close(pipe)
 
 
-def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan):
+def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap):
     def log_text():
         return log_path.read_text(errors='replace')
 
@@ -573,6 +579,83 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
                 {'case': action_case, 'success': True, 'result': 0},
                 {'case': 'mii-playground-native-poses', 'success': True, 'result': 0},
             ], 'after': read_services()}
+
+    if mii_swap:
+        from PIL import Image
+
+        def press(button, target=None):
+            offset = len(log_text())
+            os.write(pipe, f'PRESS {button}\n'.encode())
+            time.sleep(.24)
+            os.write(pipe, f'RELEASE {button}\n'.encode())
+            if target:
+                wait(target, offset)
+            return offset
+
+        def choose():
+            offset = press('A')
+            wait('name=mii_picker_view open=0', offset)
+            wait('name=mii_choice status=session_only', offset)
+            press('B')  # Dismiss the expected direct-DOL settings notice.
+            return offset
+
+        def shirt_pixels(name, orange=False):
+            # This fixture's model has a red torso. Compare its silhouette,
+            # not the animated blue bubbles, and never use a user Mii.
+            with Image.open(out / (name + '.png')) as image:
+                image = image.convert('RGB')
+                width, height = image.size
+                return {
+                    (x, y) for y in range(int(.40 * height), int(.85 * height))
+                    for x in range(int(.01 * width), int(.21 * width))
+                    if (rgb := image.getpixel((x, y)))[0] > 100
+                    and (0.42 * rgb[0] < rgb[1] < 0.70 * rgb[0] and rgb[2] < 0.35 * rgb[0]
+                         if orange else rgb[0] > rgb[1] * 1.6 and rgb[0] > rgb[2] * 1.5)
+                }
+
+        wait('name=mii_native_assets ok=1')
+        wait('name=mii_native_model ok=1')
+        if mii_swap == 'with-fx':
+            wait('name=mii_fx_file ok=1')
+        elif 'name=mii_fx_file ok=1' in log_text():
+            raise RuntimeError('Expected no effect archive')
+        wait('name=display_fade direction=in state=complete frames=31')
+        snap('mii-browser-idle')
+        time.sleep(4.2)
+        snap('mii-browser-wave')
+        idle, wave = shirt_pixels('mii-browser-idle'), shirt_pixels('mii-browser-wave')
+        if min(len(idle), len(wave)) < 20 or len(idle ^ wave) < 20:
+            raise RuntimeError('Expected a moving native browser figure')
+        marker = 'name=mii_change_poof source=sd count='
+        if marker in log_text():
+            raise RuntimeError('First browser Mii emitted switch smoke')
+
+        press('B', 'name=mii_picker_view open=1 entries=20')
+        choose()
+        time.sleep(.45)  # Let the browser render again before checking same-choice smoke.
+        if marker in log_text():
+            raise RuntimeError('Choosing the same Mii emitted switch smoke')
+        press('B', 'name=mii_picker_view open=1 entries=20')
+        press('D_RIGHT', 'name=mii_picker_view open=1 entries=20 page=1 pages=2 portraits=15 focus=1')
+        offset = choose()
+        if mii_swap == 'with-fx':
+            wait(marker, offset, timeout=4)
+            if log_text().count(marker) != 1:
+                raise RuntimeError('Expected exactly one switch smoke event')
+        elif marker in log_text():
+            raise RuntimeError('Switch smoke played without an effect archive')
+        time.sleep(.08)  # Allow the emitted GX frame to reach scanout.
+        snap('mii-browser-switched')
+        before = len(shirt_pixels('mii-browser-idle', orange=True))
+        after = len(shirt_pixels('mii-browser-switched', orange=True))
+        if after < 50 or after < 2 * before:
+            raise RuntimeError(f'Expected the next fixture Mii’s orange shirt, got {before} → {after}')
+
+        return {'success': True, 'cases': [
+            {'case': 'native-mii-browser-swap-' + mii_swap, 'success': True, 'result': 0},
+        ], 'changed_silhouette_pixels': len(idle ^ wave), 'switch_smoke': marker in log_text(),
+                'orange_torso_pixels': [before, after],
+                'after': read_services()}
 
     if native_mii:
         wait('name=mii_native_assets ok=1')

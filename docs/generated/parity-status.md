@@ -6,10 +6,10 @@ C Reborn revision: `b6d3535c8d98a2ec9aad5c66926db688ca6c0595` (local source edit
 Coverage describes the recorded Rust implementation. Review and verification are separate:
 a build or host test does not prove source parity or real Wii behavior.
 
-Tracked areas: **451** — implemented: **43**, partial: **391**, open: **0**, out of scope: **17**.
+Tracked areas: **454** — implemented: **43**, partial: **394**, open: **0**, out of scope: **17**.
 
-Source review: **417 reviewed**, **0 pending**, **17 need follow-up**, **17 excluded**.
-Dolphin tested: **389**. Explicit hardware-pending state: **21**. This is not a count of every item needing hardware; see each next step.
+Source review: **420 reviewed**, **0 pending**, **17 need follow-up**, **17 excluded**.
+Dolphin tested: **392**. Explicit hardware-pending state: **21**. This is not a count of every item needing hardware; see each next step.
 
 | ID | Area | C reference | Rust reference | Coverage | Review | Verification | Next step |
 |---|---|---|---|---|---|---|---|
@@ -464,6 +464,9 @@ Dolphin tested: **389**. Explicit hardware-pending state: **21**. This is not a 
 | HBC-MII-MOTION-FALLBACK-01 | Built-in fallback for rejected SD movements | `reborn-sdk:mii/miibody.c#int mii_body_attach` | `src/mii_native/motion.rs#pub fn attach` | partial | source_reviewed | dolphin_tested | Malformed body archives leave built-in styling and moves available. Rust-only moves are also visible after an authored list. |
 | HBC-MII-MDL0-01 | Original Mii body mesh, skeleton and environment | `reborn-sdk:mii/miibody.c#static int read_model` | `src/mii_native/authored_body.rs#pub(crate) fn parse` | partial | source_reviewed | dolphin_tested | Synthetic 8-joint and 72-triangle model is accepted by C and Rust, with optional I8 environment data. No original-asset or full GX shader/shadow verification. |
 | HBC-MII-FX-01 | Mii animation face cues and optional SD particles | `reborn:source/avatar.c#static void effects` | `src/mii_fx.rs#pub(crate) fn particles` | partial | source_reviewed | dolphin_tested | Synthetic Run dust and Catnap textures and supported curves exercised. NW4R child emitters, flipbooks, complete blend/force curves and validation with original effects remain open. |
+| HBC-UI-FADE-01 | Full-screen startup and handoff fades | `reborn:source/view.c#void view_fade` | `src/render.rs#pub enum BlackFade` | partial | source_reviewed | dolphin_tested | Matches the 31/32-frame alpha schedule. C dialog slides are separate; verify physical display transitions. |
+| HBC-MII-BROWSER-MOTION-01 | Browser avatar idle animation and pointer gaze | `reborn:source/avatar.c#avatar_frame` | `src/mii_native/avatar.rs#pub(crate) fn pose` | partial | source_reviewed | dolphin_tested | Synthetic assets cover browser motion; verify the appearance of a real SD pack on Wii. |
+| HBC-MII-BROWSER-SWAP-01 | Optional dust on a different visible browser Mii | `reborn:source/avatar.c#static void effects` | `src/mii_native/avatar.rs#pub(crate) fn observe_visible_id` | partial | source_reviewed | dolphin_tested | Verify the optional three-effect pack and visual timing independently on Wii. |
 
 ## State definitions
 

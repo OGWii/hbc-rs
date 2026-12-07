@@ -22,6 +22,34 @@ pub const LOGICAL_WIDTH: u16 = 640;
 pub const WIDE_LOGICAL_WIDTH: u16 = 852;
 pub const LOGICAL_HEIGHT: u16 = 480;
 
+/// Linear full-screen transitions from Reborn's `view_fade`. Frame zero
+/// already applies the first ±8 step; the unfaded scene follows frame 30.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BlackFade {
+    FromBlack,
+    ToBlack,
+}
+
+impl BlackFade {
+    pub const fn frames(self) -> u8 {
+        match self {
+            Self::FromBlack => 31,
+            Self::ToBlack => 32,
+        }
+    }
+
+    pub fn alpha(self, frame: u8) -> Option<u8> {
+        if frame >= self.frames() {
+            return None;
+        }
+        let step = (u16::from(frame) + 1) * 8;
+        Some(match self {
+            Self::FromBlack => (255 - step) as u8,
+            Self::ToBlack => step.min(255) as u8,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Color {
     pub red: u8,
@@ -131,6 +159,7 @@ pub struct Frame {
     pub(crate) native_mii: Option<crate::mii_native::Draw>,
     pub(crate) native_mii_thumbnails: Vec<crate::mii_native::Draw>,
     pub(crate) hide_logo: bool,
+    pub(crate) black_overlay_alpha: u8,
     pub commands: Vec<FrameCommand>,
     pub hit_targets: Vec<HitTarget>,
     /// Decorative bubbles from the animated HBC background.
@@ -868,6 +897,12 @@ fn draw_home_gradient(frame: &mut Frame, bounds: Rect, stops: [Rgba; 4]) {
 }
 
 impl Frame {
+    /// Dim the finished image, above every widget and cursor. Hit targets and
+    /// scene layout are unchanged.
+    pub fn dim_to_black(&mut self, alpha: u8) {
+        self.black_overlay_alpha = alpha;
+    }
+
     /// Resolve pending memos with the font face used by the production renderer.
     pub fn resolve_memos(
         &mut self,
@@ -938,6 +973,11 @@ impl Frame {
 
     /// Add a compact native cursor above the frame's existing artwork.
     pub fn pointer_cursor(&mut self, x: f32, y: f32, dragging: bool) {
+        if let Some(native) = &mut self.native_mii
+            && native.browser_avatar
+        {
+            native.browser_pointer = Some([x, y]);
+        }
         let bounds = rect(x - 48.0, y - 48.0, 96.0, 96.0);
         self.theme_art(
             rect(bounds.x + 2.0, bounds.y + 4.0, bounds.width, bounds.height),
@@ -1771,6 +1811,7 @@ fn draw_browser_avatar(frame: &mut Frame, entry: &crate::mii_picker::MiiEntry, b
         bounds,
         head_only: false,
         browser_avatar: true,
+        browser_pointer: None,
     });
     fit_mii_mesh(frame, bounds);
 }
@@ -1844,6 +1885,7 @@ fn draw_mii_playground(
             bounds: origin,
             head_only: style.icon,
             browser_avatar: false,
+            browser_pointer: None,
         });
         fit_mii_mesh(frame, origin);
         if !style.icon {
@@ -2117,6 +2159,7 @@ pub fn browser_frame_with_storage_scan<'a>(
                     bounds: rect(x + 30.0, y, 40.0, 32.0),
                     head_only: true,
                     browser_avatar: false,
+                    browser_pointer: None,
                 });
                 draw_mii_portrait(&mut frame, x + 50.0, y, entry.appearance);
                 frame.commands[marker] = FrameCommand::MiiThumbnail {
@@ -2144,6 +2187,7 @@ pub fn browser_frame_with_storage_scan<'a>(
                     bounds: rect(preview_x - 46.0, 280.0, 92.0, 105.0),
                     head_only: false,
                     browser_avatar: false,
+                    browser_pointer: None,
                 });
                 frame.commands.push(FrameCommand::MiiPreview);
             }
@@ -4844,5 +4888,44 @@ mod tests {
         let all_fragments = animation.tick(LOGICAL_WIDTH, 720, None);
         assert!(all_fragments.len() >= 20);
         assert!(all_fragments.len() <= 180);
+    }
+}
+
+
+#[cfg(test)]
+mod black_fade_tests {
+    use super::{BlackFade, Frame};
+
+    #[test]
+    fn black_fades_match_reborn_steps() {
+        let fade_in = BlackFade::FromBlack;
+        assert_eq!(fade_in.frames(), 31);
+        assert_eq!(fade_in.alpha(0), Some(247));
+        assert_eq!(fade_in.alpha(15), Some(127));
+        assert_eq!(fade_in.alpha(30), Some(7));
+        assert_eq!(fade_in.alpha(31), None);
+        let fade_out = BlackFade::ToBlack;
+        assert_eq!(fade_out.frames(), 32);
+        assert_eq!(fade_out.alpha(0), Some(8));
+        assert_eq!(fade_out.alpha(15), Some(128));
+        assert_eq!(fade_out.alpha(30), Some(248));
+        assert_eq!(fade_out.alpha(31), Some(255));
+        assert_eq!(fade_out.alpha(32), None);
+        for fade in [fade_in, fade_out] {
+            assert_eq!(fade.alpha(u8::MAX), None);
+        }
+    }
+
+    #[test]
+    fn fade_mask_does_not_change_scene_commands_or_targets() {
+        let mut frame = Frame::default();
+        frame.pointer_cursor(31.0, 42.0, false);
+        let before = frame.clone();
+        frame.dim_to_black(247);
+        assert_eq!(frame.black_overlay_alpha, 247);
+        assert_eq!(frame.commands, before.commands);
+        assert_eq!(frame.hit_targets, before.hit_targets);
+        frame.dim_to_black(0);
+        assert_eq!(frame, before);
     }
 }

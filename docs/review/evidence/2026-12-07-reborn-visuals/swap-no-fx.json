@@ -1,0 +1,21 @@
+{
+  "success": true,
+  "cases": [
+    {
+      "case": "native-mii-browser-swap-no-fx",
+      "success": true,
+      "result": 0
+    }
+  ],
+  "changed_silhouette_pixels": 619,
+  "switch_smoke": false,
+  "orange_torso_pixels": [
+    0,
+    2252
+  ],
+  "after": {
+    "wiiload": "listening",
+    "network_starts": 1
+  },
+  "dol_sha256": "129001724a411dcbe1831b862d02ccbcccddb3c11324c5d486ad6ae25bafb7c9"
+}

@@ -3,6 +3,7 @@ use crate::{
     mii_native::{
         self as native, Draw, Model, RawMii, Resource, Texture, Vertex,
         authored_body::{self, Joint, Transform},
+        avatar::BrowserAvatar,
         motion,
     },
     png::GxRgba8Texture,
@@ -150,8 +151,7 @@ pub(super) struct Renderer {
     reported_body: bool,
     reported_fx: Option<motion::Cue>,
     reported_poof: bool,
-    browser_id: Option<[u8; 8]>,
-    avatar_poof_at: Option<u64>,
+    browser: BrowserAvatar,
 }
 
 impl Renderer {
@@ -166,8 +166,7 @@ impl Renderer {
             reported_body: false,
             reported_fx: None,
             reported_poof: false,
-            browser_id: None,
-            avatar_poof_at: None,
+            browser: BrowserAvatar::default(),
         }
     }
 
@@ -230,7 +229,20 @@ impl Renderer {
         };
         let side = usize::from(native::is_female(&d.raw));
         let bank = self.res.motions.0[side].as_ref();
-        let sd_animation = d.style.authored.and_then(|(cue, millis)| {
+        let browser_now = d.browser_avatar.then(super::network_restart::now_ms);
+        let browser_pose = browser_now.map(|now| {
+            let wait_available = self.res.bodies[side].is_some()
+                && prepared.authored.is_some()
+                && bank.is_some_and(|bank| bank.animation_info(motion::Cue::Wait, 0).is_some());
+            let greet_ms = wait_available
+                .then(|| bank?.animation_info(motion::Cue::Wave, 0))
+                .flatten()
+                .map(|(_, _, frames, _)| (u64::from(frames) * 1000).div_ceil(60));
+            self.browser
+                .pose(now, d.bounds, d.browser_pointer, wait_available, greet_ms)
+        });
+        let requested_style = browser_pose.map_or(d.style, |pose| pose.style);
+        let sd_animation = requested_style.authored.and_then(|(cue, millis)| {
             let (name, elapsed_ms, frames, looping) = bank?.animation_info(cue, millis)?;
             Some(crate::mii_fx::Animation {
                 name,
@@ -242,7 +254,7 @@ impl Renderer {
         // The original body stays visible for Rust-only poses/moves when
         // the archive supplies an idle animation. CHR0-only packs still use
         // the simpler body, and invalid assets never block the menu.
-        let mut rig = d.style;
+        let mut rig = requested_style;
         let actual = if !d.head_only {
             self.res.bodies[side]
                 .as_ref()
@@ -269,7 +281,7 @@ impl Renderer {
             }
         }
         self.reported_body = actual.is_some();
-        let mut style = d.style;
+        let mut style = requested_style;
         if let Some(bank) = bank {
             let (posed, cue) = bank.apply(style);
             if actual.is_none() {
@@ -285,7 +297,7 @@ impl Renderer {
             self.reported_cue = cue;
         }
         let animation = sd_animation.or_else(|| {
-            d.style
+            requested_style
                 .authored
                 .map(|(cue, at)| crate::mii_fx::Animation::for_cue(cue, at))
         });
@@ -304,7 +316,12 @@ impl Renderer {
         }
         let model = &prepared.model;
         let center = d.bounds.x + d.bounds.width / 2.;
-        let foot = d.bounds.y + d.bounds.height - 3.;
+        let bob = if actual.is_none() {
+            browser_pose.map_or(0., |pose| pose.bob)
+        } else {
+            0.
+        };
+        let foot = d.bounds.y + d.bounds.height - 3. - bob;
         let (ratio, perspective) = if let Some(actual) = actual.as_ref() {
             // C's avatar_draw camera: a 20 degree vertical field of view,
             // center at half the model height, and 4% framing margin.
@@ -335,7 +352,7 @@ impl Renderer {
             [
                 style.yaw,
                 0.,
-                if actual.is_some() && d.style.authored.is_some() {
+                if actual.is_some() && requested_style.authored.is_some() {
                     0.
                 } else {
                     style.lean
@@ -343,13 +360,17 @@ impl Renderer {
             ]
         });
         let head = Matrix::new([
-            if d.head_only { style.yaw } else { 0. },
-            if actual.is_none() || style.explicit_head || d.style.authored.is_none() {
+            if d.head_only {
+                style.yaw
+            } else {
+                browser_pose.map_or(0., |pose| pose.head_yaw)
+            },
+            if actual.is_none() || style.explicit_head || requested_style.authored.is_none() {
                 -style.pitch
             } else {
                 0.
             },
-            if actual.is_none() || style.explicit_head || d.style.authored.is_none() {
+            if actual.is_none() || style.explicit_head || requested_style.authored.is_none() {
                 -style.roll
             } else {
                 0.
@@ -450,26 +471,19 @@ impl Renderer {
             gx::set_z_comp_loc(gx::GX_TRUE);
             gx::set_alpha_compare(gx::GX_ALWAYS, 0, 0, gx::GX_ALWAYS, 0);
         }
-        let poof = if d.browser_avatar {
+        let poof = browser_now.and_then(|now| {
             let id = d.raw[0x18..0x20].try_into().unwrap();
-            let now = super::network_restart::now_ms();
-            if let Some(previous) = self.browser_id.replace(id)
-                && previous != id
-            {
-                self.avatar_poof_at = Some(now);
+            if self.browser.observe_visible_id(id, now) {
+                self.reported_poof = false;
             }
-            self.avatar_poof_at
-                .map(|start| now.saturating_sub(start))
-                .filter(|&elapsed| elapsed < 2_000)
-        } else {
-            None
-        };
+            self.browser.smoke_elapsed(now)
+        });
         if let Some(fx) = self.res.effects.as_ref() {
             let head_world = actual
                 .as_ref()
                 .map_or([0., offset, 0.], |actual| actual.head([0.; 3], [0.; 3]).0);
             let head_world = root.apply(head_world);
-            let count = draw_effects(
+            let (count, smoke_count) = draw_effects(
                 video,
                 fx,
                 animation,
@@ -490,12 +504,12 @@ impl Renderer {
                     ));
                     self.reported_fx = Some(cue);
                 }
-                if poof.is_some() && !self.reported_poof {
-                    ogc_system::report(format_args!(
-                        "HBC_UI_EVENT v=1 name=mii_change_poof source=sd count={count}\n"
-                    ));
-                    self.reported_poof = true;
-                }
+            }
+            if smoke_count > 0 && !self.reported_poof {
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=mii_change_poof source=sd count={smoke_count}\n"
+                ));
+                self.reported_poof = true;
             }
         }
         if animation.is_none() {
@@ -828,7 +842,7 @@ fn draw_effects(
     head_top: f32,
     figure_height: f32,
     poof: Option<u64>,
-) -> usize {
+) -> (usize, usize) {
     use crate::mii_fx::{Anchor, Particle};
     let draw = |p: Particle| {
         let (x, y) = match p.anchor {
@@ -865,5 +879,5 @@ fn draw_effects(
         }
     };
     let regular = fx.particles(animation, landing, head_only, draw);
-    regular + poof.map_or(0, |elapsed| fx.poof(elapsed, draw))
+    (regular, poof.map_or(0, |elapsed| fx.poof(elapsed, draw)))
 }
