@@ -1,12 +1,16 @@
 # Development results
 
-## Wii test: absent controller
+## Wii test: controller and Mii notice
 
 The user reported that the normal HBC `b07f7a6` DOL built with libogc-rs
 `2eb6e14` opened its browser on the Wii at 192.168.2.3. The user then
-reported a crash while testing a controller that was not present or plugged
-in. The controller type, exact action, crash screen and cause are not yet
-known. The DOL SHA-256 was
+initially reported a crash while testing a controller that was not present
+or plugged in. The user then described selecting a Mii, seeing the notice
+`Mii selected for this session. Settings cannot be saved here.`, and the
+screen freezing after pressing B. The relation between the two reports,
+controller type and cause are not yet established. The user also observed
+what looked like a Wi-Fi connection; the photo does not verify connectivity.
+The DOL SHA-256 was
 `0a772b16fc831b6a84e72084d19dcbbd597ed14ed70c32184e049ca1a871c45e`.
 
 ## Wii test: application load, HOME backdrop and device buttons
