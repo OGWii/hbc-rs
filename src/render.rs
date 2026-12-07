@@ -524,7 +524,7 @@ pub struct HomeOverlayStatus<'a> {
     pub ios: &'a str,
     pub network: &'a str,
     pub clock: &'a str,
-    pub batteries: [Option<u8>; 4],
+    pub players: [crate::controller_dashboard::HomePlayer; 4],
 }
 
 /// Render the shared HOME policy at the current logical viewport size.
@@ -775,16 +775,16 @@ pub fn home_overlay_animated_frame(
         );
         let mut right = f32::from(logical_width) - 30.0;
         let top = (y + 10) as f32;
-        for (index, level) in status.batteries.iter().enumerate().rev() {
-            right -= if level.is_some() { 76.0 } else { 48.0 };
-            let color = if level.is_some() {
-                Color::rgb(127, 196, 224)
-            } else {
-                MUTED
+        use crate::controller_dashboard::HomePlayer;
+        for (index, player) in status.players.into_iter().enumerate().rev() {
+            let (level, color) = match player {
+                HomePlayer::Connected { battery } => (battery, Color::rgb(127, 196, 224)),
+                HomePlayer::Empty => (None, MUTED),
             };
+            right -= if level.is_some() { 76.0 } else { 48.0 };
             frame.text(right, top, &format!("P{}", index + 1), 1.0, color, 2);
             if let Some(level) = level {
-                let bars = u16::from(*level).min(208).div_ceil(52);
+                let bars = u16::from(level).min(208).div_ceil(52);
                 for bar in 0..4u16 {
                     frame.fill(
                         rect(right + 25.0 + f32::from(bar) * 6.0, top + 3.0, 4.0, 10.0),
@@ -3126,7 +3126,7 @@ mod tests {
             ios: "IOS58",
             network: "Connected",
             clock: "12:00",
-            batteries: [None; 4],
+            players: Default::default(),
         };
         let settled = home_overlay_frame(&overlay, LOGICAL_WIDTH, None, &status);
         let leaving = home_overlay_animated_frame(&overlay, LOGICAL_WIDTH, None, &status, 0, -220);
@@ -3152,6 +3152,35 @@ mod tests {
     }
 
     #[test]
+    fn home_player_lights_can_be_lit_without_a_battery_gauge() {
+        use super::*;
+        use crate::controller_dashboard::HomePlayer::*;
+        let mut overlay = crate::home_overlay_app::AppHomeOverlay::default();
+        overlay.configure_hbc(false);
+        overlay.open_programmatically().unwrap();
+        let mut status = HomeOverlayStatus {
+            version: "1.1.3",
+            ios: "",
+            network: "",
+            clock: "12:00",
+            players: [Connected { battery: None }, Empty, Empty, Empty],
+        };
+        let wired = home_overlay_frame(&overlay, LOGICAL_WIDTH, None, &status);
+        let player = |frame: &Frame, name| frame.text_runs.iter()
+            .find(|run| run.value == name).unwrap().color;
+        let active = Color::rgb(127, 196, 224);
+        assert_eq!(player(&wired, "P1"), active);
+        assert_eq!(player(&wired, "P2"), MUTED);
+
+        status.players[1] = Connected { battery: Some(104) };
+        let mixed = home_overlay_frame(&overlay, LOGICAL_WIDTH, None, &status);
+        assert_eq!(player(&mixed, "P1"), active);
+        assert_eq!(player(&mixed, "P2"), active);
+        assert_eq!(player(&mixed, "P3"), MUTED);
+        assert_eq!(mixed.fills.len(), wired.fills.len() + 4);
+    }
+
+    #[test]
     fn home_strip_transition_moves_chrome_and_labels_with_the_focus_glow() {
         use super::*;
         let mut overlay = crate::home_overlay_app::AppHomeOverlay::default();
@@ -3162,7 +3191,7 @@ mod tests {
             ios: "",
             network: "",
             clock: "12:00",
-            batteries: [None; 4],
+            players: Default::default(),
         };
         let settled = home_overlay_frame(&overlay, LOGICAL_WIDTH, None, &status);
         let entering = home_overlay_animated_frame(&overlay, LOGICAL_WIDTH, None, &status, 28, 0);

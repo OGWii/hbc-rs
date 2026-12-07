@@ -4030,8 +4030,7 @@ fn run_home_overlay(
                         ios: &ios,
                         network: &network,
                         clock: &clock,
-                        batteries: dashboard.slots().map(|slot| {
-                            let channel = slot.and_then(hbc_rs::controller_dashboard::wii_remote_channel)?;
+                        players: dashboard.home_players(|channel| {
                             remotes[usize::from(channel)]
                                 .then(|| wpad_sys::battery_level(i32::from(channel)))
                         }),

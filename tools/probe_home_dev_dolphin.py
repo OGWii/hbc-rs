@@ -113,6 +113,26 @@ def bare_pointer_pixels(path):
             'y': round(sum(y for _, y in white) / len(white)), 'white_pixels': len(white)}
 
 
+def verify_player_lights(path, mixed):
+    """Read the actual HOME footer glyphs on the 4:3 stock-theme fixture."""
+    from PIL import Image
+
+    with Image.open(path) as screenshot:
+        pixels = screenshot.convert('RGB').resize((640, 480))
+    x_positions = (390, 438, 514, 562) if mixed else (418, 466, 514, 562)
+    cyan, dim = (127, 196, 224), (87, 111, 132)
+    counts = []
+    for index, x in enumerate(x_positions):
+        label = (pixels.getpixel((column, row))
+                 for row in range(394, 414) for column in range(x - 1, x + 23))
+        target = cyan if index < (2 if mixed else 1) else dim
+        matching = sum(max(abs(c - t) for c, t in zip(pixel, target)) <= 16 for pixel in label)
+        if matching < 4:
+            raise AssertionError(f'P{index + 1} did not render the expected color: {matching} pixels')
+        counts.append(matching)
+    return counts
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('dol', 'out', 'sd', 'mii'):
@@ -136,6 +156,8 @@ def main():
                       help='Exercise native browser idle and Mii switching with generated assets')
     mode.add_argument('--native-mii', action='store_true',
                       help='Expect an SD native Mii resource and capture browser/playground/picker')
+    mode.add_argument('--player-lights', choices=['wired', 'mixed'],
+                      help='Check rendered player lights for wired and mixed controller rosters')
     parser.add_argument('--mii-motion-source', choices=['sd', 'authored', 'builtin', 'invalid'],
                         help='Check the expected source during --mii-movements')
     parser.add_argument('--clock-restart-overlap', action='store_true',
@@ -186,26 +208,28 @@ def main():
             'IR/Hide = H\n'
             f'Extension = {"None" if args.wii_ir else "Nunchuk"}\n'
         )
-    if not (args.remote_reset or args.mii_carry or args.wii_ir or args.network_scan):
+    if not (args.remote_reset or args.mii_carry or args.wii_ir or args.network_scan
+            or args.player_lights == 'mixed'):
         ini.write_text(ini.read_text().replace('Wiimote1 = 1', 'Wiimote1 = 0'))
-    if args.network_scan or args.debugger:
+    if args.network_scan or args.debugger or args.player_lights == 'mixed':
         # Exercise button focus, not the emulated IR cursor's hit target.
         remote_config = config / 'WiimoteNew.ini'
         with remote_config.open('a') as config_file:
             config_file.write('IR/Hide = 1\n')
-    if args.mii_swap:
+    if args.mii_swap or args.player_lights == 'wired':
         (config / 'WiimoteNew.ini').write_text(''.join(
             f'[Wiimote{index}]\nSource = 0\n' for index in range(1, 5)))
     (config / 'GCPadNew.ini').write_text(
         '[GCPad1]\nDevice = Pipe/0/hbc-ui-remote\nButtons/B = `Button B`\n'
         'Triggers/R = `Button R`\nD-Pad/Right = `Button D_RIGHT`\n'
-        + ('Buttons/A = `Button A`\n' if args.mii_swap else ''))
+        + ('Buttons/A = `Button A`\n' if args.mii_swap or args.player_lights else '')
+        + ('Buttons/Start = `Button START`\nButtons/Z = `Button Z`\n' if args.player_lights else ''))
     (config / 'Logger.ini').write_text(
         '[Options]\nWriteToFile=True\nWriteToConsole=True\nVerbosity=4\n[Logs]\nOSREPORT=True\n')
     configure_capture_profile(profile)
     log_path = out / 'dolphin.log'
     dol_hash = hashlib.sha256(args.dol.read_bytes()).hexdigest()
-    aspect = ['-C', 'SYSCONF.IPL.AR=0'] if args.network_scan else []
+    aspect = ['-C', 'SYSCONF.IPL.AR=0'] if args.network_scan or args.player_lights else []
     with log_path.open('wb') as log:
         process = subprocess.Popen(
             ['dolphin-2609b', '-b', '-u', str(profile), '-e', str(args.dol.resolve()),
@@ -216,7 +240,7 @@ def main():
              *aspect],
             stdout=log, stderr=log, env=dict(os.environ, XDG_CACHE_HOME=str(out / 'cache')))
         try:
-            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap, args.clock_restart_overlap)
+            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap, args.clock_restart_overlap, args.player_lights)
             if hashlib.sha256(args.dol.read_bytes()).hexdigest() != dol_hash:
                 raise RuntimeError('The DOL changed during the probe')
             result['dol_sha256'] = dol_hash
@@ -231,7 +255,7 @@ def main():
             os.close(pipe)
 
 
-def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap, clock_restart_overlap=False):
+def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap, clock_restart_overlap=False, player_lights=None):
     def log_text():
         return log_path.read_text(errors='replace')
 
@@ -275,6 +299,29 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
                     raise RuntimeError('Expected debugger to be disarmed')
                 check['debugger'] = {'transport': gdb['transport'], 'authorization': gdb['authorization']}
         return check
+
+    if player_lights:
+        # This visual check doesn't depend on emulated Wi-Fi starting.
+        wait('name=display_fade direction=in state=complete frames=31')
+        pad = RemotePipe(pipe)
+        start = len(log_text())
+        pad.send('PRESS Z')
+        pad.button('START')
+        pad.send('RELEASE Z')
+        wait('name=home_overlay open=1', start)
+        time.sleep(.6)
+        start = len(log_text())
+        for button in ('D_RIGHT', 'D_RIGHT', 'A'):
+            pad.button(button)
+        wait('name=home_controllers open=1', start)
+        time.sleep(.5)
+        snap('controllers')
+        mixed = player_lights == 'mixed'
+        return {'success': True, 'cases': [{
+            'case': f'home-player-lights-{player_lights}',
+            'active_players': [1, 2] if mixed else [1],
+            'matching_pixels': verify_player_lights(out / 'controllers.png', mixed),
+        }]}
 
     wait('receiver state changed to Listening')
     time.sleep(.7)

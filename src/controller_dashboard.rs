@@ -102,6 +102,14 @@ impl HomeRosterFocus {
     }
 }
 
+/// HOME's player light represents a roster slot, not battery availability.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum HomePlayer {
+    #[default]
+    Empty,
+    Connected { battery: Option<u8> },
+}
+
 /// Select a Wii Remote by its physical channel, not its roster position.
 pub fn wii_remote_channel(player: RosterPlayer) -> Option<u8> {
     match (player.id.source, player.kind) {
@@ -490,6 +498,15 @@ impl ControllerDashboard {
 
     pub fn slots(&self) -> &[Option<ogc_controller::RosterPlayer>; 4] {
         self.roster.slots()
+    }
+
+    pub fn home_players(&self, mut read_wii_battery: impl FnMut(u8) -> Option<u8>) -> [HomePlayer; 4] {
+        self.slots().map(|player| match player {
+            Some(player) => HomePlayer::Connected {
+                battery: wii_remote_channel(player).and_then(&mut read_wii_battery),
+            },
+            None => HomePlayer::Empty,
+        })
     }
 
     pub fn connections(&self) -> &[ControllerConnection; 4] {
@@ -1099,6 +1116,32 @@ mod tests {
             dashboard.slots()[2].unwrap().id.source,
             ControllerSource::GameCube(2)
         );
+    }
+
+    #[test]
+    fn home_lights_follow_roster_and_sample_only_the_assigned_remote_channel() {
+        use HomePlayer::*;
+        let mut dashboard = ControllerDashboard::default();
+        let idle = Buttons::empty();
+        let state = |source| (ControllerId { source, generation: 1 }, controller(source, idle, idle));
+        let pad = state(ControllerSource::GameCube(0));
+        let remote = state(ControllerSource::WiiBluetooth(0));
+        dashboard.update_roster([pad, remote].into_iter(), false, false, false);
+        let mut sampled = alloc::vec::Vec::new();
+        assert_eq!(dashboard.home_players(|channel| {
+            sampled.push(channel);
+            Some(104)
+        }), [
+            Connected { battery: None },
+            Connected { battery: Some(104) },
+            Empty,
+            Empty,
+        ]);
+        assert_eq!(sampled, [0]);
+        assert_eq!(dashboard.home_players(|_| None)[1], Connected { battery: None });
+
+        dashboard.update_roster([remote].into_iter(), false, false, false);
+        assert_eq!(dashboard.home_players(|_| Some(104))[0], Empty);
     }
 
     #[test]

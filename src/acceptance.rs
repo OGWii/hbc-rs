@@ -2468,7 +2468,7 @@ fn renderer_draw_frame_api() -> i32 {
             ios: "",
             network: "",
             clock: "",
-            batteries: [None; 4],
+            players: Default::default(),
         },
     );
     let fallback = unsafe { renderer::draw_over_backdrop(&video, &frame, None, &theme) }
