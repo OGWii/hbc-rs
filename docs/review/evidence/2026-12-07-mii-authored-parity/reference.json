@@ -1,0 +1,18 @@
+{
+  "success": true,
+  "cases": [
+    {
+      "case": "c-playground-synthetic-mesh-clip-and-effect",
+      "success": true,
+      "result": 0
+    }
+  ],
+  "animation_names": [
+    "bodyRun",
+    "bodyWait",
+    "bodyCatnap_00"
+  ],
+  "run_particles": 3,
+  "nap_particles": 24,
+  "dol_sha256": "badd75111025a3764f5f359ea551f56010598c1f4591c04aacb7a3e0e5ae4be2"
+}

@@ -85,6 +85,7 @@ pub enum Screen {
     NetworkScan,
     NetworkKeyboard,
     MiiPicker,
+    MiiPlayground,
     About,
     Notice,
 }
@@ -135,6 +136,7 @@ pub enum PointerTarget {
     MiiCell(usize),
     MiiPage { forward: bool },
     MiiCancel,
+    MiiPlay(crate::mii_playground::Target),
 }
 
 /// Work for a hardware or service layer to perform after a state transition.
@@ -144,6 +146,7 @@ pub enum Action {
     None,
     LaunchSelected,
     OpenMiiPicker,
+    OpenMiiPlayground,
     SaveMiiChoice,
     ApplyTheme,
     DeleteSelected,
@@ -342,6 +345,7 @@ pub struct AppController {
     pointer_target: Option<PointerTarget>,
     pub(crate) avatar_mii: Option<crate::mii_picker::MiiId>,
     pub(crate) mii_picker: crate::mii_picker::Picker,
+    pub(crate) mii_playground: crate::mii_playground::Playground,
 }
 
 impl AppController {
@@ -349,6 +353,26 @@ impl AppController {
         self.mii_picker = crate::mii_picker::Picker::new(entries, self.avatar_mii);
         self.screen = Screen::MiiPicker;
         self.ignore_pointer_once = true;
+    }
+
+    pub(crate) fn show_mii_playground(&mut self) -> bool {
+        if self.mii_picker.avatar(self.avatar_mii).is_none() {
+            return false;
+        }
+        self.mii_playground = crate::mii_playground::Playground::default();
+        self.screen = Screen::MiiPlayground;
+        self.ignore_pointer_once = true;
+        true
+    }
+
+    fn handle_mii_playground(&mut self, input: Input) -> Action {
+        if matches!(input, Input::Back | Input::Home) {
+            self.screen = Screen::Browser;
+            self.ignore_pointer_once = true;
+        } else {
+            self.mii_playground.input(input);
+        }
+        Action::None
     }
 
     fn handle_mii_picker(&mut self, input: Input) -> Action {
@@ -1241,6 +1265,7 @@ impl AppController {
             Screen::NetworkScan => self.handle_network_scan(input),
             Screen::NetworkKeyboard => self.handle_network_keyboard(input),
             Screen::MiiPicker => self.handle_mii_picker(input),
+            Screen::MiiPlayground => self.handle_mii_playground(input),
             Screen::About => match input {
                 Input::Back | Input::Confirm => {
                     self.screen = if cfg!(feature = "legacy-main-menu") {
@@ -1323,6 +1348,12 @@ impl AppController {
         self.reconcile_selection(catalog);
         match (self.screen, target) {
             (Screen::Browser, PointerTarget::OpenMiiPicker) if pressed => Action::OpenMiiPicker,
+            (Screen::MiiPlayground, PointerTarget::MiiPlay(target)) => {
+                if pressed {
+                    self.mii_playground.select(target);
+                }
+                Action::None
+            }
             (Screen::MiiPicker, PointerTarget::MiiCell(cell)) => {
                 if cell < self.mii_picker.entries().len() {
                     self.mii_picker.set_cell(cell);

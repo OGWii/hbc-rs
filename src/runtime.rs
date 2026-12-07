@@ -216,6 +216,69 @@ impl AppRuntime {
             .show_notice_with_kind(String::from(message), kind);
     }
 
+    pub fn show_mii_playground(&mut self) -> bool {
+        self.controller.show_mii_playground()
+    }
+
+    #[cfg(target_arch = "powerpc")]
+    pub(crate) fn show_mii_playground_with_moves(
+        &mut self,
+        clips: Vec<crate::mii_native::motion::ClipInfo>,
+    ) -> bool {
+        if !self.show_mii_playground() {
+            return false;
+        }
+        self.replace_mii_moves(clips);
+        true
+    }
+
+    #[cfg(target_arch = "powerpc")]
+    pub(crate) fn replace_mii_moves(&mut self, clips: Vec<crate::mii_native::motion::ClipInfo>) {
+        self.controller.mii_playground.set_authored_moves(clips);
+    }
+
+    pub fn step_mii_playground(
+        &mut self,
+        frame: &mut InputFrame,
+        logical_width: u16,
+        target: Option<PointerTarget>,
+    ) {
+        use crate::mii_playground::Target;
+        if self.controller.screen != Screen::MiiPlayground {
+            return;
+        }
+        let state = &mut self.controller.mii_playground;
+        state.now_ms = frame.monotonic_ms.unwrap_or(state.now_ms);
+        let back = frame.held.contains(&Input::Back);
+        let confirm = frame.held.contains(&Input::Confirm) || frame.pointer_held;
+        let used = state.grab_input(
+            back && confirm,
+            frame.pointer_pressed
+                || frame
+                    .pressed
+                    .iter()
+                    .any(|key| matches!(key, Input::Back | Input::Confirm)),
+            back,
+            target == Some(PointerTarget::MiiPlay(Target::Figure)),
+            frame.pointer.map(|p| [p.x, p.y]),
+            logical_width,
+        );
+        if back && frame.pressed.contains(&Input::Back) {
+            state.back_armed = true;
+            frame.pressed.retain(|input| *input != Input::Back);
+        }
+        if used {
+            state.back_armed = false; // A+B (even off-Mii) must not exit.
+            frame
+                .pressed
+                .retain(|input| !matches!(input, Input::Confirm | Input::Back));
+            frame.pointer_pressed = false;
+        }
+        if frame.released.contains(&Input::Back) && core::mem::take(&mut state.back_armed) {
+            frame.pressed.push(Input::Back);
+        }
+    }
+
     pub fn show_about(&mut self) {
         self.controller.show_about();
     }
@@ -415,27 +478,36 @@ impl AppRuntime {
                 self.controller.handle(input, self.catalog.view()),
             );
         }
-        let held = frame
-            .held
-            .iter()
-            .copied()
-            .find(|input| is_repeatable(*input));
-        let pressed = frame
-            .pressed
-            .iter()
-            .copied()
-            .find(|input| is_repeatable(*input));
-        if !screen_changed
-            && self.page_repeat.sample(held, pressed)
-            && let Some(input) = held.filter(|input| !frame.pressed.contains(input))
-        {
-            let screen = self.controller.screen;
-            push_action(
-                &mut actions,
-                self.controller.handle(input, self.catalog.view()),
-            );
-            if self.controller.screen != screen {
-                self.page_repeat.reset();
+        if matches!(
+            self.controller.screen,
+            Screen::MiiPicker | Screen::MiiPlayground
+        ) {
+            // Reborn's Mii page/size controls are edge-driven. Repeating every
+            // frame wraps both pages during a single press and reloads meshes.
+            self.page_repeat.reset();
+        } else {
+            let held = frame
+                .held
+                .iter()
+                .copied()
+                .find(|input| is_repeatable(*input));
+            let pressed = frame
+                .pressed
+                .iter()
+                .copied()
+                .find(|input| is_repeatable(*input));
+            if !screen_changed
+                && self.page_repeat.sample(held, pressed)
+                && let Some(input) = held.filter(|input| !frame.pressed.contains(input))
+            {
+                let screen = self.controller.screen;
+                push_action(
+                    &mut actions,
+                    self.controller.handle(input, self.catalog.view()),
+                );
+                if self.controller.screen != screen {
+                    self.page_repeat.reset();
+                }
             }
         }
         self.sync_settings();
@@ -557,6 +629,46 @@ mod tests {
             has_icon: false,
             metadata: None,
         }
+    }
+
+    #[test]
+    fn mii_playground_handles_physical_back_release_and_does_not_require_nand_writes() {
+        use crate::{mii_playground as mii, platform::input::PointerPosition};
+        let mut runtime = AppRuntime::default();
+        assert!(!runtime.show_mii_playground()); // no synthetic model substitutes an absent Mii
+        runtime.update(&InputFrame::default()); // reconcile untouched browser defaults
+        let settings_before = runtime.settings().current().clone();
+        runtime.controller.screen = Screen::MiiPlayground;
+        let mut held = InputFrame {
+            pressed: vec![Input::Back],
+            held: vec![Input::Back],
+            pointer: Some(PointerPosition { x: 320, y: 150 }),
+            ..InputFrame::default()
+        };
+        let figure = Some(PointerTarget::MiiPlay(mii::Target::Figure));
+        runtime.step_mii_playground(&mut held, 640, figure);
+        assert!(runtime.update(&held).is_empty());
+        assert_eq!(runtime.controller.screen, Screen::MiiPlayground);
+        held.pressed = vec![Input::Confirm];
+        held.held.push(Input::Confirm);
+        runtime.step_mii_playground(&mut held, 640, figure);
+        assert!(runtime.update(&held).is_empty());
+        assert!(runtime.controller.mii_playground.grabbed);
+        let mut release = InputFrame {
+            released: vec![Input::Back],
+            ..InputFrame::default()
+        };
+        runtime.step_mii_playground(&mut release, 640, None);
+        assert!(runtime.update(&release).is_empty());
+        assert_eq!(runtime.controller.screen, Screen::MiiPlayground);
+        held.held = vec![Input::Back];
+        held.pressed = vec![Input::Back];
+        runtime.step_mii_playground(&mut held, 640, None);
+        runtime.update(&held);
+        runtime.step_mii_playground(&mut release, 640, None);
+        assert!(runtime.update(&release).is_empty());
+        assert_eq!(runtime.controller.screen, Screen::Browser);
+        assert_eq!(runtime.settings().current(), &settings_before);
     }
 
     #[test]

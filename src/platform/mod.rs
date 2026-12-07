@@ -14,6 +14,14 @@ pub mod disc;
 mod display_startup;
 #[cfg(any(target_arch = "powerpc", test))]
 mod draw_state;
+#[cfg(target_arch = "powerpc")]
+pub mod home_dev;
+#[cfg(target_arch = "powerpc")]
+pub mod dev_clock_sync;
+#[cfg(target_arch = "powerpc")]
+mod mii_native;
+#[cfg(target_arch = "powerpc")]
+pub mod mii_face_save;
 pub mod home_overlay;
 #[cfg(any(target_arch = "powerpc", test))]
 mod icon_cache;

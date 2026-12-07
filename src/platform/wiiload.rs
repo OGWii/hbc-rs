@@ -424,7 +424,7 @@ static ABORTED_INIT_PENDING: AtomicBool = AtomicBool::new(false);
 static BOOT_START_MS: AtomicU32 = AtomicU32::new(0);
 static STARTUP_TIMINGS: crate::wiiload::StartupTimings = crate::wiiload::StartupTimings::new();
 
-fn boot_elapsed_ms() -> u32 {
+pub(super) fn boot_elapsed_ms() -> u32 {
     (remote_now_ms() as u32).wrapping_sub(BOOT_START_MS.load(Ordering::Acquire))
 }
 

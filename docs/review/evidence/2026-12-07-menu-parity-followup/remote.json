@@ -1,0 +1,15 @@
+{
+  "success": true,
+  "cases": [
+    {
+      "case": "dev-remote-output-restore",
+      "success": true,
+      "result": 0
+    }
+  ],
+  "services": {
+    "wiiload": "listening",
+    "network_starts": 1
+  },
+  "dol_sha256": "aeb5de834a3651929e89d5530fb48f8767c5d7d82bd8b010d8a9e49d139c86c5"
+}

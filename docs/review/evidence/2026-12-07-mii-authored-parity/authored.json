@@ -1,0 +1,20 @@
+{
+  "success": true,
+  "cases": [
+    {
+      "case": "mii-playground-sd-mesh-rig-and-fx",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "mii-playground-native-poses",
+      "success": true,
+      "result": 0
+    }
+  ],
+  "after": {
+    "wiiload": "listening",
+    "network_starts": 1
+  },
+  "dol_sha256": "fa8f295edf364aa233fed3928ea455a395740d9702363e6976a9a2e191b139ad"
+}

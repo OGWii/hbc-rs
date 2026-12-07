@@ -1,0 +1,19 @@
+{
+  "success": true,
+  "cases": [
+    {
+      "case": "hbc-menu-mii-playground",
+      "success": true,
+      "result": 0
+    }
+  ],
+  "during_playground": {
+    "wiiload": "listening",
+    "network_starts": 1
+  },
+  "after_playground": {
+    "wiiload": "listening",
+    "network_starts": 1
+  },
+  "dol_sha256": "fdf986f5a6cb4d7ed5ffd84396a958bc207e29cdf80114ca1dc83e1d1599810f"
+}

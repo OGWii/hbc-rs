@@ -67,6 +67,7 @@ pub use crate::loader::EXECUTABLE_MEMORY;
 
 struct StorageScanResult {
     miis: Option<Vec<crate::mii_picker::MiiEntry>>,
+    native_mii: Option<crate::mii_native::Resource>,
     volume: Option<Volume>,
     storage: Option<FatStorage>,
     catalog: Vec<AppEntry>,
@@ -664,6 +665,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
         unsafe {
             addr_of_mut!(STORAGE_SCAN_RESULT).write(MaybeUninit::new(StorageScanResult {
                 miis: None,
+                native_mii: None,
                 volume: None,
                 storage: None,
                 catalog: Vec::new(),
@@ -678,7 +680,13 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
         return null_mut();
     }
     let preference = STORAGE_SCAN_PREFERENCE.load(Ordering::Acquire);
-    let scan = mount_preferred_volume(preference, STORAGE_SCAN_APP_BADGES.load(Ordering::Acquire));
+    let mut scan =
+        mount_preferred_volume(preference, STORAGE_SCAN_APP_BADGES.load(Ordering::Acquire));
+    let native_mii = if scan.volume == Some(Volume::Sd) {
+        read_native_mii(scan.storage.as_mut())
+    } else {
+        None
+    };
     STORAGE_SCAN_STAGE.store(STORAGE_STAGE_FINISH, Ordering::Release);
     // First scan only, after rendering starts. Missing/corrupt data is optional
     // and must not prompt the user unless they explicitly open the picker.
@@ -694,6 +702,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
     });
     let result = StorageScanResult {
         miis,
+        native_mii,
         volume: scan.volume,
         storage: scan.storage,
         catalog: scan.catalog,
@@ -738,6 +747,7 @@ pub struct WiiStartup {
     theme_textures: super::theme::ThemeTextures,
     widescreen: bool,
     startup_mii_pending: bool,
+    native_mii: Option<crate::mii_native::Resource>,
     scan_thread: Option<ogc_lwp::ThreadHandle>,
     scan_requested_volume: Option<Volume>,
     storage_presence: super::storage::StoragePresence,
@@ -1008,6 +1018,7 @@ impl WiiStartup {
             theme_textures,
             widescreen,
             startup_mii_pending: true,
+            native_mii: None,
             scan_thread: None,
             scan_requested_volume: None,
             storage_presence: super::storage::StoragePresence::default(),
@@ -1065,6 +1076,84 @@ impl WiiStartup {
 
     pub fn runtime_mut(&mut self) -> &mut AppRuntime {
         &mut self.runtime
+    }
+
+    pub fn start_sd_mii_faces(
+        &mut self,
+    ) -> Result<super::mii_face_save::FaceSaveJob, &'static str> {
+        if self.volume != Some(Volume::Sd) {
+            return Err("Select the SD card first.");
+        }
+        if self.storage_scan_pending()
+            || self.device_probe_pending()
+            || self.icon_load_pending()
+            || self.executable_load_pending()
+            || self.received_zip_install_pending()
+        {
+            return Err("SD is busy. Close HOME and try again.");
+        }
+        let storage = self.storage.take().ok_or("SD card is not mounted.")?;
+        super::mii_face_save::FaceSaveJob::start(storage).map_err(|storage| {
+            self.storage = Some(storage);
+            "Could not start the SD copy."
+        })
+    }
+
+    pub fn finish_sd_mii_faces(
+        &mut self,
+        job: super::mii_face_save::FaceSaveJob,
+        video: &super::video::VideoSystem,
+    ) -> Result<&'static str, &'static str> {
+        use crate::mii_face_install::{Error, Outcome};
+        let (storage, result) = job.finish().ok_or("Could not finish the SD copy.")?;
+        self.storage = Some(storage);
+        match result {
+            Ok((outcome, resource)) => {
+                video.install_native_mii(Some(resource));
+                Ok(match outcome {
+                    Outcome::Saved => "Saved and loaded the Mii faces.",
+                    Outcome::AlreadyPresent => "Mii faces already saved. Loaded them.",
+                })
+            }
+            Err(error) => {
+                ogc_system::report(format_args!("HBC: Save Mii faces: {error:?}\n"));
+                Err(match error {
+                    Error::MissingSource => "No face pack in sd:/mii-import.",
+                    Error::InvalidSource => "The staged face pack is invalid.",
+                    Error::InvalidDestination => "Existing invalid file left unchanged.",
+                    Error::NoTempName => "Could not reserve a new temporary file.",
+                    Error::VerificationFailed => "SD readback differed. Not saved.",
+                    Error::DestinationUncertain => "Destination changed; no files removed.",
+                    Error::Cleanup(_) => "Save failed; a temporary file remains.",
+                    Error::Storage(_) => "Could not save Mii faces to SD.",
+                })
+            }
+        }
+    }
+
+    pub fn apply_native_mii(&mut self, video: &super::video::VideoSystem) {
+        video.install_native_mii(self.native_mii.take());
+        // Asset-indexed moves are valid only for the bank they came from.
+        // Stop a clip and refresh the menu if SD is rescanned mid-session.
+        if self.runtime.controller().screen == crate::app::Screen::MiiPlayground {
+            let controller = self.runtime.controller();
+            let clips = controller
+                .mii_picker
+                .avatar(controller.avatar_mii)
+                .map_or_else(alloc::vec::Vec::new, |avatar| video.mii_moves(&avatar.raw));
+            self.runtime.replace_mii_moves(clips);
+        }
+    }
+
+    /// Snapshot the selected avatar's SD animation menu at playground entry.
+    /// The storage worker may replace the pack while the browser is visible.
+    pub fn show_mii_playground(&mut self, video: &super::video::VideoSystem) -> bool {
+        let controller = self.runtime.controller();
+        let Some(avatar) = controller.mii_picker.avatar(controller.avatar_mii) else {
+            return false;
+        };
+        let clips = video.mii_moves(&avatar.raw);
+        self.runtime.show_mii_playground_with_moves(clips)
     }
 
     pub fn mounted_volume(&self) -> Option<Volume> {
@@ -1244,6 +1333,7 @@ impl WiiStartup {
         self.storage = result.storage;
         if !join_failed {
             self.runtime.replace_catalog(result.catalog);
+            self.native_mii = result.native_mii;
             self.runtime.replace_app_badges(result.app_badges);
             if let Some(entries) = result.miis {
                 self.runtime.seed_mii_avatar(entries);
@@ -2027,4 +2117,23 @@ fn scan_mounted_apps(
         ))) => Ok(Vec::new()),
         result => result,
     }
+}
+
+fn read_native_mii(storage: Option<&mut FatStorage>) -> Option<crate::mii_native::Resource> {
+    use crate::mii_native::{MAX_ARCHIVE, Resource};
+    let storage = storage?;
+    let path = "mii/RFL_Res.dat";
+    // The file is optional. Refuse overlarge resources before reserving their
+    // storage, and never look in protected NAND or write to the SD card.
+    let data = crate::catalog::CatalogStorage::read_file(storage, path, MAX_ARCHIVE)
+        .ok()
+        .flatten()?;
+    let resource = Resource::attach(data);
+    ogc_system::report(format_args!(
+        "HBC_UI_EVENT v=1 name=mii_native_assets ok={}\n",
+        u8::from(resource.is_ok())
+    ));
+    let mut resource = resource.ok()?;
+    super::mii_native::load_sd_assets(&mut resource, storage);
+    Some(resource)
 }

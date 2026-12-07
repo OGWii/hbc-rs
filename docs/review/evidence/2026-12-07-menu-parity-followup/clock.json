@@ -1,0 +1,15 @@
+{
+  "success": true,
+  "cases": [
+    {
+      "case": "dev-sntp-reply-and-timeout",
+      "success": true,
+      "result": 0
+    }
+  ],
+  "after_operation": {
+    "wiiload": "listening",
+    "network_starts": 1
+  },
+  "dol_sha256": "8dd2b669c593089a2eb0ff514ae2c1cfa314f9bca25eb925be9ae9c3cdd44c27"
+}

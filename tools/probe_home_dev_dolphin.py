@@ -1,0 +1,558 @@
+#!/usr/bin/env python3
+"""Exercise the HOME > DEV UI using a disposable, loopback-only Dolphin.
+
+Start under the workspace's private Dolphin network/display wrapper. The optional
+debugger check only queries status; it never arms or controls guest execution.
+"""
+import argparse
+import contextlib
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+from dolphin_capture_config import configure_capture_profile
+from test_hbc_ui_dolphin import RemotePipe, configure_profile
+from test_network_gdb_dolphin import status as debugger_status
+
+
+def dolphin_window():
+    windows = subprocess.check_output(['xwininfo', '-root', '-tree'], text=True)
+    window = re.search(r'(0x[\da-f]+) "Dolphin 2609b \|[^"\n]*OpenGL', windows)
+    if window is None:
+        raise RuntimeError('Dolphin render window not found')
+    return window[1]
+
+
+@contextlib.contextmanager
+def x11_remote():
+    """Drive Dolphin's XInput2 controls on the isolated Xvfb display."""
+    if (not re.fullmatch(r'127\.0\.0\.1:\d+', os.environ.get('DISPLAY', ''))
+            or not os.environ.get('XAUTHORITY')):
+        raise RuntimeError('The Wii Remote IR probe requires the private Xvfb display')
+    x11 = ctypes.CDLL('libX11.so.6')
+    xtest = ctypes.CDLL('libXtst.so.6')
+    ptr, integer, unsigned, delay = ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, ctypes.c_ulong
+    for library, name, result, args in (
+        (x11, 'XOpenDisplay', ptr, [ctypes.c_char_p]),
+        (x11, 'XDefaultScreen', integer, [ptr]),
+        (x11, 'XKeysymToKeycode', ctypes.c_ubyte, [ptr, ctypes.c_ulong]),
+        (x11, 'XSync', integer, [ptr, integer]),
+        (x11, 'XCloseDisplay', integer, [ptr]),
+        (xtest, 'XTestFakeMotionEvent', integer, [ptr, integer, integer, integer, delay]),
+        (xtest, 'XTestFakeButtonEvent', integer, [ptr, unsigned, integer, delay]),
+        (xtest, 'XTestFakeKeyEvent', integer, [ptr, unsigned, integer, delay]),
+    ):
+        fn = getattr(library, name)
+        fn.restype, fn.argtypes = result, args
+
+    bounds = subprocess.check_output(['xwininfo', '-id', dolphin_window()], text=True)
+    left, top, width, height = (
+        int(re.search(rf'^\s*{field}:\s*(-?\d+)', bounds, re.MULTILINE)[1])
+        for field in ('Absolute upper-left X', 'Absolute upper-left Y', 'Width', 'Height')
+    )
+    display = x11.XOpenDisplay(None)
+    if not display:
+        raise RuntimeError('Could not open private Xvfb display for emulated IR')
+    screen = x11.XDefaultScreen(display)
+
+    class WiiRemote:
+        def event(self, result):
+            if not result:
+                raise RuntimeError('Xvfb rejected a Wii Remote test input')
+            x11.XSync(display, 0)
+            time.sleep(.22)
+
+        def axes(self, x, y):
+            self.event(xtest.XTestFakeMotionEvent(
+                display, screen, left + round(x * (width - 1)), top + round(y * (height - 1)), 0))
+
+        def button(self, name, pressed):
+            if name in ('A', 'B'):
+                status = xtest.XTestFakeButtonEvent(display, {'A': 1, 'B': 3}[name], pressed, 0)
+            else:
+                keycode = x11.XKeysymToKeycode(display, ord({'+': 'e', '-': 'q', 'hide': 'h'}[name]))
+                status = xtest.XTestFakeKeyEvent(display, keycode, pressed, 0) if keycode else 0
+            self.event(status)
+
+    remote = WiiRemote()
+    try:
+        yield remote
+    finally:
+        for button in (1, 3):
+            xtest.XTestFakeButtonEvent(display, button, 0, 0)
+        for key in 'eqh':
+            keycode = x11.XKeysymToKeycode(display, ord(key))
+            if keycode:
+                xtest.XTestFakeKeyEvent(display, keycode, 0, 0)
+        x11.XSync(display, 0)
+        x11.XCloseDisplay(display)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('dol', 'out', 'sd', 'mii'):
+        parser.add_argument('--' + name, type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--debugger', action='store_true')
+    mode.add_argument('--hbc-menu', action='store_true')
+    mode.add_argument('--hbc-actions', action='store_true')
+    mode.add_argument('--hbc-exit', choices=['system', 'shutdown'],
+                      help='Verify only dispatch on a disposable Dolphin profile')
+    mode.add_argument('--remote-reset', action='store_true', help='Verify output restoration with an emulated Wii Remote')
+    mode.add_argument('--clock-sync', action='store_true', help='Use only the local UDP peer with the diagnostic DOL')
+    mode.add_argument('--save-faces', choices=['save', 'missing', 'invalid', 'preserve'],
+                      help='Exercise Save Mii faces on a writable clone of the fixture SD')
+    mode.add_argument('--mii-movements', action='store_true', help='Exercise native rendering of procedural moves and poses')
+    mode.add_argument('--mii-carry', action='store_true', help='Exercise A+B carry with an emulated Wii Remote and working IR')
+    mode.add_argument('--native-mii', action='store_true',
+                      help='Expect an SD native Mii resource and capture browser/playground/picker')
+    parser.add_argument('--mii-motion-source', choices=['sd', 'authored', 'builtin', 'invalid'],
+                        help='Check the expected source during --mii-movements')
+    args = parser.parse_args()
+    if args.mii_motion_source and not args.mii_movements:
+        parser.error('--mii-motion-source requires --mii-movements')
+    if (os.environ.get('HBC_PRIVATE_NET') != os.readlink('/proc/self/ns/net')
+            or [line.split(':', 1)[0].strip()
+                for line in Path('/proc/net/dev').read_text().splitlines()[2:]] != ['lo']):
+        parser.error('Run inside the isolated Dolphin network with only loopback')
+    root = Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(root / 'C-sources/hbc-reborn/tools'))
+    import hbc
+
+    ip = '10.0.1.30'
+    os.environ['HBC_PORT'] = '4299'
+    out = args.out.resolve()
+    profile = out / 'profile'
+    config = profile / 'Config'
+    config.mkdir(parents=True)
+    mii = profile / 'Wii/shared2/menu/FaceLib/RFL_DB.dat'
+    mii.parent.mkdir(parents=True)
+    shutil.copyfile(args.mii, mii)
+    sd = out / 'disposable-sd.raw'
+    # FAT fixtures contain large zero regions; keep the disposable copy
+    # sparse rather than allocating every unused SD sector.
+    subprocess.run(['cp', '--sparse=always', str(args.sd), str(sd)], check=True)
+    ini = config / 'Dolphin.ini'
+    ini.write_text('[Core]\nCPUThread=False\nGFXBackend=OGL\nSIDevice0=6\n'
+                   '[Input]\nBackgroundInput=True\n[Audio]\nBackend=No audio output\n'
+                   '[Interface]\nUsePanicHandlers=False\nConfirmStop=False\n')
+    pipe = configure_profile(profile, ini, sd)
+    if args.mii_carry:
+        (config / 'WiimoteNew.ini').write_text(
+            '[Wiimote1]\nDevice = XInput2/0/Virtual core pointer\n'
+            'Buttons/A = `Click 1`\nButtons/B = `Click 3`\nButtons/+ = E\nButtons/- = Q\n'
+            'IR/Up = `Cursor Y-`\nIR/Down = `Cursor Y+`\n'
+            'IR/Left = `Cursor X-`\nIR/Right = `Cursor X+`\n'
+            'IR/Hide = H\n'
+            'Extension = Nunchuk\n'
+        )
+    if not (args.remote_reset or args.mii_carry):
+        ini.write_text(ini.read_text().replace('Wiimote1 = 1', 'Wiimote1 = 0'))
+    (config / 'GCPadNew.ini').write_text(
+        '[GCPad1]\nDevice = Pipe/0/hbc-ui-remote\nButtons/B = `Button B`\n'
+        'Triggers/R = `Button R`\nD-Pad/Right = `Button D_RIGHT`\n')
+    (config / 'Logger.ini').write_text(
+        '[Options]\nWriteToFile=True\nWriteToConsole=True\nVerbosity=4\n[Logs]\nOSREPORT=True\n')
+    configure_capture_profile(profile)
+    log_path = out / 'dolphin.log'
+    dol_hash = hashlib.sha256(args.dol.read_bytes()).hexdigest()
+    with log_path.open('wb') as log:
+        process = subprocess.Popen(
+            ['dolphin-2609b', '-b', '-u', str(profile), '-e', str(args.dol.resolve()),
+             '-C', f'Dolphin.General.WiiSDCardPath={sd}',
+             '-C', 'Dolphin.Core.WiiSDCardEnableFolderSync=False',
+             '-C', f'Dolphin.Core.WiiSDCardAllowWrites={bool(args.save_faces)}',
+             '-C', 'Dolphin.Display.Fullscreen=True', '-C', 'Dolphin.Core.PauseOnPanic=False'],
+            stdout=log, stderr=log, env=dict(os.environ, XDG_CACHE_HOME=str(out / 'cache')))
+        try:
+            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source)
+            if hashlib.sha256(args.dol.read_bytes()).hexdigest() != dol_hash:
+                raise RuntimeError('The DOL changed during the probe')
+            result['dol_sha256'] = dol_hash
+            (out / 'results.json').write_text(json.dumps(result, indent=2) + '\n')
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            os.close(pipe)
+
+
+def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source):
+    def log_text():
+        return log_path.read_text(errors='replace')
+
+    def wait(token, start=0, timeout=14):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if token in log_text()[start:]:
+                return
+            if process.poll() is not None:
+                break
+            time.sleep(.05)
+        raise RuntimeError(f'Missing {token} in {log_path}')
+
+    def snap(name):
+        subprocess.run(['import', '-window', dolphin_window(), str(out / (name + '.png'))],
+                       check=True)
+
+    def keys(sequence):
+        for key in sequence:
+            hbc.send_keys(ip, key)
+            time.sleep(.5)
+
+    def expect(sequence, event, picture=None):
+        start = len(log_text())
+        keys(sequence)
+        wait(event, start)
+        if picture:
+            time.sleep(.45)
+            snap(picture)
+
+    def read_services():
+        reply = json.loads(hbc.request(ip, b'HBCS', timeout=2))
+        if reply['network'] != 'listening':
+            raise RuntimeError(f"Wiiload did not report listening: {reply['network']}")
+        check = {'wiiload': reply['network'], 'network_starts': reply['net_starts']}
+        if debugger:
+            with socket.create_connection((ip, 2828), timeout=2) as client:
+                client.settimeout(2)
+                gdb = debugger_status(client)
+                if gdb['authorization'] != 'disarmed':
+                    raise RuntimeError('Expected debugger to be disarmed')
+                check['debugger'] = {'transport': gdb['transport'], 'authorization': gdb['authorization']}
+        return check
+
+    wait('receiver state changed to Listening')
+    time.sleep(.7)
+    if remote_reset:
+        expect('h', 'name=home_overlay open=1')
+        keys('ll')
+        expect('a', 'name=home_dev_view view=Some(Actions)')
+        expect('rdda', 'name=home_dev_view view=Some(Log)')
+        expect('b', 'name=home_dev_view view=Some(Actions)')
+        expect('dla', 'name=home_dev_action request=ResetRemoteQueues ok=1', 'rust-dev-reset')
+        return {'success': True, 'cases': [
+            {'case': 'dev-remote-output-restore', 'success': True, 'result': 0},
+        ], 'services': read_services()}
+    if clock_sync:
+        def session_clock(expected, picture):
+            wait(expected)
+            time.sleep(.35)
+            snap(picture)
+
+        import struct
+        from concurrent.futures import ThreadPoolExecutor
+        # Bound to the private Dolphin guest gateway; no public NTP packets.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+            peer.bind((ip, 49123))
+            peer.settimeout(8)
+            def reply():
+                request, client = peer.recvfrom(512)
+                if len(request) != 48 or request[0] & 7 != 3:
+                    raise RuntimeError('Unexpected clock request')
+                outbuf = bytearray(48)
+                outbuf[0] = (4 << 3) | 4
+                outbuf[1] = 1
+                outbuf[24:32] = request[40:48]
+                ts = struct.pack('>I', (int(time.time()) + 2208988800) & 0xffffffff)
+                outbuf[32:36] = ts
+                outbuf[40:44] = ts
+                bad = bytearray(outbuf)
+                bad[24] ^= 0x80
+                peer.sendto(bad, client)
+                time.sleep(.3)
+                peer.sendto(outbuf, client)
+            with ThreadPoolExecutor(1) as pool:
+                expect('h', 'name=home_overlay open=1')
+                keys('lla')
+                wait('name=home_dev_view view=Some(Actions)')
+                keys('rddd')
+                check = pool.submit(reply)
+                keys('a')
+                check.result()
+                session_clock('name=home_clock_sync ok=1', 'rust-dev-clock-synced')
+                offset = len(log_text())
+                keys('a')  # no server response on this request
+                wait('name=home_clock_sync ok=0 notice=No time reply.', offset)
+                snap('rust-dev-clock-timeout')
+            expect('h', 'name=home_overlay open=0')
+        return {'success': True,
+                'cases': [{'case':'dev-sntp-reply-and-timeout','success':True,'result':0}],
+                'after_operation':read_services()}
+    if hbc_exit:
+        expect('h','name=home_overlay open=1')
+        keys('la')
+        action, reset = ('da',3) if hbc_exit == 'system' else ('dra',4)
+        expect(action, f'name=system_exit_dispatch reset={reset}')
+        return {'success':True,'cases':[{'case':'hbc-dispatch-'+hbc_exit,'success':True,'result':0}],
+                'reset_dispatched':reset,'completion_claimed':False}
+    if hbc_actions:
+        before = read_services()
+        expect('h', 'name=home_overlay open=1')
+        keys('la')
+        time.sleep(.4)
+        snap('hbc-before-about')
+        expect('a', 'name=home_overlay open=0', 'hbc-about')
+        os.write(pipe,b'PRESS B\n')
+        time.sleep(.16)
+        os.write(pipe,b'RELEASE B\n')
+        time.sleep(.7)
+        expect('h', 'name=home_overlay open=1')
+        keys('la')
+        offset = len(log_text())
+        keys('dda')
+        wait('name=home_overlay open=0',offset)
+        deadline = time.monotonic()+22
+        while time.monotonic()<deadline:
+            try:
+                after = read_services()
+                if after['network_starts'] > before['network_starts']:
+                    break
+            except (OSError, RuntimeError, hbc.HBCError):
+                pass
+            time.sleep(.3)
+        else:
+            raise RuntimeError('Wiiload did not return after HBC Restart network')
+        snap('hbc-network-restarted')
+        return {'success': True,'cases':[{'case':'hbc-about-and-network-restart',
+                'success':True,'result':0}], 'before':before,'after':after}
+    if save_faces:
+        time.sleep(5)
+        expect('h', 'name=home_overlay open=1')
+        keys('la')
+        notices = {
+            'save': 'ok=1 notice=Saved and loaded the Mii faces.',
+            'missing': 'ok=0 notice=No face pack in sd:/mii-import.',
+            'invalid': 'ok=0 notice=The staged face pack is invalid.',
+            'preserve': 'ok=0 notice=Existing invalid file left unchanged.',
+        }
+        if save_faces == 'save':
+            offset = len(log_text())
+            expect('ddra', 'name=save_mii_faces_started', 'saving-mii-faces')
+            wait('name=save_mii_faces ' + notices[save_faces], offset, timeout=150)
+            time.sleep(.5)
+            snap('save-mii-faces')
+            expect('a', 'name=save_mii_faces ok=1 notice=Mii faces already saved.', 'already-saved')
+        else:
+            expect('ddra', 'name=save_mii_faces ' + notices[save_faces], 'save-mii-faces')
+        expect('h', 'name=home_overlay open=0')
+        if save_faces == 'save':
+            wait('name=mii_native_model ok=1')
+        return {'success': True, 'cases': [{
+            'case': 'save-mii-faces-' + save_faces, 'success': True, 'result': 0,
+        }], 'after_operation': read_services()}
+    if mii_movements or mii_carry:
+        wait('name=mii_native_assets ok=1')
+        wait('name=mii_native_model ok=1')
+        time.sleep(5)
+        if mii_carry:
+            with x11_remote() as remote:
+                remote.axes(.5, .5)
+                wait('name=pointer_ready', timeout=4)
+                remote.button('hide', True)  # HOME navigation uses the D-pad, not IR.
+                expect('h', 'name=home_overlay open=1')
+                keys('la')
+                expect('ddda', 'name=mii_playground open=1', 'mii-stand')
+                remote.button('hide', False)
+                for control, count, screenshot in [
+                    ('+', 4, 'mii-zoom-max'), ('+', 2, 'mii-zoom-max-after-extra'),
+                    ('-', 10, 'mii-zoom-min'), ('-', 2, 'mii-zoom-min-after-extra'),
+                    ('+', 6, 'mii-zoom-reset'),
+                ]:
+                    for _ in range(count):
+                        remote.button(control, True)
+                        remote.button(control, False)
+                    snap(screenshot)
+                landings = []
+                for first, second, lifted_y, expected in [
+                    ('A', 'B', .45, 'Soft'),
+                    ('B', 'A', .14, 'Hard'),
+                ]:
+                    remote.axes(.5, .5)
+                    snap('mii-aimed-' + expected.lower())
+                    offset = len(log_text())
+                    remote.button(first, True)
+                    remote.button(second, True)
+                    wait('name=mii_play_carry phase=held', offset)
+                    remote.axes(.5, lifted_y)
+                    snap('mii-held-' + expected.lower())
+                    remote.button(second, False)
+                    remote.button(first, False)
+                    wait('name=mii_play_carry phase=landed kind=' + expected, offset, timeout=4)
+                    drop = re.search(r'name=mii_play_carry phase=dropped lift=(\d+)', log_text()[offset:])
+                    if not drop or int(drop[1]) < 10:
+                        raise RuntimeError(f'Expected a visible {expected} lift, got {drop}')
+                    landings.append({'order': first + '+' + second, 'lift': int(drop[1]),
+                                     'kind': expected})
+                    time.sleep(.55)
+                    snap('mii-landed-' + expected.lower())
+                expect('b', 'name=mii_playground open=0', 'mii-browser-return')
+            return {'success': True, 'cases': [
+                {'case': 'mii-playground-emulated-ir-carry', 'success': True, 'result': 0},
+            ], 'landings': landings, 'after': read_services()}
+        expect('h', 'name=home_overlay open=1')
+        keys('la')
+        expect('ddda', 'name=mii_playground open=1', 'mii-stand')
+        if mii_movements:
+            if mii_motion_source in ('sd', 'authored'):
+                # The original order is exposed by the SD archive, not the
+                # old procedural indexes. The checked-in fixture starts Run.
+                expect('ra', 'name=mii_play_choice tab=Moves item=1', 'mii-run')
+                wait('name=mii_motion_source mode=sd cue=Asset(0)')
+                if mii_motion_source == 'authored':
+                    wait('name=mii_body_source mode=sd bones=8 triangles=72')
+                    wait('name=mii_fx_draw source=sd cue=Asset(0) count=')
+                    snap('mii-sd-body-and-effects')
+                    expect('rra', 'name=mii_play_choice tab=Moves item=3')
+                    wait('name=mii_motion_source mode=sd cue=Asset(2)')
+                    wait('name=mii_fx_draw source=sd cue=Asset(2) count=')
+                    snap('mii-sd-catnap-and-effects')
+                    expect('llla', 'name=mii_play_choice tab=Moves item=0')
+                else:
+                    expect('la', 'name=mii_play_choice tab=Moves item=0')
+            else:
+                expect('ra', 'name=mii_play_choice tab=Moves item=1', 'mii-wave')
+                expect('r' * 6 + 'a', 'name=mii_play_choice tab=Moves item=7', 'mii-walk')
+                expect('ra', 'name=mii_play_choice tab=Moves item=8', 'mii-run')
+                if mii_motion_source == 'invalid':
+                    wait('name=mii_motion_file body=0 ok=0')
+                    wait('name=mii_motion_file body=1 ok=0')
+                if mii_motion_source in ('builtin', 'invalid') and 'name=mii_motion_source mode=sd' in log_text():
+                    raise RuntimeError('Unexpected SD animation when built-in moves were expected')
+                expect('ra', 'name=mii_play_choice tab=Moves item=9', 'mii-talk')
+                expect('ra', 'name=mii_play_choice tab=Moves item=10', 'mii-catnap')
+                expect('ra', 'name=mii_play_choice tab=Moves item=11', 'mii-get-up')
+                expect('ra', 'name=mii_play_choice tab=Moves item=0')
+            keys('ura')
+            expect('drrrr' + 'a', 'name=mii_play_choice tab=Poses item=4', 'mii-look-up')
+            expect('rrra', 'name=mii_play_choice tab=Poses item=7', 'mii-freeze')
+            expect('a', 'name=mii_play_choice tab=Poses item=7')
+            expect('ra', 'name=mii_play_choice tab=Poses item=8', 'mii-icon')
+            expect('ra', 'name=mii_play_choice tab=Poses item=0')
+
+            expect('b', 'name=mii_playground open=0', 'mii-browser-return')
+            action_case = {
+                'sd': 'mii-playground-sd-chr0',
+                'authored': 'mii-playground-sd-mesh-rig-and-fx',
+                'invalid': 'mii-playground-invalid-chr0-fallback',
+            }.get(mii_motion_source, 'mii-playground-procedural-movements')
+            return {'success': True, 'cases': [
+                {'case': action_case, 'success': True, 'result': 0},
+                {'case': 'mii-playground-native-poses', 'success': True, 'result': 0},
+            ], 'after': read_services()}
+
+    if native_mii:
+        wait('name=mii_native_assets ok=1')
+        wait('name=mii_native_model ok=1')
+    if hbc_menu or native_mii:
+        time.sleep(5)  # let Dolphin's renderer OSD expire before screenshots
+        if native_mii:
+            snap('rust-mii-browser')
+        expect('h', 'name=home_overlay open=1')
+        keys('la')
+        time.sleep(.4)
+        snap('rust-hbc-panel')
+        expect('ddda', 'name=mii_playground open=1', 'rust-mii-playground')
+        keys('ra')     # Wave on Moves.
+        snap('rust-mii-wave')
+        keys('urra')   # Select Faces.
+        keys('drra')   # Smile.
+        snap('rust-mii-faces')
+        during = read_services()
+        expect('b', 'name=mii_playground open=0', 'rust-browser-return')
+        cases = [{'case': 'hbc-menu-mii-playground', 'success': True, 'result': 0}]
+        if native_mii:
+            offset = len(log_text())
+            def press(button):
+                os.write(pipe, f'PRESS {button}\n'.encode())
+                time.sleep(.16)
+                os.write(pipe, f'RELEASE {button}\n'.encode())
+
+            press('B')
+            wait('name=mii_picker open=1', offset)
+            wait('name=mii_native_thumbnail ready=15 ok=1', offset)
+            time.sleep(.45)
+            snap('rust-mii-picker')
+            move = len(log_text())
+            press('D_RIGHT')
+            wait('name=mii_native_model ok=1', move)
+            turned = len(log_text())
+            press('R')
+            wait('name=mii_picker_view open=1 entries=20 page=2', turned)
+            wait('name=mii_native_thumbnail ready=5 ok=1', turned)
+            time.sleep(.45)
+            if 'name=mii_picker_view open=1 entries=20 page=1' in log_text()[turned:]:
+                raise RuntimeError('One page press wrapped back to page 1')
+            snap('rust-mii-picker-page-2')
+            if 'name=mii_native_thumbnail' in log_text() and re.search(
+                r'name=mii_native_thumbnail ready=\d+ ok=0', log_text()
+            ):
+                raise RuntimeError('A native thumbnail could not be generated')
+            if 'native Mii model rejected' in log_text() or 'native Mii expression ' in log_text():
+                raise RuntimeError('The requested native appearance or expression failed')
+            cases.append({'case': 'native-mii-browser-playground-picker', 'success': True, 'result': 0})
+        return {'success': True, 'cases': cases, 'during_playground': during,
+                'after_playground': read_services()}
+
+    result = {'before_controllers': read_services()}
+    expect('h', 'name=home_overlay open=1')
+    expect('rra', 'name=home_controllers open=1', 'controllers')
+    result['controllers_open'] = read_services()
+    expect('a', 'name=controller_discovery accepted=1')
+    result['after_scan_started'] = read_services()
+    expect('b', 'name=home_controllers open=0')
+    result['after_controllers'] = read_services()
+    if debugger:
+        result.update(success=True, cases=[{'case': 'controllers-both-ports', 'success': True, 'result': 0}])
+        return result
+
+    keys('llll')
+    expect('a', 'name=home_dev_view view=Some(Actions)', 'rust-dev-actions')
+    expect('ra', 'name=home_dev_view view=Some(Info)', 'rust-dev-info')
+    for navigation, page in [('da', 'Usb'), ('bla', 'Storage'), ('bla', 'Video'),
+                             ('bla', 'System'), ('brrrra', 'Network')]:
+        expect(navigation, f'name=home_dev_view view=Some(Detail({page}))',
+               'rust-dev-' + page.lower())
+    expect('h', 'name=home_overlay open=0')
+    expect('h', 'name=home_overlay open=1')
+    keys('ll')
+    expect('a', 'name=home_dev_view view=Some(Actions)')
+    expect('rdda', 'name=home_dev_view view=Some(Log)', 'rust-dev-log')
+    expect('b', 'name=home_dev_view view=Some(Actions)')
+    # Clock and output restoration have their own isolated probe modes.
+    # A directly booted DOL may lack writable installed-title settings.
+    # The guard must either save normally or give an explicit refusal.
+    offset = len(log_text())
+    expect('la', 'name=home_dev_action request=Save')
+    action_log = log_text()[offset:]
+    save_succeeded = 'request=Save ok=1' in action_log
+    if not save_succeeded and 'Could not save settings: PreviousLoadFailed' not in action_log:
+        wait('Could not save settings: PreviousLoadFailed', offset)
+    expect('rua', 'name=home_dev_pause active=1', 'rust-dev-pause')
+    expect('b', 'name=home_dev_pause active=0', 'rust-dev-resume')
+    expect('h', 'name=home_overlay open=0')
+    result['dev'] = {
+        'views': ['Actions', 'Info', 'USB', 'Storage', 'Video', 'System', 'Network', 'Log'],
+        'actions': ['Save succeeded' if save_succeeded else 'Save safely refused: PreviousLoadFailed',
+                    'Pause and resume observed'],
+    }
+    result.update(success=True, cases=[
+        {'case': 'dev-actions-log-pause', 'success': True, 'result': 0},
+        {'case': 'dev-info-five-pages', 'success': True, 'result': 0},
+    ])
+    return result
+
+
+if __name__ == '__main__':
+    main()

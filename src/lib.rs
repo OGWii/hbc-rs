@@ -17,6 +17,7 @@ pub mod crash_report;
 pub mod devfile;
 pub mod font;
 pub mod hardware_info;
+pub mod home_dev;
 pub mod home_overlay;
 pub mod home_overlay_app;
 pub mod home_overlay_host;
@@ -25,7 +26,12 @@ pub mod loader;
 pub mod localization;
 pub mod management;
 pub mod metadata;
+#[cfg(any(test, target_arch = "powerpc"))]
+mod mii_face_install;
+mod mii_fx;
+mod mii_native;
 mod mii_picker;
+pub mod mii_playground;
 mod mii_preview;
 pub mod netlog;
 pub mod network_config;
@@ -42,6 +48,8 @@ mod retained_record;
 pub mod runtime;
 mod screenshot;
 pub mod settings;
+#[cfg(any(target_arch = "powerpc", test))]
+mod sntp_clock;
 pub mod text_layout;
 pub mod theme;
 #[cfg_attr(not(target_arch = "powerpc"), allow(dead_code))]

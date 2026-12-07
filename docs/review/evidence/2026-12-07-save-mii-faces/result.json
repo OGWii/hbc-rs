@@ -1,0 +1,43 @@
+{
+  "success": true,
+  "dol_sha256": "9b33253b87960a05328125593b1ef95ca15baa96a28378fa9df496bdfe5e4f29",
+  "cases": [
+    {
+      "case": "save-mii-faces-save",
+      "success": true,
+      "result": 0,
+      "mii_database_unchanged": true,
+      "copied_bytes": 686372,
+      "staging_preserved": true,
+      "native_model_loaded": true,
+      "readback_sha256": "7af8e9389f27b7adefb05d883c1bef76865a30d026d9754640c6413f56417223",
+      "elapsed_dolphin_seconds": 76.023
+    },
+    {
+      "case": "save-mii-faces-missing",
+      "success": true,
+      "result": 0,
+      "image_unchanged": true,
+      "mii_database_unchanged": true
+    },
+    {
+      "case": "save-mii-faces-invalid",
+      "success": true,
+      "result": 0,
+      "image_unchanged": true,
+      "mii_database_unchanged": true
+    },
+    {
+      "case": "save-mii-faces-preserve",
+      "success": true,
+      "result": 0,
+      "image_unchanged": true,
+      "mii_database_unchanged": true
+    }
+  ],
+  "sdk": {
+    "fat_probe_passed": 68,
+    "fat_probe_failed": 0,
+    "cursor_host_tests": 4
+  }
+}

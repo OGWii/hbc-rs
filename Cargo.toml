@@ -22,6 +22,8 @@ usb-startup-probe-stall = []
 # Probe-only: delay application setup after GX, without touching IOS.
 startup-feedback-probe-stall = []
 hbck-diagnostics = []
+# Local UDP peer for the isolated Dolphin NTP acceptance probe.
+clock-sync-dolphin-probe = []
 # Dolphin-only fault injection: holds the receiver at its cleanup ownership boundary.
 network-cleanup-validation = ["hbck-diagnostics"]
 recovery-validation = ["startup-diagnostics"]

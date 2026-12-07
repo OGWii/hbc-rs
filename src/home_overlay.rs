@@ -39,8 +39,12 @@ pub enum Request {
     RestartConsole,
     PowerOff,
     AboutHbc,
+    OpenMiiPlayground,
+    SaveMiiFaces,
     LaunchBootMii,
     RestartNetwork,
+    ResetRemoteQueues,
+    RefreshClock,
 }
 
 /// The adapter must report the result of each operation, including failures.
@@ -115,6 +119,7 @@ impl OverlayControl {
                             | Request::PowerOff
                             | Request::RestartApp
                             | Request::AboutHbc
+                            | Request::OpenMiiPlayground
                             | Request::LaunchBootMii
                             | Request::RestartNetwork
                     )

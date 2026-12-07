@@ -1,0 +1,28 @@
+{
+  "success": true,
+  "cases": [
+    {
+      "case": "hbc-menu-mii-playground",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "native-mii-browser-playground-picker",
+      "success": true,
+      "result": 0
+    }
+  ],
+  "during_playground": {
+    "wiiload": "listening",
+    "network_starts": 1
+  },
+  "after_playground": {
+    "wiiload": "listening",
+    "network_starts": 1
+  },
+  "dol_sha256": "99ea78e1d807b2205edf0bba0fa8a7f4d768af17da844b9b92df2f07a2c28672",
+  "thumbnail_pages": [
+    15,
+    5
+  ]
+}

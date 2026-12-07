@@ -220,7 +220,7 @@ impl GxRgba8Texture {
         })
     }
 
-    fn from_pixels(
+    pub(crate) fn from_pixels(
         width: u16,
         height: u16,
         pixel: impl FnMut(usize, usize) -> [u8; 4],

@@ -4,9 +4,11 @@
 //! A launched application must opt in and provide an `OverlayHost`; HBC cannot
 //! draw into an unrelated application's display after transferring control.
 use crate::{
+    home_dev::{self, View as DevView},
     home_overlay::{OperationResult, OverlayControl, OverlayError, Request},
     remote_speaker::{Sound, TestFormat},
 };
+use alloc::rc::Rc;
 
 const SOUNDS: [Sound; 3] = [
     Sound::Tune(TestFormat::Adpcm),
@@ -94,19 +96,23 @@ const EXIT_LABELS: [&str; 4] = [
     "Restart Wii",
     "Power off",
 ];
-const HBC_LABELS: [&str; 5] = [
+const HBC_LABELS: [&str; 7] = [
     "About",
     "Launch BootMii",
     "Exit to System Menu",
     "Shutdown",
     "Restart network",
+    "Save Mii faces",
+    "Mii playground",
 ];
-const HBC_REQUESTS: [Request; 5] = [
-    Request::AboutHbc,
-    Request::LaunchBootMii,
-    Request::ReturnToSystemMenu,
-    Request::PowerOff,
-    Request::RestartNetwork,
+const HBC_REQUESTS: [Option<Request>; 7] = [
+    Some(Request::AboutHbc),
+    Some(Request::LaunchBootMii),
+    Some(Request::ReturnToSystemMenu),
+    Some(Request::PowerOff),
+    Some(Request::RestartNetwork),
+    Some(Request::SaveMiiFaces),
+    Some(Request::OpenMiiPlayground),
 ];
 const WM_LABELS: [&str; 2] = ["Pair Controllers", "Disconnect remotes"];
 const EXIT_REQUESTS: [Request; 4] = [
@@ -155,6 +161,11 @@ pub struct AppHomeOverlay {
     speaker_status: &'static str,
     pointer_anchor: Option<crate::platform::input::PointerPosition>,
     pointer_aiming: bool,
+    dev_view: DevView,
+    dev_paused: bool,
+    dev_lines: Option<Rc<home_dev::Rows>>,
+    dev_notice: Option<Rc<str>>,
+    hbc_notice: Option<Rc<str>>,
 }
 
 impl Default for AppHomeOverlay {
@@ -172,6 +183,11 @@ impl Default for AppHomeOverlay {
             speaker_status: "",
             pointer_anchor: None,
             pointer_aiming: false,
+            dev_view: DevView::Actions,
+            dev_paused: false,
+            dev_lines: None,
+            dev_notice: None,
+            hbc_notice: None,
             slots: [
                 None,
                 Some(Slot {
@@ -189,6 +205,27 @@ impl AppHomeOverlay {
     }
     pub fn page(&self) -> Page {
         self.page
+    }
+    pub fn dev_view(&self) -> Option<DevView> {
+        (self.page == Page::Dev && self.hbc_bootmii.is_some()).then_some(self.dev_view)
+    }
+    pub fn dev_paused(&self) -> bool {
+        self.dev_paused
+    }
+    pub fn set_dev_lines(&mut self, lines: home_dev::Rows) {
+        self.dev_lines = Some(Rc::new(lines));
+    }
+    pub fn set_hbc_notice(&mut self, notice: &str) {
+        self.hbc_notice = Some(Rc::from(notice));
+    }
+    pub fn set_dev_notice(&mut self, notice: &str) {
+        self.dev_notice = Some(Rc::from(notice));
+    }
+    fn select_dev_view(&mut self, view: DevView, selected: usize) {
+        self.dev_view = view;
+        self.selected = selected;
+        self.confirm = None;
+        self.dev_lines = None;
     }
     pub fn selected(&self) -> usize {
         self.selected
@@ -233,7 +270,10 @@ impl AppHomeOverlay {
     fn open(&mut self, require_release: bool) -> Result<(), OverlayError> {
         self.control.open()?;
         self.page = Page::Strip;
-        self.selected = 2;
+        self.select_dev_view(DevView::Actions, 2);
+        self.dev_paused = false;
+        self.dev_notice = None;
+        self.hbc_notice = None;
         self.confirm = None;
         self.wait_home_release = require_release;
         self.pointer_anchor = None;
@@ -249,7 +289,7 @@ impl AppHomeOverlay {
     pub fn count(&self) -> usize {
         match self.page {
             Page::Strip => 5,
-            Page::Dev => 2,
+            Page::Dev => self.dev_view().map_or(DEV_LABELS.len(), DevView::count),
             Page::WiiMote => {
                 WM_LABELS.len() + usize::from(self.hbc_bootmii.is_some()) * REMOTES.len()
             }
@@ -267,6 +307,12 @@ impl AppHomeOverlay {
                 3 => self.slots[1].is_some(),
                 _ => false,
             },
+            Page::Dev if self.dev_view() == Some(DevView::Actions) => match index {
+                2 => self.capabilities.can_restart_app,
+                4 => self.capabilities.can_save,
+                _ => index < DevView::Actions.count(),
+            },
+            Page::Dev if self.dev_view().is_some() => index < self.count(),
             Page::Dev => match index {
                 0 => self.capabilities.can_restart_app,
                 1 => self.capabilities.can_save,
@@ -274,7 +320,8 @@ impl AppHomeOverlay {
             },
             Page::Exit => index < EXIT_REQUESTS.len() && (index != 0 || self.hbc_bootmii.is_none()),
             Page::Hbc => {
-                index < HBC_REQUESTS.len() && (index != 1 || self.hbc_bootmii == Some(true))
+                HBC_REQUESTS.get(index).is_some_and(Option::is_some)
+                    && (index != 1 || self.hbc_bootmii == Some(true))
             }
             Page::WiiMote => match index {
                 0 => self.capabilities.can_find_remotes,
@@ -314,7 +361,10 @@ impl AppHomeOverlay {
         }
         match self.page {
             Page::Strip => self.strip_label(index),
-            Page::Dev => DEV_LABELS.get(index).copied().unwrap_or(""),
+            Page::Dev => self.dev_view().map_or_else(
+                || DEV_LABELS.get(index).copied().unwrap_or(""),
+                |view| view.label(index),
+            ),
             Page::Exit => EXIT_LABELS.get(index).copied().unwrap_or(""),
             Page::Hbc => HBC_LABELS.get(index).copied().unwrap_or(""),
             Page::WiiMote if index == 0 && self.hbc_bootmii.is_some() => {
@@ -371,8 +421,15 @@ impl AppHomeOverlay {
                 3 => self.slots[1].map(|s| s.request),
                 _ => None,
             },
+            Page::Dev if self.dev_view() == Some(DevView::Actions) => match self.selected {
+                2 => Some(Request::RestartApp),
+                4 => Some(Request::Save),
+                6 => Some(Request::ResetRemoteQueues),
+                7 => Some(Request::RefreshClock),
+                _ => None,
+            },
             Page::Dev => DEV_REQUESTS.get(self.selected).copied(),
-            Page::Hbc => HBC_REQUESTS.get(self.selected).copied(),
+            Page::Hbc => HBC_REQUESTS.get(self.selected).copied().flatten(),
             Page::Exit => EXIT_REQUESTS.get(self.selected).copied(),
             Page::WiiMote => WM_REQUESTS.get(self.selected).copied(),
             Page::SpeakerTest => Some(Request::TestSpeaker(
@@ -443,6 +500,15 @@ impl AppHomeOverlay {
             }
             return Ok(FrameAction::None);
         }
+        if self.dev_paused {
+            if pressed.is_some() {
+                self.dev_paused = false;
+                if pressed == Some(Key::Home) {
+                    self.control.close()?;
+                }
+            }
+            return Ok(FrameAction::None);
+        }
         match pressed {
             Some(Key::Home) => {
                 self.confirm = None;
@@ -450,7 +516,15 @@ impl AppHomeOverlay {
             }
             Some(Key::Back) => {
                 self.confirm = None;
-                if self.page == Page::SpeakerTest {
+                if self.dev_view() == Some(DevView::Log) {
+                    self.select_dev_view(DevView::Actions, 5);
+                } else if let Some(DevView::Detail(page)) = self.dev_view() {
+                    let index = home_dev::InfoPage::ALL
+                        .iter()
+                        .position(|p| *p == page)
+                        .unwrap_or(0);
+                    self.select_dev_view(DevView::Info, index + 2);
+                } else if self.page == Page::SpeakerTest {
                     self.page = Page::WiiMote;
                     self.selected = WM_LABELS.len() + usize::from(self.test_channel);
                     self.reselect_enabled();
@@ -462,6 +536,10 @@ impl AppHomeOverlay {
             }
             Some(key @ (Key::Up | Key::Down | Key::Left | Key::Right))
                 if self.page == Page::Hbc
+                    || self.dev_view().is_some()
+                    || (self.page == Page::Strip
+                        && self.hbc_bootmii.is_some()
+                        && matches!(key, Key::Left | Key::Right))
                     || (self.page == Page::WiiMote && self.hbc_bootmii.is_some()) =>
             {
                 self.navigate_hbc(key)
@@ -470,6 +548,23 @@ impl AppHomeOverlay {
             Some(Key::Down | Key::Right) => self.navigate(1),
             Some(Key::Confirm) => {
                 if !self.enabled(self.selected) {
+                    return Ok(FrameAction::None);
+                }
+                if let Some(view) = self.dev_view()
+                    && !matches!((view, self.selected), (DevView::Actions, 2 | 4 | 6 | 7))
+                {
+                    match (view, self.selected) {
+                        (DevView::Actions, 1) => self.select_dev_view(DevView::Info, 1),
+                        (DevView::Info, 0) => self.select_dev_view(DevView::Actions, 0),
+                        (DevView::Actions, 3) => self.dev_paused = true,
+                        (DevView::Actions, 5) => self.select_dev_view(DevView::Log, 0),
+                        (DevView::Info, index @ 2..) => {
+                            if let Some(page) = home_dev::InfoPage::ALL.get(index - 2) {
+                                self.select_dev_view(DevView::Detail(*page), 0);
+                            }
+                        }
+                        _ => {}
+                    }
                     return Ok(FrameAction::None);
                 }
                 if self.page == Page::Strip {
@@ -482,6 +577,10 @@ impl AppHomeOverlay {
                     };
                     if let Some(page) = page {
                         self.page = page;
+                        if self.dev_view().is_some() {
+                            self.select_dev_view(DevView::Actions, 0);
+                            self.dev_notice = None;
+                        }
                         self.selected = 0;
                         self.confirm = None;
                         self.reselect_enabled();
@@ -556,32 +655,62 @@ impl AppHomeOverlay {
         frame: &crate::platform::input::InputFrame,
     ) -> Result<FrameAction, OverlayError> {
         let held = frame.held.contains(&crate::app::Input::Home);
-        let key = frame
-            .pressed
-            .iter()
-            .find_map(|&input| key_from_input(input));
+        let key = if self.dev_paused {
+            if frame.pressed.contains(&crate::app::Input::Home) {
+                Some(Key::Home)
+            } else {
+                // In C any button wakes Pause; it must not also activate DEV.
+                frame.pressed.first().map(|_| Key::Back)
+            }
+        } else {
+            frame
+                .pressed
+                .iter()
+                .find_map(|&input| key_from_input(input))
+        };
         self.tick(key, held)
     }
 
     const HBC_PANEL_WIDTH: usize = 400;
     const HBC_PANEL_HEIGHT: usize = 236;
 
+    fn dev_panel_origin(&self, width: usize, height: usize) -> Option<(usize, usize)> {
+        let view = self.dev_view()?;
+        (self.is_open() && !self.dev_paused && width >= 440 && height >= view.height() + 104)
+            .then(|| (20, height - 104 - view.height()))
+    }
+
     pub(crate) fn hbc_panel_origin(&self, width: usize, height: usize) -> Option<(usize, usize)> {
+        if self.dev_view().is_some() {
+            return self.dev_panel_origin(width, height);
+        }
         (self.is_open()
             && (self.page == Page::Hbc
                 || (self.page == Page::WiiMote && self.hbc_bootmii.is_some()))
             && width >= 440
-            && height >= 336)
-            .then(|| (20, height - 104 - Self::HBC_PANEL_HEIGHT))
+            && height >= 104 + self.hbc_panel_height())
+        .then(|| (20, height - 104 - self.hbc_panel_height()))
+    }
+
+    fn hbc_panel_height(&self) -> usize {
+        if self.page == Page::Hbc {
+            288
+        } else {
+            Self::HBC_PANEL_HEIGHT
+        }
     }
 
     pub(crate) fn hbc_strip_origin(&self, width: usize, height: usize) -> Option<(usize, usize)> {
-        (self.is_open() && self.hbc_bootmii.is_some() && width >= 440 && height >= 336)
+        (self.is_open()
+            && !self.dev_paused
+            && self.hbc_bootmii.is_some()
+            && width >= 440
+            && height >= 336)
             .then(|| (20, height - 96))
     }
 
     fn hbc_button(index: usize) -> (usize, usize) {
-        (10 + index % 2 * 195, 112 + index / 2 * 42)
+        (10 + index % 2 * 195, 110 + index / 2 * 36)
     }
 
     fn controllers_button(index: usize) -> (usize, usize) {
@@ -593,7 +722,10 @@ impl AppHomeOverlay {
     }
 
     fn panel_button(&self, index: usize) -> (usize, usize) {
-        if self.page == Page::WiiMote {
+        if let Some(view) = self.dev_view() {
+            let (x, y, _) = view.button(index);
+            (x, y)
+        } else if self.page == Page::WiiMote {
             Self::controllers_button(index)
         } else {
             Self::hbc_button(index)
@@ -669,11 +801,19 @@ impl AppHomeOverlay {
 
     fn navigate_hbc(&mut self, key: Key) {
         self.confirm = None;
-        let (x, y) = self.panel_button(self.selected);
+        let (x, y) = if self.page == Page::Strip {
+            (self.selected, 0)
+        } else {
+            self.panel_button(self.selected)
+        };
         self.selected = (0..self.count())
             .filter(|&index| self.enabled(index))
             .filter_map(|index| {
-                let (next_x, next_y) = self.panel_button(index);
+                let (next_x, next_y) = if self.page == Page::Strip {
+                    (index, 0)
+                } else {
+                    self.panel_button(index)
+                };
                 let dx = next_x as isize - x as isize;
                 let dy = next_y as isize - y as isize;
                 let (along, side) = match key {
@@ -719,7 +859,7 @@ impl AppHomeOverlay {
     }
 
     pub fn draw_labels(&self, width: usize, height: usize, text: &mut impl OverlayText) {
-        if !self.is_open() {
+        if !self.is_open() || self.dev_paused {
             return;
         }
         let Ok((strip_x, strip_y, cell_w)) = Self::strip_geometry(width, height) else {
@@ -747,9 +887,60 @@ impl AppHomeOverlay {
                 self.page == Page::Strip && i == self.selected,
             );
         }
-        if let Some((x, y)) = self.hbc_panel_origin(width, height) {
+        if let Some(view) = self.dev_view()
+            && let Some((x, y)) = self.dev_panel_origin(width, height)
+        {
+            for index in 0..view.count() {
+                let (bx, by, bw) = view.button(index);
+                text.draw_centered_text(
+                    view.label(index),
+                    x + bx + bw / 2,
+                    y + by + 7,
+                    self.enabled(index),
+                );
+            }
+            let (title, top) = match view {
+                DevView::Actions => ("", 0),
+                DevView::Info => ("", 49),
+                DevView::Log => ("Log", 39),
+                DevView::Detail(page) => (page.label(), 39),
+            };
+            if !title.is_empty() {
+                text.draw_text(title, x + 12, y + 10, true);
+            }
+            if let Some(lines) = &self.dev_lines {
+                for (i, (label, value)) in lines.iter().take(9).enumerate() {
+                    let row = y + top + i * 20;
+                    text.draw_text(label, x + 12, row, false);
+                    text.draw_text(
+                        value,
+                        x + if label.is_empty() { 12 } else { 144 },
+                        row,
+                        true,
+                    );
+                }
+            }
+            if view == DevView::Actions {
+                let notice = self.dev_notice.as_deref().or_else(|| match self.selected {
+                    6 => Some("Restores idle output; keeps pairing."),
+                    7 => Some("Syncs via NTP for this HBC session."),
+                    _ => None,
+                });
+                if let Some(notice) = notice {
+                    text.draw_text(notice, x + 12, y + 163, true);
+                }
+            }
+        } else if let Some((x, y)) = self.hbc_panel_origin(width, height) {
             if self.page != Page::WiiMote {
-                text.draw_text("The Homebrew Channel", x + 10, y + 8, false);
+                text.draw_text("The Homebrew Channel", x + 10, y + 8, true);
+                text.draw_text(
+                    self.hbc_notice
+                        .as_deref()
+                        .unwrap_or("Face pack source: sd:/mii-import/RFL_Res.dat"),
+                    x + 10,
+                    y + 250,
+                    self.hbc_notice.is_some(),
+                );
             }
             if self.page == Page::WiiMote {
                 for (index, connected) in self.remotes.iter().enumerate() {
@@ -782,7 +973,11 @@ impl AppHomeOverlay {
                             92
                         },
                     y + by + 7,
-                    index == self.selected && self.enabled(index),
+                    if self.page == Page::Hbc {
+                        self.enabled(index)
+                    } else {
+                        index == self.selected && self.enabled(index)
+                    },
                 );
             }
         } else if self.page != Page::Strip
@@ -855,7 +1050,7 @@ impl AppHomeOverlay {
         height: usize,
         mut visit: impl FnMut(RectSpec),
     ) -> Result<(), DrawError> {
-        if !self.is_open() {
+        if !self.is_open() || self.dev_paused {
             return Ok(());
         }
         let (x, y, cw) = Self::strip_geometry(width, height)?;
@@ -895,12 +1090,42 @@ impl AppHomeOverlay {
                 kind: ChromeKind::Button { focused: active },
             });
         }
-        if let Some((x, y)) = self.hbc_panel_origin(width, height) {
+        if let Some(view) = self.dev_view()
+            && let Some((x, y)) = self.dev_panel_origin(width, height)
+        {
+            visit(RectSpec {
+                x,
+                y,
+                width: home_dev::PANEL_WIDTH,
+                height: view.height(),
+                color: [16, 22, 35, 255],
+                kind: ChromeKind::Panel,
+            });
+            for index in 0..view.count() {
+                let (bx, by, bw) = view.button(index);
+                let focused = self.selected == index && self.enabled(index);
+                let shade = if focused {
+                    85
+                } else if self.enabled(index) {
+                    38
+                } else {
+                    26
+                };
+                visit(RectSpec {
+                    x: x + bx,
+                    y: y + by,
+                    width: bw,
+                    height: home_dev::BUTTON_HEIGHT,
+                    color: [shade, shade, shade, 255],
+                    kind: ChromeKind::Button { focused },
+                });
+            }
+        } else if let Some((x, y)) = self.hbc_panel_origin(width, height) {
             visit(RectSpec {
                 x,
                 y,
                 width: Self::HBC_PANEL_WIDTH,
-                height: Self::HBC_PANEL_HEIGHT,
+                height: self.hbc_panel_height(),
                 color: [16, 22, 35, 255],
                 kind: ChromeKind::Panel,
             });
@@ -998,6 +1223,87 @@ fn rectangle(
 
 #[cfg(test)]
 mod tests {
+    fn open_loader_dev() -> AppHomeOverlay {
+        let mut ui = AppHomeOverlay::default();
+        ui.configure_hbc(false);
+        ui.open_programmatically().unwrap();
+        for key in [Key::Left, Key::Left, Key::Left, Key::Confirm] {
+            assert_eq!(ui.tick(Some(key), false), Ok(FrameAction::None));
+        }
+        assert_eq!(ui.dev_view(), Some(DevView::Actions));
+        assert_eq!(ui.selected(), 0);
+        ui
+    }
+
+    fn dev_click(ui: &mut AppHomeOverlay, index: usize) -> FrameAction {
+        let (px, py) = ui.dev_panel_origin(640, 480).unwrap();
+        let (bx, by, _) = ui.dev_view().unwrap().button(index);
+        assert!(ui.focus_hbc_button(640, 480, (px + bx + 10) as i16, (py + by + 10) as i16));
+        ui.tick(Some(Key::Confirm), false).unwrap()
+    }
+
+    #[test]
+    fn loader_dev_tabs_and_all_info_pages_restore_focus_without_side_effects() {
+        let mut ui = open_loader_dev();
+        assert_eq!(ui.count(), 8);
+        assert!(!ui.item_enabled(2));
+        assert_eq!(dev_click(&mut ui, 1), FrameAction::None);
+        assert_eq!(ui.dev_view(), Some(DevView::Info));
+        assert_eq!(ui.selected(), 1);
+        for (index, page) in home_dev::InfoPage::ALL.into_iter().enumerate() {
+            assert_eq!(dev_click(&mut ui, index + 2), FrameAction::None);
+            assert_eq!(ui.dev_view(), Some(DevView::Detail(page)));
+            assert_eq!(ui.tick(Some(Key::Confirm), false), Ok(FrameAction::None));
+            assert_eq!(ui.tick(Some(Key::Back), false), Ok(FrameAction::None));
+            assert_eq!(
+                (ui.dev_view(), ui.selected()),
+                (Some(DevView::Info), index + 2)
+            );
+        }
+        assert_eq!(dev_click(&mut ui, 0), FrameAction::None);
+        assert_eq!(dev_click(&mut ui, 5), FrameAction::None);
+        assert_eq!(ui.dev_view(), Some(DevView::Log));
+        assert_eq!(ui.tick(Some(Key::Back), false), Ok(FrameAction::None));
+        assert_eq!((ui.dev_view(), ui.selected()), (Some(DevView::Actions), 5));
+        ui.tick(Some(Key::Back), false).unwrap();
+        assert_eq!((ui.page(), ui.selected()), (Page::Strip, 0));
+    }
+
+    #[test]
+    fn loader_dev_pause_hides_ui_and_consumes_resume_or_closes_on_home() {
+        let mut ui = open_loader_dev();
+        assert_eq!(dev_click(&mut ui, 3), FrameAction::None);
+        assert!(ui.dev_paused());
+        assert_eq!(
+            ui.visit_rects(640, 480, |_| panic!("Pause must hide chrome")),
+            Ok(())
+        );
+        let mut frame = crate::platform::input::InputFrame::default();
+        frame.pressed.push(crate::app::Input::Confirm);
+        assert_eq!(ui.tick_input_frame(&frame), Ok(FrameAction::None));
+        assert!(ui.is_open());
+        assert!(!ui.dev_paused());
+        assert_eq!(ui.selected(), 3);
+        assert_eq!(dev_click(&mut ui, 3), FrameAction::None);
+        assert_eq!(ui.tick(Some(Key::Home), false), Ok(FrameAction::None));
+        assert!(!ui.is_open());
+        assert!(!ui.dev_paused());
+    }
+
+    #[test]
+    fn loader_dev_only_dispatches_explicit_save_remote_and_clock_actions() {
+        let mut ui = open_loader_dev();
+        for (index, request) in [
+            (4, Request::Save),
+            (6, Request::ResetRemoteQueues),
+            (7, Request::RefreshClock),
+        ] {
+            assert_eq!(dev_click(&mut ui, index), FrameAction::Perform(request));
+            ui.complete(request, OperationResult::Succeeded).unwrap();
+            assert_eq!(ui.dev_view(), Some(DevView::Actions));
+        }
+    }
+
     #[test]
     fn controllers_draw_four_cards_with_connection_state() {
         let mut ui = AppHomeOverlay::default();
@@ -1153,8 +1459,14 @@ mod tests {
             ui.tick(Some(Key::Confirm), false).unwrap();
             assert_eq!(ui.page(), Page::Hbc);
             assert_eq!(ui.selected(), 0);
-            assert!(!ui.focus_hbc_button(width, 480, 240, 270));
-            assert!(ui.focus_hbc_button(width, 480, 240, 304));
+            let (x, y) = ui.hbc_panel_origin(width, 480).unwrap();
+            for (index, enabled) in [(1, false), (5, true), (3, true)] {
+                let (bx, by) = AppHomeOverlay::hbc_button(index);
+                assert_eq!(
+                    ui.focus_hbc_button(width, 480, (x + bx + 10) as i16, (y + by + 10) as i16),
+                    enabled
+                );
+            }
             assert_eq!(ui.selected(), 3);
             ui.tick(Some(Key::Up), false).unwrap();
             assert_eq!(ui.selected(), 0);
@@ -1163,6 +1475,39 @@ mod tests {
             ui.tick(Some(Key::Right), false).unwrap();
             assert_eq!(ui.selected(), 3);
         }
+    }
+
+    #[test]
+    fn hbc_saves_faces_without_closing_and_routes_playground_out_of_home() {
+        let mut ui = AppHomeOverlay::default();
+        ui.configure_hbc(false);
+        ui.open_programmatically().unwrap();
+        for key in [Key::Left, Key::Confirm, Key::Down, Key::Down, Key::Down] {
+            assert_eq!(ui.tick(Some(key), false), Ok(FrameAction::None));
+        }
+        assert_eq!(ui.page(), Page::Hbc);
+        assert_eq!(ui.count(), 7);
+        assert_eq!(ui.item_label(5), "Save Mii faces");
+        assert!(ui.item_enabled(5));
+        let (x, y) = ui.hbc_panel_origin(640, 480).unwrap();
+        let (bx, by) = AppHomeOverlay::hbc_button(5);
+        assert!(ui.focus_hbc_button(640, 480, (x + bx + 5) as i16, (y + by + 5) as i16));
+        assert_eq!(
+            ui.tick(Some(Key::Confirm), false),
+            Ok(FrameAction::Perform(Request::SaveMiiFaces))
+        );
+        ui.complete(Request::SaveMiiFaces, OperationResult::Succeeded)
+            .unwrap();
+        assert!(ui.is_open());
+        ui.tick(Some(Key::Down), false).unwrap();
+        assert_eq!(ui.item_label(ui.selected()), "Mii playground");
+        assert_eq!(
+            ui.tick(Some(Key::Confirm), false),
+            Ok(FrameAction::Perform(Request::OpenMiiPlayground))
+        );
+        ui.complete(Request::OpenMiiPlayground, OperationResult::Succeeded)
+            .unwrap();
+        assert!(!ui.is_open());
     }
 
     #[test]

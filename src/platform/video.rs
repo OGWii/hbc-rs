@@ -71,6 +71,7 @@ impl DisplaySnapshot {
 pub struct VideoSystem {
     _fifo: ogc_gx::GxFifo,
     draw_state: DrawState,
+    native_mii: core::cell::RefCell<Option<super::mii_native::Renderer>>,
     config: ogc_gx::FrameConfig,
     framebuffer: *mut core::ffi::c_void,
     info: FramebufferInfo,
@@ -332,6 +333,37 @@ impl VideoSystem {
                 .map_err(VideoError::GxRect)
             },
         )
+    }
+
+    pub(crate) fn install_native_mii(&self, resource: Option<crate::mii_native::Resource>) {
+        *self.native_mii.borrow_mut() = resource.map(super::mii_native::Renderer::new);
+    }
+
+    pub(crate) fn mii_moves(
+        &self,
+        raw: &crate::mii_native::RawMii,
+    ) -> alloc::vec::Vec<crate::mii_native::motion::ClipInfo> {
+        self.native_mii
+            .borrow()
+            .as_ref()
+            .map_or_else(alloc::vec::Vec::new, |renderer| renderer.moves(raw))
+    }
+
+    pub(crate) fn begin_native_mii_frame(&self, first: Option<crate::mii_native::RawMii>) {
+        if let Some(renderer) = self.native_mii.borrow_mut().as_mut() {
+            renderer.begin_frame(first);
+        }
+    }
+
+    pub(crate) unsafe fn draw_native_mii(
+        &self,
+        request: &crate::mii_native::Draw,
+        scale: [f32; 2],
+    ) -> bool {
+        self.native_mii
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|renderer| unsafe { renderer.draw(self, request, scale) })
     }
 
     /// The preview runs between 2D commands. Scope depth testing to this
@@ -823,6 +855,7 @@ fn initialize_gx(vi: PreparedVi) -> Result<VideoSystem, VideoError> {
     let video = VideoSystem {
         _fifo: fifo,
         draw_state: DrawState::default(),
+        native_mii: core::cell::RefCell::new(None),
         config,
         framebuffer,
         info: FramebufferInfo {

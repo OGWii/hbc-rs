@@ -38,6 +38,7 @@ pub unsafe extern "C" fn main(_argc: i32, _argv: *mut *mut u8) -> i32 {
     // Seed the libogc-rs arena bounds and initialize runtime services before
     // reserving the Rust heap from MEM2 or registering hardware callbacks.
     ogc_system::init();
+    hbc_rs::platform::home_dev::capture_reports();
     // Match the Reborn runtime-to-application handoff in the normal DOL.
     // Diagnostic builds first prepare their display and guarded reporting.
     #[cfg(not(feature = "startup-diagnostics"))]
@@ -318,6 +319,8 @@ fn run_hbc(
     let mut pending_options = None;
     #[cfg(not(feature = "legacy-main-menu"))]
     let mut browser_presented = false;
+    #[cfg(not(feature = "legacy-main-menu"))]
+    let mut dev_clock = hbc_rs::platform::home_dev::Clock::default();
     let mut previous_menu_ip = None;
     let mut controller_dashboard = hbc_rs::controller_dashboard::ControllerDashboard::default();
     ogc_system::report(format_args!(
@@ -385,7 +388,9 @@ fn run_hbc(
             ogc_system::report(format_args!("HBC: first lifecycle poll complete\n"));
         }
 
-        startup.poll_storage_scan();
+        if startup.poll_storage_scan() {
+            startup.apply_native_mii(&video);
+        }
         startup.poll_icon_load();
         #[cfg(feature = "startup-diagnostics")]
         hbc_rs::platform::diagnostics::runtime_stage(2, "STORAGE RESULT POLL DONE");
@@ -855,7 +860,10 @@ fn run_hbc(
         hbc_rs::platform::wiiload::merge_remote_input(&mut remote_input, &mut frame);
         let _ = hbc_rs::platform::wiiload::merge_reborn_keys(
             &mut reborn_keys,
-            startup.runtime().controller().screen == hbc_rs::app::Screen::MainMenu,
+            matches!(
+                startup.runtime().controller().screen,
+                hbc_rs::app::Screen::MainMenu | hbc_rs::app::Screen::MiiPlayground
+            ),
             &mut frame,
         );
         if let Some(snapshot) = controller_snapshot {
@@ -886,6 +894,7 @@ fn run_hbc(
                 &mut reborn_keys,
                 &mut deferred_exit,
                 &mut remote_result,
+                &mut dev_clock,
             );
             controller_dashboard.close_panel();
             match result {
@@ -921,8 +930,6 @@ fn run_hbc(
             ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=pointer_ready\n"));
             pointer_ready_reported = true;
         }
-        let pointer_pressed = frame.pointer_pressed;
-        let pointer_held = frame.pointer_held;
         let sort_order_before_frame = startup.runtime().settings().current().sort_order;
         let language = hbc_rs::localization::Language::from_console(
             ogc_conf::get_language(),
@@ -938,7 +945,7 @@ fn run_hbc(
             )
             .hit_test(f32::from(position.x), f32::from(position.y))
         });
-        if pointer_pressed {
+        if frame.pointer_pressed {
             report_pointer_press(pointer, pointer_target);
         }
         let screenshot_requested = frame.screenshot_requested;
@@ -947,6 +954,12 @@ fn run_hbc(
         let columns_before_input = startup.runtime().controller().browser_layout().columns;
         let now_ms = hbc_rs::platform::network_restart::now_ms();
         frame.monotonic_ms = Some(now_ms);
+        let logical_width = startup.logical_width();
+        startup
+            .runtime_mut()
+            .step_mii_playground(&mut frame, logical_width, pointer_target);
+        let pointer_pressed = frame.pointer_pressed;
+        let pointer_held = frame.pointer_held;
         let timeout_action = startup.runtime_mut().update_wiiload_confirmation_timer(
             now_ms,
             !frame.pressed.is_empty() || pointer_pressed,
@@ -974,6 +987,13 @@ fn run_hbc(
             actions.push(home_action);
         }
         let screen_after_input = startup.runtime().controller().screen;
+        if screen_before_input == hbc_rs::app::Screen::MiiPlayground
+            && screen_after_input != hbc_rs::app::Screen::MiiPlayground
+        {
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=mii_playground open=0\n"
+            ));
+        }
         if screen_before_input != screen_after_input
             && screen_after_input == hbc_rs::app::Screen::MainMenu
         {
@@ -1794,6 +1814,19 @@ fn run_hbc(
                 }
                 continue;
             }
+            if action == hbc_rs::app::Action::OpenMiiPlayground {
+                let open = startup.show_mii_playground(&video);
+                if !open {
+                    startup
+                        .runtime_mut()
+                        .show_notice("There is no Mii to play with.");
+                }
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=mii_playground open={}\n",
+                    u8::from(open)
+                ));
+                continue;
+            }
             if action == hbc_rs::app::Action::OpenMiiPicker {
                 startup.open_mii_picker();
                 continue;
@@ -2002,6 +2035,7 @@ fn report_pointer_press(
         Some(hbc_rs::app::PointerTarget::MiiCell(cell)) => ("mii_cell", cell as i32),
         Some(hbc_rs::app::PointerTarget::MiiPage { forward }) => ("mii_page", i32::from(forward)),
         Some(hbc_rs::app::PointerTarget::MiiCancel) => ("mii_cancel", -1),
+        Some(hbc_rs::app::PointerTarget::MiiPlay(_)) => ("mii_playground", -1),
         None => ("none", -1),
     };
     match position {
@@ -2364,6 +2398,9 @@ fn exit_to_system(
         .map_err(|error| format!("{error}. System exit stopped."))?;
     hbc_rs::platform::video::shutdown();
     // A reset that returns did not complete. Report it to the terminal caller.
+    ogc_system::report(format_args!(
+        "HBC_UI_EVENT v=1 name=system_exit_dispatch reset={reset}\n"
+    ));
     unsafe { ogc_system::reset_system(reset as i32, 0, 0) };
     Err(String::from(
         "The system reset call returned; reset completion is unconfirmed",
@@ -2648,6 +2685,7 @@ fn run_home_overlay(
     keys: &mut hbc_rs::reborn_keys::KeyPacer,
     deferred_exit: &mut Option<hbc_rs::platform::lifecycle::ExitRequest>,
     remote_result: &mut Option<(u32, Result<String, String>)>,
+    dev_clock: &mut hbc_rs::platform::home_dev::Clock,
 ) -> Result<hbc_rs::app::Action, String> {
     use hbc_rs::{
         app::Action,
@@ -2730,10 +2768,49 @@ fn run_home_overlay(
     let remaining = |elapsed| slide_remaining(elapsed, ogc_lwp::sys::TICKS_PER_SECOND);
     ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=home_overlay open=1\n"));
     let mut reported_panel_open = false;
+    let mut reported_dev_view = None;
+    let mut last_dev_sample = 0;
+    let mut clock_sync = None::<hbc_rs::platform::dev_clock_sync::ClockSync>;
+    let mut reported_dev_pause = false;
+    let mut face_save = None::<hbc_rs::platform::mii_face_save::FaceSaveJob>;
+    let face_save_notice = |overlay: &mut AppHomeOverlay, result: Result<&str, &str>| {
+        let notice = match result {
+            Ok(text) | Err(text) => text,
+        };
+        overlay.set_hbc_notice(notice);
+        ogc_system::report(format_args!(
+            "HBC_UI_EVENT v=1 name=save_mii_faces ok={} notice={notice}\n",
+            u8::from(result.is_ok())
+        ));
+    };
     let result = (|| {
         while overlay.is_open() || closing.is_some() {
+            let clock_now_ms = hbc_rs::platform::network_restart::now_ms();
+            if let Some(result) = clock_sync.as_mut().and_then(|sync| sync.poll(clock_now_ms)) {
+                clock_sync = None;
+                let result = result.and_then(|seconds| {
+                    dev_clock
+                        .set_for_session(seconds)
+                        .map_err(|_| "Clock sample could not be applied.")
+                });
+                let notice = match result {
+                    Ok(()) => "Clock synced for this HBC session.",
+                    Err(message) => message,
+                };
+                overlay.set_dev_notice(notice);
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=home_clock_sync ok={} notice={notice}\n",
+                    u8::from(result.is_ok())
+                ));
+            }
+            if face_save.as_ref().is_some_and(|job| job.ready()) {
+                let job = face_save.take().unwrap();
+                face_save_notice(&mut overlay, startup.finish_sd_mii_faces(job, video));
+            }
             if let Some(request) = lifecycle::take_request() {
                 lifecycle::defer_exit(deferred_exit, request);
+            }
+            if deferred_exit.is_some() && face_save.is_none() {
                 break;
             }
             // The browser stays paused. The Wiiload worker independently
@@ -2759,7 +2836,12 @@ fn run_home_overlay(
                 let height = hbc_rs::render::LOGICAL_HEIGHT;
                 pointer.y = home_axis(pointer.y, height, height);
             }
-            let network_sound = if closing.is_none() {
+            let network_sound = if face_save.is_some() {
+                // Keep HOME drawing, but do not start another action while
+                // this job owns the SD. Leave received uploads queued.
+                frame = Default::default();
+                None
+            } else if closing.is_none() {
                 wiiload::merge_reborn_keys(keys, true, &mut frame)
             } else {
                 None
@@ -2786,6 +2868,7 @@ fn run_home_overlay(
                 *remote_result = None;
             }
             if closing.is_none()
+                && face_save.is_none()
                 && remote_result.is_none()
                 && !startup.storage_scan_pending()
                 && !startup.device_probe_pending()
@@ -3258,7 +3341,7 @@ fn run_home_overlay(
                             frame.pressed.retain(|&input| input != Input::Confirm);
                         }
                     }
-                } else {
+                } else if !overlay.dev_paused() {
                     overlay.update_hbc_pointer(HOME_WIDTH, hbc_rs::render::LOGICAL_HEIGHT, &frame);
                 }
                 let before = overlay.clone();
@@ -3321,6 +3404,10 @@ fn run_home_overlay(
                                 }
                             }
                         }
+                        Request::OpenMiiPlayground => {
+                            action = Action::OpenMiiPlayground;
+                            Ok(())
+                        }
                         Request::AboutHbc => {
                             startup.runtime_mut().show_about();
                             Ok(())
@@ -3353,6 +3440,73 @@ fn run_home_overlay(
                             }
                         }
                         Request::DisconnectRemotes => disconnect_home_remotes(),
+                        Request::ResetRemoteQueues => {
+                            remote_pulse = None;
+                            input::stop_pointer_rumble();
+                            match hbc_rs::platform::home_dev::reset_remote_input(remotes) {
+                                Ok(0) => {
+                                    overlay.set_dev_notice("No Wii remotes connected.");
+                                    Ok(())
+                                }
+                                Ok(_) => {
+                                    overlay.set_dev_notice(
+                                        "Requested LED and IR restore; rumble off.",
+                                    );
+                                    Ok(())
+                                }
+                                Err(ch) => {
+                                    overlay
+                                        .set_dev_notice("Remote busy or unavailable. Try again.");
+                                    Err(format!("Could not reset Wii Remote {ch}."))
+                                }
+                            }
+                        }
+                        Request::RefreshClock => {
+                            if clock_sync.is_some() {
+                                overlay.set_dev_notice("Still waiting for the time server.");
+                                Ok(())
+                            } else {
+                                match hbc_rs::platform::dev_clock_sync::ClockSync::start(
+                                    now_ms,
+                                    dev_clock.local_seconds(),
+                                ) {
+                                    Ok(sync) => {
+                                        clock_sync = Some(sync);
+                                        overlay.set_dev_notice("Asking the time server...");
+                                        Ok(())
+                                    }
+                                    Err(error) => {
+                                        overlay.set_dev_notice(error);
+                                        Err(error.into())
+                                    }
+                                }
+                            }
+                        }
+                        Request::SaveMiiFaces => {
+                            let started = if matches!(
+                                wiiload::status(),
+                                hbc_rs::wiiload::ReceiverStatus::Receiving
+                                    | hbc_rs::wiiload::ReceiverStatus::PayloadReady
+                            ) {
+                                Err("Wiiload is busy. Try again after the transfer.")
+                            } else {
+                                startup.start_sd_mii_faces()
+                            };
+                            match started {
+                                Ok(job) => {
+                                    overlay.set_hbc_notice("Saving Mii faces to SD. Please wait.");
+                                    face_save = Some(job);
+                                    ogc_system::report(format_args!(
+                                        "HBC_UI_EVENT v=1 name=save_mii_faces_started\n"
+                                    ));
+                                    Ok(())
+                                }
+                                Err(error) => {
+                                    face_save_notice(&mut overlay, Err(error));
+                                    Err(error.into())
+                                }
+                            }
+                        }
                         Request::Screenshot => save_browser_frame(startup).map(|_| ()),
                         Request::Save => startup
                             .runtime_mut()
@@ -3361,6 +3515,19 @@ fn run_home_overlay(
                             .map_err(|error| format!("Could not save settings: {error:?}.")),
                         _ => Err("The HOME action is unavailable in HBC.".into()),
                     };
+                    if overlay.dev_view().is_some() {
+                        if request == Request::Save {
+                            overlay.set_dev_notice(if outcome.is_ok() {
+                                "Settings are up to date."
+                            } else {
+                                "Settings could not be saved."
+                            });
+                        }
+                        ogc_system::report(format_args!(
+                            "HBC_UI_EVENT v=1 name=home_dev_action request={request:?} ok={}\n",
+                            u8::from(outcome.is_ok())
+                        ));
+                    }
                     if let Err(message) = &outcome {
                         ogc_system::report(format_args!("HBC HOME: {message}\n"));
                     }
@@ -3422,6 +3589,38 @@ fn run_home_overlay(
                     u8::from(reported_panel_open),
                 ));
             }
+            if overlay.dev_paused() != reported_dev_pause {
+                reported_dev_pause = overlay.dev_paused();
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=home_dev_pause active={}\n",
+                    u8::from(reported_dev_pause)
+                ));
+            }
+            let dev_view = overlay.dev_view();
+            let dev_changed = dev_view != reported_dev_view;
+            if dev_changed {
+                reported_dev_view = dev_view;
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=home_dev_view view={dev_view:?}\n"
+                ));
+            }
+            if !overlay.dev_paused()
+                && let Some(view) = dev_view
+                && view != hbc_rs::home_dev::View::Actions
+                && (dev_changed || now_ms.saturating_sub(last_dev_sample) >= 1_000)
+            {
+                let clock = hbc_rs::home_dev::clock_label(dev_clock.local_seconds(), true);
+                overlay.set_dev_lines(hbc_rs::platform::home_dev::info(
+                    view,
+                    startup,
+                    video.info(),
+                    "1.1.3",
+                    &ios,
+                    &clock,
+                    remotes.iter().filter(|&&connected| connected).count(),
+                ));
+                last_dev_sample = now_ms;
+            }
             let mut presented_close = None;
             let visible_overlay = if let Some((saved, phase, started)) = &closing {
                 let travel = 256 - remaining(now.saturating_sub(*started));
@@ -3435,8 +3634,7 @@ fn run_home_overlay(
                 &overlay
             };
             let mut scene = {
-                let minutes = ogc_system::time() / ogc_lwp::sys::TICKS_PER_SECOND / 60;
-                let clock = format!("{:02}:{:02}", minutes / 60 % 24, minutes % 60);
+                let clock = hbc_rs::home_dev::clock_label(dev_clock.local_seconds(), false);
                 let mut roster_strip = visible_overlay.clone();
                 if dashboard.is_open() {
                     roster_strip.focus_controllers();
@@ -3506,7 +3704,11 @@ fn run_home_overlay(
             if closing.is_none()
                 && (dashboard.is_open()
                     || overlay.speaker_channel().is_some()
-                    || matches!(overlay.page(), Page::Strip | Page::Hbc | Page::WiiMote))
+                    || (!overlay.dev_paused()
+                        && matches!(
+                            overlay.page(),
+                            Page::Strip | Page::Dev | Page::Hbc | Page::WiiMote
+                        )))
                 && let Some(pointer) = frame.pointer
             {
                 scene.pointer_cursor(f32::from(pointer.x), f32::from(pointer.y), false);
@@ -3522,6 +3724,10 @@ fn run_home_overlay(
                 .and_then(|()| video.present())
                 .map_err(|error| format!("Could not display HOME: {error:?}."))?;
             }
+            if face_save.is_some() {
+                // Give the lower-priority FAT worker a slice between frames.
+                ogc_lwp::sys::sleep_ticks(ogc_lwp::sys::TICKS_PER_SECOND / 1000);
+            }
             if let Some((phase, 0)) = presented_close {
                 ogc_system::report(format_args!(
                     "HBC_UI_EVENT v=1 name=home_close phase={phase:?}\n"
@@ -3530,6 +3736,11 @@ fn run_home_overlay(
         }
         Ok(action)
     })();
+    // On rendering/controller failure, drain the job before leaving HOME
+    // so shutdown or any other FAT action cannot race the commit.
+    if let Some(job) = face_save.take() {
+        face_save_notice(&mut overlay, startup.finish_sd_mii_faces(job, video));
+    }
     drop(locator);
     cancel_home_speaker(speaker);
     let result = hbc_rs::home_overlay_host::finish_overlay(result, || {

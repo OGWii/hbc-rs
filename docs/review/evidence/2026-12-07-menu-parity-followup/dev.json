@@ -1,0 +1,48 @@
+{
+  "before_controllers": {
+    "wiiload": "listening",
+    "network_starts": 1
+  },
+  "controllers_open": {
+    "wiiload": "listening",
+    "network_starts": 1
+  },
+  "after_scan_started": {
+    "wiiload": "listening",
+    "network_starts": 1
+  },
+  "after_controllers": {
+    "wiiload": "listening",
+    "network_starts": 1
+  },
+  "dev": {
+    "views": [
+      "Actions",
+      "Info",
+      "USB",
+      "Storage",
+      "Video",
+      "System",
+      "Network",
+      "Log"
+    ],
+    "actions": [
+      "Save safely refused: PreviousLoadFailed",
+      "Pause and resume observed"
+    ]
+  },
+  "success": true,
+  "cases": [
+    {
+      "case": "dev-actions-log-pause",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "dev-info-five-pages",
+      "success": true,
+      "result": 0
+    }
+  ],
+  "dol_sha256": "aeb5de834a3651929e89d5530fb48f8767c5d7d82bd8b010d8a9e49d139c86c5"
+}

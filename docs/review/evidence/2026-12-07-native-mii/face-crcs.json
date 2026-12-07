@@ -1,0 +1,33 @@
+{
+  "reference": "C Reborn b6d3535 host make_mask",
+  "fixture": "Mii 01, 74-byte generated record",
+  "method": "CRC-16/XMODEM of linear RGBA buffers",
+  "expressions": [
+    "Normal",
+    "Smile",
+    "Anger",
+    "Sorrow",
+    "Surprise",
+    "Blink",
+    "Open mouth"
+  ],
+  "crc_64": [
+    "8766",
+    "9126",
+    "8872",
+    "3363",
+    "2b4d",
+    "2ed2",
+    "c443"
+  ],
+  "crc_128": [
+    "4b03",
+    "bfbf",
+    "b3da",
+    "db0d",
+    "cd00",
+    "9606",
+    "1736"
+  ],
+  "matched": 14
+}

@@ -1,0 +1,20 @@
+{
+  "success": true,
+  "cases": [
+    {
+      "case": "mii-playground-sd-chr0",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "mii-playground-native-poses",
+      "success": true,
+      "result": 0
+    }
+  ],
+  "after": {
+    "wiiload": "listening",
+    "network_starts": 1
+  },
+  "dol_sha256": "a785257cf68f56b8011fa0ad4764aa5df830c1a6ae0c548a13be89b95611c26a"
+}

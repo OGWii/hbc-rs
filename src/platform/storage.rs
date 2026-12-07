@@ -988,3 +988,26 @@ fn read_exact_file(file: &mut ogc_fat::FatFile, bytes: &mut [u8]) -> Result<(), 
     }
     Ok(())
 }
+
+#[cfg(target_arch = "powerpc")]
+impl crate::mii_face_install::Storage for FatStorage {
+    type Error = StorageError;
+    fn exists(&self, path: &str) -> Result<bool, Self::Error> {
+        self.path_exists(path)
+    }
+    fn read(&mut self, path: &str, limit: usize) -> Result<Option<Vec<u8>>, Self::Error> {
+        CatalogStorage::read_file(self, path, limit)
+    }
+    fn ensure_dir(&mut self, path: &str) -> Result<(), Self::Error> {
+        self.ensure_directory(path)
+    }
+    fn write_new(&mut self, path: &str, data: &[u8]) -> Result<bool, Self::Error> {
+        self.write_screenshot_file(path, data)
+    }
+    fn rename_new(&mut self, from: &str, to: &str) -> Result<(), Self::Error> {
+        self.rename_path(from, to)
+    }
+    fn remove_owned(&mut self, path: &str) -> Result<(), Self::Error> {
+        self.remove_badge_file(path)
+    }
+}

@@ -95,6 +95,7 @@ impl Appearance {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MiiEntry {
     pub(crate) id: MiiId,
+    pub(crate) raw: crate::mii_native::RawMii,
     pub(crate) name: String,
     pub(crate) appearance: Appearance,
     favorite: bool,
@@ -146,6 +147,7 @@ pub(crate) fn read_slots(bytes: &[u8]) -> Result<Vec<MiiEntry>, DatabaseError> {
         let name = decoded.trim();
         entries.push(MiiEntry {
             id,
+            raw: slot.try_into().unwrap(),
             name: if name.is_empty() {
                 "Unnamed".into()
             } else {
@@ -317,6 +319,40 @@ mod tests {
     }
 
     #[test]
+    fn holding_a_mii_page_button_does_not_wrap_or_reload_the_page() {
+        use crate::{app::Input, platform::input::InputFrame, runtime::AppRuntime};
+        let mut runtime = AppRuntime::default();
+        let entries = (1..=20)
+            .map(|i| {
+                let mut id = [0; 8];
+                id[7] = i;
+                MiiEntry {
+                    id: MiiId::from_bytes(id).unwrap(),
+                    raw: [0; 74],
+                    name: alloc::format!("Mii {i}"),
+                    appearance: Appearance::default(),
+                    favorite: false,
+                }
+            })
+            .collect();
+        runtime.show_mii_picker(entries);
+        let frame = InputFrame {
+            pressed: alloc::vec![Input::NextPage],
+            held: alloc::vec![Input::NextPage],
+            ..Default::default()
+        };
+        runtime.update(&frame);
+        assert_eq!(runtime.controller().mii_picker.page(), 1);
+        for _ in 0..10 {
+            runtime.update(&InputFrame {
+                held: alloc::vec![Input::NextPage],
+                ..Default::default()
+            });
+        }
+        assert_eq!(runtime.controller().mii_picker.page(), 1);
+    }
+
+    #[test]
     fn reads_utf16_name_and_creation_id_and_rejects_a_damaged_database() {
         let mut fixture = vec![0; DATABASE_BYTES];
         fixture[0..4].copy_from_slice(b"RNOD");
@@ -338,6 +374,7 @@ mod tests {
     fn opening_and_canceling_leave_settings_unchanged_but_selection_survives_reload() {
         let entries: Vec<_> = (0..20)
             .map(|i| MiiEntry {
+                raw: [0; 74],
                 id: MiiId([0x80, 0, 1, i, 0xc0, 0xff, 0xee, 0]),
                 name: format!("Mii {:02}", i + 1),
                 favorite: false,
@@ -388,6 +425,7 @@ mod tests {
         let id = MiiId::parse("80000100c0ffee00").unwrap();
         runtime.show_mii_picker(vec![MiiEntry {
             id,
+            raw: [0; 74],
             name: "Mii 01".into(),
             favorite: false,
             appearance: Appearance::default(),
@@ -403,6 +441,55 @@ mod tests {
     }
 
     #[test]
+    fn playground_figure_and_pointer_share_widescreen_coordinates() {
+        use crate::{
+            app::PointerTarget,
+            mii_playground::Target,
+            platform::input::PointerPosition,
+            render::{LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH, browser_frame_with_viewport},
+        };
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let mut runtime = AppRuntime::default();
+            runtime.seed_mii_avatar(vec![MiiEntry {
+                id: MiiId::parse("80000100c0ffee00").unwrap(),
+                raw: [0; 74],
+                name: "Fixture".into(),
+                favorite: false,
+                appearance: Appearance::default(),
+            }]);
+            assert!(runtime.show_mii_playground());
+            let draw = |runtime: &AppRuntime| {
+                browser_frame_with_viewport(runtime.controller(), &[], None, width)
+            };
+            let draw_before = draw(&runtime);
+            let figure = draw_before.native_mii.unwrap().bounds;
+            let center = f32::from(width) / 2.;
+            assert!((figure.x + figure.width / 2. - center).abs() < 0.001);
+            let target = draw_before.hit_test(center, 183.);
+            assert_eq!(target, Some(PointerTarget::MiiPlay(Target::Figure)));
+            let mut held = InputFrame {
+                held: vec![Input::Back, Input::Confirm],
+                pressed: vec![Input::Back, Input::Confirm],
+                pointer: Some(PointerPosition {
+                    x: center as i16,
+                    y: 183,
+                }),
+                ..Default::default()
+            };
+            runtime.step_mii_playground(&mut held, width, target);
+            assert!(held.pressed.is_empty());
+            held.pointer = Some(PointerPosition {
+                x: center as i16 - 80,
+                y: 90,
+            });
+            runtime.step_mii_playground(&mut held, width, None);
+            let carried = draw(&runtime).native_mii.unwrap().bounds;
+            assert!((figure.x - carried.x - 80.).abs() < 0.001);
+            assert!((figure.y - carried.y - 93.).abs() < 0.001);
+        }
+    }
+
+    #[test]
     fn focused_preview_follows_navigation_below_the_grid_in_both_aspects() {
         use crate::{
             app::PointerTarget,
@@ -413,6 +500,7 @@ mod tests {
         runtime.show_mii_picker(
             (0..20)
                 .map(|i| MiiEntry {
+                    raw: [0; 74],
                     id: MiiId([0x80, 0, 1, i, 0xc0, 0xff, 0xee, 0]),
                     name: format!("Mii {}", i + 1),
                     favorite: false,
@@ -497,6 +585,7 @@ mod tests {
         let id = |i| MiiId([0x80, 0, 1, i, 0xc0, 0xff, 0xee, 0]);
         let entries: Vec<_> = (0..3)
             .map(|i| MiiEntry {
+                raw: [0; 74],
                 id: id(i),
                 name: format!("Mii {i}"),
                 favorite: i == 2,
@@ -645,6 +734,7 @@ mod tests {
         let picker = Picker::new(
             (0..20)
                 .map(|i| MiiEntry {
+                    raw: [0; 74],
                     id: MiiId([0x80, 0, 1, i, 0xc0, 0xff, 0xee, 0]),
                     name: "private name".into(),
                     favorite: false,
