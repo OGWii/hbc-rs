@@ -122,6 +122,37 @@ def timing(log, event, after=0):
     return (mins * 60 + secs) * 1000 + ms
 
 
+def press_confirm(fifo):
+    os.write(fifo, b"PRESS A\n")
+    time.sleep(.25)
+    os.write(fifo, b"RELEASE A\n")
+    time.sleep(.45)
+
+
+def retry_after_held_network(process, log, fifo, output):
+    wait_for(process, log, rb"name=app_handoff_network_probe worker=held")
+    wait_for(process, log, rb"name=app_handoff_network status=timeout")
+    first = log.read_bytes()
+    if b"Application cleanup: NetworkReceiver" not in first or any(
+        f"Application cleanup: {stage}".encode() in first
+        for stage in ("Storage", "Disc", "Controllers")
+    ) or b"HBC: transferring executable control" in first:
+        raise AssertionError("The timed-out launch continued destructive cleanup or transferred")
+    time.sleep(.3)
+    windows = subprocess.check_output(["xwininfo", "-root", "-tree"])
+    window = next(line.strip().split()[0].decode() for line in windows.splitlines()
+                  if b"Dolphin" in line and b"OpenGL" in line)
+    subprocess.run(["import", "-window", window, output / "launch-refused.png"], check=True)
+    wait_for(process, log, rb"name=app_handoff_network_probe worker=released")
+    retry_offset = len(log.read_bytes())
+    press_confirm(fifo)
+    wait_for(process, log, rb"name=screen_change from=Notice to=Browser", retry_offset)
+    press_confirm(fifo)
+    press_confirm(fifo)
+    wait_for(process, log, rb"HBC: reading selected executable", retry_offset)
+    return retry_offset
+
+
 def run(args, size):
     out = args.output / f"{size}-bytes"
     out.mkdir(parents=True)
@@ -180,14 +211,15 @@ def run(args, size):
         )
         try:
             wait_for(process, log, rb"storage scan applied: volume=Some\(Sd\), apps=1\b")
+            if args.expect_network_stop_timeout:
+                wait_for(process, log, rb"Wiiload receiver state changed to Listening")
             os.write(fifo, b"PRESS Z\n")
             time.sleep(.8)
-            for _ in range(2):
-                os.write(fifo, b"PRESS A\n")
-                time.sleep(.25)
-                os.write(fifo, b"RELEASE A\n")
-                time.sleep(.45)
-            wait_for(process, log, rb"HBC: transferring executable control")
+            press_confirm(fifo)
+            press_confirm(fifo)
+            retry_offset = (retry_after_held_network(process, log, fifo, out)
+                            if args.expect_network_stop_timeout else 0)
+            wait_for(process, log, rb"HBC: transferring executable control", retry_offset)
             after_transfer = log.read_bytes().find(b"HBC: transferring executable control")
             # The child is a known HBC DOL. Its own initial frame proves
             # it actually took control instead of just reaching cleanup.
@@ -204,12 +236,13 @@ def run(args, size):
     if digest(sd) != sd_sha:
         raise AssertionError("Read-only SD fixture was changed")
     data = log.read_bytes()
-    load = timing(data, b"HBC: reading selected executable")
-    validated = timing(data, b"HBC: selected executable read and validated")
+    load = timing(data, b"HBC: reading selected executable", retry_offset)
+    validated = timing(data, b"HBC: selected executable read and validated", retry_offset)
     transfer = timing(data, b"HBC: transferring executable control")
     first_child_frame = timing(data, b"name=startup_scanout", after_transfer)
     return {
         "bytes": size, "sd_sha256": sd_sha,
+        "network_stop_timeout_retried": args.expect_network_stop_timeout,
         "read_and_validate_ms": (validated - load) % 3_600_000,
         "validated_to_transfer_ms": (transfer - validated) % 3_600_000,
         "transfer_to_first_child_frame_ms": (first_child_frame - transfer) % 3_600_000,
@@ -229,6 +262,8 @@ def main():
                         help="Make the synthetic child execute sc before its normal entry")
     parser.add_argument("--verify-legacy-vector", action="store_true",
                         help="Require the exact legacy cache-sync vector before executing sc")
+    parser.add_argument("--expect-network-stop-timeout", action="store_true",
+                        help="Use a launch-cleanup-validation DOL and assert refusal, then retry")
     parser.add_argument("--bytes", type=int, nargs="+", default=[3145728, 8388608])
     args = parser.parse_args()
     if args.verify_legacy_vector and not args.early_syscall:

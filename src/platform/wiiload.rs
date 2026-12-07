@@ -61,6 +61,8 @@ pub enum ReceiverError {
     /// An aborted startup still owns the IOS step it was waiting on. Retry later.
     NetworkInitPending,
     RestartCleanupPending,
+    HandoffCleanupTimeout,
+    HandoffInitRetained,
     ThreadCreation,
     WorkerJoin(i32),
     Cleanup(i32),
@@ -420,6 +422,8 @@ static RESTART_STOP_PENDING: AtomicBool = AtomicBool::new(false);
 static LISTENER_IP: AtomicU32 = AtomicU32::new(0);
 // A bounded worker can exit before IOS releases an abandoned init request.
 // Neither a second start nor a stop-for-handoff may claim the stack then.
+#[cfg(feature = "launch-cleanup-validation")]
+static HOLD_APPLICATION_STOP: AtomicBool = AtomicBool::new(false);
 static ABORTED_INIT_PENDING: AtomicBool = AtomicBool::new(false);
 static BOOT_START_MS: AtomicU32 = AtomicU32::new(0);
 static STARTUP_TIMINGS: crate::wiiload::StartupTimings = crate::wiiload::StartupTimings::new();
@@ -749,11 +753,23 @@ fn settle_aborted_start(stop_stack: bool) -> Result<(), ReceiverError> {
 
 /// Request ordinary worker cleanup without joining or calling IOS on the UI thread.
 pub(super) fn request_restart_stop() -> Result<bool, ReceiverError> {
+    request_stop(false)
+}
+
+fn request_stop(_application: bool) -> Result<bool, ReceiverError> {
     if RESTART_WATCHER.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
         return Err(ReceiverError::RestartCleanupPending);
     }
     let starting =
         receiver_status() == ReceiverStatus::Starting || ABORTED_INIT_PENDING.load(Ordering::Acquire);
+    #[cfg(feature = "launch-cleanup-validation")]
+    if _application
+        && STARTED.load(Ordering::Acquire)
+        && !WORKER_FINISHED.load(Ordering::Acquire)
+        && !RESTART_STOP_PENDING.load(Ordering::Acquire)
+    {
+        HOLD_APPLICATION_STOP.store(true, Ordering::Release);
+    }
     RESTART_STOP_PENDING.store(true, Ordering::Release);
     SHARED.stopped.store(true, Ordering::Release);
     Ok(starting)
@@ -763,8 +779,7 @@ pub(super) fn release_restart_watch() {
     RESTART_WATCHER.store(false, Ordering::Release);
 }
 
-/// Returns false while the old worker or its abandoned startup still owns IOS.
-pub(super) fn try_reap_restart_stop() -> Result<bool, ReceiverError> {
+fn reap_finished_worker() -> Result<bool, ReceiverError> {
     if STARTED.load(Ordering::Acquire) {
         if !WORKER_FINISHED.load(Ordering::Acquire) {
             return Ok(false);
@@ -775,6 +790,23 @@ pub(super) fn try_reap_restart_stop() -> Result<bool, ReceiverError> {
         crate::wiiload::complete_worker_join(&STARTED, joined)
             .map_err(ReceiverError::WorkerJoin)?;
     }
+    Ok(true)
+}
+
+fn finish_reaped_stop() -> Result<bool, ReceiverError> {
+    RESTART_STOP_PENDING.store(false, Ordering::Release);
+    if let Some(error) = cleanup_error() {
+        return Err(ReceiverError::Cleanup(error));
+    }
+    SHARED.set_status(ReceiverStatus::Stopped);
+    Ok(true)
+}
+
+/// Returns false while the old worker or its abandoned startup still owns IOS.
+pub(super) fn try_reap_restart_stop() -> Result<bool, ReceiverError> {
+    if !reap_finished_worker()? {
+        return Ok(false);
+    }
     // Leave any abandoned IOS startup under its owner's control. Checking
     // its completion may permit reuse of a successfully opened stack, but
     // does not perform synchronous deinitialization on this frame.
@@ -784,12 +816,53 @@ pub(super) fn try_reap_restart_stop() -> Result<bool, ReceiverError> {
             error => Err(error),
         };
     }
-    RESTART_STOP_PENDING.store(false, Ordering::Release);
-    if let Some(error) = cleanup_error() {
-        return Err(ReceiverError::Cleanup(error));
+    finish_reaped_stop()
+}
+
+fn try_reap_application_stop() -> Result<bool, ReceiverError> {
+    if !reap_finished_worker()? {
+        return Ok(false);
     }
-    SHARED.set_status(ReceiverStatus::Stopped);
-    Ok(true)
+    // The listener may have exited while the SDK initializer still owns
+    // IOS. Do not join it, call deinit, or clear ownership before completion.
+    if network::init_in_flight() {
+        if ABORTED_INIT_PENDING.load(Ordering::Acquire) {
+            let _ = network::try_request_init_abort();
+        }
+        return Ok(false);
+    }
+    if ABORTED_INIT_PENDING.load(Ordering::Acquire) {
+        if network::get_status() >= 0 {
+            // The abandoned initializer completed just in time to create a
+            // stack. A network restart can re-own and close it on its worker.
+            return Err(ReceiverError::HandoffInitRetained);
+        }
+        ABORTED_INIT_PENDING.store(false, Ordering::Release);
+    }
+    finish_reaped_stop()
+}
+
+/// Bound application teardown without parking a live worker or jumping over it.
+pub fn stop_for_handoff() -> Result<(), ReceiverError> {
+    request_stop(true)?;
+    let stopped = crate::wiiload::wait_for_handoff_cleanup(
+        lwp_sys::TICKS_PER_SECOND,
+        lwp_sys::now_ticks,
+        try_reap_application_stop,
+        || lwp_sys::sleep_ticks((lwp_sys::TICKS_PER_SECOND / 100).max(1)),
+    );
+    // Only release the poll watcher; the worker/abandoned IOS ownership and
+    // RESTART_STOP_PENDING remain published unless the stop actually finished.
+    release_restart_watch();
+    match stopped? {
+        true => Ok(()),
+        false => {
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=app_handoff_network status=timeout\n"
+            ));
+            Err(ReceiverError::HandoffCleanupTimeout)
+        }
+    }
 }
 
 /// Ask the worker to stop and wait for it to close its listener and network stack.
@@ -1245,6 +1318,16 @@ fn close_client(socket: i32) -> Result<(), i32> {
 }
 
 fn finish_worker(shared: &Shared, listener: Option<i32>, status: ReceiverStatus) -> ReceiverStatus {
+    #[cfg(feature = "launch-cleanup-validation")]
+    if HOLD_APPLICATION_STOP.swap(false, Ordering::AcqRel) {
+        ogc_system::report(format_args!(
+            "HBC_UI_EVENT v=1 name=app_handoff_network_probe worker=held\n"
+        ));
+        lwp_sys::sleep_ticks(lwp_sys::TICKS_PER_SECOND * 3);
+        ogc_system::report(format_args!(
+            "HBC_UI_EVENT v=1 name=app_handoff_network_probe worker=released\n"
+        ));
+    }
     let close_result = listener.map_or(0, network::close);
     let deinit_result = network::deinit();
     if let Some(error) = crate::wiiload::first_cleanup_failure(&[close_result, deinit_result]) {

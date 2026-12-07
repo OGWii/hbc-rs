@@ -145,10 +145,13 @@ const EXIT_CLEANUP_ORDER: [ExitCleanupStep; 4] = [
     ExitCleanupStep::Controllers,
 ];
 
+// An application is already staged in MEM2. Stop the receiver before
+// unmounting its developer-file storage or disturbing the mounted browser
+// device on a bounded network-cleanup refusal.
 const APPLICATION_CLEANUP_ORDER: [ExitCleanupStep; 4] = [
+    ExitCleanupStep::NetworkReceiver,
     ExitCleanupStep::Storage,
     ExitCleanupStep::Disc,
-    ExitCleanupStep::NetworkReceiver,
     ExitCleanupStep::Controllers,
 ];
 
@@ -294,9 +297,9 @@ mod tests {
         assert_eq!(
             events,
             [
+                ExitCleanupStep::NetworkReceiver,
                 ExitCleanupStep::Storage,
                 ExitCleanupStep::Disc,
-                ExitCleanupStep::NetworkReceiver,
                 ExitCleanupStep::Controllers,
             ]
         );
@@ -308,9 +311,9 @@ mod tests {
             (
                 Handoff::Application,
                 [
+                    ExitCleanupStep::NetworkReceiver,
                     ExitCleanupStep::Storage,
                     ExitCleanupStep::Disc,
-                    ExitCleanupStep::NetworkReceiver,
                     ExitCleanupStep::Controllers,
                 ],
             ),

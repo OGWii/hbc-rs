@@ -800,6 +800,27 @@ fn status_device_name(volume: crate::platform::storage::Volume) -> &'static str 
     }
 }
 
+/// Wait only for a nonblocking completion check, not an unconditional join.
+/// A timeout reports no completion; ownership remains with the worker.
+#[cfg(any(target_arch = "powerpc", test))]
+pub(crate) fn wait_for_handoff_cleanup<E>(
+    budget: u64,
+    mut clock: impl FnMut() -> u64,
+    mut poll_stop: impl FnMut() -> Result<bool, E>,
+    mut wait: impl FnMut(),
+) -> Result<bool, E> {
+    let start = clock();
+    loop {
+        if poll_stop()? {
+            return Ok(true);
+        }
+        if clock().wrapping_sub(start) >= budget {
+            return Ok(false);
+        }
+        wait();
+    }
+}
+
 /// Clear worker ownership only after the join confirms thread completion.
 #[cfg_attr(not(any(target_arch = "powerpc", test)), allow(dead_code))]
 pub(crate) fn complete_worker_join(
@@ -1055,6 +1076,52 @@ pub fn decode_reborn_upload_metadata(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn launch_cleanup_waits_only_to_deadline_and_keeps_late_ownership() {
+        use core::cell::Cell;
+        let clock = Cell::new(u64::MAX - 1);
+        let reaped = Cell::new(false);
+        let worker_finished = Cell::new(false);
+        let result = super::wait_for_handoff_cleanup(
+            3,
+            || clock.get(),
+            || {
+                if worker_finished.get() {
+                    reaped.set(true);
+                }
+                Ok::<_, ()>(worker_finished.get())
+            },
+            || clock.set(clock.get().wrapping_add(1)),
+        );
+        assert_eq!(result, Ok(false));
+        assert_eq!(clock.get(), 1);
+        assert!(!reaped.get());
+        let result = super::wait_for_handoff_cleanup(
+            3,
+            || clock.get(),
+            || {
+                if worker_finished.get() {
+                    reaped.set(true);
+                }
+                Ok::<_, ()>(worker_finished.get())
+            },
+            || {
+                clock.set(clock.get() + 1);
+                worker_finished.set(true);
+            },
+        );
+        assert_eq!(result, Ok(true));
+        assert!(reaped.get());
+    }
+
+    #[test]
+    fn launch_cleanup_preserves_backend_error_without_sleeping() {
+        assert_eq!(
+            super::wait_for_handoff_cleanup(10, || 0, || Err(-37), || panic!("error waited")),
+            Err(-37)
+        );
+    }
+
     #[test]
     fn discovery_accepts_only_query_from_local_non_service_port() {
         let mut query = [0u8; 16];

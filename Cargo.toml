@@ -26,6 +26,8 @@ hbck-diagnostics = []
 clock-sync-dolphin-probe = []
 # Dolphin-only fault injection: holds the receiver at its cleanup ownership boundary.
 network-cleanup-validation = ["hbck-diagnostics"]
+# Dolphin-only fault injection: delay receiver cleanup on app handoff.
+launch-cleanup-validation = ["hbck-diagnostics"]
 # Test only: make the wireless scan worker stay pending across UI frames.
 network-scan-probe-delay = []
 recovery-validation = ["startup-diagnostics"]

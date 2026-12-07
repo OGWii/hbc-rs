@@ -2350,6 +2350,16 @@ impl core::fmt::Display for HandoffCleanupError {
                     "Wii network startup has not stopped yet. Wait a moment, then retry.",
                 )
             }
+            Self::Network(hbc_rs::platform::wiiload::ReceiverError::HandoffCleanupTimeout) => {
+                formatter.write_str(
+                    "Wiiload cleanup is still pending. Wait for it to finish, then retry",
+                )
+            }
+            Self::Network(hbc_rs::platform::wiiload::ReceiverError::HandoffInitRetained) => {
+                formatter.write_str(
+                    "A previous network startup left a live connection. Restart network in HOME, then retry",
+                )
+            }
             Self::Network(error) => {
                 write!(formatter, "Could not stop the network receiver ({error:?})")
             }
@@ -2383,9 +2393,15 @@ fn prepare_services_for_handoff(
                 .unmount_storage()
                 .map_err(HandoffCleanupError::Storage),
             ExitCleanupStep::Disc => shutdown_disc_services().map_err(HandoffCleanupError::Disc),
-            ExitCleanupStep::NetworkReceiver => {
-                hbc_rs::platform::wiiload::stop().map_err(HandoffCleanupError::Network)
+            ExitCleanupStep::NetworkReceiver => match handoff {
+                hbc_rs::platform::lifecycle::Handoff::Application => {
+                    hbc_rs::platform::wiiload::stop_for_handoff()
+                }
+                hbc_rs::platform::lifecycle::Handoff::SystemExit => {
+                    hbc_rs::platform::wiiload::stop()
+                }
             }
+            .map_err(HandoffCleanupError::Network),
             ExitCleanupStep::Controllers => stop_wpad_services().map_err(|error| {
                 ogc_system::report(format_args!(
                     "HBC: controller cleanup for {handoff:?} failed: {error}; Bluetooth: {:?}\n",
