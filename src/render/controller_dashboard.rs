@@ -113,7 +113,7 @@ pub fn draw_controller_roster_panel(
         frame,
         right_column,
         y + 7.0,
-        "BT trace 5 + Net",
+        "BT trace 6 + Net",
         0.85,
         ROSTER_MUTED,
     );
@@ -972,6 +972,8 @@ mod overlay_tests {
                 source: AuthenticationFailureSource::AuthenticationComplete,
                 step: PairingStep::LegacyPin,
                 simple_pairing: false,
+                simple_pairing_supported: Some(false),
+                pin_reply_acknowledged: true,
             }),
         };
         let start = BluetoothScan::default();
@@ -998,7 +1000,7 @@ mod overlay_tests {
             frame
                 .text_runs
                 .iter()
-                .any(|run| run.value == "Joy-Con (R): Auth done 0x05, PIN, SSP off.")
+                .any(|run| run.value == "Joy-Con (R): Auth done 0x05, PIN ack, SSP n/a.")
         );
 
         dashboard.request_discovery(|| (true, failed)).unwrap();

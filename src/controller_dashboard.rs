@@ -729,12 +729,19 @@ fn connection_failure_label(failure: ConnectionFailure) -> alloc::string::String
             PairingStep::None => "no prompt",
             PairingStep::KeyFound => "key found",
             PairingStep::KeyMissing => "key miss",
+            PairingStep::LegacyPin if trace.pin_reply_acknowledged => "PIN ack",
             PairingStep::LegacyPin => "PIN",
             PairingStep::IoCapabilities => "IO caps",
             PairingStep::Confirmation => "confirm",
             PairingStep::KeyReceived => "new key",
         };
-        let mode = if trace.simple_pairing { "on" } else { "off" };
+        let mode = if trace.simple_pairing {
+            "on"
+        } else if trace.simple_pairing_supported == Some(false) {
+            "n/a"
+        } else {
+            "off"
+        };
         return match failure.detail {
             ConnectionFailureDetail::Hci(code) => {
                 alloc::format!("{name}: {source} 0x{code:02X}, {step}, SSP {mode}.")
