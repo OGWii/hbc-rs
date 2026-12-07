@@ -13,7 +13,7 @@ use crate::{
         DETAIL_DESCRIPTION_LINE_WIDTH, DETAIL_DESCRIPTION_VISIBLE_LINES, MESSAGE_MEMO_LINE_WIDTH,
         MESSAGE_MEMO_VISIBLE_LINES, NoticeKind, PointerTarget, Screen,
     },
-    catalog::AppEntry,
+    catalog::{AppEntry, CatalogView},
     metadata::{Rgba, ThemeMetadata},
     text_layout::{memo_top_offset, wrap_memo_lines},
 };
@@ -1738,9 +1738,9 @@ fn draw_browser_avatar(frame: &mut Frame, appearance: crate::mii_picker::Appeara
 }
 
 /// Build a frame using the active Wii language and HBC catalog fallback rules.
-pub fn browser_frame_with_language(
+pub fn browser_frame_with_language<'a>(
     controller: &AppController,
-    catalog: &[AppEntry],
+    catalog: impl Into<CatalogView<'a>>,
     theme: Option<&ThemeMetadata>,
     logical_width: u16,
     language: crate::localization::Language,
@@ -1765,10 +1765,7 @@ pub fn browser_frame_with_language(
     frame.fill(rect(0, 0, 640, 480), BACKGROUND);
 
     let layout = controller.browser_layout();
-    let page = controller.visible_page(catalog);
-    let navigation = controller.page_navigation(catalog);
-    let page_start = navigation.start;
-    let selected = controller.selected_index().saturating_sub(page_start);
+    let catalog = catalog.into();
 
     match controller.screen {
         Screen::Browser
@@ -1778,6 +1775,10 @@ pub fn browser_frame_with_language(
         | Screen::WiiloadInstalling
         | Screen::WiiloadReceiving
         | Screen::ExecutableLoading => {
+            let visible = controller.ordered_apps(catalog);
+            let navigation = controller.page_navigation_for_count(visible.len());
+            let page_start = navigation.start;
+            let selected = controller.selected_index().saturating_sub(page_start);
             for (visible, forward, x) in [
                 (navigation.has_previous(), false, 24),
                 (navigation.has_next(), true, 552),
@@ -1803,7 +1804,9 @@ pub fn browser_frame_with_language(
             // Reborn centers the row/grid. Our independent avatar must fit
             // around it, not move cards or their interactive bounds.
             let start_x = (f32::from(LOGICAL_WIDTH) - cell_w * columns as f32) / 2.0;
-            for (index, app) in page.iter().enumerate() {
+            for (index, (catalog_index, app)) in
+                visible.page(page_start, navigation.capacity).enumerate()
+            {
                 let col = index % columns;
                 let row = index / columns;
                 if row >= rows {
@@ -1819,11 +1822,7 @@ pub fn browser_frame_with_language(
                     frame.hit_target(PointerTarget::App(page_start + index), bounds);
                 }
                 let icon_bounds = rect(x + 8.0, y + 8.0, 128.0, 48.0);
-                if app.has_icon
-                    && let Some(catalog_index) = catalog
-                        .iter()
-                        .position(|entry| entry.directory == app.directory)
-                {
+                if app.has_icon {
                     frame.icon(catalog_index, icon_bounds);
                 }
                 // The GX renderer submits text after all artwork. Catalog

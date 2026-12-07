@@ -898,7 +898,7 @@ impl FatStorage {
         Ok(())
     }
 
-    fn full_path(&self, path: &str) -> Result<CString, StorageError> {
+    pub(super) fn full_path(&self, path: &str) -> Result<CString, StorageError> {
         crate::archive::validate_archive_path(path).map_err(|_| StorageError::InvalidPath)?;
         CString::new(alloc::format!("{}{path}", self.prefix)).map_err(|_| StorageError::InvalidPath)
     }

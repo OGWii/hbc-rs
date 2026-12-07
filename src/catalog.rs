@@ -1,7 +1,7 @@
 //! Scan-independent app catalog policy.
 
 use crate::metadata::AppMetadata;
-use alloc::{format, string::String, vec::Vec};
+use alloc::{borrow::Cow, format, string::String, vec::Vec};
 use core::cmp::Ordering;
 
 pub const MAX_APP_ENTRIES: usize = 1024;
@@ -131,7 +131,7 @@ pub fn scan_apps<S: CatalogStorage>(
                     path: icon_path,
                     source,
                 })?
-                .is_some_and(|bytes| crate::png::decode_hbc_app_icon(&bytes).is_ok());
+                .is_some_and(|bytes| crate::png::validate_hbc_app_icon(&bytes).is_ok());
 
             apps.push(AppEntry {
                 directory: folder.name,
@@ -162,18 +162,152 @@ fn join_path(parent: &str, child: &str) -> String {
     format!("{}/{}", parent.trim_end_matches('/'), child)
 }
 
-/// Return borrowed entries in display order. Date order is newest first.
-pub fn visible_entries(entries: &[AppEntry], filter: Filter, sort: SortOrder) -> Vec<&AppEntry> {
-    let mut visible: Vec<_> = entries
+/// The live runtime owns these entries and their display indexes together.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct BrowserCatalog {
+    entries: Vec<AppEntry>,
+    orders: [[Vec<usize>; 3]; 3],
+}
+
+impl BrowserCatalog {
+    pub(crate) fn new(entries: Vec<AppEntry>) -> Self {
+        let orders = [SortOrder::Name, SortOrder::ReleaseDate, SortOrder::Custom].map(|sort| {
+            let all = sorted_indices(&entries, Filter::All, sort);
+            let icons = all
+                .iter()
+                .copied()
+                .filter(|&i| entries[i].has_icon)
+                .collect();
+            let metadata = all
+                .iter()
+                .copied()
+                .filter(|&i| entries[i].metadata.is_some())
+                .collect();
+            [all, icons, metadata]
+        });
+        Self { entries, orders }
+    }
+
+    pub(crate) fn entries(&self) -> &[AppEntry] {
+        &self.entries
+    }
+
+    pub(crate) fn view(&self) -> CatalogView<'_> {
+        CatalogView {
+            entries: &self.entries,
+            orders: Some(&self.orders),
+        }
+    }
+}
+
+/// Borrow entries and, when available, their precomputed display indexes.
+/// Raw slices remain useful for standalone controller and renderer callers.
+#[derive(Clone, Copy)]
+pub struct CatalogView<'a> {
+    entries: &'a [AppEntry],
+    orders: Option<&'a [[Vec<usize>; 3]; 3]>,
+}
+
+impl<'a, T: AsRef<[AppEntry]> + ?Sized> From<&'a T> for CatalogView<'a> {
+    fn from(entries: &'a T) -> Self {
+        Self {
+            entries: entries.as_ref(),
+            orders: None,
+        }
+    }
+}
+
+impl<'a> core::ops::Deref for CatalogView<'a> {
+    type Target = [AppEntry];
+
+    fn deref(&self) -> &Self::Target {
+        self.entries
+    }
+}
+
+impl<'a> CatalogView<'a> {
+    pub(crate) fn visible(self, filter: Filter, sort: SortOrder) -> VisibleEntries<'a> {
+        let indices = if let Some(orders) = self.orders {
+            let sort_index = match sort {
+                SortOrder::Name => 0,
+                SortOrder::ReleaseDate => 1,
+                SortOrder::Custom => 2,
+            };
+            let filter_index = match filter {
+                Filter::All => 0,
+                Filter::IconsOnly => 1,
+                Filter::MetadataOnly => 2,
+            };
+            Cow::Borrowed(orders[sort_index][filter_index].as_slice())
+        } else {
+            Cow::Owned(sorted_indices(self.entries, filter, sort))
+        };
+        VisibleEntries {
+            entries: self.entries,
+            indices,
+        }
+    }
+}
+
+pub(crate) struct VisibleEntries<'a> {
+    entries: &'a [AppEntry],
+    indices: Cow<'a, [usize]>,
+}
+
+impl<'a> VisibleEntries<'a> {
+    pub(crate) fn get(&self, visible_index: usize) -> Option<&'a AppEntry> {
+        self.indices.get(visible_index).map(|&i| &self.entries[i])
+    }
+
+    pub(crate) fn iter(&self) -> impl ExactSizeIterator<Item = &'a AppEntry> + '_ {
+        self.indices.iter().map(|&i| &self.entries[i])
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.indices.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.indices.is_empty()
+    }
+
+    pub(crate) fn page(
+        &self,
+        start: usize,
+        capacity: usize,
+    ) -> impl Iterator<Item = (usize, &'a AppEntry)> + '_ {
+        self.indices
+            .iter()
+            .copied()
+            .skip(start)
+            .take(capacity)
+            .map(|i| (i, &self.entries[i]))
+    }
+}
+
+fn sorted_indices(entries: &[AppEntry], filter: Filter, sort: SortOrder) -> Vec<usize> {
+    let mut indices: Vec<_> = entries
         .iter()
-        .filter(|entry| match filter {
-            Filter::All => true,
-            Filter::IconsOnly => entry.has_icon,
-            Filter::MetadataOnly => entry.metadata.is_some(),
+        .enumerate()
+        .filter_map(|(index, entry)| {
+            let visible = match filter {
+                Filter::All => true,
+                Filter::IconsOnly => entry.has_icon,
+                Filter::MetadataOnly => entry.metadata.is_some(),
+            };
+            visible.then_some(index)
         })
         .collect();
-    visible.sort_by(|a, b| compare(a, b, sort));
-    visible
+    indices.sort_by(|&a, &b| compare(&entries[a], &entries[b], sort));
+    indices
+}
+
+/// Return borrowed entries in display order. Date order is newest first.
+pub fn visible_entries(entries: &[AppEntry], filter: Filter, sort: SortOrder) -> Vec<&AppEntry> {
+    CatalogView::from(entries)
+        .visible(filter, sort)
+        .iter()
+        .collect()
 }
 
 fn compare(a: &AppEntry, b: &AppEntry, sort: SortOrder) -> Ordering {
@@ -234,6 +368,33 @@ fn reborn_strcasecmp_byte(byte: u8) -> u8 {
 mod tests {
     use super::*;
     use alloc::{collections::BTreeMap, vec, vec::Vec};
+
+    #[test]
+    fn cached_orders_match_stable_reference_and_keep_original_icon_indices() {
+        let entries = vec![
+            app("zeta", Some("same"), Some(11), true),
+            app("Alpha", Some("SAME"), Some(21), false),
+            app("delta", None, None, true),
+            app("ALPHA", Some("same"), Some(11), true),
+            app("middle", Some("B"), Some(1), false),
+        ];
+        let live = BrowserCatalog::new(entries.clone());
+        for filter in [Filter::All, Filter::MetadataOnly, Filter::IconsOnly] {
+            for sort in [SortOrder::Name, SortOrder::ReleaseDate, SortOrder::Custom] {
+                let cached = live.view().visible(filter, sort);
+                let expected = visible_entries(&entries, filter, sort);
+                assert!(matches!(cached.indices, Cow::Borrowed(_)));
+                assert_eq!(cached.iter().collect::<Vec<_>>(), expected);
+                for (index, entry) in cached.page(1, 2) {
+                    assert!(core::ptr::eq(entry, &live.entries()[index]));
+                }
+            }
+        }
+        // These collide under C's ASCII folding. Their FAT order is retained.
+        let order = live.view().visible(Filter::All, SortOrder::Name);
+        assert_eq!(order.get(1).unwrap().directory, "Alpha");
+        assert_eq!(order.get(2).unwrap().directory, "ALPHA");
+    }
 
     fn valid_hbc_icon_png() -> Vec<u8> {
         fn chunk(kind: &[u8; 4], data: &[u8], output: &mut Vec<u8>) {

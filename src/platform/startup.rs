@@ -28,7 +28,10 @@ use crate::{
 const EXECUTABLE_SIZE_LIMIT: u64 = (EXECUTABLE_MEMORY.end - EXECUTABLE_MEMORY.start - 1) as u64;
 const THEME_SIZE_LIMIT: u64 = crate::theme::MAX_THEME_ARCHIVE_BYTES as u64;
 const BOOTMII_TITLE_ID: u64 = 0x0000_0001_0000_00fe;
-use super::app_badges::{self, Badges};
+use super::{
+    app_badges::{self, Badges},
+    icon_cache::IconCache,
+};
 
 const STORAGE_SCAN_STACK_SIZE: usize = 16 * 1024;
 // The first scan also uses the NAND reader's 16 KiB aligned bounce buffer.
@@ -38,7 +41,7 @@ const STORAGE_SCAN_MII_STACK_SIZE: usize = 48 * 1024;
 // The main loop gives this worker a bounded 1 ms slice each frame while a scan
 // is pending, instead of yielding indefinitely to an equal-priority worker.
 const STORAGE_SCAN_PRIORITY: u8 = 62;
-const EXECUTABLE_READ_CHUNK_BYTES: usize = 16 * 1024;
+const EXECUTABLE_READ_FRAME_BUDGET_MS: u64 = 8;
 const STORAGE_SCAN_IDLE: u8 = 0;
 const STORAGE_SCAN_RUNNING: u8 = 1;
 const STORAGE_SCAN_READY: u8 = 2;
@@ -729,8 +732,9 @@ pub struct WiiStartup {
     runtime: AppRuntime,
     volume: Option<Volume>,
     storage: Option<FatStorage>,
-    icon_textures: Vec<IconTexture>,
-    attempted_icon_indices: Vec<usize>,
+    icons: IconCache<crate::png::GxRgba8Texture>,
+    icon_thread: Option<ogc_lwp::ThreadHandle>,
+    icon_generation: u32,
     theme_textures: super::theme::ThemeTextures,
     widescreen: bool,
     startup_mii_pending: bool,
@@ -753,9 +757,65 @@ struct PendingExecutableLoad {
     ios_policy: crate::loader::IosLaunchPolicy,
 }
 
-pub struct IconTexture {
-    pub catalog_index: usize,
-    pub texture: crate::png::GxRgba8Texture,
+struct IconRequest {
+    path: alloc::ffi::CString,
+    index: usize,
+    generation: u32,
+}
+
+struct IconResult {
+    index: usize,
+    generation: u32,
+    texture: Option<crate::png::GxRgba8Texture>,
+}
+
+static ICON_READY: AtomicBool = AtomicBool::new(false);
+static mut ICON_REQUEST: MaybeUninit<IconRequest> = MaybeUninit::uninit();
+static mut ICON_RESULT: MaybeUninit<IconResult> = MaybeUninit::uninit();
+static mut ICON_STACK: StorageScanStack = StorageScanStack([0; STORAGE_SCAN_STACK_SIZE]);
+
+unsafe extern "C" fn icon_load_entry(_argument: *mut c_void) -> *mut c_void {
+    // The main thread starts only one worker and does not reuse the request or
+    // stack until the previous handle is joined.
+    let IconRequest {
+        path,
+        index,
+        generation,
+    } = unsafe { addr_of_mut!(ICON_REQUEST).read().assume_init_read() };
+    let texture = read_icon(&path);
+    unsafe {
+        addr_of_mut!(ICON_RESULT).write(MaybeUninit::new(IconResult {
+            index,
+            generation,
+            texture,
+        }));
+    }
+    ICON_READY.store(true, Ordering::Release);
+    null_mut()
+}
+
+fn read_icon(path: &core::ffi::CStr) -> Option<crate::png::GxRgba8Texture> {
+    let mut file = ogc_fat::FatFile::open(path).ok()?;
+    let len = file.len() as usize;
+    if len > crate::png::HBC_APP_ICON_MAX_PNG_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(len).ok()?;
+    bytes.resize(len, 0);
+    let mut offset = 0;
+    while offset < len {
+        // Let other FAT clients contend between bounded reads, not after a
+        // whole optional asset has traversed the device.
+        let end = (offset + 8 * 1024).min(len);
+        let read = file.read(&mut bytes[offset..end]).ok()?;
+        if read == 0 {
+            return None;
+        }
+        offset += read;
+    }
+    drop(file);
+    crate::png::decode_hbc_app_icon(&bytes).ok()
 }
 
 impl WiiStartup {
@@ -851,8 +911,7 @@ impl WiiStartup {
         let operation = result.catalog.map(|catalog| {
             self.runtime.replace_catalog(catalog);
             self.runtime.replace_app_badges(result.app_badges);
-            self.icon_textures.clear();
-            self.attempted_icon_indices.clear();
+            self.invalidate_icons();
         });
         ZIP_INSTALL_STATE.store(ZIP_INSTALL_IDLE, Ordering::Release);
         self.runtime.finish_wiiload_installing();
@@ -943,8 +1002,9 @@ impl WiiStartup {
             runtime,
             volume: None,
             storage: None,
-            icon_textures: Vec::new(),
-            attempted_icon_indices: Vec::new(),
+            icons: IconCache::default(),
+            icon_thread: None,
+            icon_generation: 0,
             theme_textures,
             widescreen,
             startup_mii_pending: true,
@@ -1198,8 +1258,7 @@ impl WiiStartup {
             self.volume,
             self.runtime.catalog().len(),
         ));
-        self.icon_textures.clear();
-        self.attempted_icon_indices.clear();
+        self.invalidate_icons();
 
         for (volume, error) in result.mount_errors {
             if let Some(error) = error
@@ -1268,6 +1327,7 @@ impl WiiStartup {
 
     pub fn refresh_device_availability(&mut self) -> Result<bool, StartupError> {
         if self.device_probe_thread.is_some()
+            || self.icon_load_pending()
             || self.storage_scan_pending()
             || self.received_zip_install_pending()
             || self.executable_load_pending()
@@ -1328,73 +1388,106 @@ impl WiiStartup {
         self.device_probe_thread.is_some()
     }
 
-    pub fn icon_textures(&self) -> &[IconTexture] {
-        &self.icon_textures
+    pub fn icon_texture(&self, index: usize) -> Option<&crate::png::GxRgba8Texture> {
+        self.icons.get(index)
     }
 
     pub fn theme_textures(&self) -> &super::theme::ThemeTextures {
         &self.theme_textures
     }
 
-    /// Decode visible HBC-sized icons once and retain their aligned GX data.
-    /// Bad, missing, and oversized optional icons remain omitted from the frame.
-    pub fn refresh_visible_icons(&mut self) {
-        if self.storage_scan_pending()
+    fn invalidate_icons(&mut self) {
+        self.icons.clear();
+        self.icon_generation = self.icon_generation.wrapping_add(1);
+    }
+
+    pub fn icon_load_pending(&self) -> bool {
+        self.icon_thread.is_some()
+    }
+
+    /// Harvest at the start of a frame, after the previous GX copy completed.
+    pub fn poll_icon_load(&mut self) {
+        if !ICON_READY.load(Ordering::Acquire) {
+            return;
+        }
+        let Some(thread) = self.icon_thread.take() else {
+            return;
+        };
+        let joined = thread.join().is_ok();
+        let result = unsafe { addr_of_mut!(ICON_RESULT).read().assume_init_read() };
+        ICON_READY.store(false, Ordering::Relaxed);
+        if joined && result.generation == self.icon_generation {
+            self.icons.insert(result.index, result.texture);
+        }
+    }
+
+    /// Schedule at most one missing icon from the currently visible page.
+    /// The browser never opens, reads or decodes an icon on its frame thread.
+    pub fn refresh_visible_icons(&mut self, scene: &crate::render::Frame) {
+        if self.icon_load_pending()
+            || self.storage_scan_pending()
             || self.received_zip_install_pending()
             || self.device_probe_pending()
+            || self.executable_load_pending()
+            || super::wiiload::devfile_request_active()
+            || self.runtime.controller().screen != crate::app::Screen::Browser
         {
             return;
         }
-        let visible: Vec<(usize, alloc::string::String)> = {
-            let catalog = self.runtime.catalog();
-            self.runtime
-                .controller()
-                .visible_page(catalog)
-                .into_iter()
-                .filter(|entry| entry.has_icon)
-                .filter_map(|entry| {
-                    catalog
-                        .iter()
-                        .position(|candidate| candidate.directory == entry.directory)
-                        .map(|index| (index, entry.directory.clone()))
-                })
-                .collect()
-        };
-
-        let Some(storage) = self.storage.as_mut() else {
+        let Some(storage) = self.storage.as_ref() else {
             return;
         };
-        for (catalog_index, directory) in visible {
-            if self.attempted_icon_indices.contains(&catalog_index) {
-                continue;
+        let visible = || {
+            scene.commands.iter().filter_map(|command| match command {
+                crate::render::FrameCommand::Icon { catalog_index, .. } => Some(*catalog_index),
+                _ => None,
+            })
+        };
+        let Some(index) = visible().find(|&index| self.icons.needs_load(index)) else {
+            return;
+        };
+        self.icons
+            .retain_recent_page(|index| visible().any(|visible| visible == index));
+        let Some(entry) = self.runtime.catalog().get(index) else {
+            return;
+        };
+        let Ok(path) = storage.full_path(&format!("apps/{}/icon.png", entry.directory)) else {
+            self.icons.insert(index, None);
+            return;
+        };
+        let request = IconRequest {
+            path,
+            index,
+            generation: self.icon_generation,
+        };
+        // Only the frame thread manages the worker handle. A failed spawn
+        // leaves ownership of the request with that thread.
+        unsafe { addr_of_mut!(ICON_REQUEST).write(MaybeUninit::new(request)) };
+        let mut raw_thread = ogc_lwp::sys::LWP_THREAD_NULL;
+        let created = unsafe {
+            ogc_lwp::ThreadHandle::create(
+                &mut raw_thread,
+                Some(icon_load_entry),
+                null_mut(),
+                addr_of_mut!(ICON_STACK.0).cast(),
+                STORAGE_SCAN_STACK_SIZE as u32,
+                STORAGE_SCAN_PRIORITY,
+            )
+        };
+        match created {
+            Ok(thread) => self.icon_thread = Some(thread),
+            Err(_) => {
+                drop(unsafe { addr_of_mut!(ICON_REQUEST).read().assume_init_read() });
+                self.icons.insert(index, None);
             }
-            if self.attempted_icon_indices.try_reserve(1).is_err() {
-                continue;
-            }
-            self.attempted_icon_indices.push(catalog_index);
-
-            let path = alloc::format!("apps/{directory}/icon.png");
-            let Ok(Some(bytes)) = storage.read_file(&path, crate::png::HBC_APP_ICON_MAX_PNG_BYTES)
-            else {
-                continue;
-            };
-            let Ok(texture) = crate::png::decode_hbc_app_icon(&bytes) else {
-                continue;
-            };
-            if self.icon_textures.try_reserve(1).is_err() {
-                continue;
-            }
-            self.icon_textures.push(IconTexture {
-                catalog_index,
-                texture,
-            });
         }
     }
 
     /// Retry device selection and catalog scanning after media removal or
     /// insertion. Call this every 30 frames, as HBC does.
     pub fn refresh_storage(&mut self) -> Result<bool, StartupError> {
-        if self.storage_scan_pending()
+        if self.icon_load_pending()
+            || self.storage_scan_pending()
             || self.received_zip_install_pending()
             || self.device_probe_pending()
             || self.executable_load_pending()
@@ -1421,7 +1514,8 @@ impl WiiStartup {
 
     /// Rescan the active app catalog after a quiet HBCF app-file change.
     pub fn refresh_devfile_catalog(&mut self) -> Result<bool, StartupError> {
-        if self.storage_scan_pending()
+        if self.icon_load_pending()
+            || self.storage_scan_pending()
             || self.received_zip_install_pending()
             || self.device_probe_pending()
         {
@@ -1444,8 +1538,7 @@ impl WiiStartup {
         );
         self.runtime.replace_catalog(catalog);
         self.runtime.replace_app_badges(badges);
-        self.icon_textures.clear();
-        self.attempted_icon_indices.clear();
+        self.invalidate_icons();
         Ok(())
     }
 
@@ -1469,8 +1562,7 @@ impl WiiStartup {
             .cloned()
             .collect();
         self.runtime.replace_catalog(catalog);
-        self.icon_textures.clear();
-        self.attempted_icon_indices.clear();
+        self.invalidate_icons();
         Ok(())
     }
 
@@ -1529,29 +1621,33 @@ impl WiiStartup {
         Ok(())
     }
 
-    /// Read one bounded chunk, update the shared progress bar, and validate the
-    /// executable when the final byte arrives.
+    /// Read a bounded slice, update progress, and validate the completed file.
     pub fn advance_selected_executable_load(
         &mut self,
     ) -> Result<Option<LaunchImage>, StartupError> {
+        use crate::loader::read_window::{ReadError, read_window};
+
         let Some(pending) = self.pending_executable.as_mut() else {
             return Ok(None);
         };
-        let remaining = pending.total - pending.offset;
-        let chunk_len = remaining.min(EXECUTABLE_READ_CHUNK_BYTES);
-        let end = pending.offset + chunk_len;
-        let read = match pending
-            .file
-            .read(&mut pending.bytes.as_mut_slice()[pending.offset..end])
-        {
-            Ok(read) if read != 0 => read,
-            Ok(_) => {
-                self.pending_executable = None;
-                return Err(StartupError::MissingExecutable);
-            }
+        let started = ogc_lwp::sys::now_ticks();
+        let budget =
+            (ogc_lwp::sys::TICKS_PER_SECOND * EXECUTABLE_READ_FRAME_BUDGET_MS / 1000).max(1);
+        let read = match read_window(
+            &mut pending.bytes.as_mut_slice()[pending.offset..pending.total],
+            |bytes| pending.file.read(bytes),
+            || ogc_lwp::sys::now_ticks().wrapping_sub(started) >= budget,
+        ) {
+            Ok(read) => read,
             Err(error) => {
                 self.pending_executable = None;
-                return Err(StartupError::Storage(StorageError::Fat(error)));
+                return Err(match error {
+                    ReadError::UnexpectedEnd => StartupError::MissingExecutable,
+                    ReadError::Backend(error) => StartupError::Storage(StorageError::Fat(error)),
+                    ReadError::InvalidCount => {
+                        StartupError::Storage(StorageError::Fat(ogc_fat::FatError::Io))
+                    }
+                });
             }
         };
         pending.offset += read;
@@ -1716,6 +1812,7 @@ impl WiiStartup {
                 && ogc_fat::is_mounted(wanted.mount_name()),
             reselect_device,
             self.storage_scan_pending()
+                || self.icon_load_pending()
                 || self.device_probe_pending()
                 || self.received_zip_install_pending()
                 || self.executable_load_pending()
@@ -1752,8 +1849,7 @@ impl WiiStartup {
             .set_active_device(scan.volume.map(Volume::settings_index));
         self.runtime.replace_catalog(scan.catalog);
         self.runtime.replace_app_badges(scan.app_badges);
-        self.icon_textures.clear();
-        self.attempted_icon_indices.clear();
+        self.invalidate_icons();
         let selected = scan.volume == Some(wanted);
         if !selected && let Some(active) = scan.volume {
             self.runtime.set_preferred_device(active.settings_index());
@@ -1781,7 +1877,7 @@ impl WiiStartup {
 
     /// Unmount the selected volume before the one-way executable handoff.
     pub fn unmount_storage(&mut self) -> Result<(), StartupError> {
-        if self.storage_scan_pending() || self.device_probe_pending() {
+        if self.storage_scan_pending() || self.device_probe_pending() || self.icon_load_pending() {
             return Err(StartupError::StorageScanPending);
         }
         ogc_fat::shutdown_all().map_err(|error| StartupError::Storage(StorageError::Fat(error)))?;

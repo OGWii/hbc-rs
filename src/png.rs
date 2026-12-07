@@ -274,6 +274,16 @@ impl GxRgba8Texture {
 
 /// Decode an app icon with the exact dimensions used by the HBC channel.
 pub fn decode_hbc_app_icon(data: &[u8]) -> Result<GxRgba8Texture, PngError> {
+    GxRgba8Texture::from_image(&decode_hbc_app_icon_image(data)?)
+}
+
+/// Validate the complete PNG at catalog scan time without tiling a throwaway
+/// GX texture. The icon loader uses the same decode and dimension checks.
+pub(crate) fn validate_hbc_app_icon(data: &[u8]) -> Result<(), PngError> {
+    decode_hbc_app_icon_image(data).map(|_| ())
+}
+
+fn decode_hbc_app_icon_image(data: &[u8]) -> Result<RgbaImage, PngError> {
     let image = decode_png(
         data,
         PngLimits {
@@ -286,7 +296,7 @@ pub fn decode_hbc_app_icon(data: &[u8]) -> Result<GxRgba8Texture, PngError> {
     if image.width != HBC_APP_ICON_WIDTH || image.height != HBC_APP_ICON_HEIGHT {
         return Err(PngError::InvalidDimensions);
     }
-    GxRgba8Texture::from_image(&image)
+    Ok(image)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1237,6 +1247,16 @@ mod tests {
             decode_hbc_app_icon(&png(4, 4, 8, 6, 0, &[0; 68])),
             Err(PngError::InvalidDimensions)
         ));
+    }
+
+    #[test]
+    fn catalog_icon_validation_still_rejects_corrupt_pixels() {
+        let bytes = png(HBC_APP_ICON_WIDTH, HBC_APP_ICON_HEIGHT, 8, 6, 0, &[0; 12]);
+        assert!(validate_hbc_app_icon(&bytes).is_err());
+        assert_eq!(
+            validate_hbc_app_icon(&bytes),
+            decode_hbc_app_icon(&bytes).map(|_| ())
+        );
     }
 
     #[test]

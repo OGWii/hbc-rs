@@ -225,6 +225,8 @@ mod wii;
 pub use wii::{LaunchImage, stage_launch, transfer_control};
 
 mod launch_source;
+#[cfg(any(target_arch = "powerpc", test))]
+pub(crate) mod read_window;
 pub use launch_source::LaunchSource;
 
 /// Parse a DOL file. `allowed_memory` optionally limits each section to a

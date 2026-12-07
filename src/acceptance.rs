@@ -2399,7 +2399,7 @@ fn renderer_draw_frame_api() -> i32 {
     let theme = ThemeTextures::load(None);
     let background_color = [22, 112, 157, 255];
     let frame = crate::render::browser_frame(&crate::app::AppController::new(), &[]);
-    if let Err(error) = unsafe { renderer::draw_frame(&video, &frame, &[], &theme) } {
+    if let Err(error) = unsafe { renderer::draw_frame(&video, &frame, |_| None, &theme) } {
         video::shutdown();
         ogc_system::report(format_args!("FAIL production GX frame drawing {error:?}\n"));
         return -3;

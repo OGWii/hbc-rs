@@ -318,6 +318,7 @@ fn run_hbc(
     let mut pending_options = None;
     #[cfg(not(feature = "legacy-main-menu"))]
     let mut browser_presented = false;
+    let mut previous_menu_ip = None;
     let mut controller_dashboard = hbc_rs::controller_dashboard::ControllerDashboard::default();
     ogc_system::report(format_args!(
         "HBC: startup complete; entering render loop\n"
@@ -333,9 +334,7 @@ fn run_hbc(
         let first_frame = !display_ready;
         if let Some(request) = hbc_rs::platform::lifecycle::take_request() {
             if request == hbc_rs::platform::lifecycle::ExitRequest::PowerOff {
-                ogc_system::report(format_args!(
-                    "HBC_UI_EVENT v=1 name=system_power_request\n"
-                ));
+                ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=system_power_request\n"));
             }
             hbc_rs::platform::lifecycle::defer_exit(&mut deferred_exit, request);
         }
@@ -387,6 +386,7 @@ fn run_hbc(
         }
 
         startup.poll_storage_scan();
+        startup.poll_icon_load();
         #[cfg(feature = "startup-diagnostics")]
         hbc_rs::platform::diagnostics::runtime_stage(2, "STORAGE RESULT POLL DONE");
         if first_frame {
@@ -647,6 +647,7 @@ fn run_hbc(
                 || startup.received_zip_install_pending()
                 || startup.storage_scan_pending()
                 || startup.device_probe_pending()
+                || startup.icon_load_pending()
                 || pending_options.is_some(),
         ) {
             let reset = match request {
@@ -665,6 +666,7 @@ fn run_hbc(
 
         if deferred_exit.is_none()
             && !startup.storage_scan_pending()
+            && !startup.icon_load_pending()
             && pending_zip.is_none()
             && !startup.executable_load_pending()
             && !startup.received_zip_install_pending()
@@ -926,20 +928,23 @@ fn run_hbc(
             ogc_conf::get_language(),
             startup.runtime().theme(),
         );
-        let hit_frame = hbc_rs::render::browser_frame_with_language(
-            startup.runtime().controller(),
-            startup.runtime().catalog(),
-            startup.runtime().theme(),
-            startup.logical_width(),
-            language,
-        );
-        let pointer_target = pointer
-            .and_then(|position| hit_frame.hit_test(f32::from(position.x), f32::from(position.y)));
+        let pointer_target = pointer.and_then(|position| {
+            hbc_rs::render::browser_frame_with_language(
+                startup.runtime().controller(),
+                startup.runtime().catalog_view(),
+                startup.runtime().theme(),
+                startup.logical_width(),
+                language,
+            )
+            .hit_test(f32::from(position.x), f32::from(position.y))
+        });
         if pointer_pressed {
             report_pointer_press(pointer, pointer_target);
         }
         let screenshot_requested = frame.screenshot_requested;
         let screen_before_input = startup.runtime().controller().screen;
+        let page_before_input = startup.runtime().controller().page_start();
+        let columns_before_input = startup.runtime().controller().browser_layout().columns;
         let now_ms = hbc_rs::platform::network_restart::now_ms();
         frame.monotonic_ms = Some(now_ms);
         let timeout_action = startup.runtime_mut().update_wiiload_confirmation_timer(
@@ -959,7 +964,8 @@ fn run_hbc(
             alloc::vec![timeout_action]
         };
         #[cfg(feature = "network-cleanup-validation")]
-        if !cleanup_probe_requested && receiver_status == hbc_rs::wiiload::ReceiverStatus::Listening {
+        if !cleanup_probe_requested && receiver_status == hbc_rs::wiiload::ReceiverStatus::Listening
+        {
             cleanup_probe_requested = true;
             actions.push(hbc_rs::app::Action::RestartNetwork);
         }
@@ -993,30 +999,33 @@ fn run_hbc(
         if !display_ready {
             hbc_rs::platform::diagnostics::mark("FIRST ICON LOAD");
         }
-        startup.refresh_visible_icons();
-        let ios_label = format!(
-            "IOS{} v{}.{}",
-            ogc_ios::get_version(),
-            ogc_ios::get_revision_major(),
-            ogc_ios::get_revision_minor()
-        );
-        let network_label = match hbc_rs::platform::wiiload::local_ip() {
-            Some(address) => format!(
-                "Your Wii's IP is {}.{}.{}.{}",
-                address[0], address[1], address[2], address[3]
-            ),
-            None => String::from("Network not initialized"),
-        };
-        startup
-            .runtime_mut()
-            .set_main_menu_status(ios_label, network_label);
+        let menu_ip = hbc_rs::platform::wiiload::local_ip();
+        if first_frame || menu_ip != previous_menu_ip {
+            previous_menu_ip = menu_ip;
+            let ios_label = format!(
+                "IOS{} v{}.{}",
+                ogc_ios::get_version(),
+                ogc_ios::get_revision_major(),
+                ogc_ios::get_revision_minor()
+            );
+            let network_label = match menu_ip {
+                Some(address) => format!("Your Wii's IP is {}", core::net::Ipv4Addr::from(address)),
+                None => String::from("Network not initialized"),
+            };
+            startup
+                .runtime_mut()
+                .set_main_menu_status(ios_label, network_label);
+        }
         let mut scene = hbc_rs::render::browser_frame_with_language(
             startup.runtime().controller(),
-            startup.runtime().catalog(),
+            startup.runtime().catalog_view(),
             startup.runtime().theme(),
             startup.logical_width(),
             language,
         );
+        if display_ready && deferred_exit.is_none() && !controller_dashboard.is_open() {
+            startup.refresh_visible_icons(&scene);
+        }
         if let Some((operation, name, completed, total)) =
             hbc_rs::platform::wiiload::devfile_transfer_progress()
         {
@@ -1131,7 +1140,7 @@ fn run_hbc(
             hbc_rs::platform::renderer::draw_frame(
                 &video,
                 &scene,
-                startup.icon_textures(),
+                |index| startup.icon_texture(index),
                 startup.theme_textures(),
             )
         };
@@ -1253,6 +1262,7 @@ fn run_hbc(
             && remote_result.is_none()
             && !startup.storage_scan_pending()
             && !startup.device_probe_pending()
+            && !startup.icon_load_pending()
             && !startup.executable_load_pending()
             && !startup.received_zip_install_pending()
             && !matches!(
@@ -1451,12 +1461,24 @@ fn run_hbc(
             ));
             mark_boot_stage(BootStage::FirstFrame);
         }
-        // Give the lower-priority storage worker a bounded slice after each
+        let page_after_input = startup.runtime().controller().page_start();
+        let columns_after_input = startup.runtime().controller().browser_layout().columns;
+        if screen_after_input == hbc_rs::app::Screen::Browser
+            && (page_before_input, columns_before_input) != (page_after_input, columns_after_input)
+        {
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=browser_page_presented start={page_after_input} columns={columns_after_input}\n"
+            ));
+        }
+        // Give the lower-priority storage workers a bounded slice after each
         // visible frame. Sleeping the main thread for 1 ms lets the worker run,
         // then the timer wake makes priority-64 main preempt priority-62 storage.
         // A plain yield is unsafe here: an equal-priority worker can retain the
         // CPU inside a long FAT/IOS operation and freeze animation and input.
-        if startup.storage_scan_pending() || startup.device_probe_pending() {
+        if startup.storage_scan_pending()
+            || startup.device_probe_pending()
+            || startup.icon_load_pending()
+        {
             ogc_lwp::sys::sleep_ticks((ogc_lwp::sys::TICKS_PER_SECOND / 1_000).max(1));
         }
         #[cfg(feature = "startup-diagnostics")]
@@ -2190,7 +2212,9 @@ impl core::fmt::Display for HandoffCleanupError {
             Self::Storage(error) => write!(formatter, "Could not stop storage ({error:?})"),
             Self::Disc(error) => write!(formatter, "Could not stop disc services ({error})"),
             Self::Network(hbc_rs::platform::wiiload::ReceiverError::NetworkInitPending) => {
-                formatter.write_str("Wii network startup has not stopped yet. Wait a moment, then retry.")
+                formatter.write_str(
+                    "Wii network startup has not stopped yet. Wait a moment, then retry.",
+                )
             }
             Self::Network(error) => {
                 write!(formatter, "Could not stop the network receiver ({error:?})")
@@ -2682,8 +2706,8 @@ fn run_home_overlay(
         .unwrap_or_else(|| String::from("Not initialized"));
     let mut action = Action::None;
     use hbc_rs::controller_dashboard::{
-        HomeRosterAction, HomeRosterFocus, LiveControllerTest, LiveTestAction,
-        RemoteDetailsAction, WiiRemoteDetailsTarget,
+        HomeRosterAction, HomeRosterFocus, LiveControllerTest, LiveTestAction, RemoteDetailsAction,
+        WiiRemoteDetailsTarget,
     };
     let mut roster_focus = HomeRosterFocus::default();
     let mut locator = None::<ControllerLocator>;
@@ -2776,8 +2800,8 @@ fn run_home_overlay(
                     command == hbc_rs::remote_control::Command::Screenshot
                 })
             {
-                let result = save_browser_frame(startup)
-                    .map(|path| format!("Screenshot saved: {path}"));
+                let result =
+                    save_browser_frame(startup).map(|path| format!("Screenshot saved: {path}"));
                 *remote_result = Some((id, result));
             }
             if overlay.speaker_channel().is_some()

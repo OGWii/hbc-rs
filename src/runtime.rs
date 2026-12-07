@@ -5,7 +5,7 @@ use alloc::{string::String, vec::Vec};
 use crate::{
     app::{Action, AppController, Input, NoticeKind, PointerTarget, Screen},
     browser_navigation::{BrowserRepeat, direction_mask},
-    catalog::AppEntry,
+    catalog::{AppEntry, BrowserCatalog, CatalogView},
     metadata::{ThemeMetadata, UserSettings},
     platform::input::InputFrame,
     settings::SettingsState,
@@ -17,7 +17,7 @@ use ogc_ui::KeyRepeat;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AppRuntime {
     controller: AppController,
-    catalog: Vec<AppEntry>,
+    catalog: BrowserCatalog,
     settings: SettingsState,
     settings_persistence_enabled: bool,
     saved_selection_without_catalog: Option<String>,
@@ -50,7 +50,7 @@ impl AppRuntime {
     pub fn new(catalog: Vec<AppEntry>) -> Self {
         Self {
             controller: AppController::new(),
-            catalog,
+            catalog: BrowserCatalog::new(catalog),
             settings: SettingsState::default(),
             settings_persistence_enabled: true,
             saved_selection_without_catalog: None,
@@ -150,8 +150,12 @@ impl AppRuntime {
         self.controller.clear_network_config();
     }
 
+    pub fn catalog_view(&self) -> CatalogView<'_> {
+        self.catalog.view()
+    }
+
     pub fn catalog(&self) -> &[AppEntry] {
-        &self.catalog
+        self.catalog.entries()
     }
 
     #[cfg(target_arch = "powerpc")]
@@ -233,7 +237,7 @@ impl AppRuntime {
 
     pub fn set_widescreen(&mut self, widescreen: bool) {
         self.controller
-            .set_grid_columns(if widescreen { 4 } else { 3 }, &self.catalog);
+            .set_grid_columns(if widescreen { 4 } else { 3 }, self.catalog.view());
     }
 
     pub fn set_preferred_device(&mut self, device: i32) {
@@ -277,7 +281,7 @@ impl AppRuntime {
     /// Only its saved app identity needs an authoritative catalog to resolve.
     #[cfg(any(target_arch = "powerpc", test))]
     pub(crate) fn load_startup_settings(&mut self, settings: UserSettings) {
-        let saved_selection = if self.catalog.is_empty() {
+        let saved_selection = if self.catalog.entries().is_empty() {
             settings.selected_app.clone()
         } else {
             None
@@ -310,29 +314,29 @@ impl AppRuntime {
                 columns: if settings.browse_mode == 1 { 3 } else { 1 },
                 rows: 5,
             },
-            &self.catalog,
+            self.catalog.view(),
         );
         self.settings.load(settings);
     }
 
     /// Replace a device-scan snapshot and keep selection inside the new list.
     pub fn replace_catalog(&mut self, catalog: Vec<AppEntry>) {
-        self.catalog = catalog;
+        self.catalog = BrowserCatalog::new(catalog);
         // An empty scan (no device, an empty volume, or a failed scan) cannot
         // resolve the saved app. Do not clear it or roll back any user edits.
-        if !self.catalog.is_empty()
+        if !self.catalog.entries().is_empty()
             && let Some(saved) = self.saved_selection_without_catalog.take()
         {
             self.controller.selected_app = Some(saved);
         }
-        self.controller.reconcile_catalog(&self.catalog);
+        self.controller.reconcile_catalog(self.catalog.view());
     }
 
     /// Apply one input frame and return actions for storage or platform code.
     /// Timed browser directions and held page inputs use separate repeat policies.
     /// Inputs without a clock retain the one-shot direction path.
     pub fn update(&mut self, frame: &InputFrame) -> Vec<Action> {
-        self.controller.reconcile_catalog(&self.catalog);
+        self.controller.reconcile_catalog(self.catalog.view());
         if self.controller.timed_notice_active() {
             self.browser_repeat.reset();
             // The button that started a synchronous operation can still be held
@@ -340,7 +344,10 @@ impl AppRuntime {
             let input = frame.pressed.first().copied();
             if let Some(input) = input {
                 let mut actions = Vec::new();
-                push_action(&mut actions, self.controller.handle(input, &self.catalog));
+                push_action(
+                    &mut actions,
+                    self.controller.handle(input, self.catalog.view()),
+                );
                 self.controller.mark_timed_notice_input_consumed();
                 return actions;
             }
@@ -391,7 +398,10 @@ impl AppRuntime {
                 continue;
             }
             let screen = self.controller.screen;
-            push_action(&mut actions, self.controller.handle(input, &self.catalog));
+            push_action(
+                &mut actions,
+                self.controller.handle(input, self.catalog.view()),
+            );
             if self.controller.screen != screen {
                 self.page_repeat.reset();
                 self.browser_repeat.reset();
@@ -400,7 +410,10 @@ impl AppRuntime {
             }
         }
         if !screen_changed && let Some(input) = browser_move {
-            push_action(&mut actions, self.controller.handle(input, &self.catalog));
+            push_action(
+                &mut actions,
+                self.controller.handle(input, self.catalog.view()),
+            );
         }
         let held = frame
             .held
@@ -417,7 +430,10 @@ impl AppRuntime {
             && let Some(input) = held.filter(|input| !frame.pressed.contains(input))
         {
             let screen = self.controller.screen;
-            push_action(&mut actions, self.controller.handle(input, &self.catalog));
+            push_action(
+                &mut actions,
+                self.controller.handle(input, self.catalog.view()),
+            );
             if self.controller.screen != screen {
                 self.page_repeat.reset();
             }
@@ -441,9 +457,13 @@ impl AppRuntime {
         held: bool,
     ) -> Vec<Action> {
         let screen = self.controller.screen;
-        let action =
-            self.controller
-                .handle_pointer_frame(target, pointer_y, pressed, held, &self.catalog);
+        let action = self.controller.handle_pointer_frame(
+            target,
+            pointer_y,
+            pressed,
+            held,
+            self.catalog.view(),
+        );
         if self.controller.screen != screen {
             self.browser_repeat.reset();
         }
@@ -497,12 +517,14 @@ impl AppRuntime {
         current.new_badges = self.controller.app_badges_enabled();
         current.edge_paging = self.controller.edge_paging();
         current.avatar_mii = self.controller.avatar_mii;
-        current.selected_app = self
+        let selection = self
             .controller
             .selected_app
             .as_ref()
-            .or(self.saved_selection_without_catalog.as_ref())
-            .cloned();
+            .or(self.saved_selection_without_catalog.as_ref());
+        if current.selected_app.as_ref() != selection {
+            current.selected_app = selection.cloned();
+        }
         current.browse_mode = if self.controller.browser_layout().columns > 1 {
             1
         } else {
@@ -1090,6 +1112,39 @@ mod tests {
         });
         runtime.replace_catalog(vec![app("a"), app("b")]);
         assert_eq!(runtime.controller().selected_app.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn live_catalog_rebuild_keeps_selection_and_uses_new_icon_indices() {
+        use crate::{
+            localization::Language,
+            render::{FrameCommand, browser_frame_with_language},
+        };
+        let mut first = app("a");
+        first.has_icon = true;
+        let mut selected = app("z");
+        selected.has_icon = true;
+        let mut runtime = AppRuntime::new(vec![first.clone(), selected.clone()]);
+        runtime.update_pointer(Some(PointerTarget::App(1)), false);
+        runtime.replace_catalog(vec![selected, first]);
+        assert_eq!(runtime.controller().selected_app.as_deref(), Some("z"));
+        assert_eq!(runtime.controller().selected_index(), 1);
+        let frame = browser_frame_with_language(
+            runtime.controller(),
+            runtime.catalog_view(),
+            None,
+            640,
+            Language::English,
+        );
+        let icon_indices: Vec<_> = frame
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                FrameCommand::Icon { catalog_index, .. } => Some(*catalog_index),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(icon_indices, [1, 0]);
     }
 
     #[test]
