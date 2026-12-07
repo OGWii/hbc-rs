@@ -21,6 +21,7 @@ import time
 from dolphin_capture_config import configure_capture_profile
 from test_hbc_ui_dolphin import RemotePipe, configure_profile
 from test_network_gdb_dolphin import status as debugger_status
+from video_startup_probe import verify_dolphin_power_shutdown
 
 
 def dolphin_window():
@@ -160,6 +161,8 @@ def main():
                       help='Check rendered player lights for wired and mixed controller rosters')
     mode.add_argument('--native-radio-info', action='store_true',
                       help='Verify post-reset radio identity and capture DEV System')
+    mode.add_argument('--local-launch', choices=['normal', 'power', 'reset'],
+                      help='Launch one synthetic FAT32 app or interrupt its read with a console button')
     parser.add_argument('--mii-motion-source', choices=['sd', 'authored', 'builtin', 'invalid'],
                         help='Check the expected source during --mii-movements')
     parser.add_argument('--clock-restart-overlap', action='store_true',
@@ -183,7 +186,7 @@ def main():
     profile = out / 'profile'
     config = profile / 'Config'
     config.mkdir(parents=True)
-    if args.network_scan:
+    if args.network_scan or args.local_launch:
         # Synthetic guest-only profile: one active DHCP connection. Dolphin's
         # synthetic scan is not a valid Wii access-point scan result.
         net = profile / 'Wii/shared2/sys/net/02/config.dat'
@@ -211,27 +214,36 @@ def main():
             f'Extension = {"None" if args.wii_ir else "Nunchuk"}\n'
         )
     if not (args.remote_reset or args.mii_carry or args.wii_ir or args.network_scan
-            or args.player_lights == 'mixed' or args.native_radio_info):
+            or args.player_lights == 'mixed' or args.native_radio_info or args.local_launch):
         ini.write_text(ini.read_text().replace('Wiimote1 = 1', 'Wiimote1 = 0'))
-    if args.network_scan or args.debugger or args.player_lights == 'mixed' or args.native_radio_info:
+    if args.network_scan or args.debugger or args.player_lights == 'mixed' or args.native_radio_info or args.local_launch:
         # Exercise button focus, not the emulated IR cursor's hit target.
         remote_config = config / 'WiimoteNew.ini'
         with remote_config.open('a') as config_file:
             config_file.write('IR/Hide = 1\n')
+    if args.local_launch:
+        remote_path = config / 'WiimoteNew.ini'
+        remote_path.write_text(re.sub(r'^Buttons/A = .*\n', '', remote_path.read_text(), flags=re.M))
+    if args.local_launch == 'reset':
+        # Dolphin's General Reset hotkey issues the emulated front-button event.
+        (config / 'Hotkeys.ini').write_text(
+            '[Hotkeys]\nDevice = Pipe/0/hbc-ui-remote\nGeneral/Reset = `Button Y`\n')
+        remote_path = config / 'WiimoteNew.ini'
+        remote_path.write_text(re.sub(r'^Buttons/2 = .*\n', '', remote_path.read_text(), flags=re.M))
     if args.mii_swap or args.player_lights == 'wired':
         (config / 'WiimoteNew.ini').write_text(''.join(
             f'[Wiimote{index}]\nSource = 0\n' for index in range(1, 5)))
     (config / 'GCPadNew.ini').write_text(
         '[GCPad1]\nDevice = Pipe/0/hbc-ui-remote\nButtons/B = `Button B`\n'
         'Triggers/R = `Button R`\nD-Pad/Right = `Button D_RIGHT`\n'
-        + ('Buttons/A = `Button A`\n' if args.mii_swap or args.player_lights else '')
+        + ('Buttons/A = `Button A`\n' if args.mii_swap or args.player_lights or args.local_launch else '')
         + ('Buttons/Start = `Button START`\nButtons/Z = `Button Z`\n' if args.player_lights else ''))
     (config / 'Logger.ini').write_text(
-        '[Options]\nWriteToFile=True\nWriteToConsole=True\nVerbosity=4\n[Logs]\nOSREPORT=True\n')
+        '[Options]\nWriteToFile=True\nWriteToConsole=True\nVerbosity=4\n[Logs]\nOSREPORT=True\nIOS_STM=True\n')
     configure_capture_profile(profile)
     log_path = out / 'dolphin.log'
     dol_hash = hashlib.sha256(args.dol.read_bytes()).hexdigest()
-    aspect = ['-C', 'SYSCONF.IPL.AR=0'] if args.network_scan or args.player_lights else []
+    aspect = ['-C', 'SYSCONF.IPL.AR=0'] if args.network_scan or args.player_lights or args.local_launch else []
     with log_path.open('wb') as log:
         process = subprocess.Popen(
             ['dolphin-2609b', '-b', '-u', str(profile), '-e', str(args.dol.resolve()),
@@ -242,13 +254,14 @@ def main():
              *aspect],
             stdout=log, stderr=log, env=dict(os.environ, XDG_CACHE_HOME=str(out / 'cache')))
         try:
-            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap, args.clock_restart_overlap, args.player_lights, args.native_radio_info)
+            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap, args.clock_restart_overlap, args.player_lights, args.native_radio_info, args.local_launch)
             if hashlib.sha256(args.dol.read_bytes()).hexdigest() != dol_hash:
                 raise RuntimeError('The DOL changed during the probe')
             result['dol_sha256'] = dol_hash
             (out / 'results.json').write_text(json.dumps(result, indent=2) + '\n')
         finally:
-            process.terminate()
+            if process.poll() is None:
+                process.terminate()
             try:
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:
@@ -257,7 +270,7 @@ def main():
             os.close(pipe)
 
 
-def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap, clock_restart_overlap=False, player_lights=None, native_radio_info=False):
+def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap, clock_restart_overlap=False, player_lights=None, native_radio_info=False, local_launch=None):
     def log_text():
         return log_path.read_text(errors='replace')
 
@@ -327,6 +340,34 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
 
     wait('receiver state changed to Listening')
     time.sleep(.7)
+    if local_launch:
+        wait('storage scan applied: volume=Some(Sd), apps=1')
+        wait('name=display_fade direction=in state=complete frames=31')
+        before = len(log_text())
+        pad = RemotePipe(pipe)
+        pad.button('A')
+        pad.button('A')
+        wait('HBC: reading selected executable', before)
+        if local_launch == 'normal':
+            wait('HBC: transferring executable control', before, timeout=30)
+            handoff = log_text().index('HBC: transferring executable control', before)
+            wait('name=startup_scanout', handoff, timeout=30)
+        elif local_launch == 'reset':
+            RemotePipe(pipe).button('Y')
+            wait('name=system_reset_request', before)
+            wait('name=system_exit_dispatch reset=3', before, timeout=24)
+        else:
+            process.terminate()
+            status = process.wait(timeout=25)
+            shutdown = verify_dolphin_power_shutdown(log_path.read_bytes(), status, False)
+            if not shutdown['success'] or not shutdown['application_power_request']:
+                raise AssertionError(f'Guest Power did not complete: {shutdown}')
+            if 'name=system_exit_dispatch reset=4' not in log_text()[before:]:
+                raise AssertionError('HBC never dispatched console Power')
+        if local_launch != 'normal' and 'HBC: transferring executable control' in log_text()[before:]:
+            raise AssertionError('App launched despite the console exit request')
+        return {'success': True, 'cases': [{'case': f'fat32-local-launch-{local_launch}',
+                'app_took_control': local_launch == 'normal', 'success': True}]}
     if native_radio_info:
         # A ready emulated Remote causes HBC to report the completed identity.
         wait('local_version_after_patch: Some(LocalControllerVersion', timeout=25)

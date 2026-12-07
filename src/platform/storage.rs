@@ -165,6 +165,19 @@ impl DevfileMountGate {
         self.0.load(core::sync::atomic::Ordering::Acquire)
     }
 
+    /// An already admitted owner keeps its gate. A new background owner
+    /// cannot overtake a local priority request that arrived during admission.
+    pub(super) fn try_acquire_unless(
+        &self,
+        mut priority_waiting: impl FnMut() -> bool,
+    ) -> Option<DevfileMountGuard<'_>> {
+        if priority_waiting() {
+            return None;
+        }
+        let ownership = self.try_acquire()?;
+        (!priority_waiting()).then_some(ownership)
+    }
+
     pub(super) fn try_acquire(&self) -> Option<DevfileMountGuard<'_>> {
         use core::sync::atomic::Ordering;
         self.0
@@ -391,6 +404,23 @@ mod device_selection_tests {
         assert_eq!(classify(Err(DeviceUnavailable)), Ok(false));
         assert_eq!(classify(Err(MediaRemoved)), Ok(false));
         assert_eq!(classify(Err(Io)), Err(Io));
+    }
+
+    #[test]
+    fn local_launch_priority_blocks_new_devfile_owners_without_releasing_live_ones() {
+        let gate = super::DevfileMountGate::new();
+        let active = gate.try_acquire_unless(|| false).unwrap();
+        assert!(gate.try_acquire_unless(|| true).is_none());
+        assert!(gate.is_busy());
+        drop(active);
+
+        let mut checks = 0;
+        assert!(gate.try_acquire_unless(|| {
+            checks += 1;
+            checks == 2
+        }).is_none());
+        assert_eq!(checks, 2);
+        assert!(gate.try_acquire().is_some());
     }
 
     #[test]

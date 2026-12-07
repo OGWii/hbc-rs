@@ -1980,14 +1980,38 @@ impl WiiStartup {
         Ok(())
     }
 
+    /// Explain admission waits without polling hardware or taking a worker's gate.
+    pub fn local_launch_wait_reason(&self) -> Option<&'static str> {
+        if self.scan_thread.is_some() {
+            Some("app catalog scan")
+        } else if self.theme_job.is_some() {
+            Some("theme load")
+        } else if self.device_probe_pending() {
+            Some("device availability check")
+        } else if self.received_zip_install_pending() {
+            Some("app installation")
+        } else if self.icon_load_pending() {
+            Some("app icon read")
+        } else if self.executable_load_pending() {
+            Some("previous app read")
+        } else if super::wiiload::devfile_request_active() {
+            Some("Wiiload file transfer")
+        } else {
+            None
+        }
+    }
+
+    /// Ask the owner to stop reading between chunks. The main loop must still
+    /// join the worker before shutting down or unmounting a device.
+    pub fn cancel_selected_executable_load(&self) {
+        if self.executable_load_pending() {
+            EXECUTABLE_CANCEL.store(true, Ordering::Release);
+        }
+    }
+
     /// Enqueue a selected executable. Only the worker opens or reads media.
     pub fn begin_selected_executable_load(&mut self) -> Result<(), StartupError> {
-        if self.executable_load_pending()
-            || self.storage_scan_pending()
-            || self.icon_load_pending()
-            || self.device_probe_pending()
-            || self.received_zip_install_pending()
-        {
+        if self.local_launch_wait_reason().is_some() {
             return Err(StartupError::ExecutableLoadPending);
         }
         let entry = self

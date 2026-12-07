@@ -54,6 +54,19 @@ enum LocalLaunchStart {
     TimedOut,
 }
 
+#[cfg(any(target_arch = "powerpc", test))]
+fn options_may_reselect_storage(launch_queued: bool, executable_pending: bool, exit_waiting: bool) -> bool {
+    !launch_queued && !executable_pending && !exit_waiting
+}
+
+#[cfg(target_arch = "powerpc")]
+struct QueuedLocalLaunch {
+    started_at: u64,
+    directory: String,
+    volume: Option<hbc_rs::platform::storage::Volume>,
+    _priority: hbc_rs::platform::wiiload::LocalLaunchPriority,
+}
+
 #[cfg(test)]
 mod local_launch_tests {
     use super::*;
@@ -69,6 +82,15 @@ mod local_launch_tests {
         assert_eq!(poll_local_launch_start(10, 30, &mut attempt), Ok(LocalLaunchStart::Waiting));
         assert_eq!(poll_local_launch_start(20, 30, &mut attempt), Ok(LocalLaunchStart::Started));
         assert_eq!(attempts, 3);
+    }
+
+    #[test]
+    fn deferred_options_cannot_overtake_launch_or_exit() {
+        assert!(options_may_reselect_storage(false, false, false));
+        for (queued, reading, exit) in [(true, false, false), (false, true, false),
+                                      (false, false, true), (true, true, true)] {
+            assert!(!options_may_reselect_storage(queued, reading, exit));
+        }
     }
 
     #[test]
@@ -353,7 +375,7 @@ fn run_hbc(
     let mut frames_since_storage_scan = 0u8;
     let mut pending_zip: Option<(Vec<u8>, String)> = None;
     // Remember the exact selection: a scan can reconcile to a different app.
-    let mut queued_executable = None::<(u64, String, Option<hbc_rs::platform::storage::Volume>)>;
+    let mut queued_executable = None::<QueuedLocalLaunch>;
     let mut installing_upload: Option<String> = None;
     let mut deferred_exit: Option<hbc_rs::platform::lifecycle::ExitRequest> = None;
     use hbc_rs::platform::{dev_clock_sync, network_coordinator};
@@ -406,10 +428,9 @@ fn run_hbc(
         #[cfg(not(feature = "legacy-main-menu"))]
         dev_clock.poll_sync(hbc_rs::platform::network_restart::now_ms());
         if let Some(request) = hbc_rs::platform::lifecycle::take_request() {
-            if request == hbc_rs::platform::lifecycle::ExitRequest::PowerOff {
-                ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=system_power_request\n"));
-            }
+            report_front_button(request);
             hbc_rs::platform::lifecycle::defer_exit(&mut deferred_exit, request);
+            startup.runtime_mut().show_notice("Finishing current operations before exiting…");
         }
         #[cfg(feature = "debugger-network")]
         {
@@ -479,8 +500,19 @@ fn run_hbc(
         if first_frame {
             ogc_system::report(format_args!("HBC: first storage poll complete\n"));
         }
+        if deferred_exit.is_some() {
+            startup.cancel_selected_executable_load();
+            // Do not start a deferred remount during shutdown; an active worker
+            // still owns its device and is polled and joined normally.
+            pending_options = None;
+            save_options_after_scan = false;
+        }
         if startup.executable_load_pending() {
             match startup.advance_selected_executable_load() {
+                Ok(Some(_)) if deferred_exit.is_some() => {
+                    startup.runtime_mut().finish_executable_loading();
+                    ogc_system::report(format_args!("HBC: local launch canceled for system exit\n"));
+                }
                 Ok(Some(image)) => {
                     ogc_system::report(format_args!(
                         "HBC: selected executable read and validated\n"
@@ -508,10 +540,12 @@ fn run_hbc(
                         "HBC: selected executable load failed: {error:?}\n"
                     ));
                     startup.runtime_mut().finish_executable_loading();
-                    startup.runtime_mut().show_notice_with_kind(
-                        &executable_load_notice(&error),
-                        hbc_rs::app::NoticeKind::Error,
-                    );
+                    if deferred_exit.is_none() {
+                        startup.runtime_mut().show_notice_with_kind(
+                            &executable_load_notice(&error),
+                            hbc_rs::app::NoticeKind::Error,
+                        );
+                    }
                 }
             }
         }
@@ -535,17 +569,17 @@ fn run_hbc(
         if deferred_exit.is_some() && queued_executable.take().is_some() {
             startup.runtime_mut().finish_executable_loading();
         }
-        if let Some((started_at, directory, volume)) = &queued_executable {
+        if let Some(launch) = &queued_executable {
             use hbc_rs::platform::startup::StartupError;
             let result = poll_local_launch_start(
-                ogc_lwp::sys::now_ticks().wrapping_sub(*started_at),
+                ogc_lwp::sys::now_ticks().wrapping_sub(launch.started_at),
                 8 * ogc_lwp::sys::TICKS_PER_SECOND,
                 || {
                     if startup.storage_scan_pending() || startup.device_probe_pending() {
                         return Ok(false);
                     }
-                    if startup.mounted_volume() != *volume
-                        || startup.runtime().controller().selected_app.as_deref() != Some(directory)
+                    if startup.mounted_volume() != launch.volume
+                        || startup.runtime().controller().selected_app.as_deref() != Some(launch.directory.as_str())
                     {
                         return Err(StartupError::NoSelection);
                     }
@@ -565,9 +599,13 @@ fn run_hbc(
                     ));
                     None
                 }
-                Ok(LocalLaunchStart::TimedOut) => Some(String::from(
-                    "Storage is still busy. No application was started. Try Load again.",
-                )),
+                Ok(LocalLaunchStart::TimedOut) => {
+                    let blocker = startup.local_launch_wait_reason().unwrap_or("storage ownership");
+                    ogc_system::report(format_args!(
+                        "HBC: local launch admission timed out waiting for {blocker}\n"
+                    ));
+                    Some(format!("Still waiting for {blocker}. No application was started."))
+                }
                 Err(error) => {
                     ogc_system::report(format_args!(
                         "HBC: could not start selected executable load: {error:?}\n"
@@ -585,7 +623,8 @@ fn run_hbc(
             save_options_after_scan = false;
             save_confirmed_options(&mut startup);
         }
-        if let Some((device, reselect_device)) = pending_options
+        if options_may_reselect_storage(queued_executable.is_some(), startup.executable_load_pending(), deferred_exit.is_some())
+            && let Some((device, reselect_device)) = pending_options
             && apply_confirmed_options(&mut startup, device, reselect_device, &mut save_options_after_scan)
         {
             pending_options = None;
@@ -1743,7 +1782,7 @@ fn run_hbc(
                 "HBC_UI_EVENT v=1 name=network_scan_frame state=waiting\n"
             ));
         }
-        // Give the lower-priority storage workers a bounded slice after each
+        // Give the lower-priority storage and network workers a bounded slice after each
         // visible frame. Sleeping the main thread for 1 ms lets the worker run,
         // then the timer wake makes priority-64 main preempt priority-62 storage.
         // A plain yield is unsafe here: an equal-priority worker can retain the
@@ -1753,6 +1792,7 @@ fn run_hbc(
             || startup.icon_load_pending()
             || startup.executable_load_pending()
             || scan_job.is_some()
+            || receiver_status == hbc_rs::platform::wiiload::ReceiverStatus::Starting
         {
             ogc_lwp::sys::sleep_ticks((ogc_lwp::sys::TICKS_PER_SECOND / 1_000).max(1));
         }
@@ -2042,7 +2082,11 @@ fn run_hbc(
             }
             if let hbc_rs::app::Action::ApplyOptions { reselect_device } = action {
                 let device = startup.runtime().settings().current().device;
-                pending_options = (!apply_confirmed_options(&mut startup, device, reselect_device, &mut save_options_after_scan))
+                pending_options = (!(options_may_reselect_storage(
+                    queued_executable.is_some(),
+                    startup.executable_load_pending(),
+                    deferred_exit.is_some(),
+                ) && apply_confirmed_options(&mut startup, device, reselect_device, &mut save_options_after_scan)))
                     .then_some((device, reselect_device));
                 report_sort_if_changed(sort_order_before_frame, startup.runtime());
                 continue;
@@ -2058,16 +2102,18 @@ fn run_hbc(
                 && deferred_exit.is_none()
                 && let Some(directory) = startup.runtime().controller().selected_app.clone()
             {
-                let waiting = startup.storage_scan_pending() || startup.device_probe_pending()
-                    || startup.icon_load_pending() || startup.executable_load_pending();
+                let waiting = startup.local_launch_wait_reason();
                 ogc_system::report(format_args!(
-                    "HBC_UI_EVENT v=1 name=local_launch_queued waiting={}\n", u8::from(waiting)
+                    "HBC_UI_EVENT v=1 name=local_launch_queued waiting={} blocker={}\n",
+                    u8::from(waiting.is_some()), waiting.unwrap_or("none")
+
                 ));
-                queued_executable = Some((
-                    ogc_lwp::sys::now_ticks(),
+                queued_executable = Some(QueuedLocalLaunch {
+                    started_at: ogc_lwp::sys::now_ticks(),
                     directory,
-                    startup.mounted_volume(),
-                ));
+                    volume: startup.mounted_volume(),
+                    _priority: hbc_rs::platform::wiiload::prioritize_local_launch(),
+                });
                 startup.runtime_mut().show_executable_loading();
                 continue;
             }
@@ -2637,7 +2683,7 @@ fn prepare_services_for_handoff(
                     hbc_rs::platform::wiiload::stop_for_handoff()
                 }
                 hbc_rs::platform::lifecycle::Handoff::SystemExit => {
-                    hbc_rs::platform::wiiload::stop()
+                    hbc_rs::platform::wiiload::stop_for_system_exit()
                 }
             }
             .map_err(HandoffCleanupError::Network),
@@ -2746,6 +2792,15 @@ fn transfer_executable(
     ogc_system::report(format_args!("HBC: transferring executable control\n"));
     hbc_rs::platform::video::shutdown();
     unsafe { hbc_rs::loader::transfer_control(launch, ios_policy) }
+}
+
+#[cfg(target_arch = "powerpc")]
+fn report_front_button(request: hbc_rs::platform::lifecycle::ExitRequest) {
+    use hbc_rs::platform::lifecycle::ExitRequest;
+    ogc_system::report(format_args!(
+        "HBC_UI_EVENT v=1 name={}\n",
+        if request == ExitRequest::PowerOff { "system_power_request" } else { "system_reset_request" }
+    ));
 }
 
 #[cfg(target_arch = "powerpc")]
@@ -3191,6 +3246,7 @@ fn run_home_overlay(
                 face_save_notice(&mut overlay, startup.finish_sd_mii_faces(job, video));
             }
             if let Some(request) = lifecycle::take_request() {
+                report_front_button(request);
                 lifecycle::defer_exit(deferred_exit, request);
             }
             if deferred_exit.is_some() && face_save.is_none() {

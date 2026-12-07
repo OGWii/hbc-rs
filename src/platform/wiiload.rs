@@ -204,6 +204,22 @@ static DEVFILE_TRANSFER_NAME: [AtomicU8; 64] = [const { AtomicU8::new(0) }; 64];
 // are finished. The main loop must own the same gate to reap an offline one.
 static DEVFILE_MOUNT_GATE: super::storage::DevfileMountGate =
     super::storage::DevfileMountGate::new();
+// Launch admission gives the local UI priority over new developer-file jobs.
+static LOCAL_LAUNCH_WAITING: AtomicBool = AtomicBool::new(false);
+
+pub struct LocalLaunchPriority(());
+
+pub fn prioritize_local_launch() -> LocalLaunchPriority {
+    LOCAL_LAUNCH_WAITING.store(true, Ordering::Release);
+    LocalLaunchPriority(())
+}
+
+impl Drop for LocalLaunchPriority {
+    fn drop(&mut self) {
+        LOCAL_LAUNCH_WAITING.store(false, Ordering::Release);
+    }
+}
+
 static DEVFILE_TRACKED_MOUNTS: AtomicU8 = AtomicU8::new(0);
 static DEVFILE_REMOVED_MOUNTS: AtomicU8 = AtomicU8::new(0);
 static DEVFILE_CHANGE_GENERATION: AtomicU32 = AtomicU32::new(0);
@@ -871,7 +887,15 @@ fn try_reap_application_stop() -> Result<bool, ReceiverError> {
 
 /// Bound application teardown without parking a live worker or jumping over it.
 pub fn stop_for_handoff() -> Result<(), ReceiverError> {
-    request_stop(true)?;
+    stop_for_bounded_handoff(true)
+}
+
+pub fn stop_for_system_exit() -> Result<(), ReceiverError> {
+    stop_for_bounded_handoff(false)
+}
+
+fn stop_for_bounded_handoff(application: bool) -> Result<(), ReceiverError> {
+    request_stop(application)?;
     let stopped = crate::wiiload::wait_for_handoff_cleanup(
         lwp_sys::TICKS_PER_SECOND,
         lwp_sys::now_ticks,
@@ -885,7 +909,8 @@ pub fn stop_for_handoff() -> Result<(), ReceiverError> {
         true => Ok(()),
         false => {
             ogc_system::report(format_args!(
-                "HBC_UI_EVENT v=1 name=app_handoff_network status=timeout\n"
+                "HBC_UI_EVENT v=1 name={}_handoff_network status=timeout\n",
+                if application { "app" } else { "system" }
             ));
             Err(ReceiverError::HandoffCleanupTimeout)
         }
@@ -2027,7 +2052,9 @@ fn handle_devfile(
 ) -> Result<(), ReceiveError> {
     use crate::devfile::Operation;
 
-    let Some(_request) = DEVFILE_MOUNT_GATE.try_acquire() else {
+    let Some(_request) = DEVFILE_MOUNT_GATE
+        .try_acquire_unless(|| LOCAL_LAUNCH_WAITING.load(Ordering::Acquire))
+    else {
         return write_devfile_reply(
             shared,
             client,
