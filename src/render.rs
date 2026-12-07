@@ -214,7 +214,7 @@ struct BackgroundParticle {
 impl BackgroundAnimation {
     pub fn new(logical_width: u16, seed: u32, minute_cycle: u16) -> Self {
         let mut state = Self {
-            bubbles: Vec::new(),
+            bubbles: Vec::with_capacity(MAX_BACKGROUND_BUBBLES),
             particles: Vec::new(),
             last_pop_count: 0,
             seed: seed.max(1),
@@ -265,6 +265,17 @@ impl BackgroundAnimation {
         minute_cycle: u16,
         pointer: Option<(f32, f32)>,
     ) -> Vec<BackgroundBubble> {
+        self.advance(logical_width, minute_cycle, pointer);
+        self.drawables()
+    }
+
+    /// Advance without allocating a throwaway list of drawables.
+    pub fn advance(
+        &mut self,
+        logical_width: u16,
+        minute_cycle: u16,
+        pointer: Option<(f32, f32)>,
+    ) {
         self.last_pop_count = 0;
         if self.update_calls >= 600 {
             self.update_calls = 0;
@@ -274,7 +285,11 @@ impl BackgroundAnimation {
         }
         if self.update_calls.is_multiple_of(6) {
             if self.bubbles.len() < self.desired_count {
-                self.reset_bubble(logical_width, 0.0);
+                // Reborn fills all missing slots at once. Only shrink one
+                // bubble per interval so crowded backgrounds thin gradually.
+                while self.bubbles.len() < self.desired_count {
+                    self.reset_bubble(logical_width, 0.0);
+                }
             } else if self.bubbles.len() > self.desired_count {
                 self.bubbles.pop();
                 self.particles
@@ -318,13 +333,18 @@ impl BackgroundAnimation {
                 self.bubbles[i] = self.create_bubble(logical_width, 0.0);
             }
         }
-
-        self.drawables()
     }
 
     /// Draw the current frame without moving or popping bubbles.
     pub fn drawables(&self) -> Vec<BackgroundBubble> {
         let mut output = Vec::new();
+        self.write_drawables(&mut output);
+        output
+    }
+
+    /// Refill a frame buffer, retaining its capacity across frames and pauses.
+    pub fn write_drawables(&self, output: &mut Vec<BackgroundBubble>) {
+        output.clear();
         for (i, bubble) in self.bubbles.iter().enumerate() {
             if !bubble.popped {
                 output.push(drawable_bubble(bubble));
@@ -337,7 +357,6 @@ impl BackgroundAnimation {
                 output.push(drawable_bubble(&particle.state));
             }
         }
-        output
     }
 
     pub fn pop_all(&mut self) {
@@ -409,6 +428,7 @@ fn home_background_snapshot_keeps_last_frame_until_animation_resumes() {
 }
 
 const BUBBLE_POP_RADIUS: f32 = 0.8;
+const MAX_BACKGROUND_BUBBLES: usize = 20;
 
 fn bubble_count_for_minute(minute: u16) -> usize {
     let minute = minute % 1440;
@@ -418,7 +438,7 @@ fn bubble_count_for_minute(minute: u16) -> usize {
     } else {
         delta * usize::from(1440 - minute) / 720 + 4
     };
-    count.clamp(4, 20)
+    count.clamp(4, MAX_BACKGROUND_BUBBLES)
 }
 
 fn contains_state(bubble: &BackgroundBubbleState, x: f32, y: f32, radius_scale: f32) -> bool {
@@ -1182,20 +1202,24 @@ impl Frame {
     pub fn set_background_bubbles(&mut self, bubbles: &[BackgroundBubble]) {
         self.bubbles.clear();
         self.bubbles.extend_from_slice(bubbles);
+        self.queue_background_bubbles(bubbles);
+    }
+
+    /// Render a borrowed animation frame without building a second bubble list.
+    /// Use once on a new frame; the renderer needs only the commands.
+    pub fn queue_background_bubbles(&mut self, bubbles: &[BackgroundBubble]) {
         let insert_at = self
             .commands
             .iter()
             .position(|c| !matches!(c, FrameCommand::Fill(_)))
             .unwrap_or(self.commands.len());
-        for (offset, bubble) in bubbles.iter().enumerate() {
-            self.commands.insert(
-                insert_at + offset,
-                FrameCommand::Bubble {
-                    texture: bubble.texture.min(2),
-                    bounds: bubble.bounds,
-                },
-            );
-        }
+        self.commands.splice(
+            insert_at..insert_at,
+            bubbles.iter().map(|bubble| FrameCommand::Bubble {
+                texture: bubble.texture.min(2),
+                bounds: bubble.bounds,
+            }),
+        );
     }
 }
 
@@ -4865,7 +4889,44 @@ mod tests {
             animation.tick(LOGICAL_WIDTH, 720, None);
         }
         assert_eq!(animation.desired_count, 20);
-        assert_eq!(animation.bubbles.len(), 5);
+        assert_eq!(animation.bubbles.len(), 20);
+
+        let mut falling = BackgroundAnimation::new(LOGICAL_WIDTH, 11, 720);
+        for _ in 0..600 {
+            falling.advance(LOGICAL_WIDTH, 0, None);
+        }
+        assert_eq!(falling.desired_count, 4);
+        assert_eq!(falling.bubbles.len(), 19);
+        for _ in 0..5 {
+            falling.advance(LOGICAL_WIDTH, 0, None);
+        }
+        assert_eq!(falling.bubbles.len(), 19);
+        falling.advance(LOGICAL_WIDTH, 0, None);
+        assert_eq!(falling.bubbles.len(), 18);
+    }
+
+    #[test]
+    fn long_idle_reuses_bubble_storage_and_the_command_only_output_looks_the_same() {
+        let mut animation = BackgroundAnimation::new(LOGICAL_WIDTH, 17, 720);
+        let mut output = Vec::new();
+        animation.write_drawables(&mut output);
+        let allocation = output.as_ptr();
+        let capacity = output.capacity();
+        for _ in 0..20_000 {
+            animation.advance(LOGICAL_WIDTH, 720, None);
+            animation.write_drawables(&mut output);
+            assert_eq!(output.len(), 20);
+            assert_eq!(output.as_ptr(), allocation);
+            assert_eq!(output.capacity(), capacity);
+        }
+
+        let mut full = Frame::default();
+        full.pointer_cursor(31.0, 42.0, false);
+        let mut render_only = full.clone();
+        full.set_background_bubbles(&output);
+        render_only.queue_background_bubbles(&output);
+        assert_eq!(full.commands, render_only.commands);
+        assert!(render_only.bubbles.is_empty());
     }
 
     #[test]

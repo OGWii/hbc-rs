@@ -289,6 +289,7 @@ fn run_hbc(
     let mut bubble_minute_cycle = minute_cycle;
     let mut background_animation =
         hbc_rs::render::BackgroundAnimation::new(view_width, now as u32, minute_cycle);
+    let mut bubble_drawables = alloc::vec::Vec::new();
     hbc_rs::platform::wiiload::initialize_transfer_style(ogc_lwp::sys::now_ticks() as u32);
     #[cfg(not(feature = "startup-conf-first"))]
     start_wiiload_receiver(&mut startup);
@@ -1177,21 +1178,20 @@ fn run_hbc(
             }
             scene.status_indicators(network_active, indicators.gecko_active);
         }
-        let bubbles = if screen_after_input == hbc_rs::app::Screen::MainMenu {
-            background_animation.drawables()
-        } else {
+        if screen_after_input != hbc_rs::app::Screen::MainMenu {
             bubble_clock_frames += 1;
             if bubble_clock_frames >= 600 {
                 bubble_clock_frames = 0;
                 let now_minutes = ogc_system::time() / 60;
                 bubble_minute_cycle = ((now_minutes % 1440 + 1200) % 1440) as u16;
             }
-            background_animation.tick(
+            background_animation.advance(
                 view_width,
                 bubble_minute_cycle,
                 pointer.map(|point| (f32::from(point.x), f32::from(point.y))),
-            )
-        };
+            );
+        }
+        background_animation.write_drawables(&mut bubble_drawables);
         #[cfg(feature = "debugger-network")]
         {
             bubble_target_frames += 1;
@@ -1201,10 +1201,10 @@ fn run_hbc(
             }
         }
         if !bubble_target_reported {
-            bubble_target_reported = report_bubble_target(&bubbles, view_width);
+            bubble_target_reported = report_bubble_target(&bubble_drawables, view_width);
         }
         report_bubble_pop_count(background_animation.take_pop_count());
-        scene.set_background_bubbles(&bubbles);
+        scene.queue_background_bubbles(&bubble_drawables);
         if let Some(pointer) = pointer {
             scene.pointer_cursor(f32::from(pointer.x), f32::from(pointer.y), pointer_held);
         }

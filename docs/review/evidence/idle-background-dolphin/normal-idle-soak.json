@@ -1,0 +1,9 @@
+{
+  "success": true,
+  "scope": "Dolphin only; no controller input",
+  "elapsed_seconds": 92.1,
+  "animated_pixels_at_end": 6894,
+  "apps": 1,
+  "network": "listening",
+  "dol_sha256": "4c8750499540aa6f3d5f24c554f8ae09c94bd70e9596a8118e9a3592637ee150"
+}

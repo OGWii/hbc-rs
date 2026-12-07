@@ -1,0 +1,11 @@
+{
+  "success": true,
+  "sha256": "2a2948d9ca49920ac6077a9e8d984e622c4bfd027bd1b999854457d5b5aeefd6",
+  "cases": [
+    {
+      "case": "background-animation-api",
+      "result": 0,
+      "success": true
+    }
+  ]
+}

@@ -451,15 +451,30 @@ fn background_animation_api() -> i32 {
     }
 
     let mut timed = BackgroundAnimation::new(640, 11, 0);
-    for _ in 0..600 {
-        timed.tick(640, 720, None);
+    let mut drawables = Vec::new();
+    for _ in 0..599 {
+        timed.advance(640, 720, None);
     }
-    if timed.tick(640, 720, None).len() != 5 {
+    timed.write_drawables(&mut drawables);
+    if drawables.len() != 4 {
         return -5;
+    }
+    timed.advance(640, 720, None);
+    timed.write_drawables(&mut drawables);
+    if drawables.len() != 20 {
+        return -6;
+    }
+    let storage = drawables.as_ptr();
+    for _ in 0..120 {
+        timed.advance(640, 720, None);
+        timed.write_drawables(&mut drawables);
+        if drawables.len() != 20 || drawables.as_ptr() != storage {
+            return -7;
+        }
     }
 
     ogc_system::report(format_args!(
-        "PASS background animation API count, pop, fragments and timing\n"
+        "PASS background animation API pop, fragments, count growth and stable frame storage\n"
     ));
     0
 }
