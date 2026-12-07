@@ -958,12 +958,13 @@ fn run_hbc(
             startup.runtime().theme(),
         );
         let pointer_target = pointer.and_then(|position| {
-            hbc_rs::render::browser_frame_with_language(
+            hbc_rs::render::browser_frame_with_storage_scan(
                 startup.runtime().controller(),
                 startup.runtime().catalog_view(),
                 startup.runtime().theme(),
                 startup.logical_width(),
                 language,
+                storage_scan_pending,
             )
             .hit_test(f32::from(position.x), f32::from(position.y))
         });
@@ -1058,12 +1059,13 @@ fn run_hbc(
                 .runtime_mut()
                 .set_main_menu_status(ios_label, network_label);
         }
-        let mut scene = hbc_rs::render::browser_frame_with_language(
+        let mut scene = hbc_rs::render::browser_frame_with_storage_scan(
             startup.runtime().controller(),
             startup.runtime().catalog_view(),
             startup.runtime().theme(),
             startup.logical_width(),
             language,
+            storage_scan_pending,
         );
         if display_ready && deferred_exit.is_none() && !controller_dashboard.is_open() {
             startup.refresh_visible_icons(&scene);

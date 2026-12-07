@@ -1907,6 +1907,18 @@ pub fn browser_frame_with_language<'a>(
     logical_width: u16,
     language: crate::localization::Language,
 ) -> Frame {
+    browser_frame_with_storage_scan(controller, catalog, theme, logical_width, language, false)
+}
+
+/// Build the same scene for drawing and hit testing while the browser scans storage.
+pub fn browser_frame_with_storage_scan<'a>(
+    controller: &AppController,
+    catalog: impl Into<CatalogView<'a>>,
+    theme: Option<&ThemeMetadata>,
+    logical_width: u16,
+    language: crate::localization::Language,
+    storage_scan_pending: bool,
+) -> Frame {
     let tr = |source| language.text(source);
     let logical_width = if logical_width > LOGICAL_WIDTH {
         WIDE_LOGICAL_WIDTH
@@ -2043,7 +2055,7 @@ pub fn browser_frame_with_language<'a>(
                         target,
                         browser_avatar_hit_bounds(bounds, navigation.has_previous(), logical_width),
                     );
-                } else {
+                } else if !storage_scan_pending {
                     let bounds = frame.compact_button(
                         468.0,
                         390.0,
@@ -3581,6 +3593,33 @@ mod tests {
     }
 
     #[test]
+    fn browser_mii_fallback_is_visible_and_clickable_only_after_storage_scan() {
+        let controller = AppController::new();
+        let catalog = [app("one")];
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            for pending in [true, false] {
+                let frame = browser_frame_with_storage_scan(
+                    &controller,
+                    &catalog,
+                    None,
+                    width,
+                    crate::localization::Language::English,
+                    pending,
+                );
+                assert_eq!(
+                    frame.text_runs.iter().any(|run| run.value == "Miis (B)"),
+                    !pending,
+                );
+                let center_x = 524.0 + f32::from(width - LOGICAL_WIDTH) * 0.5;
+                assert_eq!(
+                    frame.hit_test(center_x, 404.0),
+                    (!pending).then_some(PointerTarget::OpenMiiPicker),
+                );
+            }
+        }
+    }
+
+    #[test]
     fn browser_avatar_uses_reborn_anchor_and_turns_toward_the_list() {
         // One original synthetic database slot (the CRC is a fixed test vector).
         let mut data = vec![0; crate::mii_picker::DATABASE_BYTES];
@@ -3601,7 +3640,20 @@ mod tests {
         ] {
             controller.set_browser_layout(crate::app::BrowserLayout { columns, rows: 5 }, &catalog);
             let frame = browser_frame_with_viewport(&controller, &catalog, None, width);
+            let during_scan = browser_frame_with_storage_scan(
+                &controller,
+                &catalog,
+                None,
+                width,
+                crate::localization::Language::English,
+                true,
+            );
             let native = frame.native_mii.unwrap();
+            assert_eq!(during_scan.native_mii.unwrap().bounds, native.bounds);
+            assert_eq!(
+                during_scan.hit_test(center, 300.0),
+                Some(PointerTarget::OpenMiiPicker),
+            );
             assert_eq!(native.bounds.x + native.bounds.width * 0.5, center);
             assert_eq!((native.bounds.y, native.bounds.bottom()), (196.0, 404.0));
             assert!(native.style.yaw > 0.0 && native.style.yaw < 0.3);
