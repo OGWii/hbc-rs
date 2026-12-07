@@ -129,6 +129,8 @@ def main():
                       help='Exercise Save Mii faces on a writable clone of the fixture SD')
     mode.add_argument('--mii-movements', action='store_true', help='Exercise native rendering of procedural moves and poses')
     mode.add_argument('--wii-ir', action='store_true', help='Verify a bare emulated Wii Remote pointer')
+    mode.add_argument('--network-scan', choices=['normal', 'delayed'],
+                      help='Verify Scan Networks and listener recovery with emulated input')
     mode.add_argument('--mii-carry', action='store_true', help='Exercise A+B carry with an emulated Wii Remote and working IR')
     mode.add_argument('--native-mii', action='store_true',
                       help='Expect an SD native Mii resource and capture browser/playground/picker')
@@ -151,6 +153,12 @@ def main():
     profile = out / 'profile'
     config = profile / 'Config'
     config.mkdir(parents=True)
+    if args.network_scan:
+        # Synthetic guest-only profile: one active DHCP connection. Dolphin's
+        # synthetic scan is not a valid Wii access-point scan result.
+        net = profile / 'Wii/shared2/sys/net/02/config.dat'
+        net.parent.mkdir(parents=True)
+        net.write_bytes(bytes(8) + bytes([0x86]) + bytes(3 * 0x91c - 1))
     mii = profile / 'Wii/shared2/menu/FaceLib/RFL_DB.dat'
     mii.parent.mkdir(parents=True)
     shutil.copyfile(args.mii, mii)
@@ -172,8 +180,13 @@ def main():
             'IR/Hide = H\n'
             f'Extension = {"None" if args.wii_ir else "Nunchuk"}\n'
         )
-    if not (args.remote_reset or args.mii_carry or args.wii_ir):
+    if not (args.remote_reset or args.mii_carry or args.wii_ir or args.network_scan):
         ini.write_text(ini.read_text().replace('Wiimote1 = 1', 'Wiimote1 = 0'))
+    if args.network_scan:
+        # Use the Remote's buttons after the socket receiver has stopped.
+        remote_config = config / 'WiimoteNew.ini'
+        with remote_config.open('a') as config_file:
+            config_file.write('IR/Hide = 1\n')
     (config / 'GCPadNew.ini').write_text(
         '[GCPad1]\nDevice = Pipe/0/hbc-ui-remote\nButtons/B = `Button B`\n'
         'Triggers/R = `Button R`\nD-Pad/Right = `Button D_RIGHT`\n')
@@ -182,16 +195,18 @@ def main():
     configure_capture_profile(profile)
     log_path = out / 'dolphin.log'
     dol_hash = hashlib.sha256(args.dol.read_bytes()).hexdigest()
+    aspect = ['-C', 'SYSCONF.IPL.AR=0'] if args.network_scan else []
     with log_path.open('wb') as log:
         process = subprocess.Popen(
             ['dolphin-2609b', '-b', '-u', str(profile), '-e', str(args.dol.resolve()),
              '-C', f'Dolphin.General.WiiSDCardPath={sd}',
              '-C', 'Dolphin.Core.WiiSDCardEnableFolderSync=False',
              '-C', f'Dolphin.Core.WiiSDCardAllowWrites={bool(args.save_faces)}',
-             '-C', 'Dolphin.Display.Fullscreen=True', '-C', 'Dolphin.Core.PauseOnPanic=False'],
+             '-C', 'Dolphin.Display.Fullscreen=True', '-C', 'Dolphin.Core.PauseOnPanic=False',
+             *aspect],
             stdout=log, stderr=log, env=dict(os.environ, XDG_CACHE_HOME=str(out / 'cache')))
         try:
-            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir)
+            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan)
             if hashlib.sha256(args.dol.read_bytes()).hexdigest() != dol_hash:
                 raise RuntimeError('The DOL changed during the probe')
             result['dol_sha256'] = dol_hash
@@ -206,7 +221,7 @@ def main():
             os.close(pipe)
 
 
-def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir):
+def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan):
     def log_text():
         return log_path.read_text(errors='replace')
 
@@ -253,6 +268,66 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
 
     wait('receiver state changed to Listening')
     time.sleep(.7)
+    if network_scan:
+        from types import SimpleNamespace
+        from test_remote_input_dolphin import client
+
+        pad = RemotePipe(pipe)
+        before = read_services()
+        # Start on the fully booted browser over the loopback receiver.
+        # All input while the receiver is down uses emulated Remote buttons.
+        viewport = re.search(r'name=viewport width=(\d+)', log_text())
+        shift = (int(viewport[1]) - 640) // 2 if viewport else 0
+
+        def injected(button, pointer=None, release_after=True):
+            for release in (False, True) if release_after else (False,):
+                args = SimpleNamespace(
+                    kind='logical', buttons=[] if release else [button],
+                    pointer=None if release else pointer,
+                    mask=0, hold_ms=120, release=release, screenshot=False,
+                    left_stick=[0, 0], right_stick=[0, 0], triggers=[0, 0], scroll=0,
+                )
+                client.send_packet(ip, 4299, client.make_packet(args))
+
+        def point(x, y, target, index, release_after=True):
+            start = len(log_text())
+            injected('a', (x + shift, y), release_after)
+            wait(f'target={target} index={index}', start)
+
+        injected('1')
+        time.sleep(.5)
+        point(150, 330, 'option', 8)
+        time.sleep(.4)
+        snap('network-settings')
+        attempts = 1 if network_scan == 'delayed' else 2
+        for attempt in range(attempts):
+            start = len(log_text())
+            # A timed press releases locally; the receiver may already be
+            # closed before a separate release packet could be acknowledged.
+            point(124, 420, 'network_option', 6, release_after=False)
+            wait('name=network_scan_begin', start)
+            if network_scan == 'delayed':
+                wait('name=network_scan_frame state=waiting', start)
+                pad.button('B')  # Dismiss progress and try to start another scan.
+                pad.button('A')
+                wait('name=network_scan_busy', start)
+                if 'name=network_scan_complete' in log_text()[start:]:
+                    raise RuntimeError('The second request was not tested during the active scan')
+                wait('name=network_scan_wait state=worker_pending', start, timeout=25)
+                snap(f'network-scan-wait-{attempt + 1}')
+            wait('name=network_scan_complete status=error restart=ok ui=notice',
+                 start, timeout=45)
+            wait('name=network_scan_receiver_recovery state=Listening', start)
+            snap(f'network-scan-result-{attempt + 1}')
+            if attempt + 1 < attempts:
+                pad.button('B')
+        after = read_services()
+        if after['network_starts'] != before['network_starts'] + attempts:
+            raise RuntimeError('Expected one listener restart per completed scan')
+        return {'success': True, 'cases': [{
+            'case': 'network-scan-' + network_scan, 'scans': attempts, 'success': True,
+            'listener': after, 'scope': 'Dolphin synthetic scan; no physical radio',
+        }]}
     if wii_ir:
         with x11_remote() as remote:
             remote.button('hide', True)

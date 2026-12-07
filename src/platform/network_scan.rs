@@ -2,8 +2,105 @@
 
 use crate::network_config::ScannedNetworks;
 use crate::network_scan::parse_scan_results;
+use core::{
+    ffi::c_void,
+    mem::MaybeUninit,
+    ptr::{addr_of_mut, null_mut},
+    sync::atomic::{AtomicU8, Ordering},
+};
+use ogc_lwp::ThreadHandle;
+
+use super::{network_restart, wiiload};
 
 const SCAN_BUFFER_SIZE: usize = 16 * 1024;
+const STACK_SIZE: usize = 64 * 1024;
+const IDLE: u8 = 0;
+const ACTIVE: u8 = 1;
+const READY: u8 = 2;
+
+pub type ScanResult = Result<
+    network_restart::StopWorkRestartResult<ScannedNetworks, (), ScanError, wiiload::ReceiverError>,
+    network_restart::StopError<wiiload::ReceiverError>,
+>;
+
+#[repr(align(32))]
+struct Stack([u8; STACK_SIZE]);
+static STATE: AtomicU8 = AtomicU8::new(IDLE);
+static mut STACK: Stack = Stack([0; STACK_SIZE]);
+static mut RESULT: MaybeUninit<ScanResult> = MaybeUninit::uninit();
+
+pub struct ScanJob(Option<ThreadHandle>);
+
+pub fn in_progress() -> bool {
+    STATE.load(Ordering::Acquire) != IDLE
+}
+
+impl ScanJob {
+    pub fn start() -> Result<Self, &'static str> {
+        STATE
+            .compare_exchange(IDLE, ACTIVE, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| "A network scan is already in progress.")?;
+        let mut raw = ogc_lwp::sys::LWP_THREAD_NULL;
+        // SAFETY: The ACTIVE transition grants exclusive access to the
+        // aligned static stack, which is not released until a successful join.
+        match unsafe {
+            ThreadHandle::create(
+                &mut raw,
+                Some(scan_worker),
+                null_mut(),
+                addr_of_mut!(STACK.0).cast(),
+                STACK_SIZE as u32,
+                45,
+            )
+        } {
+            Ok(thread) => Ok(Self(Some(thread))),
+            Err(_) => {
+                STATE.store(IDLE, Ordering::Release);
+                Err("Could not start the network scan.")
+            }
+        }
+    }
+
+    /// Join only after the worker has published a result. It then only exits;
+    /// there are no IOS calls left to wait for here.
+    pub fn poll(&mut self) -> Option<Result<ScanResult, i32>> {
+        if STATE.load(Ordering::Acquire) != READY {
+            return None;
+        }
+        Some(self.0.take()?.join().map(|_| {
+            // SAFETY: Our worker is the sole producer, joined after publication.
+            let result = unsafe { addr_of_mut!(RESULT).read().assume_init() };
+            STATE.store(IDLE, Ordering::Release);
+            result
+        }))
+    }
+}
+
+unsafe extern "C" fn scan_worker(_: *mut c_void) -> *mut c_void {
+    // Socket cleanup and the wireless operations can both wait on IOS.
+    // Keeping the full transaction here prevents blocking the render thread
+    // or restarting the listener while the WLAN driver is still owned.
+    let result = network_restart::stop_work_restart(
+        wiiload::status(),
+        || {
+            ogc_system::report(format_args!("HBC: scan stopping the network receiver\n"));
+            wiiload::stop()
+        },
+        || {
+            ogc_system::report(format_args!("HBC: scan entering the Wii wireless driver\n"));
+            #[cfg(feature = "network-scan-probe-delay")]
+            ogc_lwp::sys::sleep_ticks(12 * ogc_lwp::sys::TICKS_PER_SECOND);
+            scan()
+        },
+        || {
+            ogc_system::report(format_args!("HBC: scan restarting the network receiver\n"));
+            wiiload::start()
+        },
+    );
+    unsafe { addr_of_mut!(RESULT).write(MaybeUninit::new(result)) };
+    STATE.store(READY, Ordering::Release);
+    null_mut()
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScanError {
@@ -44,7 +141,7 @@ fn stage_name(stage: ogc_wd::ScanStage) -> &'static str {
 
 /// Scan nearby access points and return validated SSIDs and security modes.
 /// The caller must stop the active socket receiver before calling this API.
-pub fn scan() -> Result<ScannedNetworks, ScanError> {
+fn scan() -> Result<ScannedNetworks, ScanError> {
     let mut params = ogc_wd::default_scan_parameters();
     let mut bytes = alloc::vec![0; SCAN_BUFFER_SIZE];
     ogc_wd::scan_once_detailed_result(&mut params, &mut bytes).map_err(ScanError::Driver)?;
