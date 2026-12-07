@@ -158,6 +158,8 @@ def main():
                       help='Expect an SD native Mii resource and capture browser/playground/picker')
     mode.add_argument('--player-lights', choices=['wired', 'mixed'],
                       help='Check rendered player lights for wired and mixed controller rosters')
+    mode.add_argument('--native-radio-info', action='store_true',
+                      help='Verify post-reset radio identity and capture DEV System')
     parser.add_argument('--mii-motion-source', choices=['sd', 'authored', 'builtin', 'invalid'],
                         help='Check the expected source during --mii-movements')
     parser.add_argument('--clock-restart-overlap', action='store_true',
@@ -209,9 +211,9 @@ def main():
             f'Extension = {"None" if args.wii_ir else "Nunchuk"}\n'
         )
     if not (args.remote_reset or args.mii_carry or args.wii_ir or args.network_scan
-            or args.player_lights == 'mixed'):
+            or args.player_lights == 'mixed' or args.native_radio_info):
         ini.write_text(ini.read_text().replace('Wiimote1 = 1', 'Wiimote1 = 0'))
-    if args.network_scan or args.debugger or args.player_lights == 'mixed':
+    if args.network_scan or args.debugger or args.player_lights == 'mixed' or args.native_radio_info:
         # Exercise button focus, not the emulated IR cursor's hit target.
         remote_config = config / 'WiimoteNew.ini'
         with remote_config.open('a') as config_file:
@@ -240,7 +242,7 @@ def main():
              *aspect],
             stdout=log, stderr=log, env=dict(os.environ, XDG_CACHE_HOME=str(out / 'cache')))
         try:
-            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap, args.clock_restart_overlap, args.player_lights)
+            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap, args.clock_restart_overlap, args.player_lights, args.native_radio_info)
             if hashlib.sha256(args.dol.read_bytes()).hexdigest() != dol_hash:
                 raise RuntimeError('The DOL changed during the probe')
             result['dol_sha256'] = dol_hash
@@ -255,7 +257,7 @@ def main():
             os.close(pipe)
 
 
-def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap, clock_restart_overlap=False, player_lights=None):
+def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap, clock_restart_overlap=False, player_lights=None, native_radio_info=False):
     def log_text():
         return log_path.read_text(errors='replace')
 
@@ -325,6 +327,17 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
 
     wait('receiver state changed to Listening')
     time.sleep(.7)
+    if native_radio_info:
+        # A ready emulated Remote causes HBC to report the completed identity.
+        wait('local_version_after_patch: Some(LocalControllerVersion', timeout=25)
+        expect('h', 'name=home_overlay open=1')
+        expect('lla', 'name=home_dev_view view=Some(Actions)')
+        expect('ra', 'name=home_dev_view view=Some(Info)')
+        for navigation, page in [('da', 'Usb'), ('bla', 'Storage'), ('bla', 'Video'), ('bla', 'System')]:
+            expect(navigation, f'name=home_dev_view view=Some(Detail({page}))',
+                   'radio-system' if page == 'System' else None)
+        return {'success': True, 'cases': [{'case': 'native-radio-info-emulated',
+                'post_reset_identity_reported': True, 'success': True}], 'services': read_services()}
     if network_scan:
         from types import SimpleNamespace
         from test_remote_input_dolphin import client

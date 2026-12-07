@@ -113,7 +113,11 @@ pub fn draw_controller_roster_panel(
         frame,
         right_column,
         y + 7.0,
-        "BT trace 6 + Net",
+        if cfg!(feature = "native-radio-diagnostics") {
+            "BT radio probe + Net"
+        } else {
+            "BT trace 6 + Net"
+        },
         0.85,
         ROSTER_MUTED,
     );

@@ -128,54 +128,76 @@ pub fn info(
                 ("MEM2", arena_kib(mem2, 64 * 1024 * 1024)),
             ]
         }
-        View::Detail(InfoPage::System) => vec![
-            ("App", format!("Homebrew Channel {version}")),
-            ("IOS", ios.into()),
-            (
-                "Region",
-                config_label(
-                    ogc_conf::get_region(),
-                    &["Japan", "USA", "Europe", "Unknown", "Korea", "China"],
-                )
-                .into(),
-            ),
-            (
-                "Language",
-                config_label(
-                    ogc_conf::get_language(),
-                    &[
-                        "Japanese",
-                        "English",
-                        "German",
-                        "French",
-                        "Spanish",
-                        "Italian",
-                        "Dutch",
-                        "Chinese (simplified)",
-                        "Chinese (traditional)",
-                        "Korean",
-                    ],
-                )
-                .into(),
-            ),
-            (
-                "RTC",
-                clock_snapshot
-                    .rtc_seconds
-                    .map_or_else(|| "Not sampled".into(), |t| format!("{t} s")),
-            ),
-            (
-                "Counter bias",
-                clock_snapshot
-                    .counter_bias
-                    .map_or_else(|| "Unavailable".into(), |t| format!("{t} s")),
-            ),
-            ("Wii remotes", format!("{remote_count} connected")),
-            (
-                "Hollywood",
-                format!("Revision {:08x}", ogc_system::get_hollywood_revision()),
-            ),
-        ],
+        View::Detail(InfoPage::System) => {
+            let mut rows = vec![
+                ("App", format!("Homebrew Channel {version}")),
+                ("IOS", ios.into()),
+                (
+                    "Region",
+                    config_label(
+                        ogc_conf::get_region(),
+                        &["Japan", "USA", "Europe", "Unknown", "Korea", "China"],
+                    )
+                    .into(),
+                ),
+                (
+                    "Language",
+                    config_label(
+                        ogc_conf::get_language(),
+                        &[
+                            "Japanese",
+                            "English",
+                            "German",
+                            "French",
+                            "Spanish",
+                            "Italian",
+                            "Dutch",
+                            "Chinese (simplified)",
+                            "Chinese (traditional)",
+                            "Korean",
+                        ],
+                    )
+                    .into(),
+                ),
+                (
+                    "RTC",
+                    clock_snapshot
+                        .rtc_seconds
+                        .map_or_else(|| "Not sampled".into(), |t| format!("{t} s")),
+                ),
+                (
+                    "Counter bias",
+                    clock_snapshot
+                        .counter_bias
+                        .map_or_else(|| "Unavailable".into(), |t| format!("{t} s")),
+                ),
+                ("Wii remotes", format!("{remote_count} connected")),
+                (
+                    "Hollywood",
+                    format!("Revision {:08x}", ogc_system::get_hollywood_revision()),
+                ),
+            ];
+            let bt = wpad_sys::bluetooth_diagnostics();
+            let (identity, stage) =
+                match (bt.local_version_after_patch, bt.local_version_before_patch) {
+                    (Some(after), _) => (Some(after), "post"),
+                    (None, before) => (before, "pre"),
+                };
+            if let Some(value) = identity {
+                rows.push((
+                    "Bluetooth",
+                    format!(
+                        "{stage} H{:02X}/L{:02X} {:04X}:{:04X}:{:04X}",
+                        value.hci_version,
+                        value.lmp_version,
+                        value.manufacturer,
+                        value.hci_revision,
+                        value.lmp_subversion
+                    ),
+                ));
+            }
+            rows
+        }
         View::Detail(InfoPage::Video) => vec![
             (
                 "TV type",
@@ -303,7 +325,10 @@ impl Clock {
     }
 
     pub fn start_sync(&mut self, now_ms: u64) -> Result<(), &'static str> {
-        self.sync = Some(super::dev_clock_sync::ClockSync::start(now_ms, self.local_seconds())?);
+        self.sync = Some(super::dev_clock_sync::ClockSync::start(
+            now_ms,
+            self.local_seconds(),
+        )?);
         self.sync_notice = None;
         Ok(())
     }

@@ -11,6 +11,7 @@ path = "src/bin/emulator_acceptance.rs"
 required-features = ["emulator-acceptance"]
 
 [features]
+native-radio-diagnostics = ["ogc-bt-sync/native-radio-diagnostics"]
 emulator-acceptance = ["ogc-controller/usb-hotplug-probe"]
 startup-diagnostics = ["dep:ogc-report-protocol"]
 startup-conf-first = ["startup-diagnostics"]
