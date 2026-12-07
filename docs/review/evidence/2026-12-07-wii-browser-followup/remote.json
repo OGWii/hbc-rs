@@ -1,0 +1,27 @@
+{
+  "success": true,
+  "cases": [
+    {
+      "case": "mii-playground-emulated-ir-carry",
+      "success": true,
+      "result": 0
+    }
+  ],
+  "landings": [
+    {
+      "order": "A+B",
+      "lift": 38,
+      "kind": "Soft"
+    },
+    {
+      "order": "B+A",
+      "lift": 119,
+      "kind": "Hard"
+    }
+  ],
+  "after": {
+    "wiiload": "listening",
+    "network_starts": 1
+  },
+  "dol_sha256": "bd0683b807f0f50025b3d2bbfb33f17e60fb069340139015997030cffa6712c0"
+}

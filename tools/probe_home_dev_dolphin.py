@@ -353,8 +353,12 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
             'case': 'save-mii-faces-' + save_faces, 'success': True, 'result': 0,
         }], 'after_operation': read_services()}
     if mii_movements or mii_carry:
-        wait('name=mii_native_assets ok=1')
-        wait('name=mii_native_model ok=1')
+        if mii_movements:
+            wait('name=mii_native_assets ok=1')
+            wait('name=mii_native_model ok=1')
+        else:
+            # The IR carry path also works with built-in faces and bodies.
+            wait('name=mii_avatar_load status=ok')
         time.sleep(5)
         if mii_carry:
             with x11_remote() as remote:

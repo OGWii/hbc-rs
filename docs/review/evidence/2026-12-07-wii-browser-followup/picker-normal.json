@@ -1,0 +1,31 @@
+{
+  "passed": true,
+  "controller": "emulated GameCube only",
+  "aspect": "4:3",
+  "native_assets": false,
+  "dol_sha256": "bd0683b807f0f50025b3d2bbfb33f17e60fb069340139015997030cffa6712c0",
+  "cycles": [
+    {
+      "open_ms_including_button_pulse": 204,
+      "changed_pixels": 1088,
+      "ready_event": "name=mii_picker_view open=1 entries=20 page=1 pages=2 portraits=15 focus=0",
+      "focus_after_right": 1,
+      "back_closed": true
+    },
+    {
+      "open_ms_including_button_pulse": 200,
+      "changed_pixels": 1110,
+      "ready_event": "name=mii_picker_view open=1 entries=20 page=1 pages=2 portraits=15 focus=0",
+      "focus_after_right": 1,
+      "back_closed": true
+    }
+  ],
+  "success": true,
+  "cases": [
+    {
+      "case": "gamecube-b-cache-normal",
+      "success": true,
+      "result": 0
+    }
+  ]
+}

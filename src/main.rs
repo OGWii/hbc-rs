@@ -321,6 +321,7 @@ fn run_hbc(
     let mut browser_presented = false;
     #[cfg(not(feature = "legacy-main-menu"))]
     let mut dev_clock = hbc_rs::platform::home_dev::Clock::default();
+    let mut mii_picker_presented = false;
     let mut previous_menu_ip = None;
     let mut controller_dashboard = hbc_rs::controller_dashboard::ControllerDashboard::default();
     ogc_system::report(format_args!(
@@ -1156,6 +1157,13 @@ fn run_hbc(
         if !display_ready {
             hbc_rs::platform::diagnostics::mark("FIRST GX FRAME");
         }
+        let picker_frame = !controller_dashboard.is_open()
+            && screen_after_input == hbc_rs::app::Screen::MiiPicker;
+        if picker_frame && !mii_picker_presented {
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=mii_picker_frame stage=draw_started\n"
+            ));
+        }
         let draw_result = unsafe {
             hbc_rs::platform::renderer::draw_frame(
                 &video,
@@ -1481,6 +1489,12 @@ fn run_hbc(
             ));
             mark_boot_stage(BootStage::FirstFrame);
         }
+        if picker_frame && !mii_picker_presented {
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=mii_picker_frame stage=presented\n"
+            ));
+        }
+        mii_picker_presented = picker_frame;
         let page_after_input = startup.runtime().controller().page_start();
         let columns_after_input = startup.runtime().controller().browser_layout().columns;
         if screen_after_input == hbc_rs::app::Screen::Browser

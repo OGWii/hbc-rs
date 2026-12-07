@@ -66,7 +66,7 @@ const DEVICE_PROBE_READY: u8 = 2;
 pub use crate::loader::EXECUTABLE_MEMORY;
 
 struct StorageScanResult {
-    miis: Option<Vec<crate::mii_picker::MiiEntry>>,
+    miis: Option<(MiiLoadStatus, Vec<crate::mii_picker::MiiEntry>)>,
     native_mii: Option<crate::mii_native::Resource>,
     volume: Option<Volume>,
     storage: Option<FatStorage>,
@@ -76,6 +76,42 @@ struct StorageScanResult {
     mount_errors: [(Volume, Option<StorageError>); super::storage::DEVICE_COUNT],
     recovery_error: Option<ZipInstallError>,
     shutdown_error: Option<ogc_fat::FatError>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum MiiLoadStatus {
+    Pending,
+    Ready,
+    Empty,
+    Invalid,
+    Missing,
+    IoError,
+    Unavailable,
+}
+
+impl MiiLoadStatus {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Ready => "ok",
+            Self::Empty => "empty",
+            Self::Invalid => "invalid",
+            Self::Missing => "missing",
+            Self::IoError => "io_error",
+            Self::Unavailable => "unavailable",
+        }
+    }
+
+    fn notice(self) -> &'static str {
+        match self {
+            Self::Pending => "Miis are still loading. Try again in a moment.",
+            Self::Empty => "No Miis in the Mii Channel.",
+            Self::Invalid => "The Mii database format is invalid.",
+            Self::Missing => "No Mii database found.",
+            Self::Unavailable => "The Mii database is unavailable until HBC restarts.",
+            Self::IoError | Self::Ready => "Could not read the Mii database.",
+        }
+    }
 }
 
 struct MountScanResult {
@@ -693,12 +729,22 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
     let miis = (super::usb_startup::usb_allowed()
         && STORAGE_SCAN_LOAD_MII_AVATAR.load(Ordering::Acquire))
     .then(|| {
-        let (status, entries) = read_mii_entries();
+        let start = ogc_lwp::sys::now_ticks();
+        let (status, entries) = match read_mii_entries() {
+            Ok(entries) => (MiiLoadStatus::Ready, entries),
+            Err(status) => (status, Vec::new()),
+        };
+        let load_ms = crate::wiiload::elapsed_ticks_to_milliseconds(
+            start,
+            ogc_lwp::sys::now_ticks(),
+            ogc_lwp::sys::TICKS_PER_SECOND,
+        );
         ogc_system::report(format_args!(
-            "HBC_UI_EVENT v=1 name=mii_avatar_load status={status} entries={}\n",
-            entries.as_ref().map_or(0, Vec::len),
+            "HBC_UI_EVENT v=1 name=mii_avatar_load status={} entries={} load_ms={load_ms}\n",
+            status.label(),
+            entries.len(),
         ));
-        entries.unwrap_or_default()
+        (status, entries)
     });
     let result = StorageScanResult {
         miis,
@@ -719,19 +765,19 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
     null_mut()
 }
 
-fn read_mii_entries() -> (&'static str, Option<Vec<crate::mii_picker::MiiEntry>>) {
+fn read_mii_entries() -> Result<Vec<crate::mii_picker::MiiEntry>, MiiLoadStatus> {
     use crate::mii_picker;
     let path = alloc::ffi::CString::from(c"/shared2/menu/FaceLib/RFL_DB.dat");
     match super::nand::read_file_wii(&path, mii_picker::DATABASE_BYTES) {
         Ok(Some(bytes)) => match mii_picker::read_slots(&bytes) {
-            Ok(entries) if !entries.is_empty() => ("ok", Some(entries)),
-            Ok(_) => ("empty", None),
-            Err(_) => ("invalid", None),
+            Ok(entries) if !entries.is_empty() => Ok(entries),
+            Ok(_) => Err(MiiLoadStatus::Empty),
+            Err(_) => Err(MiiLoadStatus::Invalid),
         },
-        Ok(None) => ("missing", None),
+        Ok(None) => Err(MiiLoadStatus::Missing),
         Err(error) => {
             ogc_system::report(format_args!("HBC: Mii database read failed: {error:?}\n"));
-            ("io_error", None)
+            Err(MiiLoadStatus::IoError)
         }
     }
 }
@@ -746,7 +792,7 @@ pub struct WiiStartup {
     icon_generation: u32,
     theme_textures: super::theme::ThemeTextures,
     widescreen: bool,
-    startup_mii_pending: bool,
+    mii_load_status: MiiLoadStatus,
     native_mii: Option<crate::mii_native::Resource>,
     scan_thread: Option<ogc_lwp::ThreadHandle>,
     scan_requested_volume: Option<Volume>,
@@ -1017,7 +1063,11 @@ impl WiiStartup {
             icon_generation: 0,
             theme_textures,
             widescreen,
-            startup_mii_pending: true,
+            mii_load_status: if usb_ready {
+                MiiLoadStatus::Pending
+            } else {
+                MiiLoadStatus::Unavailable
+            },
             native_mii: None,
             scan_thread: None,
             scan_requested_volume: None,
@@ -1033,6 +1083,7 @@ impl WiiStartup {
         #[cfg(feature = "startup-diagnostics")]
         super::diagnostics::mark("STORAGE WORKER START");
         if startup.start_storage_scan(preference, false, None).is_err() {
+            startup.mii_load_status = MiiLoadStatus::Unavailable;
             startup
                 .runtime
                 .show_notice("Could not start storage discovery.");
@@ -1042,32 +1093,24 @@ impl WiiStartup {
         startup
     }
 
-    /// Reload the read-only database to include changes made in the Mii Channel.
+    /// The browser always opens the picker from its session cache. Reading
+    /// the whole NAND database synchronously here can block input and video.
     pub fn open_mii_picker(&mut self) {
-        if !super::usb_startup::usb_allowed() {
-            self.runtime
-                .show_notice("The Mii database is unavailable until HBC restarts.");
+        if self.runtime.controller().screen != crate::app::Screen::Browser {
             return;
         }
         let start = ogc_lwp::sys::now_ticks();
-        let (status, entries) = read_mii_entries();
+        let entries = self.runtime.show_cached_mii_picker();
         if entries.is_none() {
-            self.runtime.show_notice(match status {
-                "empty" => "No Miis in the Mii Channel.",
-                "invalid" => "The Mii database format is invalid.",
-                "missing" => "No Mii database found.",
-                _ => "Could not read the Mii database.",
-            });
+            self.runtime.show_notice(self.mii_load_status.notice());
         }
+        let status = self.mii_load_status.label();
         let load_ms = super::wiiload::record_mii_load(status, start);
-        let count = entries.as_ref().map_or(0, Vec::len);
+        let count = entries.unwrap_or(0);
         ogc_system::report(format_args!(
-            "HBC_UI_EVENT v=1 name=mii_picker open={} entries={count} status={status} load_ms={load_ms}\n",
-            u8::from(entries.is_some())
+            "HBC_UI_EVENT v=1 name=mii_picker open={} entries={count} status={status} load_ms={load_ms} source=cache\n",
+            u8::from(entries.is_some()),
         ));
-        if let Some(entries) = entries {
-            self.runtime.show_mii_picker(entries);
-        }
     }
 
     pub fn runtime(&self) -> &AppRuntime {
@@ -1285,7 +1328,10 @@ impl WiiStartup {
             self.runtime.controller().app_badges_enabled(),
             Ordering::Release,
         );
-        STORAGE_SCAN_LOAD_MII_AVATAR.store(self.startup_mii_pending, Ordering::Release);
+        STORAGE_SCAN_LOAD_MII_AVATAR.store(
+            matches!(self.mii_load_status, MiiLoadStatus::Pending | MiiLoadStatus::IoError),
+            Ordering::Release,
+        );
         STORAGE_SCAN_STAGE.store(STORAGE_STAGE_START, Ordering::Release);
         STORAGE_SCAN_SHUTDOWN_OLD.store(shutdown_previous_mount, Ordering::Release);
         self.scan_requested_volume = requested_volume;
@@ -1335,10 +1381,16 @@ impl WiiStartup {
             self.runtime.replace_catalog(result.catalog);
             self.native_mii = result.native_mii;
             self.runtime.replace_app_badges(result.app_badges);
-            if let Some(entries) = result.miis {
+            if let Some((status, entries)) = result.miis {
                 self.runtime.seed_mii_avatar(entries);
-                self.startup_mii_pending = false;
+                self.mii_load_status = status;
             }
+        } else if self.mii_load_status == MiiLoadStatus::Pending {
+            self.mii_load_status = MiiLoadStatus::IoError;
+        }
+        if self.mii_load_status == MiiLoadStatus::Pending {
+            // Covers a worker which returned before it got to NAND.
+            self.mii_load_status = MiiLoadStatus::Unavailable;
         }
         self.runtime.set_widescreen(self.widescreen);
         self.runtime

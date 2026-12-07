@@ -1716,22 +1716,59 @@ fn draw_app_badge(
     width + 4.0
 }
 
-// Work in the same centered canvas as the app cards. Leave the real
-// screen edge and card edge clear, and stay below the left paging arrow and
-// above the footer. Widescreen moves the canvas (including this target) once.
-fn browser_avatar_gutter(first_card_x: f32, logical_width: u16) -> Option<Rect> {
-    let inset = f32::from(logical_width - LOGICAL_WIDTH) / 2.0;
-    let gutter_width = (first_card_x + inset - 24.0).min(96.0);
-    (gutter_width >= 48.0).then(|| rect(12.0 - inset, 264.0, gutter_width, 136.0))
+// Reborn places the avatar in the center of the space left of its centered
+// 320-unit browser card, with its 208-unit box ending at y=404. Compute
+// that anchor in screen coordinates, then convert to our centered design
+// canvas. Rust's wider app hit boxes still win in a cramped list/grid.
+fn browser_avatar_bounds(first_card_x: f32, logical_width: u16) -> Option<Rect> {
+    let width = f32::from(logical_width);
+    let inset = (width - f32::from(LOGICAL_WIDTH)) * 0.5;
+    let reference_center = (width * 0.5 - 160.0) * 0.5;
+    let left = 8.0;
+    let right = first_card_x + inset - 4.0;
+    let available = right - left;
+    if available < 48.0 {
+        return None;
+    }
+    let preferred_width = 128.0 * (width / f32::from(LOGICAL_WIDTH));
+    let width_at_anchor = 2.0 * (reference_center - left).min(right - reference_center);
+    let width = preferred_width
+        .min(available)
+        .min(width_at_anchor.max(64.0));
+    let half_width = width * 0.5;
+    let center = reference_center.clamp(left + half_width, right - half_width);
+    Some(rect(center - half_width - inset, 196.0, width, 208.0))
 }
 
+fn browser_avatar_hit_bounds(mut bounds: Rect, previous: bool, logical_width: u16) -> Rect {
+    // Reborn gives a widget priority over the avatar. Keep the model fixed
+    // when paging, and reserve the previous arrow's hit location only if
+    // the visible arrow actually overlaps the avatar rectangle.
+    let inset = f32::from(logical_width - LOGICAL_WIDTH) * 0.5;
+    if previous
+        && bounds
+            .intersect(rect(24.0 - inset, 192.0, 64.0, 64.0))
+            .is_some()
+    {
+        let bottom = bounds.bottom();
+        bounds.y = 257.0;
+        bounds.height = bottom - bounds.y;
+    }
+    bounds
+}
+
+const BROWSER_AVATAR_YAW: f32 = 0.18; // C avatar.c pose_for: look toward the list.
+
 fn draw_browser_avatar(frame: &mut Frame, entry: &crate::mii_picker::MiiEntry, bounds: Rect) {
-    frame.mii_preview = crate::mii_preview::build(entry.appearance, 0.0);
-    let native_bounds = rect(bounds.x, bounds.bottom() - 208.0, bounds.width, 208.0);
+    let style = crate::mii_playground::Style {
+        yaw: BROWSER_AVATAR_YAW,
+        ..Default::default()
+    };
+    frame.mii_preview = crate::mii_preview::build_styled(entry.appearance, 0.0, style);
     frame.native_mii = Some(crate::mii_native::Draw {
         raw: entry.raw,
-        style: crate::mii_playground::Style::default(),
-        bounds: native_bounds,
+        style,
+        bounds,
         head_only: false,
         browser_avatar: true,
     });
@@ -1996,12 +2033,16 @@ pub fn browser_frame_with_language<'a>(
             }
             if controller.screen == Screen::Browser {
                 let target = PointerTarget::OpenMiiPicker;
-                let gutter = browser_avatar_gutter(start_x, logical_width);
-                if let (Some(avatar), Some(bounds)) =
-                    (controller.mii_picker.avatar(controller.avatar_mii), gutter)
-                {
+                let avatar_bounds = browser_avatar_bounds(start_x, logical_width);
+                if let (Some(avatar), Some(bounds)) = (
+                    controller.mii_picker.avatar(controller.avatar_mii),
+                    avatar_bounds,
+                ) {
                     draw_browser_avatar(&mut frame, avatar, bounds);
-                    frame.hit_target(target, bounds);
+                    frame.hit_target(
+                        target,
+                        browser_avatar_hit_bounds(bounds, navigation.has_previous(), logical_width),
+                    );
                 } else {
                     let bounds = frame.compact_button(
                         468.0,
@@ -3536,6 +3577,59 @@ mod tests {
                     ));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn browser_avatar_uses_reborn_anchor_and_turns_toward_the_list() {
+        // One original synthetic database slot (the CRC is a fixed test vector).
+        let mut data = vec![0; crate::mii_picker::DATABASE_BYTES];
+        data[0..4].copy_from_slice(b"RNOD");
+        data[0x1d00..0x1d04].copy_from_slice(b"RNHD");
+        data[6..16].copy_from_slice(b"\0M\0i\0i\0 \0A");
+        data[28..36].copy_from_slice(&[0x80, 0, 1, 0, 0xc0, 0xff, 0xee, 0]);
+        data[0x1f1de..0x1f1e0].copy_from_slice(&[0xcc, 0xc9]);
+        let miis = crate::mii_picker::read_slots(&data).unwrap();
+        let mut controller = AppController::new();
+        controller.mii_picker = crate::mii_picker::Picker::new(miis, None);
+        let catalog = [app("one")];
+
+        for (width, columns, center) in [
+            (LOGICAL_WIDTH, 1, 68.0),
+            (WIDE_LOGICAL_WIDTH, 1, 133.0),
+            (WIDE_LOGICAL_WIDTH, 4, 102.0),
+        ] {
+            controller.set_browser_layout(crate::app::BrowserLayout { columns, rows: 5 }, &catalog);
+            let frame = browser_frame_with_viewport(&controller, &catalog, None, width);
+            let native = frame.native_mii.unwrap();
+            assert_eq!(native.bounds.x + native.bounds.width * 0.5, center);
+            assert_eq!((native.bounds.y, native.bounds.bottom()), (196.0, 404.0));
+            assert!(native.style.yaw > 0.0 && native.style.yaw < 0.3);
+            assert_eq!(
+                frame.hit_test(center, 300.0),
+                Some(PointerTarget::OpenMiiPicker)
+            );
+            let (left, right) = frame
+                .mii_preview
+                .iter()
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(left, right), v| {
+                    (left.min(v.position[0]), right.max(v.position[0]))
+                });
+            assert!(((left + right) * 0.5 - center).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn browser_avatar_keeps_its_frame_when_an_arrow_needs_the_pointer() {
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let bounds = browser_avatar_bounds(104.0, width).unwrap();
+            let idle = browser_avatar_hit_bounds(bounds, false, width);
+            let paging = browser_avatar_hit_bounds(bounds, true, width);
+            assert_eq!(idle, bounds);
+            assert_eq!(paging.x, bounds.x);
+            assert_eq!(paging.bottom(), bounds.bottom());
+            assert!(paging.y > 256.0);
+            assert!(paging.height >= 128.0);
         }
     }
 

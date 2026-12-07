@@ -218,6 +218,14 @@ impl Picker {
         Self { entries, focus }
     }
 
+    /// Reopen the same cache at the last selected/favorite Mii, not at
+    /// the transient focus left by closing the picker.
+    #[cfg(any(target_arch = "powerpc", test))]
+    pub(crate) fn refocus(&mut self, saved: Option<MiiId>) -> Option<usize> {
+        self.focus = Self::preferred_index(&self.entries, saved)?;
+        Some(self.entries.len())
+    }
+
     fn preferred_index(entries: &[MiiEntry], saved: Option<MiiId>) -> Option<usize> {
         saved
             .and_then(|id| entries.iter().position(|item| item.id == id))
@@ -412,6 +420,47 @@ mod tests {
         assert_eq!(restarted.controller().mii_picker.page(), 1);
         assert_eq!(restarted.controller().mii_picker.focused_cell(), 1);
         assert!(!restarted.settings().is_dirty());
+    }
+
+    #[test]
+    fn gamecube_b_reopens_the_same_session_cache_and_honors_the_saved_mii() {
+        use crate::platform::input::map_buttons;
+        // GC B on its own, with no Wii Remote.
+        assert!(map_buttons(0x0200, 0).contains(Input::Back));
+        let mut runtime = AppRuntime::default();
+        assert_eq!(press(&mut runtime, Input::Back), [Action::OpenMiiPicker]);
+        assert_eq!(runtime.show_cached_mii_picker(), None);
+        assert_eq!(runtime.controller().screen, Screen::Browser);
+        let rows: Vec<_> = (0..18)
+            .map(|i| MiiEntry {
+                raw: [0; 74],
+                id: MiiId([0x80, 0, 1, i, 0xc0, 0xff, 0xee, 0]),
+                name: format!("Mii {i}"),
+                favorite: i == 1,
+                appearance: Appearance::default(),
+            })
+            .collect();
+        runtime.seed_mii_avatar(rows);
+        let favorite = runtime.controller().mii_picker.avatar(None).unwrap() as *const _;
+        assert_eq!(press(&mut runtime, Input::Back), [Action::OpenMiiPicker]);
+        assert_eq!(runtime.show_cached_mii_picker(), Some(18));
+        assert_eq!(runtime.controller().mii_picker.focused_cell(), 1);
+        press(&mut runtime, Input::NextPage);
+        let selected = runtime.controller().mii_picker.chosen().unwrap();
+        assert_eq!(press(&mut runtime, Input::Confirm), [Action::SaveMiiChoice]);
+        assert_eq!(runtime.settings().current().avatar_mii, Some(selected));
+        assert_eq!(press(&mut runtime, Input::Back), [Action::OpenMiiPicker]);
+        assert_eq!(runtime.show_cached_mii_picker(), Some(18));
+        assert_eq!(runtime.controller().mii_picker.page(), 1);
+        assert_eq!(runtime.controller().mii_picker.chosen(), Some(selected));
+        press(&mut runtime, Input::Left);
+        press(&mut runtime, Input::Back);
+        assert_eq!(runtime.controller().screen, Screen::Browser);
+        assert_eq!(runtime.settings().current().avatar_mii, Some(selected));
+        assert_eq!(
+            runtime.controller().mii_picker.avatar(None).unwrap() as *const _,
+            favorite
+        );
     }
 
     #[test]

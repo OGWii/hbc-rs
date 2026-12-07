@@ -166,20 +166,26 @@ impl AppRuntime {
         self.controller.replace_app_badges(badges);
     }
 
-    #[cfg(any(target_arch = "powerpc", test))]
+    #[cfg(test)]
     pub(crate) fn show_mii_picker(&mut self, entries: Vec<crate::mii_picker::MiiEntry>) {
-        self.controller.show_mii_picker(entries);
+        self.seed_mii_avatar(entries);
+        assert!(self.show_cached_mii_picker().is_some());
+    }
+
+    #[cfg(any(target_arch = "powerpc", test))]
+    pub(crate) fn show_cached_mii_picker(&mut self) -> Option<usize> {
+        let count = self.controller.show_cached_mii_picker()?;
+        self.page_repeat.reset();
+        self.browser_repeat.reset();
         #[cfg(target_arch = "powerpc")]
         self.publish_mii_picker();
+        Some(count)
     }
 
     #[cfg(any(target_arch = "powerpc", test))]
     pub(crate) fn seed_mii_avatar(&mut self, entries: Vec<crate::mii_picker::MiiEntry>) {
-        // Do not replace an interactive picker that already reloaded NAND.
-        if self.controller.mii_picker.avatar(None).is_none() {
-            self.controller.mii_picker =
-                crate::mii_picker::Picker::new(entries, self.controller.avatar_mii);
-        }
+        self.controller.mii_picker =
+            crate::mii_picker::Picker::new(entries, self.controller.avatar_mii);
     }
 
     #[cfg(target_arch = "powerpc")]

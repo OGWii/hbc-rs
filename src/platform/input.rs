@@ -75,6 +75,8 @@ use ogc_controller::ControllerManager;
 #[cfg(target_arch = "powerpc")]
 static WPAD_STARTED: AtomicBool = AtomicBool::new(false);
 #[cfg(target_arch = "powerpc")]
+static mut WPAD_RETRY: WpadRetry = WpadRetry::new();
+#[cfg(target_arch = "powerpc")]
 static PAD_INITIALIZED: AtomicBool = AtomicBool::new(false);
 #[cfg(target_arch = "powerpc")]
 static WPAD_VIEW_WIDTH: AtomicU32 = AtomicU32::new(0);
@@ -774,6 +776,61 @@ fn map_screenshot_extension_buttons(mask: u32, extension: Extension, out: &mut B
     }
 }
 
+// The Wii Remote and GameCube pads use independent buses. A failed
+// Bluetooth setup must never discard the other controller samples, and
+// repeatedly reading Wii configuration on the input thread is not a retry
+// policy. Recover transient startup quickly; back off on a concrete error.
+#[cfg(any(target_arch = "powerpc", test))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct WpadRetry {
+    next_ms: u64,
+    last_error: Option<i32>,
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WpadRetryEvent {
+    Ready,
+    Error(i32),
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+impl WpadRetry {
+    const fn new() -> Self {
+        Self {
+            next_ms: 0,
+            last_error: None,
+        }
+    }
+
+    fn due(&self, now_ms: u64) -> bool {
+        now_ms >= self.next_ms
+    }
+
+    fn record(
+        &mut self,
+        now_ms: u64,
+        result: Result<(), i32>,
+        not_ready: i32,
+    ) -> Option<WpadRetryEvent> {
+        match result {
+            Ok(()) => {
+                *self = Self::new();
+                Some(WpadRetryEvent::Ready)
+            }
+            Err(code) if code == not_ready => {
+                self.next_ms = now_ms.saturating_add(250);
+                None
+            }
+            Err(code) => {
+                self.next_ms = now_ms.saturating_add(2_000);
+                let previous = self.last_error.replace(code);
+                (previous != Some(code)).then_some(WpadRetryEvent::Error(code))
+            }
+        }
+    }
+}
+
 #[cfg(any(target_arch = "powerpc", test))]
 fn configure_wpad_channels(
     mut set_format: impl FnMut(i32) -> i32,
@@ -830,7 +887,7 @@ pub fn initialize_pad() {
 }
 
 #[cfg(target_arch = "powerpc")]
-fn configure_wpad(view_width: u32, view_height: u32) -> Result<(), i32> {
+fn configure_wpad(view_width: u32, view_height: u32, report_errors: bool) -> Result<(), i32> {
     #[cfg(feature = "startup-diagnostics")]
     super::diagnostics::mark("WPAD SETTINGS");
     let ir_width = view_width.saturating_add(128);
@@ -840,9 +897,11 @@ fn configure_wpad(view_width: u32, view_height: u32) -> Result<(), i32> {
         |channel| wpad_sys::set_v_res(channel, ir_width, ir_height),
         || wpad_sys::set_idle_timeout(WPAD_IDLE_TIMEOUT_SECONDS),
         |channel, operation, error| {
-            ogc_system::report(format_args!(
-                "HBC: WPAD channel {channel} {operation} failed: {error}\n"
-            ));
+            if report_errors {
+                ogc_system::report(format_args!(
+                    "HBC: WPAD channel {channel} {operation} failed: {error}\n"
+                ));
+            }
         },
     )?;
     WPAD_STARTED.store(true, Ordering::Release);
@@ -869,6 +928,10 @@ pub fn initialize(view_width: u16, view_height: u16) -> Result<(), i32> {
     WPAD_VIEW_WIDTH.store(u32::from(view_width), Ordering::Release);
     WPAD_VIEW_HEIGHT.store(u32::from(view_height), Ordering::Release);
     WPAD_STARTED.store(false, Ordering::Release);
+    // Only the main thread initializes and services controller input.
+    unsafe {
+        core::ptr::addr_of_mut!(WPAD_RETRY).write(WpadRetry::new());
+    }
 
     #[cfg(feature = "startup-diagnostics")]
     wpad_sys::set_bluetooth_poll_hook(Some(diagnostic_scan_mark));
@@ -890,16 +953,26 @@ pub fn initialize(view_width: u16, view_height: u16) -> Result<(), i32> {
             }
         },
     );
-    if wpad_result == wpad_sys::WPAD_ERR_NONE as i32 {
-        return configure_wpad(u32::from(view_width), u32::from(view_height));
+    let result = if wpad_result == wpad_sys::WPAD_ERR_NONE as i32 {
+        configure_wpad(u32::from(view_width), u32::from(view_height), true)
+    } else {
+        Err(wpad_result)
+    };
+    let not_ready = wpad_sys::WPAD_ERR_NOT_READY as i32;
+    // SAFETY: this initializer and the later poll run on the same main thread.
+    unsafe {
+        (&mut *core::ptr::addr_of_mut!(WPAD_RETRY)).record(
+            super::network_restart::now_ms(),
+            result,
+            not_ready,
+        );
     }
-    if wpad_result == wpad_sys::WPAD_ERR_NOT_READY as i32 {
-        // The adapter-open submission was not accepted yet. Do not issue WPAD
-        // configuration calls against an unstarted backend. scan() retries init
-        // from the normal frame loop while GameCube input remains available.
-        return Ok(());
+    if result == Err(not_ready) {
+        // Adapter submission may be pending; GameCube input can start now.
+        Ok(())
+    } else {
+        result
     }
-    Err(wpad_result)
 }
 
 /// Scan GameCube port zero and Wii Remote channels using HBC pointer ownership.
@@ -914,16 +987,30 @@ pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputSca
 
     diagnostic_scan_mark("WPAD SCAN START");
     if super::usb_startup::usb_allowed() && !WPAD_STARTED.load(Ordering::Acquire) {
-        // SAFETY: HBC scans from its main thread only.
-        let start = unsafe { (&mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER)).enable_wpad() };
-        if start == wpad::WPAD_ERR_NONE as i32 {
-            configure_wpad(
-                WPAD_VIEW_WIDTH.load(Ordering::Acquire),
-                WPAD_VIEW_HEIGHT.load(Ordering::Acquire),
-            )
-            .map_err(InputScanError::Wpad)?;
-        } else if start != wpad::WPAD_ERR_NOT_READY as i32 {
-            return Err(InputScanError::Wpad(start));
+        let now = super::network_restart::now_ms();
+        // SAFETY: one main thread owns the retry state and controller manager.
+        let retry = unsafe { &mut *core::ptr::addr_of_mut!(WPAD_RETRY) };
+        if retry.due(now) {
+            let start =
+                unsafe { (&mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER)).enable_wpad() };
+            let result = if start == wpad::WPAD_ERR_NONE as i32 {
+                configure_wpad(
+                    WPAD_VIEW_WIDTH.load(Ordering::Acquire),
+                    WPAD_VIEW_HEIGHT.load(Ordering::Acquire),
+                    false,
+                )
+            } else {
+                Err(start)
+            };
+            match retry.record(now, result, wpad::WPAD_ERR_NOT_READY as i32) {
+                Some(WpadRetryEvent::Ready) => {
+                    ogc_system::report(format_args!("HBC: Wii Remote setup recovered.\n"))
+                }
+                Some(WpadRetryEvent::Error(code)) => ogc_system::report(format_args!(
+                    "HBC: Wii Remote setup failed: {code}; keeping other input active.\n"
+                )),
+                None => {}
+            }
         }
     }
     diagnostic_scan_mark("PAD AND WPAD SCAN START");
@@ -1293,6 +1380,41 @@ mod tests {
             errors.into_inner(),
             [(1, "format", -7), (2, "resolution", -8)]
         );
+    }
+
+    #[test]
+    fn failed_wpad_setup_backs_off_without_silencing_gamecube_b() {
+        const NOT_READY: i32 = -3;
+        const BADCONF: i32 = -7;
+        let mut wpad = WpadRetry::new();
+
+        // Model frame polling after the error. GameCube's B is independent
+        // of whether any valid WPAD report could have arrived.
+        let pad = map_input_masks(
+            0x0200,
+            0x0200,
+            0,
+            [RawWpadTransitions::default(); 4],
+            None,
+            true,
+        );
+        assert!(wpad.due(0));
+        assert_eq!(
+            wpad.record(0, Err(BADCONF), NOT_READY),
+            Some(WpadRetryEvent::Error(BADCONF))
+        );
+        assert!(inputs(pad.down).contains(&Input::Back));
+        assert!(!wpad.due(1_999));
+        assert!(wpad.due(2_000));
+        assert_eq!(wpad.record(2_000, Err(BADCONF), NOT_READY), None);
+        assert!(!wpad.due(3_999));
+        assert_eq!(wpad.record(4_000, Err(NOT_READY), NOT_READY), None);
+        assert!(wpad.due(4_250));
+        assert_eq!(
+            wpad.record(4_250, Ok(()), NOT_READY),
+            Some(WpadRetryEvent::Ready)
+        );
+        assert_eq!(wpad.last_error, None);
     }
 
     #[test]

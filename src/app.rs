@@ -349,10 +349,15 @@ pub struct AppController {
 }
 
 impl AppController {
-    pub(crate) fn show_mii_picker(&mut self, entries: Vec<crate::mii_picker::MiiEntry>) {
-        self.mii_picker = crate::mii_picker::Picker::new(entries, self.avatar_mii);
+    #[cfg(any(target_arch = "powerpc", test))]
+    pub(crate) fn show_cached_mii_picker(&mut self) -> Option<usize> {
+        if self.screen != Screen::Browser {
+            return None;
+        }
+        let count = self.mii_picker.refocus(self.avatar_mii)?;
         self.screen = Screen::MiiPicker;
         self.ignore_pointer_once = true;
+        Some(count)
     }
 
     pub(crate) fn show_mii_playground(&mut self) -> bool {
