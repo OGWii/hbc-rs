@@ -153,7 +153,7 @@ pub fn fade_display_to_black(video: &VideoSystem) -> Result<(), VideoError> {
     Ok(())
 }
 
-/// Draw HOME over a saved framebuffer, or a solid background if capture failed.
+/// Draw HOME over a saved framebuffer, or over the loaded theme if capture failed.
 ///
 /// # Safety
 /// Keep the backdrop and fonts alive through the subsequent GX presentation.
@@ -175,18 +175,8 @@ pub unsafe fn draw_over_backdrop(
                 f32::from(info.height),
             )?;
         } else {
-            video.draw_solid_rect(
-                0.0,
-                0.0,
-                f32::from(info.width),
-                f32::from(info.height),
-                ogc_gx::GxColor {
-                    r: 0,
-                    g: 0,
-                    b: 0,
-                    a: 255,
-                },
-            )?;
+            // Use the existing theme path, not a blank strip on black.
+            draw_background(video, frame, theme)?;
         }
         draw_contents(video, frame, |_| None, theme, false)
     }

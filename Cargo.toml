@@ -24,6 +24,8 @@ startup-feedback-probe-stall = []
 hbck-diagnostics = []
 # Local UDP peer for the isolated Dolphin NTP acceptance probe.
 clock-sync-dolphin-probe = []
+# Test-only: keep a silent local time request alive through HOME navigation.
+network-clock-overlap-probe = ["clock-sync-dolphin-probe"]
 # Dolphin-only fault injection: holds the receiver at its cleanup ownership boundary.
 network-cleanup-validation = ["hbck-diagnostics"]
 # Dolphin-only fault injection: delay receiver cleanup on app handoff.
@@ -41,6 +43,7 @@ debugger-usb-gecko = ["dep:libdb-sys"]
 debugger-network = ["dep:libdb-sys", "libdb-sys/wii-network"]
 
 [dependencies]
+ogc-bt-sync = { path = "../libogc-rs/crates/services/ogc-bt-sync" }
 ogc-report-protocol = { path = "../libogc-rs/crates/core/ogc-report-protocol", optional = true }
 crc32fast = { version = "1.5.0", default-features = false }
 fontdue = { version = "0.9.4", default-features = false, features = ["hashbrown"] }
@@ -69,7 +72,6 @@ ogc-ios = { path = "../libogc-rs/crates/core/ogc-ios" }
 ogc-ipc = { path = "../libogc-rs/crates/core/ogc-ipc" }
 ogc-lwp = { path = "../libogc-rs/crates/core/ogc-lwp" }
 ogc-irq = { path = "../libogc-rs/crates/core/ogc-irq" }
-ogc-bt-sync = { path = "../libogc-rs/crates/services/ogc-bt-sync" }
 ogc-network = { path = "../libogc-rs/crates/services/ogc-network" }
 ogc-system = { path = "../libogc-rs/crates/core/ogc-system" }
 ogc-video = { path = "../libogc-rs/crates/hardware/ogc-video" }

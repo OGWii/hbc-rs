@@ -31,6 +31,7 @@ pub mod nand;
 #[cfg(target_arch = "powerpc")]
 pub mod network_config;
 pub mod network_restart;
+pub mod network_coordinator;
 #[cfg(target_arch = "powerpc")]
 pub mod network_scan;
 #[cfg(any(target_arch = "powerpc", test))]

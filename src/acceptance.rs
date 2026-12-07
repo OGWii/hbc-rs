@@ -2453,6 +2453,34 @@ fn renderer_draw_frame_api() -> i32 {
         video::shutdown();
         return result;
     }
+    // A failed HOME screenshot should show the current theme under the strip.
+    let mut home = crate::home_overlay_app::AppHomeOverlay::default();
+    if home.open_programmatically().is_err() {
+        video::shutdown();
+        return -8;
+    }
+    let frame = crate::render::home_overlay_frame(
+        &home,
+        crate::render::LOGICAL_WIDTH,
+        None,
+        &crate::render::HomeOverlayStatus {
+            version: "test",
+            ios: "",
+            network: "",
+            clock: "",
+            batteries: [None; 4],
+        },
+    );
+    let fallback = unsafe { renderer::draw_over_backdrop(&video, &frame, None, &theme) }
+        .and_then(|()| video.capture_efb_rgba());
+    if !fallback.is_ok_and(|image| {
+        image.pixels.get(actual_offset..actual_offset + 4) == Some(&background_color)
+    }) {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL HOME theme background without a frozen frame\n"));
+        return -9;
+    }
+    ogc_system::report(format_args!("PASS HOME theme background without a frozen frame\n"));
     if let Err(error) = unsafe { video.present() } {
         video::shutdown();
         ogc_system::report(format_args!("FAIL renderer frame presentation {error:?}\n"));

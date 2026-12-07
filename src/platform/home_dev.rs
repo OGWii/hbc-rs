@@ -80,11 +80,7 @@ pub fn info(
     clock: &str,
     remote_count: usize,
 ) -> home_dev::Rows {
-    let network = || {
-        super::wiiload::local_ip()
-            .map(|address| format!("{}", core::net::Ipv4Addr::from(address)))
-            .unwrap_or_else(|| "Not initialized".into())
-    };
+    let network = super::wiiload::ui_network_status;
     let mounted = startup.mounted_volume();
     let volume = || mounted.map_or_else(|| "None".into(), |v| format!("{v:?}"));
     let clock_snapshot = ogc_system::clock_snapshot();
@@ -297,9 +293,48 @@ fn config_label<'a>(value: i32, values: &'a [&'a str]) -> &'a str {
 pub struct Clock {
     // Local wall seconds and unrelated monotonic time at the latest good read.
     sample: Option<(u32, core::time::Duration)>,
+    sync: Option<super::dev_clock_sync::ClockSync>,
+    sync_notice: Option<String>,
 }
 
 impl Clock {
+    pub fn sync_in_progress(&self) -> bool {
+        self.sync.is_some()
+    }
+
+    pub fn start_sync(&mut self, now_ms: u64) -> Result<(), &'static str> {
+        self.sync = Some(super::dev_clock_sync::ClockSync::start(now_ms, self.local_seconds())?);
+        self.sync_notice = None;
+        Ok(())
+    }
+
+    pub fn poll_sync(&mut self, now_ms: u64) {
+        let result = self.sync.as_mut().and_then(|sync| sync.poll(now_ms));
+        if self.sync.as_ref().is_some_and(|sync| sync.finished()) {
+            self.sync = None;
+        }
+        if let Some(result) = result {
+            let result = result.and_then(|seconds| {
+                self.set_for_session(seconds)
+                    .map_err(|_| String::from("Couldn't set the Wii's clock"))
+            });
+            let ok = result.is_ok();
+            let notice = match result {
+                Ok(()) => String::from("Clock synced for this HBC session."),
+                Err(message) => message,
+            };
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=home_clock_sync ok={} notice={notice}\n",
+                u8::from(ok)
+            ));
+            self.sync_notice = Some(notice);
+        }
+    }
+
+    pub fn take_sync_notice(&mut self) -> Option<String> {
+        self.sync_notice.take()
+    }
+
     pub fn local_seconds(&self) -> u32 {
         self.sample
             .and_then(|(seconds, when)| {

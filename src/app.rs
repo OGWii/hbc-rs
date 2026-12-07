@@ -602,6 +602,10 @@ impl AppController {
     pub fn finish_executable_loading(&mut self) {
         if self.screen == Screen::ExecutableLoading {
             self.screen = Screen::Browser;
+        } else if self.screen == Screen::Notice && self.notice_return_screen == Screen::ExecutableLoading {
+            // A notice shown by another worker must not dismiss back to a
+            // loading screen after the queued request has already ended.
+            self.notice_return_screen = Screen::Browser;
         }
     }
 
@@ -2987,6 +2991,16 @@ mod tests {
         controller.set_operation_progress(22);
         assert_eq!(controller.screen, Screen::Browser);
         assert_eq!(controller.operation_progress(), 100);
+    }
+
+    #[test]
+    fn notice_does_not_return_to_completed_executable_loading() {
+        let mut controller = AppController::new();
+        controller.show_executable_loading();
+        controller.show_notice("Storage notice".into());
+        controller.finish_executable_loading();
+        assert_eq!(controller.screen, Screen::Notice);
+        assert_eq!(controller.notice_return_screen, Screen::Browser);
     }
 
     #[test]

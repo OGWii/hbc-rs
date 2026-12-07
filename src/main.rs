@@ -31,6 +31,55 @@ fn executable_load_notice(error: &hbc_rs::platform::startup::StartupError) -> St
     }
 }
 
+// The storage/DEV-file gate is owned by a worker, never waited on by GX.
+#[cfg(any(target_arch = "powerpc", test))]
+fn poll_local_launch_start<E>(
+    elapsed: u64,
+    budget: u64,
+    attempt: impl FnOnce() -> Result<bool, E>,
+) -> Result<LocalLaunchStart, E> {
+    if elapsed >= budget {
+        return Ok(LocalLaunchStart::TimedOut);
+    }
+    attempt().map(|started| {
+        if started { LocalLaunchStart::Started } else { LocalLaunchStart::Waiting }
+    })
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+#[derive(Debug, Eq, PartialEq)]
+enum LocalLaunchStart {
+    Waiting,
+    Started,
+    TimedOut,
+}
+
+#[cfg(test)]
+mod local_launch_tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_storage_gate_keeps_one_request_waiting_until_it_can_start() {
+        let mut attempts = 0;
+        let mut attempt = || {
+            attempts += 1;
+            Ok::<_, ()>(attempts == 3)
+        };
+        assert_eq!(poll_local_launch_start(0, 30, &mut attempt), Ok(LocalLaunchStart::Waiting));
+        assert_eq!(poll_local_launch_start(10, 30, &mut attempt), Ok(LocalLaunchStart::Waiting));
+        assert_eq!(poll_local_launch_start(20, 30, &mut attempt), Ok(LocalLaunchStart::Started));
+        assert_eq!(attempts, 3);
+    }
+
+    #[test]
+    fn expired_request_never_starts_and_real_errors_are_preserved() {
+        assert_eq!(poll_local_launch_start::<()>(30, 30, || panic!("must not launch late")),
+            Ok(LocalLaunchStart::TimedOut));
+        assert_eq!(poll_local_launch_start(1, 30, || Err("device disappeared")),
+            Err("device disappeared"));
+    }
+}
+
 /// # Safety
 /// The Wii runtime must supply a valid argc/argv vector for the whole entry call.
 #[cfg(target_arch = "powerpc")]
@@ -303,11 +352,16 @@ fn run_hbc(
     let mut init_duration_ms = None;
     let mut frames_since_storage_scan = 0u8;
     let mut pending_zip: Option<(Vec<u8>, String)> = None;
+    // Remember the exact selection: a scan can reconcile to a different app.
+    let mut queued_executable = None::<(u64, String, Option<hbc_rs::platform::storage::Volume>)>;
     let mut installing_upload: Option<String> = None;
     let mut deferred_exit: Option<hbc_rs::platform::lifecycle::ExitRequest> = None;
+    use hbc_rs::platform::{dev_clock_sync, network_coordinator};
+    let mut network_owner = network_coordinator::NetworkCoordinator::default();
     let mut wiiload_cleanup_notice_shown = false;
     let mut network_check: Option<hbc_rs::platform::network_restart::ConnectionCheck> = None;
     let mut restart_check: Option<hbc_rs::platform::network_restart::RestartCheck> = None;
+    let mut network_save = None::<PendingNetworkSave>;
     #[cfg(feature = "network-cleanup-validation")]
     let mut cleanup_probe_requested = false;
     let mut scan_job = None::<(hbc_rs::platform::network_scan::ScanJob, Option<u64>)>;
@@ -349,6 +403,8 @@ fn run_hbc(
         #[cfg(feature = "startup-diagnostics")]
         hbc_rs::platform::diagnostics::runtime_stage(1, "RUNTIME LOOP ENTER");
         let first_frame = !display_ready;
+        #[cfg(not(feature = "legacy-main-menu"))]
+        dev_clock.poll_sync(hbc_rs::platform::network_restart::now_ms());
         if let Some(request) = hbc_rs::platform::lifecycle::take_request() {
             if request == hbc_rs::platform::lifecycle::ExitRequest::PowerOff {
                 ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=system_power_request\n"));
@@ -378,7 +434,9 @@ fn run_hbc(
                     && !startup.device_probe_pending()
                     && pending_options.is_none(),
                 no_remote_operation: remote_operation.is_none(),
-                no_network_transition: !hbc_rs::platform::network_scan::in_progress()
+                no_network_transition: !network_owner.busy(
+                    restart_check.is_some() || scan_job.is_some() || network_save.is_some(),
+                ) && !dev_clock_sync::in_progress()
                     && !matches!(
                         screen,
                         hbc_rs::app::Screen::NetworkSettings
@@ -474,6 +532,55 @@ fn run_hbc(
                 .runtime_mut()
                 .show_notice_with_kind(&notice, hbc_rs::app::NoticeKind::Error);
         }
+        if deferred_exit.is_some() && queued_executable.take().is_some() {
+            startup.runtime_mut().finish_executable_loading();
+        }
+        if let Some((started_at, directory, volume)) = &queued_executable {
+            use hbc_rs::platform::startup::StartupError;
+            let result = poll_local_launch_start(
+                ogc_lwp::sys::now_ticks().wrapping_sub(*started_at),
+                8 * ogc_lwp::sys::TICKS_PER_SECOND,
+                || {
+                    if startup.storage_scan_pending() || startup.device_probe_pending() {
+                        return Ok(false);
+                    }
+                    if startup.mounted_volume() != *volume
+                        || startup.runtime().controller().selected_app.as_deref() != Some(directory)
+                    {
+                        return Err(StartupError::NoSelection);
+                    }
+                    match startup.begin_selected_executable_load() {
+                        Ok(()) => Ok(true),
+                        Err(StartupError::ExecutableLoadPending) => Ok(false),
+                        Err(error) => Err(error),
+                    }
+                },
+            );
+            let notice = match result {
+                Ok(LocalLaunchStart::Waiting) => None,
+                Ok(LocalLaunchStart::Started) => {
+                    queued_executable = None;
+                    ogc_system::report(format_args!(
+                        "HBC: reading selected executable\n"
+                    ));
+                    None
+                }
+                Ok(LocalLaunchStart::TimedOut) => Some(String::from(
+                    "Storage is still busy. No application was started. Try Load again.",
+                )),
+                Err(error) => {
+                    ogc_system::report(format_args!(
+                        "HBC: could not start selected executable load: {error:?}\n"
+                    ));
+                    Some(executable_load_notice(&error))
+                }
+            };
+            if let Some(notice) = notice {
+                queued_executable = None;
+                startup.runtime_mut().finish_executable_loading();
+                startup.runtime_mut().show_notice_with_kind(&notice, hbc_rs::app::NoticeKind::Error);
+            }
+        }
         if save_options_after_scan && !startup.storage_scan_pending() {
             save_options_after_scan = false;
             save_confirmed_options(&mut startup);
@@ -486,6 +593,7 @@ fn run_hbc(
         let devfile_now = ogc_lwp::sys::now_ticks();
         if let Some((generation, changed_at)) = hbc_rs::platform::wiiload::devfile_app_change()
             && generation != devfile_catalog_generation
+            && queued_executable.is_none()
             && !hbc_rs::platform::wiiload::devfile_request_active()
             && (devfile_now as u32).wrapping_sub(changed_at)
                 >= ogc_lwp::sys::TICKS_PER_SECOND as u32
@@ -560,6 +668,19 @@ fn run_hbc(
                 }
                 Err(error) => startup.runtime_mut().show_notice_with_kind(
                     &format!("Could not restart Wiiload: {error:?}."),
+                    hbc_rs::app::NoticeKind::Error,
+                ),
+            }
+        }
+        if let Some(stopped) = network_save.as_mut().and_then(|save| save.stop.poll_stop_only()) {
+            let save = network_save.take().unwrap();
+            match stopped {
+                Ok(()) if deferred_exit.is_none() => {
+                    network_check = commit_network_settings(&mut startup, save);
+                }
+                Ok(()) => {} // An exit request wins over a not-yet-committed write.
+                Err(error) => startup.runtime_mut().show_notice_with_kind(
+                    &format!("Network settings were not saved. Could not stop Wiiload: {error:?}."),
                     hbc_rs::app::NoticeKind::Error,
                 ),
             }
@@ -643,7 +764,10 @@ fn run_hbc(
             );
             wiiload_cleanup_notice_shown = true;
         }
-        if receiver_status == hbc_rs::platform::wiiload::ReceiverStatus::Receiving {
+        if receiver_status == hbc_rs::platform::wiiload::ReceiverStatus::Receiving
+            && queued_executable.is_none()
+            && !startup.executable_load_pending()
+        {
             if startup.runtime().controller().screen != hbc_rs::app::Screen::WiiloadReceiving {
                 startup.runtime_mut().show_wiiload_receiving();
             }
@@ -692,6 +816,10 @@ fn run_hbc(
         if let Some(progress) = startup.received_zip_install_progress() {
             startup.runtime_mut().set_wiiload_install_progress(progress);
         }
+        if deferred_exit.is_some() {
+            network_owner.cancel();
+            dev_clock_sync::cancel_active();
+        }
         if let Some(request) = hbc_rs::platform::lifecycle::take_ready_exit(
             &mut deferred_exit,
             startup.executable_load_pending()
@@ -699,7 +827,9 @@ fn run_hbc(
                 || startup.storage_scan_pending()
                 || startup.device_probe_pending()
                 || startup.icon_load_pending()
-                || pending_options.is_some(),
+                || pending_options.is_some()
+                || dev_clock_sync::in_progress()
+                || network_owner.busy(restart_check.is_some() || scan_job.is_some() || network_save.is_some()),
         ) {
             let reset = match request {
                 hbc_rs::platform::lifecycle::ExitRequest::ReturnToMenu => {
@@ -718,7 +848,9 @@ fn run_hbc(
         }
 
         if deferred_exit.is_none()
-            && !hbc_rs::platform::network_scan::in_progress()
+            && queued_executable.is_none()
+            && !network_owner.busy(restart_check.is_some() || scan_job.is_some() || network_save.is_some())
+            && !dev_clock_sync::in_progress()
             && !startup.storage_scan_pending()
             && !startup.icon_load_pending()
             && pending_zip.is_none()
@@ -862,7 +994,11 @@ fn run_hbc(
             }
         }
         frames_since_storage_scan = frames_since_storage_scan.saturating_add(1);
-        if frames_since_storage_scan >= 30 && deferred_exit.is_none() && pending_options.is_none() {
+        if frames_since_storage_scan >= 30
+            && deferred_exit.is_none()
+            && pending_options.is_none()
+            && queued_executable.is_none()
+        {
             frames_since_storage_scan = 0;
             if startup.runtime().controller().screen == hbc_rs::app::Screen::Options
                 && let Err(error) = startup.refresh_device_availability()
@@ -959,6 +1095,7 @@ fn run_hbc(
                 &mut deferred_exit,
                 &mut remote_result,
                 &mut dev_clock,
+                network_owner.busy(restart_check.is_some() || scan_job.is_some() || network_save.is_some()),
             );
             controller_dashboard.close_panel();
             match result {
@@ -1051,6 +1188,17 @@ fn run_hbc(
         if home_action != hbc_rs::app::Action::None {
             actions.push(home_action);
         }
+        let replay_network = match network_owner.poll(now_ms, dev_clock_sync::in_progress()) {
+            network_coordinator::Pending::Run(action) => {
+                ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=network_clock_drain state=released action={action:?}\n"));
+                Some(action)
+            }
+            network_coordinator::Pending::TimedOut => {
+                startup.runtime_mut().show_notice("Clock sync has not released networking. Try again when it finishes.");
+                None
+            }
+            network_coordinator::Pending::Waiting => None,
+        };
         let screen_after_input = startup.runtime().controller().screen;
         if screen_before_input == hbc_rs::app::Screen::MiiPlayground
             && screen_after_input != hbc_rs::app::Screen::MiiPlayground
@@ -1084,19 +1232,16 @@ fn run_hbc(
         if !display_ready {
             hbc_rs::platform::diagnostics::mark("FIRST ICON LOAD");
         }
-        let menu_ip = hbc_rs::platform::wiiload::local_ip();
-        if first_frame || menu_ip != previous_menu_ip {
-            previous_menu_ip = menu_ip;
+        let menu_ip = (hbc_rs::platform::wiiload::assigned_ip(), receiver_status);
+        if first_frame || previous_menu_ip != Some(menu_ip) {
+            previous_menu_ip = Some(menu_ip);
             let ios_label = format!(
                 "IOS{} v{}.{}",
                 ogc_ios::get_version(),
                 ogc_ios::get_revision_major(),
                 ogc_ios::get_revision_minor()
             );
-            let network_label = match menu_ip {
-                Some(address) => format!("Your Wii's IP is {}", core::net::Ipv4Addr::from(address)),
-                None => String::from("Network not initialized"),
-            };
+            let network_label = hbc_rs::platform::wiiload::ui_network_status();
             startup
                 .runtime_mut()
                 .set_main_menu_status(ios_label, network_label);
@@ -1109,7 +1254,11 @@ fn run_hbc(
             language,
             storage_scan_pending,
         );
-        if display_ready && deferred_exit.is_none() && !controller_dashboard.is_open() {
+        if display_ready
+            && deferred_exit.is_none()
+            && queued_executable.is_none()
+            && !controller_dashboard.is_open()
+        {
             startup.refresh_visible_icons(&scene);
         }
         if let Some((operation, name, completed, total)) =
@@ -1355,9 +1504,12 @@ fn run_hbc(
             remote_result = None;
         }
         if display_ready
-            && !hbc_rs::platform::network_scan::in_progress()
+            && !network_owner.busy(restart_check.is_some() || scan_job.is_some() || network_save.is_some())
+            && replay_network.is_none()
+            && !dev_clock_sync::in_progress()
             && remote_operation.is_none()
             && remote_result.is_none()
+            && queued_executable.is_none()
             && !startup.storage_scan_pending()
             && !startup.device_probe_pending()
             && !startup.icon_load_pending()
@@ -1615,7 +1767,9 @@ fn run_hbc(
         #[cfg(feature = "startup-diagnostics")]
         hbc_rs::platform::diagnostics::runtime_stage(1024, "RUNTIME REPORT SAMPLE DONE");
 
-        for action in actions {
+        for (replaying, action) in replay_network.into_iter().map(|action| (true, action))
+            .chain(actions.into_iter().map(|action| (false, action))) {
+            let transition_active = restart_check.is_some() || scan_job.is_some() || network_save.is_some();
             if hbc_rs::platform::network_scan::in_progress()
                 && matches!(
                     action,
@@ -1683,6 +1837,27 @@ fn run_hbc(
             if deferred_exit.is_some() {
                 continue;
             }
+            if network_owner.busy(transition_active)
+                && matches!(action, hbc_rs::app::Action::LaunchSelected | hbc_rs::app::Action::LaunchBootMii | hbc_rs::app::Action::LoadNetworkConfig)
+            {
+                startup.runtime_mut().show_notice("Wait for the current network operation to finish.");
+                continue;
+            }
+            if network_coordinator::changes_network(action) && !replaying {
+                match network_owner.request(action, now_ms, dev_clock_sync::in_progress(), transition_active) {
+                    network_coordinator::Admission::Run => {}
+                    network_coordinator::Admission::DrainClock => {
+                        dev_clock_sync::cancel_active();
+                        ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=network_clock_drain state=waiting action={action:?}\n"));
+                        startup.runtime_mut().show_notice("Waiting for clock sync to release the network.");
+                        continue;
+                    }
+                    network_coordinator::Admission::Busy => {
+                        startup.runtime_mut().show_notice("Networking is busy. Try again when the current operation finishes.");
+                        continue;
+                    }
+                }
+            }
             if action == hbc_rs::app::Action::AcceptWiiloadZip {
                 if let Some((bytes, directory)) = pending_zip.take() {
                     installing_upload = start_wiiload_install(&mut startup, bytes, directory);
@@ -1708,103 +1883,33 @@ fn run_hbc(
             if action == hbc_rs::app::Action::SaveNetworkConfig
                 || action == hbc_rs::app::Action::SaveNetworkConfigWithoutBackup
             {
+                use hbc_rs::app::NoticeKind;
                 let make_backup = action == hbc_rs::app::Action::SaveNetworkConfig;
-                ogc_system::report(format_args!("HBC: network Save action received\n"));
                 let expected = startup.runtime().network_config_snapshot().cloned();
-                let prepared = startup.runtime().network_config_for_save();
-                match (expected, prepared) {
+                match (expected, startup.runtime().network_config_for_save()) {
                     (Some(expected), Ok(config)) => {
-                        let (save, restart) =
-                            match hbc_rs::platform::network_restart::stop_work_restart(
-                                hbc_rs::platform::wiiload::status(),
-                                hbc_rs::platform::wiiload::stop,
-                                || {
-                                    if make_backup {
-                                        hbc_rs::platform::network_config::save(
-                                            &config,
-                                            &expected,
-                                            startup.storage_prefix(),
-                                        )
-                                    } else {
-                                        hbc_rs::platform::network_config::save_without_backup(
-                                            &config, &expected,
-                                        )
-                                    }
-                                },
-                                hbc_rs::platform::network_restart::start,
-                            ) {
-                                Ok(results) => (results.work, results.restart),
-                                Err(
-                                    hbc_rs::platform::network_restart::StopError::UploadPending,
-                                ) => {
-                                    startup.runtime_mut().show_notice_with_kind(
-                                    "Could not stop Wiiload; network settings were not saved: an upload is pending.",
-                                    hbc_rs::app::NoticeKind::Error,
+                        match hbc_rs::platform::network_restart::restart() {
+                            Ok(stop) => {
+                                network_check = None;
+                                network_save = Some(PendingNetworkSave {
+                                    stop, config, expected, make_backup,
+                                    storage: startup.storage_prefix().map(String::from),
+                                });
+                                startup.runtime_mut().show_notice_with_kind(
+                                    "Stopping networking before saving settings...", NoticeKind::Information,
                                 );
-                                    continue;
-                                }
-                                Err(hbc_rs::platform::network_restart::StopError::Stop(error)) => {
-                                    startup.runtime_mut().show_notice_with_kind(
-                            &format!("Could not stop Wiiload; network settings were not saved: {error:?}."),
-                            hbc_rs::app::NoticeKind::Error,
-                                );
-                                    continue;
-                                }
-                            };
-                        ogc_system::report(format_args!("HBC: network save result: {save:?}\n"));
-                        let storage_error = match save {
-                            Ok(()) => {
-                                // Refresh the saved snapshot even if restarting the receiver failed.
-                                match hbc_rs::platform::network_config::load(
-                                    startup.storage_prefix(),
-                                ) {
-                                    Ok(saved) => {
-                                        startup.runtime_mut().set_network_config(saved);
-                                        None
-                                    }
-                                    Err(error) => {
-                                        startup.runtime_mut().clear_network_config();
-                                        Some(format!(
-                                            "Settings were saved, but the committed file could not be reloaded: {error:?}."
-                                        ))
-                                    }
-                                }
                             }
-                            Err(error) => {
-                                Some(hbc_rs::platform::network_config::save_error_message(error))
-                            }
-                        };
-                        let notice = match (storage_error, restart) {
-                            (None, Ok(check)) => {
-                                network_check = Some(check);
-                                None
-                            }
-                            (Some(error), Ok(_)) => Some(error),
-                            (None, Err(error)) => Some(format!(
-                                "Settings were saved, but Wiiload could not restart: {error:?}."
-                            )),
-                            (Some(storage), Err(restart)) => Some(format!(
-                                "{storage} Wiiload restart also failed: {restart:?}."
-                            )),
-                        };
-                        if let Some(error) = notice {
-                            startup
-                                .runtime_mut()
-                                .show_notice_with_kind(&error, hbc_rs::app::NoticeKind::Error);
-                        } else {
-                            startup.runtime_mut().show_notice_with_kind(
-                                "Settings saved. Connecting to the network...",
-                                hbc_rs::app::NoticeKind::Information,
-                            );
+                            Err(error) => startup.runtime_mut().show_notice_with_kind(
+                                &format!("Could not stop Wiiload; settings were not saved: {error:?}."),
+                                NoticeKind::Error,
+                            ),
                         }
                     }
                     (_, Err(error)) => startup.runtime_mut().show_notice_with_kind(
-                        &format!("WiFi settings are invalid: {error:?}."),
-                        hbc_rs::app::NoticeKind::Error,
+                        &format!("WiFi settings are invalid: {error:?}."), NoticeKind::Error,
                     ),
                     (None, Ok(_)) => startup.runtime_mut().show_notice_with_kind(
-                        "Could not save Wii network settings: no loaded configuration snapshot.",
-                        hbc_rs::app::NoticeKind::Error,
+                        "Could not save Wii network settings: no loaded configuration snapshot.", NoticeKind::Error,
                     ),
                 }
                 continue;
@@ -1948,17 +2053,23 @@ fn run_hbc(
                 }
                 continue;
             }
-            if action == hbc_rs::app::Action::LaunchSelected {
-                ogc_system::report(format_args!("HBC: reading selected executable\n"));
-                if let Err(error) = startup.begin_selected_executable_load() {
-                    ogc_system::report(format_args!(
-                        "HBC: selected executable load failed: {error:?}\n"
-                    ));
-                    startup.runtime_mut().show_notice_with_kind(
-                        &executable_load_notice(&error),
-                        hbc_rs::app::NoticeKind::Error,
-                    );
-                }
+            if action == hbc_rs::app::Action::LaunchSelected
+                && queued_executable.is_none()
+                && deferred_exit.is_none()
+                && let Some(directory) = startup.runtime().controller().selected_app.clone()
+            {
+                let waiting = startup.storage_scan_pending() || startup.device_probe_pending()
+                    || startup.icon_load_pending() || startup.executable_load_pending();
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=local_launch_queued waiting={}\n", u8::from(waiting)
+                ));
+                queued_executable = Some((
+                    ogc_lwp::sys::now_ticks(),
+                    directory,
+                    startup.mounted_volume(),
+                ));
+                startup.runtime_mut().show_executable_loading();
+                continue;
             }
             if action == hbc_rs::app::Action::DeleteSelected {
                 if startup.delete_selected_app().is_err() {
@@ -2071,6 +2182,66 @@ fn save_confirmed_options(startup: &mut hbc_rs::platform::startup::WiiStartup) {
             "Could not save the new settings to NAND.",
             hbc_rs::app::NoticeKind::Error,
         );
+    }
+}
+
+#[cfg(target_arch = "powerpc")]
+struct PendingNetworkSave {
+    stop: hbc_rs::platform::network_restart::RestartCheck,
+    config: hbc_rs::network_config::NetworkConfig,
+    expected: hbc_rs::network_config::NetworkConfig,
+    storage: Option<String>,
+    make_backup: bool,
+}
+
+#[cfg(target_arch = "powerpc")]
+fn commit_network_settings(
+    startup: &mut hbc_rs::platform::startup::WiiStartup,
+    save: PendingNetworkSave,
+) -> Option<hbc_rs::platform::network_restart::ConnectionCheck> {
+    use hbc_rs::{app::NoticeKind, platform::{network_config, network_restart}};
+    let PendingNetworkSave { config, expected, storage, make_backup, .. } = save;
+    // Do not save a backup to a different volume than the confirmed one.
+    let storage_changed = make_backup && storage.as_deref() != startup.storage_prefix();
+    let outcome = if storage_changed {
+        Err(String::from("The storage device changed. Settings were not saved."))
+    } else {
+        let result = if make_backup {
+            network_config::save(&config, &expected, storage.as_deref())
+        } else {
+            network_config::save_without_backup(&config, &expected)
+        };
+        ogc_system::report(format_args!("HBC: network save result: {result:?}\n"));
+        if result.is_ok() {
+            match network_config::load(startup.storage_prefix()) {
+                Ok(saved) => {
+                    startup.runtime_mut().set_network_config(saved);
+                    Ok(())
+                }
+                Err(error) => {
+                    startup.runtime_mut().clear_network_config();
+                    Err(format!("Settings saved, but they could not be reloaded: {error:?}."))
+                }
+            }
+        } else {
+            result.map_err(network_config::save_error_message)
+        }
+    };
+    let restart = network_restart::start();
+    match (outcome, restart) {
+        (Ok(()), Ok(check)) => {
+            startup.runtime_mut().show_notice_with_kind(
+                "Settings saved. Connecting to the network...", NoticeKind::Information);
+            Some(check)
+        }
+        (outcome, restart) => {
+            let mut message = outcome.err().unwrap_or_else(|| String::from("Settings saved."));
+            if let Err(error) = restart {
+                let _ = write!(message, " Wiiload could not restart: {error:?}.");
+            }
+            startup.runtime_mut().show_notice_with_kind(&message, NoticeKind::Error);
+            None
+        }
     }
 }
 
@@ -2389,6 +2560,7 @@ enum HandoffCleanupError {
     Controllers(WpadShutdownError),
     StartupUsbPending,
     NetworkScanPending,
+    NetworkClientPending,
 }
 
 #[cfg(target_arch = "powerpc")]
@@ -2399,6 +2571,9 @@ impl core::fmt::Display for HandoffCleanupError {
             Self::StartupUsbPending => formatter.write_str(
                 "The startup USB request is still pending. Unplug any USB drive, then retry.",
             ),
+            Self::NetworkClientPending => {
+                formatter.write_str("Clock sync is releasing the network. Try again in a moment.")
+            }
             Self::NetworkScanPending => formatter.write_str(
                 "The Wii wireless scan still owns the network driver. Wait for it to finish, then retry.",
             ),
@@ -2438,6 +2613,10 @@ fn prepare_services_for_handoff(
     use hbc_rs::platform::{input, usb_startup};
     if hbc_rs::platform::network_scan::in_progress() {
         return Err(HandoffCleanupError::NetworkScanPending);
+    }
+    if hbc_rs::platform::dev_clock_sync::in_progress() {
+        hbc_rs::platform::dev_clock_sync::cancel_active();
+        return Err(HandoffCleanupError::NetworkClientPending);
     }
     if !usb_startup::handoff_ready() {
         return Err(HandoffCleanupError::StartupUsbPending);
@@ -2655,13 +2834,22 @@ fn update_controller_dashboard_with_request(
     let was_open = controller_dashboard.is_open();
     let old_slots = *controller_dashboard.slots();
     let old_connections = *controller_dashboard.connections();
-    let sync_pressed = hbc_rs::platform::input::take_console_sync_press();
+    let sync_pressed = hbc_rs::platform::input::take_console_sync_press()
+        && !wpad_sys::bluetooth_diagnostics().general_scan_active;
     let (consumed, search) = controller_dashboard.update(
         snapshot,
         sync_pressed || home_find_request.unwrap_or(false),
         can_open,
         home_find_request.is_none(),
     );
+    for state in snapshot.controllers().iter().filter(|state| state.connected) {
+        if let ogc_controller::ControllerSource::WiiBluetooth(channel @ 0..=3) = state.source
+            && matches!(state.kind, ogc_controller::ControllerKind::WiiRemote | ogc_controller::ControllerKind::WiiClassic)
+        {
+            // WPAD keeps its registered channel; only the HBC player light follows the roster.
+            let _ = wpad_sys::set_remote_player_led(i32::from(channel), controller_dashboard.wii_player(channel));
+        }
+    }
     let open = controller_dashboard.is_open();
     if was_open != open
         || open
@@ -2692,7 +2880,7 @@ fn update_controller_dashboard_with_request(
         ));
     }
     if sync_pressed || search {
-        start_controller_discovery(controller_dashboard, sync_pressed);
+        let _ = start_controller_discovery(controller_dashboard, sync_pressed);
     }
     consumed
 }
@@ -2701,19 +2889,22 @@ fn update_controller_dashboard_with_request(
 fn start_controller_discovery(
     dashboard: &mut hbc_rs::controller_dashboard::ControllerDashboard,
     permanent_wii_pairing: bool,
-) -> bool {
-    let diagnostics = wpad_sys::bluetooth_diagnostics();
-    let accepted = if permanent_wii_pairing {
-        wpad_sys::start_pairing() == wpad_sys::WPAD_ERR_NONE as i32
-    } else {
-        diagnostics.searching || wpad_sys::search_bluetooth_hid() == wpad_sys::WPAD_ERR_NONE as i32
-    };
-    dashboard.discovery_requested(accepted, diagnostics.hci_command_failures);
+) -> Result<(), &'static str> {
+    let result = dashboard.request_discovery(|| {
+        let diagnostics = wpad_sys::bluetooth_diagnostics();
+        let accepted = if permanent_wii_pairing {
+            wpad_sys::start_pairing() == wpad_sys::WPAD_ERR_NONE as i32
+        } else {
+            diagnostics.searching || wpad_sys::search_bluetooth_hid() == wpad_sys::WPAD_ERR_NONE as i32
+        };
+        (accepted, bluetooth_scan(diagnostics))
+    });
+    let full = u8::from(dashboard.is_full());
     ogc_system::report(format_args!(
-        "HBC_UI_EVENT v=1 name=controller_discovery accepted={}\n",
-        u8::from(accepted)
+        "HBC_UI_EVENT v=1 name=controller_discovery accepted={} full={full}\n",
+        u8::from(result.is_ok())
     ));
-    accepted
+    result
 }
 
 #[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
@@ -2888,6 +3079,7 @@ fn run_home_overlay(
     deferred_exit: &mut Option<hbc_rs::platform::lifecycle::ExitRequest>,
     remote_result: &mut Option<(u32, Result<String, String>)>,
     dev_clock: &mut hbc_rs::platform::home_dev::Clock,
+    network_transition: bool,
 ) -> Result<hbc_rs::app::Action, String> {
     use hbc_rs::{
         app::Action,
@@ -2941,9 +3133,8 @@ fn run_home_overlay(
         .map_err(|error| format!("Could not open HOME: {error:?}."))?;
     let logical_width = startup.logical_width();
     let ios = String::from(startup.runtime().controller().main_menu_status().0);
-    let network = wiiload::local_ip()
-        .map(|address| format!("{}", core::net::Ipv4Addr::from(address)))
-        .unwrap_or_else(|| String::from("Not initialized"));
+    let mut network_state = (wiiload::assigned_ip(), wiiload::status());
+    let mut network = wiiload::ui_network_status();
     let mut action = Action::None;
     use hbc_rs::controller_dashboard::{
         HomeRosterAction, HomeRosterFocus, LiveControllerTest, LiveTestAction, RemoteDetailsAction,
@@ -2972,7 +3163,6 @@ fn run_home_overlay(
     let mut reported_panel_open = false;
     let mut reported_dev_view = None;
     let mut last_dev_sample = 0;
-    let mut clock_sync = None::<hbc_rs::platform::dev_clock_sync::ClockSync>;
     let mut reported_dev_pause = false;
     let mut face_save = None::<hbc_rs::platform::mii_face_save::FaceSaveJob>;
     let face_save_notice = |overlay: &mut AppHomeOverlay, result: Result<&str, &str>| {
@@ -2987,23 +3177,14 @@ fn run_home_overlay(
     };
     let result = (|| {
         while overlay.is_open() || closing.is_some() {
-            let clock_now_ms = hbc_rs::platform::network_restart::now_ms();
-            if let Some(result) = clock_sync.as_mut().and_then(|sync| sync.poll(clock_now_ms)) {
-                clock_sync = None;
-                let result = result.and_then(|seconds| {
-                    dev_clock
-                        .set_for_session(seconds)
-                        .map_err(|_| "Clock sample could not be applied.")
-                });
-                let notice = match result {
-                    Ok(()) => "Clock synced for this HBC session.",
-                    Err(message) => message,
-                };
-                overlay.set_dev_notice(notice);
-                ogc_system::report(format_args!(
-                    "HBC_UI_EVENT v=1 name=home_clock_sync ok={} notice={notice}\n",
-                    u8::from(result.is_ok())
-                ));
+            dev_clock.poll_sync(hbc_rs::platform::network_restart::now_ms());
+            let latest_network = (wiiload::assigned_ip(), wiiload::status());
+            if latest_network != network_state {
+                network_state = latest_network;
+                network = wiiload::ui_network_status();
+            }
+            if overlay.page() == Page::Dev && let Some(notice) = dev_clock.take_sync_notice() {
+                overlay.set_dev_notice(&notice);
             }
             if face_save.as_ref().is_some_and(|job| job.ready()) {
                 let job = face_save.take().unwrap();
@@ -3398,7 +3579,7 @@ fn run_home_overlay(
                 }
                 HomeRosterAction::Activate(HomeRosterFocus::Scan) => {
                     locate_status = None;
-                    start_controller_discovery(dashboard, false);
+                    let _ = start_controller_discovery(dashboard, false);
                     true
                 }
                 HomeRosterAction::Activate(HomeRosterFocus::Disconnect) => {
@@ -3635,11 +3816,7 @@ fn run_home_overlay(
                             Ok(())
                         }
                         Request::FindRemotes => {
-                            if start_controller_discovery(dashboard, false) {
-                                Ok(())
-                            } else {
-                                Err("Could not start Bluetooth scan.".into())
-                            }
+                            start_controller_discovery(dashboard, false).map_err(Into::into)
                         }
                         Request::DisconnectRemotes => disconnect_home_remotes(),
                         Request::ResetRemoteQueues => {
@@ -3664,20 +3841,15 @@ fn run_home_overlay(
                             }
                         }
                         Request::RefreshClock => {
-                            if hbc_rs::platform::network_scan::in_progress() {
-                                overlay.set_dev_notice("Wait for the current network scan to finish.");
+                            if network_transition {
+                                overlay.set_dev_notice("Wait for the current network operation to finish.");
                                 Ok(())
-                            } else if clock_sync.is_some() {
-                                overlay.set_dev_notice("Still waiting for the time server.");
+                            } else if dev_clock.sync_in_progress() {
                                 Ok(())
                             } else {
-                                match hbc_rs::platform::dev_clock_sync::ClockSync::start(
-                                    now_ms,
-                                    dev_clock.local_seconds(),
-                                ) {
-                                    Ok(sync) => {
-                                        clock_sync = Some(sync);
-                                        overlay.set_dev_notice("Asking the time server...");
+                                match dev_clock.start_sync(now_ms) {
+                                    Ok(()) => {
+                                        overlay.set_dev_notice("Asking a time server...");
                                         Ok(())
                                     }
                                     Err(error) => {
@@ -3858,8 +4030,10 @@ fn run_home_overlay(
                         ios: &ios,
                         network: &network,
                         clock: &clock,
-                        batteries: core::array::from_fn(|channel| {
-                            remotes[channel].then(|| wpad_sys::battery_level(channel as i32))
+                        batteries: dashboard.slots().map(|slot| {
+                            let channel = slot.and_then(hbc_rs::controller_dashboard::wii_remote_channel)?;
+                            remotes[usize::from(channel)]
+                                .then(|| wpad_sys::battery_level(i32::from(channel)))
                         }),
                     },
                     (146 * i32::from(strip_remaining) / 256) as i16,
@@ -4059,10 +4233,28 @@ fn controller_dashboard_scene(
 
 #[cfg(target_arch = "powerpc")]
 fn update_dashboard_discovery(dashboard: &mut hbc_rs::controller_dashboard::ControllerDashboard) {
-    let diagnostics = wpad_sys::bluetooth_diagnostics();
-    dashboard.observe_discovery(
-        diagnostics.searching,
-        diagnostics.hci_command_failures,
-        diagnostics.failed_opcode == Some(ogc_bt_sync::HciOpcode::INQUIRY),
-    );
+    dashboard.observe_discovery(bluetooth_scan(wpad_sys::bluetooth_diagnostics()));
+}
+
+#[cfg(target_arch = "powerpc")]
+fn bluetooth_scan(d: ogc_bt_sync::HostDiagnostics) -> hbc_rs::controller_dashboard::BluetoothScan {
+    use ogc_bt_sync::{HciOpcode, HostStage};
+    hbc_rs::controller_dashboard::BluetoothScan {
+        searching: d.searching,
+        connecting: d.connecting_links != 0,
+        connecting_name: d.connecting_name,
+        connecting_stage: d.connecting_stage,
+        inquiry_failed: matches!(
+            d.failed_opcode,
+            Some(HciOpcode::INQUIRY | HciOpcode::PERIODIC_INQUIRY)
+        ),
+        adapter_failed: d.stage == HostStage::Failed,
+        adapter_error: d.failure,
+        last_connection_failure: d.last_connection_failure,
+        hci_status: d.hci_status,
+        failed_opcode: d.failed_opcode,
+        command_failures: d.hci_command_failures,
+        connection_attempts: d.connection_attempts,
+        ready_connections: d.ready_connections,
+    }
 }

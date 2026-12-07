@@ -108,24 +108,47 @@ impl RestartCheck {
         })
     }
 
+    fn advance_stop<E>(
+        &self,
+        now_ms: u64,
+        poll_stop: impl FnOnce() -> Result<bool, E>,
+    ) -> Option<Result<(), RestartError<E>>> {
+        match poll_stop() {
+            Err(error) => Some(Err(RestartError::Stop(error))),
+            Ok(true) => Some(Ok(())),
+            Ok(false) if now_ms.saturating_sub(self.started_ms) >= self.timeout_ms => {
+                Some(Err(RestartError::CleanupTimedOut))
+            }
+            Ok(false) => None,
+        }
+    }
+
     fn advance<E>(
         &self,
         now_ms: u64,
         poll_stop: impl FnOnce() -> Result<bool, E>,
         start: impl FnOnce() -> Result<(), E>,
     ) -> Option<Result<ConnectionCheck, RestartError<E>>> {
-        match poll_stop() {
-            Err(error) => Some(Err(RestartError::Stop(error))),
-            Ok(true) => Some(
-                start()
-                    .map(|()| ConnectionCheck::new(now_ms))
-                    .map_err(RestartError::Start),
-            ),
-            Ok(false) if now_ms.saturating_sub(self.started_ms) >= self.timeout_ms => {
-                Some(Err(RestartError::CleanupTimedOut))
-            }
-            Ok(false) => None,
+        self.advance_stop(now_ms, poll_stop).map(|stopped| {
+            stopped?;
+            start()
+                .map(|()| ConnectionCheck::new(now_ms))
+                .map_err(RestartError::Start)
+        })
+    }
+
+    #[cfg(target_arch = "powerpc")]
+    pub fn poll_stop_only(
+        &mut self,
+    ) -> Option<Result<(), RestartError<super::wiiload::ReceiverError>>> {
+        if !self.watch_owned {
+            return None;
         }
+        let result = self.advance_stop(now_ms(), super::wiiload::try_reap_restart_stop);
+        if result.is_some() {
+            self.release_watch();
+        }
+        result
     }
 
     #[cfg(target_arch = "powerpc")]

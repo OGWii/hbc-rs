@@ -138,14 +138,18 @@ def main():
                       help='Expect an SD native Mii resource and capture browser/playground/picker')
     parser.add_argument('--mii-motion-source', choices=['sd', 'authored', 'builtin', 'invalid'],
                         help='Check the expected source during --mii-movements')
+    parser.add_argument('--clock-restart-overlap', action='store_true',
+                        help='Verify a delayed test clock request releases its socket before Restart network')
     args = parser.parse_args()
+    if args.clock_restart_overlap and not args.clock_sync:
+        parser.error('--clock-restart-overlap requires --clock-sync')
     if args.mii_motion_source and not args.mii_movements:
         parser.error('--mii-motion-source requires --mii-movements')
     if (os.environ.get('HBC_PRIVATE_NET') != os.readlink('/proc/self/ns/net')
             or [line.split(':', 1)[0].strip()
                 for line in Path('/proc/net/dev').read_text().splitlines()[2:]] != ['lo']):
         parser.error('Run inside the isolated Dolphin network with only loopback')
-    root = Path(__file__).resolve().parents[2]
+    root = Path(os.environ.get('WEETOOLZ_ROOT', Path(__file__).resolve().parents[2]))
     sys.path.insert(0, str(root / 'C-sources/hbc-reborn/tools'))
     import hbc
 
@@ -212,7 +216,7 @@ def main():
              *aspect],
             stdout=log, stderr=log, env=dict(os.environ, XDG_CACHE_HOME=str(out / 'cache')))
         try:
-            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap)
+            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap, args.clock_restart_overlap)
             if hashlib.sha256(args.dol.read_bytes()).hexdigest() != dol_hash:
                 raise RuntimeError('The DOL changed during the probe')
             result['dol_sha256'] = dol_hash
@@ -227,7 +231,7 @@ def main():
             os.close(pipe)
 
 
-def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap):
+def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap, clock_restart_overlap=False):
     def log_text():
         return log_path.read_text(errors='replace')
 
@@ -370,6 +374,7 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
             {'case': 'dev-remote-output-restore', 'success': True, 'result': 0},
         ], 'services': read_services()}
     if clock_sync:
+        wait('name=display_fade direction=in state=complete frames=31')
         def session_clock(expected, picture):
             wait(expected)
             time.sleep(.35)
@@ -380,7 +385,7 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
         # Bound to the private Dolphin guest gateway; no public NTP packets.
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
             peer.bind((ip, 49123))
-            peer.settimeout(8)
+            peer.settimeout(35)
             def reply():
                 request, client = peer.recvfrom(512)
                 if len(request) != 48 or request[0] & 7 != 3:
@@ -397,18 +402,60 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
                 peer.sendto(bad, client)
                 time.sleep(.3)
                 peer.sendto(outbuf, client)
+            if clock_restart_overlap:
+                before = read_services()
+                expect('h', 'name=home_overlay open=1')
+                time.sleep(1.4)
+                expect('lla', 'name=home_dev_view view=Some(Actions)')
+                time.sleep(1.4)
+                expect('rddda', 'name=home_dev_action request=RefreshClock ok=1')
+                packet, _ = peer.recvfrom(512)
+                if len(packet) != 48:
+                    raise RuntimeError('Clock socket never sent its local request')
+                expect('h', 'name=home_overlay open=0')
+                expect('h', 'name=home_overlay open=1')
+                time.sleep(1.4)
+                keys('la')
+                offset = len(log_text())
+                # From About, this drawer uses its existing Restart shortcut.
+                keys('dda')
+                wait('name=network_clock_drain state=waiting action=RestartNetwork', offset)
+                wait('name=network_clock_drain state=released action=RestartNetwork', offset)
+                wait('receiver state changed to Listening', offset)
+                after = read_services()
+                if after['network_starts'] != before['network_starts'] + 1:
+                    raise RuntimeError('Expected exactly one restart after clock release')
+                return {'success': True, 'cases': [{'case': 'clock-restart-overlap',
+                        'success': True}], 'before': before, 'after': after}
             with ThreadPoolExecutor(1) as pool:
                 expect('h', 'name=home_overlay open=1')
+                time.sleep(1.4)  # don't send keys during the HOME strip slide
                 keys('lla')
                 wait('name=home_dev_view view=Some(Actions)')
-                keys('rddd')
+                time.sleep(1.4)  # DEV drawer drops input until its slide settles
                 check = pool.submit(reply)
-                keys('a')
+                start = len(log_text())
+                hbc.send_keys(ip, 'rddda')
+                wait('name=home_dev_action request=RefreshClock ok=1', start, timeout=35)
                 check.result()
                 session_clock('name=home_clock_sync ok=1', 'rust-dev-clock-synced')
                 offset = len(log_text())
                 keys('a')  # no server response on this request
-                wait('name=home_clock_sync ok=0 notice=No time reply.', offset)
+                request, _ = peer.recvfrom(512)
+                if len(request) != 48:
+                    raise RuntimeError('The silent test did not reach the time server')
+                # Close while the server is still silent. Wait for the second
+                # HOME open, not the one from the verified successful request.
+                keys('h')
+                wait('name=home_overlay open=0', offset)
+                if 'name=home_clock_sync ok=0 notice=' in log_text()[offset:]:
+                    raise RuntimeError('HOME exit did not beat the time-server deadline')
+                reopen = len(log_text())
+                keys('h')
+                wait('name=home_overlay open=1', reopen)
+                time.sleep(1.4)
+                keys('lla')
+                wait('name=home_clock_sync ok=0 notice=No time server: time.cloudflare.com: no reply in 3 s', offset, timeout=30)
                 snap('rust-dev-clock-timeout')
             expect('h', 'name=home_overlay open=0')
         return {'success': True,

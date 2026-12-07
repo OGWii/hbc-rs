@@ -1,5 +1,9 @@
 //! HBC controller dashboard state. The application owns scanning and drawing.
 
+use ogc_bt_sync::{
+    BluetoothControllerName, ConnectionFailure, ConnectionFailureDetail, ConnectionStage, Failure,
+    HciOpcode, switch::SwitchSetupError,
+};
 use ogc_controller::{
     Buttons, ControllerConnection, ControllerId, ControllerKind, ControllerRoster,
     ControllerSnapshot, ControllerSource, ControllerState, RosterAction, RosterPlayer,
@@ -8,6 +12,7 @@ use ogc_controller::{
 use crate::app::Input;
 
 pub(crate) const SCAN_BLUETOOTH_LABEL: &str = "Scan Bluetooth";
+pub const CONTROLLER_SLOTS_FULL: &str = "All player slots full. Free a slot to add a controller.";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum HomeRosterFocus {
@@ -380,12 +385,13 @@ pub fn has_locator(player: ogc_controller::RosterPlayer, link: ControllerConnect
     }
 }
 
-#[derive(Default)]
 pub struct ControllerDashboard {
     roster: ControllerRoster,
     connections: [ControllerConnection; 4],
     open: bool,
     discovery: Discovery,
+    connecting_notice: Option<(BluetoothControllerName, alloc::string::String)>,
+    last_named_stage: Option<(BluetoothControllerName, ConnectionStage)>,
     remote_sessions: [Option<(ControllerId, RemoteSession)>; 4],
 }
 
@@ -393,14 +399,63 @@ pub struct ControllerDashboard {
 enum Discovery {
     #[default]
     Idle,
-    Scanning {
-        command_failures: u32,
+    Pending {
+        initial: BluetoothScan,
+        phase: ScanPhase,
     },
-    Ended,
+    Connected,
+    Empty,
+    NotConnected,
+    Diagnostic(alloc::string::String),
     Failed,
 }
 
+#[derive(Clone, Copy)]
+enum ScanPhase {
+    Scanning,
+    Connecting,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct BluetoothScan {
+    pub searching: bool,
+    pub connecting: bool,
+    pub connecting_name: Option<BluetoothControllerName>,
+    pub connecting_stage: Option<ConnectionStage>,
+    pub inquiry_failed: bool,
+    pub adapter_failed: bool,
+    pub adapter_error: Option<Failure>,
+    pub last_connection_failure: Option<ConnectionFailure>,
+    pub hci_status: Option<u8>,
+    pub failed_opcode: Option<HciOpcode>,
+    pub command_failures: u32,
+    pub connection_attempts: u32,
+    pub ready_connections: u32,
+}
+
+impl Default for ControllerDashboard {
+    fn default() -> Self {
+        Self {
+            roster: ControllerRoster::with_automatic_wii_remotes(),
+            connections: Default::default(),
+            open: false,
+            discovery: Discovery::Idle,
+            connecting_notice: None,
+            last_named_stage: None,
+            remote_sessions: [None; 4],
+        }
+    }
+}
+
 impl ControllerDashboard {
+    /// Return the HBC player number for a native WPAD channel, if assigned.
+    pub fn wii_player(&self, channel: u8) -> Option<u8> {
+        self.slots()
+            .iter()
+            .position(|slot| slot.and_then(wii_remote_channel) == Some(channel))
+            .map(|index| index as u8)
+    }
+
     pub fn remote_session(&self, id: ControllerId) -> RemoteSession {
         let ControllerSource::WiiBluetooth(channel) = id.source else {
             return RemoteSession::default();
@@ -427,9 +482,6 @@ impl ControllerDashboard {
 
     pub fn open_panel(&mut self) {
         self.open = true;
-        if !matches!(self.discovery, Discovery::Scanning { .. }) {
-            self.discovery = Discovery::Idle;
-        }
     }
 
     pub fn close_panel(&mut self) {
@@ -448,44 +500,134 @@ impl ControllerDashboard {
         self.slots().iter().all(Option::is_some)
     }
 
-    pub fn status(&self) -> Option<&'static str> {
+    pub fn status(&self) -> Option<&str> {
         if self.is_full() {
-            return Some("All slots in use");
+            return Some(CONTROLLER_SLOTS_FULL);
         }
         match self.discovery {
             Discovery::Idle => None,
-            Discovery::Scanning { .. } => Some("Scanning. Put the controller in pairing mode."),
-            Discovery::Ended => Some("Scan ended"),
+            Discovery::Pending {
+                phase: ScanPhase::Scanning,
+                ..
+            } => Some("Scanning. Put the controller in pairing mode."),
+            Discovery::Pending {
+                phase: ScanPhase::Connecting,
+                ..
+            } => Some(
+                self.connecting_notice
+                    .as_ref()
+                    .map_or("Finishing Bluetooth connection...", |(_, label)| {
+                        label.as_str()
+                    }),
+            ),
+            Discovery::Connected => Some("Bluetooth controller connected."),
+            Discovery::Empty => Some("Scan ended. No new controller connected."),
+            Discovery::NotConnected => Some("Bluetooth connection did not complete."),
             Discovery::Failed => Some("Scan failed. Try again."),
+            Discovery::Diagnostic(ref text) => Some(text),
         }
     }
 
-    pub fn discovery_requested(&mut self, accepted: bool, command_failures: u32) {
-        if accepted && matches!(self.discovery, Discovery::Scanning { .. }) {
+    pub fn request_discovery(
+        &mut self,
+        start: impl FnOnce() -> (bool, BluetoothScan),
+    ) -> Result<(), &'static str> {
+        if self.is_full() {
+            return Err(CONTROLLER_SLOTS_FULL);
+        }
+        let (accepted, initial) = start();
+        self.discovery_requested(accepted, initial);
+        if accepted {
+            Ok(())
+        } else {
+            Err("Could not start Bluetooth scan.")
+        }
+    }
+
+    fn discovery_requested(&mut self, accepted: bool, initial: BluetoothScan) {
+        if accepted && initial.searching && matches!(self.discovery, Discovery::Pending { .. }) {
             return;
         }
+        self.connecting_notice = None;
+        self.last_named_stage = None;
         self.discovery = if accepted {
-            Discovery::Scanning { command_failures }
+            Discovery::Pending {
+                initial,
+                phase: ScanPhase::Scanning,
+            }
         } else {
             Discovery::Failed
         };
     }
 
-    pub fn observe_discovery(
-        &mut self,
-        searching: bool,
-        command_failures: u32,
-        inquiry_failed: bool,
-    ) {
-        if let Discovery::Scanning {
-            command_failures: initial_failures,
-        } = self.discovery
-        {
-            if inquiry_failed && command_failures != initial_failures {
-                self.discovery = Discovery::Failed;
-            } else if !searching {
-                self.discovery = Discovery::Ended;
+    pub fn observe_discovery(&mut self, observed: BluetoothScan) {
+        let Discovery::Pending { initial, .. } = self.discovery else {
+            return;
+        };
+        if let (Some(name), Some(stage)) = (observed.connecting_name, observed.connecting_stage) {
+            self.last_named_stage = Some((name, stage));
+        }
+        let new_failure = observed.last_connection_failure.filter(|failure| {
+            initial.last_connection_failure.map(|old| old.sequence) != Some(failure.sequence)
+        });
+        let inquiry_failed =
+            observed.inquiry_failed && observed.command_failures != initial.command_failures;
+        self.discovery = if observed.adapter_failed || inquiry_failed {
+            if let Some(failure) = new_failure {
+                Discovery::Diagnostic(connection_failure_label(failure))
+            } else if inquiry_failed && let Some(status) = observed.hci_status {
+                Discovery::Diagnostic(alloc::format!(
+                    "Bluetooth scan failed (HCI 0x{status:02X})."
+                ))
+            } else if observed.adapter_failed {
+                match (observed.adapter_error, observed.failed_opcode) {
+                    (Some(Failure::Transport(code)), _) => Discovery::Diagnostic(alloc::format!(
+                        "Bluetooth adapter failed (IOS {code})."
+                    )),
+                    (Some(Failure::Timeout), Some(opcode)) => {
+                        Discovery::Diagnostic(alloc::format!(
+                            "Bluetooth adapter timed out (opcode 0x{:04X}).",
+                            opcode.raw()
+                        ))
+                    }
+                    _ => Discovery::Failed,
+                }
+            } else {
+                Discovery::Failed
             }
+        } else if observed.searching || observed.connecting {
+            // Once the adapter identifies a pending controller, show it even
+            // if the rest of the inquiry is still running.
+            let phase = if observed.searching && observed.connecting_name.is_none() {
+                ScanPhase::Scanning
+            } else {
+                ScanPhase::Connecting
+            };
+            Discovery::Pending { initial, phase }
+        } else if observed.ready_connections != initial.ready_connections {
+            Discovery::Connected
+        } else if let Some(failure) = new_failure {
+            Discovery::Diagnostic(connection_failure_label(failure))
+        } else if let Some((name, stage)) = self.last_named_stage {
+            // The adapter may have reset between samples. Preserve the last
+            // observed stage, without claiming it was a reported failure.
+            Discovery::Diagnostic(uncoded_end_label(name.as_str(), stage))
+        } else if observed.connection_attempts != initial.connection_attempts || initial.connecting
+        {
+            Discovery::NotConnected
+        } else {
+            Discovery::Empty
+        };
+        let name = match self.discovery {
+            Discovery::Pending {
+                phase: ScanPhase::Connecting,
+                ..
+            } => observed.connecting_name,
+            _ => None,
+        };
+        if self.connecting_notice.as_ref().map(|(name, _)| *name) != name {
+            self.connecting_notice =
+                name.map(|name| (name, alloc::format!("Connecting to {}...", name.as_str())));
         }
     }
 
@@ -546,6 +688,87 @@ impl ControllerDashboard {
             }
         }
     }
+}
+
+fn connection_stage_label(stage: ConnectionStage) -> &'static str {
+    match stage {
+        ConnectionStage::BluetoothLink => "Bluetooth link",
+        ConnectionStage::NameLookup => "Name lookup",
+        ConnectionStage::Authentication => "Authentication",
+        ConnectionStage::InputChannels => "Input channels",
+        ConnectionStage::ControllerSetup => "Controller setup",
+    }
+}
+
+fn uncoded_end_label(name: &str, stage: ConnectionStage) -> alloc::string::String {
+    alloc::format!(
+        "{name}: Last step: {} (no code).",
+        connection_stage_label(stage)
+    )
+}
+
+fn connection_failure_label(failure: ConnectionFailure) -> alloc::string::String {
+    let name = failure
+        .name
+        .as_ref()
+        .map_or("Controller", BluetoothControllerName::as_str);
+    if failure.detail == ConnectionFailureDetail::EndedWithoutStatus {
+        return uncoded_end_label(name, failure.stage);
+    }
+    if let Some(trace) = failure.authentication {
+        use ogc_bt_sync::{AuthenticationFailureSource as Source, PairingStep};
+        let source = match trace.source {
+            Source::Request => "Auth request",
+            Source::Reply => "Auth reply",
+            Source::AuthenticationComplete => "Auth done",
+            Source::SimplePairingComplete => "SSP done",
+            Source::Disconnect => "Auth disconnect",
+            Source::Timeout => "Auth timeout",
+        };
+        let step = match trace.step {
+            PairingStep::None => "no prompt",
+            PairingStep::KeyFound => "key found",
+            PairingStep::KeyMissing => "key miss",
+            PairingStep::LegacyPin => "PIN",
+            PairingStep::IoCapabilities => "IO caps",
+            PairingStep::Confirmation => "confirm",
+            PairingStep::KeyReceived => "new key",
+        };
+        let mode = if trace.simple_pairing { "on" } else { "off" };
+        return match failure.detail {
+            ConnectionFailureDetail::Hci(code) => {
+                alloc::format!("{name}: {source} 0x{code:02X}, {step}, SSP {mode}.")
+            }
+            _ => alloc::format!("{name}: {source}, {step}, SSP {mode}."),
+        };
+    }
+    let stage = connection_stage_label(failure.stage);
+    let detail = match failure.detail {
+        ConnectionFailureDetail::Hci(code) => alloc::format!("HCI 0x{code:02X}"),
+        ConnectionFailureDetail::DuplicateLink(source) => {
+            let step = match source {
+                ogc_bt_sync::DuplicateLinkSource::Create => "Create",
+                ogc_bt_sync::DuplicateLinkSource::Accept => "Accept",
+                ogc_bt_sync::DuplicateLinkSource::Complete => "Complete",
+            };
+            alloc::format!("{step}, HCI 0x0B")
+        }
+        ConnectionFailureDetail::L2capOpen(code) => alloc::format!("L2CAP open 0x{code:04X}"),
+        ConnectionFailureDetail::L2capConfig(code) => alloc::format!("L2CAP config 0x{code:04X}"),
+        ConnectionFailureDetail::Timeout => "no reply".into(),
+        ConnectionFailureDetail::InvalidReply => "invalid reply".into(),
+        ConnectionFailureDetail::EndedWithoutStatus => unreachable!(),
+        ConnectionFailureDetail::NotWiiRemote => "not a Wii Remote".into(),
+        ConnectionFailureDetail::Setup(error) => match error {
+            SwitchSetupError::InvalidCalibration => "invalid stick calibration",
+            SwitchSetupError::NegativeAck => "command rejected",
+            SwitchSetupError::MalformedAck => "invalid reply",
+            SwitchSetupError::RetryLimit => "retry limit",
+            _ => "unexpected setup state",
+        }
+        .into(),
+    };
+    alloc::format!("{name}: {stage} failed ({detail}).")
 }
 
 fn opens_dashboard(snapshot: &ControllerSnapshot) -> bool {
@@ -842,7 +1065,17 @@ mod tests {
             dashboard.update_roster(full, false, false, true),
             (true, false)
         );
-        assert_eq!(dashboard.status(), Some("All slots in use"));
+        // A radio link or an older scan result cannot supersede roster capacity.
+        dashboard.discovery = Discovery::Connected;
+        assert_eq!(dashboard.status(), Some(CONTROLLER_SLOTS_FULL));
+        assert_eq!(
+            dashboard.request_discovery(|| panic!("do not submit an inquiry when full")),
+            Err(CONTROLLER_SLOTS_FULL)
+        );
+        assert!(dashboard.slots().iter().enumerate().all(|(port, player)| {
+            player.is_some_and(|player| player.id.source == ControllerSource::GameCube(port as u8))
+        }));
+        dashboard.discovery = Discovery::Idle;
 
         let open = [0, 2, 3].into_iter().map(pad);
         assert_eq!(
@@ -852,31 +1085,172 @@ mod tests {
         assert_eq!(dashboard.status(), None);
         assert!(dashboard.slots()[1].is_none());
         assert_eq!(
+            dashboard.request_discovery(|| (true, BluetoothScan::default())),
+            Ok(())
+        );
+        assert_eq!(
             dashboard.slots()[2].unwrap().id.source,
             ControllerSource::GameCube(2)
         );
     }
 
     #[test]
-    fn discovery_status_tracks_backend_state() {
+    fn full_gamecube_roster_rejects_remote_and_bluetooth_join_without_eviction() {
         let mut dashboard = ControllerDashboard::default();
-        dashboard.observe_discovery(true, 3, false);
-        dashboard.observe_discovery(false, 3, false);
-        assert_eq!(dashboard.status(), None);
+        dashboard.open_panel();
+        let empty = Buttons::empty();
+        let pads = (0..4).map(|port| controller(ControllerSource::GameCube(port), empty, empty));
+        let remote = controller(ControllerSource::WiiBluetooth(0), empty, empty);
+        let chord = Buttons::L | Buttons::R;
+        let gamepad = ControllerState {
+            kind: ControllerKind::SwitchPro,
+            ..controller(ControllerSource::BluetoothHid(4), chord, chord)
+        };
+        let identify = |state: ControllerState| {
+            (
+                ControllerId {
+                    source: state.source,
+                    generation: 1,
+                },
+                state,
+            )
+        };
+        dashboard.update_roster(
+            pads.clone().chain([remote, gamepad]).map(identify),
+            false,
+            false,
+            true,
+        );
+        assert_eq!(dashboard.status(), Some(CONTROLLER_SLOTS_FULL));
+        for (port, slot) in dashboard.slots().iter().enumerate() {
+            assert_eq!(
+                slot.unwrap().id.source,
+                ControllerSource::GameCube(port as u8)
+            );
+        }
+        assert_eq!(dashboard.wii_player(0), None);
 
-        dashboard.discovery_requested(true, 3);
-        dashboard.observe_discovery(true, 3, true);
+        dashboard.update_roster(
+            pads.take(3).chain([remote, gamepad]).map(identify),
+            false,
+            false,
+            true,
+        );
+        assert_eq!(dashboard.wii_player(0), Some(3));
+    }
+
+    #[test]
+    fn retains_last_named_step_when_adapter_drops_the_link_without_a_code() {
+        let mut dashboard = ControllerDashboard::default();
+        let start = BluetoothScan::default();
+        dashboard.request_discovery(|| (true, start)).unwrap();
+        dashboard.observe_discovery(BluetoothScan {
+            connecting: true,
+            connecting_name: BluetoothControllerName::from_reported_name(b"Joy-Con (R)"),
+            connecting_stage: Some(ConnectionStage::InputChannels),
+            ..start
+        });
+        dashboard.observe_discovery(start);
+        assert_eq!(
+            dashboard.status(),
+            Some("Joy-Con (R): Last step: Input channels (no code).")
+        );
+        dashboard.request_discovery(|| (true, start)).unwrap();
+        dashboard.observe_discovery(start);
+        assert_eq!(
+            dashboard.status(),
+            Some("Scan ended. No new controller connected.")
+        );
+    }
+
+    #[test]
+    fn shows_the_reported_name_while_pairing_even_if_inquiry_is_active() {
+        let mut dashboard = ControllerDashboard::default();
+        let initial = BluetoothScan::default();
+        dashboard.discovery_requested(true, initial);
+        dashboard.observe_discovery(BluetoothScan {
+            searching: true,
+            connecting: true,
+            connecting_name: BluetoothControllerName::from_reported_name(b"Joy-Con (L)"),
+            connection_attempts: 1,
+            ..initial
+        });
+        assert_eq!(dashboard.status(), Some("Connecting to Joy-Con (L)..."));
+        dashboard.observe_discovery(BluetoothScan {
+            connecting: true,
+            connection_attempts: 2,
+            ..initial
+        });
+        assert_eq!(
+            dashboard.status(),
+            Some("Finishing Bluetooth connection...")
+        );
+        dashboard.observe_discovery(BluetoothScan {
+            connection_attempts: 2,
+            ..initial
+        });
+        assert_eq!(
+            dashboard.status(),
+            Some("Bluetooth connection did not complete.")
+        );
+    }
+
+    #[test]
+    fn discovery_reports_empty_failed_and_connected_without_erasing_the_result() {
+        let mut dashboard = ControllerDashboard::default();
+        let sample = BluetoothScan::default();
+        dashboard.observe_discovery(sample);
+        assert_eq!(dashboard.status(), None);
+        dashboard.discovery_requested(true, sample);
         assert_eq!(
             dashboard.status(),
             Some("Scanning. Put the controller in pairing mode.")
         );
-        dashboard.observe_discovery(false, 3, true);
-        assert_eq!(dashboard.status(), Some("Scan ended"));
+        dashboard.observe_discovery(sample);
+        dashboard.close_panel();
+        dashboard.open_panel();
+        assert_eq!(
+            dashboard.status(),
+            Some("Scan ended. No new controller connected.")
+        );
 
-        dashboard.discovery_requested(true, 3);
-        dashboard.observe_discovery(true, 4, true);
+        dashboard.discovery_requested(true, sample);
+        dashboard.observe_discovery(BluetoothScan {
+            inquiry_failed: true,
+            command_failures: 1,
+            ..sample
+        });
         assert_eq!(dashboard.status(), Some("Scan failed. Try again."));
-        dashboard.discovery_requested(false, 4);
+        dashboard.discovery_requested(false, sample);
         assert_eq!(dashboard.status(), Some("Scan failed. Try again."));
+
+        dashboard.discovery_requested(true, sample);
+        let connecting = BluetoothScan {
+            connecting: true,
+            connection_attempts: 1,
+            ..sample
+        };
+        dashboard.observe_discovery(connecting);
+        assert_eq!(
+            dashboard.status(),
+            Some("Finishing Bluetooth connection...")
+        );
+        dashboard.observe_discovery(BluetoothScan {
+            connecting: false,
+            ..connecting
+        });
+        assert_eq!(
+            dashboard.status(),
+            Some("Bluetooth connection did not complete.")
+        );
+
+        dashboard.discovery_requested(true, sample);
+        dashboard.observe_discovery(connecting);
+        dashboard.observe_discovery(BluetoothScan {
+            connecting: false,
+            ready_connections: 1,
+            ..connecting
+        });
+        assert_eq!(dashboard.status(), Some("Bluetooth controller connected."));
     }
 }

@@ -3,7 +3,7 @@
 //! The listener owns its network handles on an LWP worker. The main loop can
 //! read status or take a completed payload without waiting for network I/O.
 
-use alloc::vec::Vec;
+use alloc::{format, string::String, vec::Vec};
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::sync::atomic::{
@@ -700,8 +700,13 @@ pub fn local_ip() -> Option<[u8; 4]> {
     ) {
         return None;
     }
+    assigned_ip()
+}
+
+/// Address and receiver readiness are distinct. This is the most recent
+/// assignment for the live stack, not a ping or proof of Wiiload reachability.
+pub fn assigned_ip() -> Option<[u8; 4]> {
     // Never make a synchronous IOS request from the UI for the status label.
-    // The receiver obtains its address on its own thread before listening.
     if SHARED.is_stopped() {
         return None;
     }
@@ -715,6 +720,23 @@ pub fn local_ip() -> Option<[u8; 4]> {
         network::ip4_addr3(address) as u8,
         network::ip4_addr4(address) as u8,
     ])
+}
+
+pub fn ui_network_status() -> String {
+    let address = assigned_ip().map(core::net::Ipv4Addr::from);
+    let receiver = match status() {
+        ReceiverStatus::Listening => "listening",
+        ReceiverStatus::Receiving => "receiving",
+        ReceiverStatus::PayloadReady => "upload ready",
+        ReceiverStatus::Starting => "starting",
+        ReceiverStatus::NetworkUnavailable | ReceiverStatus::ListenerError
+        | ReceiverStatus::CleanupError => "unavailable",
+        _ => "not listening",
+    };
+    match address {
+        Some(address) => format!("IP {address} | Wiiload {receiver}"),
+        None => format!("No IP | Wiiload {receiver}"),
+    }
 }
 
 /// Take ownership of one completed upload. The worker can publish another after this call.
@@ -950,6 +972,8 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
             StartupNetwork::Ready => unreachable!(),
         };
     }
+    let local_ip = network::get_host_ip();
+    LISTENER_IP.store(local_ip, Ordering::Release);
     let listener = match create_listener() {
         Ok(listener) => listener,
         Err(error) => {
@@ -996,8 +1020,6 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
                 None
             }
         };
-    let local_ip = network::get_host_ip();
-    LISTENER_IP.store(local_ip, Ordering::Release);
     let gecko_present = usbgecko::is_gecko_alive(USBGECKO_CHANNEL) != 0;
     if gecko_present {
         usbgecko::flush(USBGECKO_CHANNEL);

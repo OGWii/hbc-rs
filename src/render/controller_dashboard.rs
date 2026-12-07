@@ -109,6 +109,15 @@ pub fn draw_controller_roster_panel(
         ],
     );
     label(frame, left_column, y + 6.0, "Controllers", 1.5, WHITE);
+    label(
+        frame,
+        right_column,
+        y + 7.0,
+        "BT trace 5 + Net",
+        0.85,
+        ROSTER_MUTED,
+    );
+
     for (index, slot) in dashboard.slots().iter().enumerate() {
         let left = [left_column, right_column][index % 2];
         let top = y + CARD_Y + (index / 2) as f32 * CARD_STEP;
@@ -210,7 +219,11 @@ pub fn draw_controller_roster_panel(
 
     draw_controller_pairing_help(frame, right_column, y + TOOL_Y);
     for (target, value, enabled) in [
-        (HomeRosterFocus::Scan, SCAN_BLUETOOTH_LABEL, true),
+        (
+            HomeRosterFocus::Scan,
+            SCAN_BLUETOOTH_LABEL,
+            !dashboard.is_full(),
+        ),
         (
             HomeRosterFocus::Disconnect,
             "Disconnect remotes",
@@ -225,7 +238,12 @@ pub fn draw_controller_roster_panel(
             enabled,
         );
     }
-    if let Some(status) = status.or_else(|| dashboard.status()) {
+    let status = if dashboard.is_full() {
+        dashboard.status()
+    } else {
+        status.or_else(|| dashboard.status())
+    };
+    if let Some(status) = status {
         label(frame, left_column, y + STATUS_Y, status, 1.0, PALE);
     }
     label(
@@ -935,6 +953,96 @@ fn silhouette(
 #[cfg(test)]
 mod overlay_tests {
     use super::*;
+
+    #[test]
+    fn home_roster_renders_the_current_failure_code_and_not_a_previous_connection() {
+        use crate::controller_dashboard::BluetoothScan;
+        use ogc_bt_sync::{
+            AuthenticationFailureSource, AuthenticationTrace, BluetoothControllerName,
+            ConnectionFailure, ConnectionFailureDetail, ConnectionStage, PairingStep,
+        };
+
+        let mut dashboard = ControllerDashboard::default();
+        let trace = ConnectionFailure {
+            sequence: 4,
+            name: BluetoothControllerName::from_reported_name(b"Joy-Con (R)"),
+            stage: ConnectionStage::Authentication,
+            detail: ConnectionFailureDetail::Hci(5),
+            authentication: Some(AuthenticationTrace {
+                source: AuthenticationFailureSource::AuthenticationComplete,
+                step: PairingStep::LegacyPin,
+                simple_pairing: false,
+            }),
+        };
+        let start = BluetoothScan::default();
+        let failed = BluetoothScan {
+            last_connection_failure: Some(trace),
+            connection_attempts: 1,
+            ..start
+        };
+        dashboard.request_discovery(|| (true, start)).unwrap();
+        dashboard.observe_discovery(failed);
+        let mut frame = Frame {
+            logical_width: 640,
+            text_file: Some("droidbold.ttf".into()),
+            ..Frame::default()
+        };
+        draw_controller_roster_panel(
+            &mut frame,
+            &dashboard,
+            HomeRosterFocus::Scan,
+            &[false; 4],
+            None,
+        );
+        assert!(
+            frame
+                .text_runs
+                .iter()
+                .any(|run| run.value == "Joy-Con (R): Auth done 0x05, PIN, SSP off.")
+        );
+
+        dashboard.request_discovery(|| (true, failed)).unwrap();
+        dashboard.observe_discovery(failed);
+        assert_eq!(
+            dashboard.status(),
+            Some("Scan ended. No new controller connected.")
+        );
+    }
+
+    #[test]
+    fn home_roster_renders_the_named_connection_notice() {
+        use crate::controller_dashboard::BluetoothScan;
+        use ogc_bt_sync::BluetoothControllerName;
+
+        let mut dashboard = ControllerDashboard::default();
+        dashboard
+            .request_discovery(|| (true, BluetoothScan::default()))
+            .unwrap();
+        dashboard.observe_discovery(BluetoothScan {
+            searching: true,
+            connecting: true,
+            connecting_name: BluetoothControllerName::from_reported_name(b"Joy-Con (R)"),
+            ..BluetoothScan::default()
+        });
+        let mut frame = Frame {
+            logical_width: 640,
+            text_file: Some("droidbold.ttf".into()),
+            ..Frame::default()
+        };
+        draw_controller_roster_panel(
+            &mut frame,
+            &dashboard,
+            HomeRosterFocus::Scan,
+            &[false; 4],
+            None,
+        );
+        assert!(
+            frame
+                .text_runs
+                .iter()
+                .any(|run| run.value == "Connecting to Joy-Con (R)...")
+        );
+    }
 
     #[test]
     fn disconnected_input_test_shows_back_without_live_or_speaker_controls() {
