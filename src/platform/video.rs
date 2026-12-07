@@ -12,6 +12,14 @@ static TRACE_FIRST_PRESENT: core::sync::atomic::AtomicBool =
 /// Maximum time to wait for each initial frame retrace without blocking forever.
 pub const STARTUP_RETRACE_TIMEOUT_US: u64 = 1_000_000;
 
+#[repr(align(32))]
+struct FifoStorage([u8; ogc_gx::GX_FIFO_DEFAULT_SIZE as usize]);
+
+// Reborn observed intermittent real-Wii stalls with a MEM2 command FIFO.
+// The Wii DOL linker puts this static in MEM1 .bss. The allocator and XFB
+// arena lie beyond the loaded DOL, so neither can reuse these bytes.
+static mut GX_FIFO_STORAGE: FifoStorage = FifoStorage([0; ogc_gx::GX_FIFO_DEFAULT_SIZE as usize]);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FramebufferInfo {
     pub width: u16,
@@ -69,7 +77,7 @@ impl DisplaySnapshot {
 
 /// Owns the VI framebuffer and the GX FIFO for the lifetime of the display.
 pub struct VideoSystem {
-    _fifo: ogc_gx::GxFifo,
+    _fifo: core::ptr::NonNull<ogc_gx::GxFifoObj>,
     draw_state: DrawState,
     native_mii: core::cell::RefCell<Option<super::mii_native::Renderer>>,
     config: ogc_gx::FrameConfig,
@@ -259,9 +267,14 @@ impl VideoSystem {
         ogc_video::flush();
     }
 
-    /// Wait for one VI retrace before drawing the next frame.
-    pub fn wait_vsync(&self) {
-        ogc_video::wait_vsync();
+    /// Once the first XFB is queued, wait for its next scanout boundary.
+    pub fn wait_for_scanout(&self) -> Result<(), VideoError> {
+        if wait_for_retrace() {
+            Ok(())
+        } else {
+            report_wait_failure("post_copy_vi");
+            Err(VideoError::ViPostCopyRetraceTimeout)
+        }
     }
 
     /// Configure direct-color 2D drawing in pixel coordinates with a y-down axis.
@@ -475,6 +488,7 @@ impl VideoSystem {
             if trace {
                 super::diagnostics::mark("GX DRAW WAIT FAILED");
             }
+            report_wait_failure("draw_gx");
             return Err(VideoError::GxDrawTimeout);
         }
         #[cfg(feature = "startup-diagnostics")]
@@ -492,30 +506,21 @@ impl VideoSystem {
             super::diagnostics::mark("GX DRAW WAIT DONE");
             super::diagnostics::mark("VI RETRACE WAIT START");
         }
-        if trace || cfg!(feature = "startup-diagnostics") {
-            #[cfg(feature = "startup-diagnostics")]
-            {
-                if trace {
-                    super::diagnostics::mark("VI RETRACE POLL START");
-                }
-                super::diagnostics::runtime_stage(8192, "PRESENT VI WAIT START");
+        #[cfg(feature = "startup-diagnostics")]
+        super::diagnostics::runtime_stage(8192, "PRESENT VI WAIT START");
+        if !wait_for_retrace() {
+            if trace {
+                ogc_system::report(format_args!("HBC: first pre-copy VI retrace timed out\n"));
             }
-            if !ogc_video::wait_vsync_timeout_us(STARTUP_RETRACE_TIMEOUT_US) {
-                if trace {
-                    ogc_system::report(format_args!("HBC: first pre-copy VI retrace timed out\n"));
-                }
-                return Err(VideoError::ViRetraceTimeout);
+            report_wait_failure("pre_copy_vi");
+            return Err(VideoError::ViRetraceTimeout);
+        }
+        #[cfg(feature = "startup-diagnostics")]
+        {
+            if trace {
+                super::diagnostics::mark("VI POLL RETRACE SEEN");
             }
-            #[cfg(feature = "startup-diagnostics")]
-            {
-                if trace {
-                    super::diagnostics::mark("VI POLL RETRACE SEEN");
-                }
-                super::diagnostics::runtime_stage(16384, "PRESENT VI WAIT DONE");
-            }
-        } else {
-            // Keep normal steady-state pacing on the interrupt wait queue.
-            self.wait_vsync();
+            super::diagnostics::runtime_stage(16384, "PRESENT VI WAIT DONE");
         }
         if trace {
             ogc_system::report(format_args!("HBC: first VI retrace wait complete\n"));
@@ -541,7 +546,8 @@ impl VideoSystem {
             if trace {
                 super::diagnostics::mark("GX COPY WAIT FAILED");
             }
-            return Err(VideoError::GxDrawTimeout);
+            report_wait_failure("copy_gx");
+            return Err(VideoError::GxCopyTimeout);
         }
         if trace {
             ogc_system::report(format_args!("HBC: first XFB copy wait complete\n"));
@@ -585,9 +591,12 @@ pub enum VideoError {
     NoPreferredMode,
     FramebufferAllocationFailed,
     InvalidFrameConfig,
-    GxFifo(ogc_gx::GxFifoError),
+    InvalidMem1Fifo,
+    GxFifoInitializationFailed,
     GxDrawTimeout,
+    GxCopyTimeout,
     ViRetraceTimeout,
+    ViPostCopyRetraceTimeout,
     ViConfigureRetraceTimeout,
     ViSettleRetraceTimeout,
     InvalidCaptureDimensions,
@@ -790,8 +799,6 @@ fn initialize_gx(vi: PreparedVi) -> Result<VideoSystem, VideoError> {
         framebuffer,
         byte_len,
     } = vi;
-    // GX uses the low arena2 boundary for its FIFO. The HBC allocator reserves
-    // its heap first, so this FIFO cannot overlap Rust allocations.
     #[cfg(feature = "startup-diagnostics")]
     super::diagnostics::mark("GX FIFO START");
     // Reborn aborts the previous GX frame before GX_Init. HBC launches this
@@ -801,7 +808,23 @@ fn initialize_gx(vi: PreparedVi) -> Result<VideoSystem, VideoError> {
     ogc_gx::abort_frame();
     #[cfg(feature = "startup-diagnostics")]
     super::diagnostics::mark("GX ABORT COMPLETE");
-    let fifo = unsafe { ogc_gx::GxFifo::initialize_default_mem2() }.map_err(VideoError::GxFifo)?;
+    let storage = &raw mut GX_FIFO_STORAGE;
+    // SAFETY: This only computes the field address; no reference to the
+    // static is created. GX has exclusive access after its one-time init.
+    let base = unsafe { &raw mut (*storage).0 }.cast::<core::ffi::c_void>();
+    let size = ogc_gx::GX_FIFO_DEFAULT_SIZE;
+    if !super::video_mode::valid_mem1_fifo(base as usize, size as usize) {
+        return Err(VideoError::InvalidMem1Fifo);
+    }
+    // The startup BSS clear can leave dirty cached lines. Flush before
+    // enabling the write gather pipe, so later writeback cannot erase commands.
+    unsafe { ogc_cache::dc_flush_range(base.cast_const(), size) };
+    let fifo = core::ptr::NonNull::new(unsafe { ogc_gx::init(base, size) })
+        .ok_or(VideoError::GxFifoInitializationFailed)?;
+    ogc_system::report(format_args!(
+        "HBC_UI_EVENT v=1 name=gx_fifo region=mem1 base={base:p} bytes={size} producer={}\n",
+        ogc_gx::get_current_gx_thread(),
+    ));
     #[cfg(feature = "startup-diagnostics")]
     super::diagnostics::mark_fp_state("FP AFTER GX FIFO ON", "FP AFTER GX FIFO OFF");
     let config =
@@ -917,11 +940,51 @@ unsafe fn wii_mmio_write32(address: u32, value: u32) {
     unsafe { core::arch::asm!("eieio", options(nostack, preserves_flags)) };
 }
 
-/// Hide the display before shutdown, following HBC's video teardown sequence.
+/// Wait without depending on an unbounded VI queue sleep. Yield a short
+/// interval between polls so storage, networking and IOS worker threads can run.
+fn wait_for_retrace() -> bool {
+    let ticks = ogc_lwp::sys::TICKS_PER_SECOND;
+    super::video_mode::wait_for_counter_advance(
+        ogc_video::retrace_count,
+        ogc_lwp::sys::now_ticks,
+        || ogc_lwp::sys::sleep_ticks(ticks / 1_000),
+        ticks * STARTUP_RETRACE_TIMEOUT_US / 1_000_000,
+    )
+}
+
+fn report_wait_failure(stage: &str) {
+    let gx = ogc_gx::pipeline_snapshot();
+    let vi = ogc_video::read_register_snapshot();
+    ogc_system::report(format_args!(
+        "HBC_UI_EVENT v=1 name=video_wait_timeout stage={stage} retraces={} black_requested={} gx={gx:x?} vi={vi:x?}\n",
+        ogc_video::retrace_count(),
+        ogc_video::snapshot().black,
+    ));
+}
+
+/// Quiesce the GX command processor before a successor overwrites our MEM1
+/// FIFO, then hide the display. A lost VI interrupt must not strand the system
+/// at a black screen before reset or application transfer.
 pub fn shutdown() {
+    if !ogc_gx::abort_frame_with_status() {
+        ogc_system::report(format_args!(
+            "HBC: GX pixel engine quiet wait expired before abort\n"
+        ));
+    }
+    // SAFETY: No GX producer may resume after shutdown. Null disables CP
+    // reads and unlinks the CPU FIFO, even if the last PE command timed out.
+    unsafe { ogc_gx::set_gp_fifo(core::ptr::null_mut()) };
+    ogc_cache::sync();
+    ogc_system::report(format_args!(
+        "HBC_UI_EVENT v=1 name=gx_shutdown cp_control={:04x}\n",
+        ogc_gx::pipeline_snapshot().cp_control,
+    ));
     ogc_video::set_black(true);
     ogc_video::flush();
     for _ in 0..4 {
-        ogc_video::wait_vsync();
+        if !wait_for_retrace() {
+            report_wait_failure("shutdown_vi");
+            break;
+        }
     }
 }

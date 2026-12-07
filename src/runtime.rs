@@ -574,8 +574,16 @@ impl AppRuntime {
             frame.held.retain(|input| !is_repeatable(*input));
         }
         let screen_before = self.controller.screen;
+        let layout_before = self.controller.browser_layout();
+        let page_before = self.controller.page_start();
         let mut actions = self.update(frame);
-        if self.controller.screen != screen_before {
+        // The target was hit-tested against the old frame. A stationary IR
+        // pointer over an app must not undo a button-driven page change.
+        if self.controller.screen != screen_before
+            || (screen_before == Screen::Browser
+                && (self.controller.page_start() != page_before
+                    || self.controller.browser_layout() != layout_before))
+        {
             return actions;
         }
         actions.extend(self.update_pointer_frame(target, pointer_y, pointer_pressed, pointer_held));
@@ -635,6 +643,46 @@ mod tests {
             has_icon: false,
             metadata: None,
         }
+    }
+
+    #[test]
+    fn stationary_pointer_does_not_undo_button_paging_or_reuse_old_grid_target() {
+        let mut runtime = AppRuntime::default();
+        runtime.replace_catalog(
+            (0..20)
+                .map(|index| app(&format!("app-{index:02}")))
+                .collect(),
+        );
+        let mut next = InputFrame {
+            pressed: vec![Input::NextPage],
+            ..InputFrame::default()
+        };
+        assert_eq!(
+            runtime.update_frame_with_pointer(
+                &mut next,
+                Some(PointerTarget::App(2)),
+                Some(220),
+                false,
+                false
+            ),
+            vec![Action::NextPage],
+        );
+        assert_eq!(runtime.controller().page_start(), 5);
+        assert_eq!(runtime.controller().selected_index(), 5);
+
+        let mut toggle = InputFrame {
+            pressed: vec![Input::ToggleBrowseMode],
+            ..InputFrame::default()
+        };
+        runtime.update_frame_with_pointer(
+            &mut toggle,
+            Some(PointerTarget::App(8)),
+            Some(220),
+            false,
+            false,
+        );
+        assert_eq!(runtime.controller().browser_layout().columns, 3);
+        assert_eq!(runtime.controller().selected_index(), 5);
     }
 
     #[test]

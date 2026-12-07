@@ -182,8 +182,8 @@ def main():
         )
     if not (args.remote_reset or args.mii_carry or args.wii_ir or args.network_scan):
         ini.write_text(ini.read_text().replace('Wiimote1 = 1', 'Wiimote1 = 0'))
-    if args.network_scan:
-        # Use the Remote's buttons after the socket receiver has stopped.
+    if args.network_scan or args.debugger:
+        # Exercise button focus, not the emulated IR cursor's hit target.
         remote_config = config / 'WiimoteNew.ini'
         with remote_config.open('a') as config_file:
             config_file.write('IR/Hide = 1\n')

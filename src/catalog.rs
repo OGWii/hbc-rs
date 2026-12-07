@@ -6,6 +6,40 @@ use core::cmp::Ordering;
 
 pub const MAX_APP_ENTRIES: usize = 1024;
 
+// Directory work can otherwise be unbounded even if no app passes filtering.
+// Count all entries, not just candidate folders, and honor the smaller app cap.
+const MAX_SCANNED_DIRECTORY_ENTRIES: usize = 8 * MAX_APP_ENTRIES;
+const MAX_SCANNED_METADATA_BYTES: usize = 8 * 1024 * 1024;
+const MAX_RETAINED_METADATA_BYTES: usize = 2 * 1024 * 1024;
+const MAX_METADATA_FILE_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone, Copy)]
+struct ScanLimits {
+    directory_entries: usize,
+    metadata_input: usize,
+    metadata_heap: usize,
+}
+
+fn metadata_heap_size(metadata: &AppMetadata) -> usize {
+    [
+        &metadata.name,
+        &metadata.author,
+        &metadata.version,
+        &metadata.short_description,
+        &metadata.long_description,
+    ]
+    .into_iter()
+    .filter_map(Option::as_ref)
+    .chain(metadata.arguments.iter())
+    .fold(
+        metadata
+            .arguments
+            .capacity()
+            .saturating_mul(core::mem::size_of::<String>()),
+        |total, string| total.saturating_add(string.capacity()),
+    )
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AppKind {
     Elf,
@@ -65,65 +99,82 @@ pub enum ScanError<E> {
 /// Read app folders below `apps_root` and create catalog entries.
 ///
 /// Missing or invalid optional metadata and icons do not hide a valid app.
+/// At a directory or aggregate metadata limit, return the complete prefix
+/// already scanned rather than retaining partial entries or launch metadata.
 pub fn scan_apps<S: CatalogStorage>(
     storage: &mut S,
     apps_root: &str,
     max_executable_size: u64,
     max_theme_size: u64,
 ) -> Result<Vec<AppEntry>, ScanError<S::Error>> {
+    scan_apps_with_limits(
+        storage,
+        apps_root,
+        max_executable_size,
+        max_theme_size,
+        ScanLimits {
+            directory_entries: MAX_SCANNED_DIRECTORY_ENTRIES,
+            metadata_input: MAX_SCANNED_METADATA_BYTES,
+            metadata_heap: MAX_RETAINED_METADATA_BYTES,
+        },
+    )
+}
+
+fn scan_apps_with_limits<S: CatalogStorage>(
+    storage: &mut S,
+    apps_root: &str,
+    max_executable_size: u64,
+    max_theme_size: u64,
+    mut limits: ScanLimits,
+) -> Result<Vec<AppEntry>, ScanError<S::Error>> {
     storage
         .open_dir(apps_root)
         .map_err(ScanError::AppDirectory)?;
     let result = (|| {
         let mut apps = Vec::new();
-        while let Some(folder) = storage.next_dir_entry().map_err(ScanError::AppDirectory)? {
+        for _ in 0..limits.directory_entries {
+            let Some(folder) = storage.next_dir_entry().map_err(ScanError::AppDirectory)? else {
+                break;
+            };
             if !folder.is_directory || !valid_folder_name(&folder.name) {
                 continue;
             }
             let folder_path = join_path(apps_root, &folder.name);
-            let candidates = [
-                ("boot.elf", AppKind::Elf, max_executable_size),
-                ("boot.dol", AppKind::Dol, max_executable_size),
-                (
-                    "theme.zip",
-                    AppKind::Theme,
-                    core::cmp::min(max_executable_size, max_theme_size),
-                ),
-            ];
-            let mut selected = None;
-            for (name, kind, limit) in &candidates {
-                let path = join_path(&folder_path, name);
-                if let Some(size) =
-                    storage
-                        .file_size(&path)
-                        .map_err(|source| ScanError::Storage {
-                            path: path.clone(),
-                            source,
-                        })?
-                {
-                    selected = Some((*kind, size, *limit));
-                    break;
-                }
-            }
-            let Some((kind, size, limit)) = selected else {
+            let Some((kind, size)) =
+                probe_app_binary(storage, &folder_path, max_executable_size, max_theme_size)?
+            else {
                 continue;
             };
-            if size == 0 || size > limit {
-                continue;
-            }
 
             let meta_path = join_path(&folder_path, "meta.xml");
-            let metadata = storage
-                .read_file(&meta_path, 1024 * 1024)
+            let raw_metadata = storage
+                .read_file(&meta_path, MAX_METADATA_FILE_BYTES)
                 .map_err(|source| ScanError::Storage {
                     path: meta_path,
                     source,
-                })?
-                .and_then(|bytes| {
-                    core::str::from_utf8(&bytes)
-                        .ok()
-                        .and_then(|xml| crate::metadata::parse_app_xml(xml).ok())
-                });
+                })?;
+            let metadata = if let Some(bytes) = raw_metadata {
+                // Return only complete entries when the scan budget is spent.
+                // Never drop just this app's metadata: it can carry launch flags.
+                let Some(input_left) = limits.metadata_input.checked_sub(bytes.len()) else {
+                    break;
+                };
+                limits.metadata_input = input_left;
+                core::str::from_utf8(&bytes)
+                    .ok()
+                    .and_then(|xml| crate::metadata::parse_app_xml(xml).ok())
+            } else {
+                None
+            };
+            if let Some(metadata) = &metadata {
+                let Some(heap_left) = limits
+                    .metadata_heap
+                    .checked_sub(metadata_heap_size(metadata))
+                else {
+                    break;
+                };
+                limits.metadata_heap = heap_left;
+            }
             let icon_path = join_path(&folder_path, "icon.png");
             let has_icon = storage
                 .read_file(&icon_path, crate::png::HBC_APP_ICON_MAX_PNG_BYTES)
@@ -148,6 +199,31 @@ pub fn scan_apps<S: CatalogStorage>(
     })();
     storage.close_dir();
     result
+}
+
+/// Check only the install's required binary, using the same precedence and
+/// size checks as the catalog. Optional XML and art do not make a valid
+/// executable invalid and should not decide whether to restore a backup.
+pub(crate) fn probe_app_binary<S: CatalogStorage>(
+    storage: &mut S,
+    folder_path: &str,
+    max_executable_size: u64,
+    max_theme_size: u64,
+) -> Result<Option<(AppKind, u64)>, ScanError<S::Error>> {
+    let candidates = [
+        ("boot.elf", AppKind::Elf, max_executable_size),
+        ("boot.dol", AppKind::Dol, max_executable_size),
+        ("theme.zip", AppKind::Theme, max_executable_size.min(max_theme_size)),
+    ];
+    for (name, kind, limit) in candidates {
+        let path = join_path(folder_path, name);
+        if let Some(size) = storage.file_size(&path)
+            .map_err(|source| ScanError::Storage { path, source })?
+        {
+            return Ok((size != 0 && size <= limit).then_some((kind, size)));
+        }
+    }
+    Ok(None)
 }
 
 fn valid_folder_name(name: &str) -> bool {
@@ -804,6 +880,97 @@ mod tests {
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[0].directory, "valid-app");
         assert!(fs.active_dir.is_none(), "scan closes the directory reader");
+    }
+
+    #[test]
+    fn scan_bounds_all_directory_entries_and_closes_at_the_limit() {
+        let root = "sd:/apps";
+        let mut fs = MemoryStorage::default();
+        fs.directories.insert(
+            root.into(),
+            vec![
+                DirectoryEntry {
+                    name: "unrelated".into(),
+                    is_directory: false,
+                },
+                DirectoryEntry {
+                    name: ".hidden".into(),
+                    is_directory: true,
+                },
+                DirectoryEntry {
+                    name: "after-limit".into(),
+                    is_directory: true,
+                },
+            ],
+        );
+        fs.failures
+            .insert(format!("{root}/after-limit/boot.elf"), "do not visit");
+        let apps = scan_apps_with_limits(
+            &mut fs,
+            root,
+            100,
+            50,
+            ScanLimits {
+                directory_entries: 2,
+                metadata_input: MAX_SCANNED_METADATA_BYTES,
+                metadata_heap: MAX_RETAINED_METADATA_BYTES,
+            },
+        )
+        .unwrap();
+        assert!(apps.is_empty());
+        assert!(fs.active_dir.is_none());
+    }
+
+    #[test]
+    fn scan_caps_aggregate_metadata_without_dropping_launch_flags() {
+        let root = "sd:/apps";
+        let xml = "<app><name>A</name><no_ios_reload/><ahb_access/><arguments><arg>x</arg></arguments></app>";
+        let metadata_size = metadata_heap_size(&crate::metadata::parse_app_xml(xml).unwrap());
+        assert!(metadata_size > core::mem::size_of::<String>());
+        for (metadata_input, metadata_heap) in [
+            (xml.len(), MAX_RETAINED_METADATA_BYTES),
+            (MAX_SCANNED_METADATA_BYTES, metadata_size),
+        ] {
+            let mut fs = MemoryStorage::default();
+            fs.directories.insert(
+                root.into(),
+                vec![
+                    DirectoryEntry {
+                        name: "first".into(),
+                        is_directory: true,
+                    },
+                    DirectoryEntry {
+                        name: "second".into(),
+                        is_directory: true,
+                    },
+                ],
+            );
+            for dir in ["first", "second"] {
+                fs.sizes.insert(format!("{root}/{dir}/boot.dol"), 10);
+                fs.files
+                    .insert(format!("{root}/{dir}/meta.xml"), xml.as_bytes().to_vec());
+            }
+            fs.failures
+                .insert(format!("{root}/second/icon.png"), "do not visit");
+            let apps = scan_apps_with_limits(
+                &mut fs,
+                root,
+                100,
+                50,
+                ScanLimits {
+                    directory_entries: MAX_SCANNED_DIRECTORY_ENTRIES,
+                    metadata_input,
+                    metadata_heap,
+                },
+            )
+            .unwrap();
+            assert_eq!(apps.len(), 1);
+            assert_eq!(apps[0].directory, "first");
+            let meta = apps[0].metadata.as_ref().unwrap();
+            assert!(meta.no_ios_reload && meta.ahb_access);
+            assert_eq!(meta.arguments, ["x"]);
+            assert!(fs.active_dir.is_none());
+        }
     }
 
     #[test]

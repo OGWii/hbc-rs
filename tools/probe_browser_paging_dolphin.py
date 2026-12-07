@@ -180,10 +180,13 @@ def main():
                     r, g, b = pixel
                     return r > 175 and 148 < g < 235 and b < 85
 
-                # At 640x480 these are all 15 icon centers in the solid
-                # top half, well inside each last-page texture.
+                # Sample across the solid top half of each icon. A Wii
+                # Remote cursor can cover its center, but not both sides.
                 last_page_icons = sum(
-                    is_yellow(pixels[3 * (y * 640 + x):3 * (y * 640 + x + 1)])
+                    sum(
+                        is_yellow(pixels[3 * (y * 640 + sample):3 * (y * 640 + sample + 1)])
+                        for sample in (x - 24, x, x + 24)
+                    ) >= 2
                     for x in (180, 320, 460)
                     for y in (85, 149, 213, 277, 341)
                 )

@@ -602,6 +602,11 @@ pub fn devfile_request_active() -> bool {
     DEVFILE_MOUNT_GATE.is_busy()
 }
 
+/// Reserve exclusive FAT access against remote application file requests.
+pub(super) fn try_reserve_devfile_gate() -> Option<super::storage::DevfileMountGuard<'static>> {
+    DEVFILE_MOUNT_GATE.try_acquire()
+}
+
 pub(super) fn note_devfile_devices_present(availability: [bool; super::storage::DEVICE_COUNT]) {
     let present = availability
         .into_iter()

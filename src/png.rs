@@ -272,31 +272,26 @@ impl GxRgba8Texture {
     }
 }
 
+const APP_ICON_LIMITS: PngLimits = PngLimits {
+    max_width: HBC_APP_ICON_WIDTH,
+    max_height: HBC_APP_ICON_HEIGHT,
+    max_pixels: (HBC_APP_ICON_WIDTH * HBC_APP_ICON_HEIGHT) as usize,
+    max_input_bytes: HBC_APP_ICON_MAX_PNG_BYTES,
+};
+const APP_ICON_DIMENSIONS: (usize, usize) =
+    (HBC_APP_ICON_WIDTH as usize, HBC_APP_ICON_HEIGHT as usize);
+
 /// Decode an app icon with the exact dimensions used by the HBC channel.
 pub fn decode_hbc_app_icon(data: &[u8]) -> Result<GxRgba8Texture, PngError> {
-    GxRgba8Texture::from_image(&decode_hbc_app_icon_image(data)?)
+    let image = decode_checked(data, APP_ICON_LIMITS, Some(APP_ICON_DIMENSIONS), true)?;
+    GxRgba8Texture::from_image(&image)
 }
 
-/// Validate the complete PNG at catalog scan time without tiling a throwaway
-/// GX texture. The icon loader uses the same decode and dimension checks.
+/// Validate all scanlines at catalog scan time without materializing pixels.
+/// Palette indices still require unfiltering; other PNG formats only need
+/// legal filter bytes after the exact-size compressed stream has been checked.
 pub(crate) fn validate_hbc_app_icon(data: &[u8]) -> Result<(), PngError> {
-    decode_hbc_app_icon_image(data).map(|_| ())
-}
-
-fn decode_hbc_app_icon_image(data: &[u8]) -> Result<RgbaImage, PngError> {
-    let image = decode_png(
-        data,
-        PngLimits {
-            max_width: HBC_APP_ICON_WIDTH,
-            max_height: HBC_APP_ICON_HEIGHT,
-            max_pixels: (HBC_APP_ICON_WIDTH * HBC_APP_ICON_HEIGHT) as usize,
-            max_input_bytes: HBC_APP_ICON_MAX_PNG_BYTES,
-        },
-    )?;
-    if image.width != HBC_APP_ICON_WIDTH || image.height != HBC_APP_ICON_HEIGHT {
-        return Err(PngError::InvalidDimensions);
-    }
-    Ok(image)
+    decode_checked(data, APP_ICON_LIMITS, Some(APP_ICON_DIMENSIONS), false).map(|_| ())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -340,12 +335,24 @@ struct Chunks {
 
 /// Decode a non-animated PNG to RGBA8 after applying dimension and size caps.
 pub fn decode_png(data: &[u8], limits: PngLimits) -> Result<RgbaImage, PngError> {
+    decode_checked(data, limits, None, true)
+}
+
+fn decode_checked(
+    data: &[u8],
+    limits: PngLimits,
+    exact_dimensions: Option<(usize, usize)>,
+    materialize: bool,
+) -> Result<RgbaImage, PngError> {
     #[cfg(all(feature = "startup-diagnostics", target_arch = "powerpc"))]
     crate::platform::diagnostics::mark("PNG CHUNK PARSE START");
     let chunks = parse_chunks(data, limits)?;
     #[cfg(all(feature = "startup-diagnostics", target_arch = "powerpc"))]
     crate::platform::diagnostics::mark("PNG CHUNK PARSE DONE");
     let header = chunks.header;
+    if exact_dimensions.is_some_and(|size| size != (header.width, header.height)) {
+        return Err(PngError::InvalidDimensions);
+    }
     let pixels = header
         .width
         .checked_mul(header.height)
@@ -364,12 +371,18 @@ pub fn decode_png(data: &[u8], limits: PngLimits) -> Result<RgbaImage, PngError>
     }
 
     let mut rgba = Vec::new();
-    rgba.try_reserve_exact(output_len)
-        .map_err(|_| PngError::AllocationFailed)?;
-    rgba.resize(output_len, 0);
+    if materialize {
+        rgba.try_reserve_exact(output_len)
+            .map_err(|_| PngError::AllocationFailed)?;
+        rgba.resize(output_len, 0);
+    }
     #[cfg(all(feature = "startup-diagnostics", target_arch = "powerpc"))]
     crate::platform::diagnostics::mark("PNG FILTER START");
-    decode_passes(&chunks, &inflated, &mut rgba)?;
+    decode_passes(
+        &chunks,
+        &inflated,
+        materialize.then_some(rgba.as_mut_slice()),
+    )?;
     #[cfg(all(feature = "startup-diagnostics", target_arch = "powerpc"))]
     crate::platform::diagnostics::mark("PNG FILTER DONE");
     Ok(RgbaImage {
@@ -691,7 +704,11 @@ fn inflated_size(header: Header) -> Result<usize, PngError> {
         .ok_or(PngError::InvalidDimensions)
 }
 
-fn decode_passes(chunks: &Chunks, inflated: &[u8], output: &mut [u8]) -> Result<(), PngError> {
+fn decode_passes(
+    chunks: &Chunks,
+    inflated: &[u8],
+    mut output: Option<&mut [u8]>,
+) -> Result<(), PngError> {
     let header = chunks.header;
     let passes: &[(usize, usize, usize, usize)] = if header.interlace == 0 {
         &[(0, 0, 1, 1)]
@@ -709,6 +726,7 @@ fn decode_passes(chunks: &Chunks, inflated: &[u8], output: &mut [u8]) -> Result<
     let bytes_per_pixel =
         (usize::from(channels(header.color_type)) * usize::from(header.bit_depth)).div_ceil(8);
     let bytes_per_pixel = bytes_per_pixel.max(1);
+    let reconstruct = output.is_some() || header.color_type == 3;
     let mut cursor = 0usize;
     for &(start_x, start_y, step_x, step_y) in passes {
         let width = pass_extent(header.width, start_x, step_x);
@@ -723,15 +741,14 @@ fn decode_passes(chunks: &Chunks, inflated: &[u8], output: &mut [u8]) -> Result<
             .ok_or(PngError::InvalidDimensions)?
             / 8;
         let mut previous = Vec::new();
-        previous
-            .try_reserve_exact(row_bytes)
-            .map_err(|_| PngError::AllocationFailed)?;
-        previous.resize(row_bytes, 0);
         let mut current = Vec::new();
-        current
-            .try_reserve_exact(row_bytes)
-            .map_err(|_| PngError::AllocationFailed)?;
-        current.resize(row_bytes, 0);
+        if reconstruct {
+            for row in [&mut previous, &mut current] {
+                row.try_reserve_exact(row_bytes)
+                    .map_err(|_| PngError::AllocationFailed)?;
+                row.resize(row_bytes, 0);
+            }
+        }
 
         for row_index in 0..height {
             #[cfg(all(feature = "startup-diagnostics", target_arch = "powerpc"))]
@@ -756,17 +773,29 @@ fn decode_passes(chunks: &Chunks, inflated: &[u8], output: &mut [u8]) -> Result<
             let encoded = inflated
                 .get(cursor..encoded_end)
                 .ok_or(PngError::InvalidScanline)?;
-            unfilter_row(filter, encoded, &previous, &mut current, bytes_per_pixel)?;
-            write_row(
-                chunks,
-                &current,
-                (start_x, start_y),
-                (step_x, step_y),
-                row_index,
-                output,
-            )?;
+            if filter > 4 {
+                return Err(PngError::InvalidScanline);
+            }
+            if reconstruct {
+                unfilter_row(filter, encoded, &previous, &mut current, bytes_per_pixel)?;
+                if let Some(output) = output.as_deref_mut() {
+                    write_row(
+                        chunks,
+                        &current,
+                        (start_x, start_y),
+                        (step_x, step_y),
+                        row_index,
+                        output,
+                    )?;
+                } else {
+                    for column in 0..width {
+                        let index = usize::from(read_sample(&current, column, header.bit_depth)?);
+                        palette_rgb(chunks, index)?;
+                    }
+                }
+                core::mem::swap(&mut current, &mut previous);
+            }
             cursor = encoded_end;
-            core::mem::swap(&mut current, &mut previous);
         }
     }
     if cursor != inflated.len() {
@@ -871,23 +900,14 @@ fn write_row(
             }
             3 => {
                 let palette_index = usize::from(sample(0)?);
-                let palette = chunks.palette.as_ref().ok_or(PngError::InvalidPalette)?;
-                let index = palette_index * 3;
-                if index + 2 >= palette.len() {
-                    return Err(PngError::InvalidPaletteIndex);
-                }
+                let [red, green, blue] = palette_rgb(chunks, palette_index)?;
                 let alpha = chunks
                     .transparency
                     .as_ref()
                     .and_then(|values| values.get(palette_index))
                     .copied()
                     .unwrap_or(255);
-                (
-                    palette[index],
-                    palette[index + 1],
-                    palette[index + 2],
-                    alpha,
-                )
+                (red, green, blue, alpha)
             }
             4 => {
                 let gray = sample_to_u8(sample(0)?, header.bit_depth);
@@ -908,6 +928,15 @@ fn write_row(
         output[target..target + 4].copy_from_slice(&[red, green, blue, alpha]);
     }
     Ok(())
+}
+
+fn palette_rgb(chunks: &Chunks, index: usize) -> Result<[u8; 3], PngError> {
+    let palette = chunks.palette.as_ref().ok_or(PngError::InvalidPalette)?;
+    let offset = index * 3;
+    palette
+        .get(offset..offset + 3)
+        .map(|rgb| [rgb[0], rgb[1], rgb[2]])
+        .ok_or(PngError::InvalidPaletteIndex)
 }
 
 fn channels(color_type: u8) -> u8 {
@@ -1257,6 +1286,52 @@ mod tests {
             validate_hbc_app_icon(&bytes),
             decode_hbc_app_icon(&bytes).map(|_| ())
         );
+    }
+
+    #[test]
+    fn validation_without_pixels_still_checks_filters_and_filtered_palette_indices() {
+        for interlace in [0, 1] {
+            let header = Header {
+                width: 128,
+                height: 48,
+                bit_depth: 8,
+                color_type: 6,
+                interlace,
+            };
+            let mut raw = vec![0; inflated_size(header).unwrap()];
+            let rgba = |raw: &[u8]| png(128, 48, 8, 6, interlace, raw);
+            assert!(validate_hbc_app_icon(&rgba(&raw)).is_ok());
+            raw[0] = 5; // Invalid filter, even though neither pixels nor rows are allocated.
+            assert_eq!(
+                validate_hbc_app_icon(&rgba(&raw)),
+                Err(PngError::InvalidScanline)
+            );
+            assert!(decode_hbc_app_icon(&rgba(&raw)).is_err());
+
+            let header = Header {
+                color_type: 3,
+                ..header
+            };
+            let mut raw = vec![0; inflated_size(header).unwrap()];
+            let indexed = |raw: &[u8]| {
+                let compressed = png(128, 48, 8, 3, interlace, raw);
+                let ihdr_end = PNG_SIGNATURE.len() + 25;
+                let mut bytes = compressed[..ihdr_end].to_vec();
+                chunk(&PLTE, &[255, 0, 0, 0, 255, 0], &mut bytes);
+                bytes.extend_from_slice(&compressed[ihdr_end..]);
+                bytes
+            };
+            assert!(validate_hbc_app_icon(&indexed(&raw)).is_ok());
+            raw[..3].copy_from_slice(&[1, 1, 1]); // Sub filter makes second index 2.
+            assert_eq!(
+                validate_hbc_app_icon(&indexed(&raw)),
+                Err(PngError::InvalidPaletteIndex)
+            );
+            assert!(matches!(
+                decode_hbc_app_icon(&indexed(&raw)),
+                Err(PngError::InvalidPaletteIndex)
+            ));
+        }
     }
 
     #[test]

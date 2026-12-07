@@ -53,6 +53,8 @@ mod startup_ipc;
 pub mod storage;
 #[cfg(target_arch = "powerpc")]
 pub mod theme;
+#[cfg(target_arch = "powerpc")]
+mod theme_job;
 #[cfg(any(test, target_arch = "powerpc"))]
 pub mod usb_startup;
 #[cfg(target_arch = "powerpc")]

@@ -24,6 +24,9 @@ fn executable_load_notice(error: &hbc_rs::platform::startup::StartupError) -> St
         } => format!(
             "Could not load this application: {error:?}. File size: {length} bytes. CRC32: {crc32:08x}."
         ),
+        hbc_rs::platform::startup::StartupError::ExecutableLoadTimedOut => {
+            String::from("The storage device stopped responding. No application was started.")
+        }
         _ => format!("Could not load this application: {error:?}."),
     }
 }
@@ -319,6 +322,7 @@ fn run_hbc(
     let mut devfile_transfer_started_at = 0;
     let mut devfile_catalog_generation = 0;
     let mut pending_options = None;
+    let mut save_options_after_scan = false;
     #[cfg(not(feature = "legacy-main-menu"))]
     let mut browser_presented = false;
     #[cfg(not(feature = "legacy-main-menu"))]
@@ -395,6 +399,9 @@ fn run_hbc(
         if startup.poll_storage_scan() {
             startup.apply_native_mii(&video);
         }
+        if let Some(result) = startup.poll_selected_theme() {
+            report_local_theme_result(&mut startup, result);
+        }
         startup.poll_icon_load();
         #[cfg(feature = "startup-diagnostics")]
         hbc_rs::platform::diagnostics::runtime_stage(2, "STORAGE RESULT POLL DONE");
@@ -453,8 +460,12 @@ fn run_hbc(
                 .runtime_mut()
                 .show_notice_with_kind(&notice, hbc_rs::app::NoticeKind::Error);
         }
+        if save_options_after_scan && !startup.storage_scan_pending() {
+            save_options_after_scan = false;
+            save_confirmed_options(&mut startup);
+        }
         if let Some((device, reselect_device)) = pending_options
-            && apply_confirmed_options(&mut startup, device, reselect_device)
+            && apply_confirmed_options(&mut startup, device, reselect_device, &mut save_options_after_scan)
         {
             pending_options = None;
         }
@@ -1205,6 +1216,8 @@ fn run_hbc(
             {
                 hbc_rs::platform::diagnostics::fail(&message);
             }
+            #[cfg(not(feature = "startup-diagnostics"))]
+            hbc_rs::platform::video::shutdown();
             return -3;
         }
         if first_frame {
@@ -1394,7 +1407,8 @@ fn run_hbc(
             #[cfg(feature = "startup-diagnostics")]
             {
                 let message = match _error {
-                    hbc_rs::platform::video::VideoError::ViRetraceTimeout => "VI IRQ COUNT STALLED",
+                        hbc_rs::platform::video::VideoError::ViRetraceTimeout => "VI PRE-COPY RETRACE TIMEOUT",
+                        hbc_rs::platform::video::VideoError::GxCopyTimeout => "GX POST-COPY TIMEOUT",
                     _ => "GX DRAW DONE TIMEOUT",
                 };
                 if hbc_rs::platform::diagnostics::fail(message)
@@ -1403,6 +1417,8 @@ fn run_hbc(
                     hbc_rs::platform::diagnostics::fail(&message);
                 }
             }
+            #[cfg(not(feature = "startup-diagnostics"))]
+            hbc_rs::platform::video::shutdown();
             return -4;
         }
         #[cfg(feature = "startup-diagnostics")]
@@ -1428,7 +1444,7 @@ fn run_hbc(
                     hbc_rs::platform::diagnostics::mark(label);
                     video.paint_scanout_probe(label);
                     video.show();
-                    video.wait_vsync();
+                    let _ = video.wait_for_scanout();
                     loop {
                         hbc_rs::platform::diagnostics::hold();
                     }
@@ -1448,7 +1464,7 @@ fn run_hbc(
                     };
                     video.paint_scanout_probe(label);
                     video.show();
-                    video.wait_vsync();
+                    let _ = video.wait_for_scanout();
                     loop {
                         hbc_rs::platform::diagnostics::hold();
                     }
@@ -1473,16 +1489,17 @@ fn run_hbc(
                 "HBC: first rendered frame ready for scanout\n"
             ));
         }
-        #[cfg(feature = "startup-diagnostics")]
-        if !ogc_video::wait_vsync_timeout_us(1_000_000) {
+        if first_frame && let Err(error) = video.wait_for_scanout() {
+            ogc_system::report(format_args!("HBC: first queued framebuffer scanout failed: {error:?}\n"));
+            #[cfg(feature = "startup-diagnostics")]
             if hbc_rs::platform::diagnostics::fail("VI FRAME RETRACE TIMEOUT")
                 && let Err(message) = exit_to_system(&mut startup, ogc_system::SYS_RESTART)
             {
                 hbc_rs::platform::diagnostics::fail(&message);
             }
-            loop {
-                hbc_rs::platform::diagnostics::hold();
-            }
+            #[cfg(not(feature = "startup-diagnostics"))]
+            hbc_rs::platform::video::shutdown();
+            return -4;
         }
         #[cfg(feature = "startup-diagnostics")]
         if first_frame {
@@ -1493,18 +1510,6 @@ fn run_hbc(
         }
         #[cfg(feature = "startup-diagnostics")]
         hbc_rs::platform::diagnostics::runtime_stage(256, "RUNTIME VI RETRACE DONE");
-        #[cfg(not(feature = "startup-diagnostics"))]
-        if first_frame {
-            use hbc_rs::platform::video::STARTUP_RETRACE_TIMEOUT_US;
-            if !ogc_video::wait_vsync_timeout_us(STARTUP_RETRACE_TIMEOUT_US) {
-                ogc_system::report(format_args!(
-                    "HBC: first queued framebuffer VI retrace timed out\n"
-                ));
-                return -4;
-            }
-        } else {
-            video.wait_vsync();
-        }
         if first_frame {
             ogc_system::report(format_args!(
                 "HBC_UI_EVENT v=1 name=startup_scanout retrace=observed columns={} sort={}\n",
@@ -1542,6 +1547,7 @@ fn run_hbc(
         if startup.storage_scan_pending()
             || startup.device_probe_pending()
             || startup.icon_load_pending()
+            || startup.executable_load_pending()
             || scan_job.is_some()
         {
             ogc_lwp::sys::sleep_ticks((ogc_lwp::sys::TICKS_PER_SECOND / 1_000).max(1));
@@ -1879,24 +1885,14 @@ fn run_hbc(
             }
             if let hbc_rs::app::Action::ApplyOptions { reselect_device } = action {
                 let device = startup.runtime().settings().current().device;
-                pending_options = (!apply_confirmed_options(&mut startup, device, reselect_device))
+                pending_options = (!apply_confirmed_options(&mut startup, device, reselect_device, &mut save_options_after_scan))
                     .then_some((device, reselect_device));
                 report_sort_if_changed(sort_order_before_frame, startup.runtime());
                 continue;
             }
             if action == hbc_rs::app::Action::ApplyTheme {
-                match startup.prepare_selected_theme() {
-                    Ok(theme) => startup.apply_theme(theme),
-                    Err(hbc_rs::platform::startup::StartupError::ThemeStorage(_)) => {
-                        startup.runtime_mut().show_notice_with_kind(
-                            "Could not save this theme to NAND.",
-                            hbc_rs::app::NoticeKind::Error,
-                        )
-                    }
-                    Err(_) => startup.runtime_mut().show_notice_with_kind(
-                        "Could not read or validate this theme.",
-                        hbc_rs::app::NoticeKind::Error,
-                    ),
+                if let Err(error) = startup.begin_selected_theme() {
+                    report_local_theme_result(&mut startup, Err(error));
                 }
                 continue;
             }
@@ -1970,49 +1966,57 @@ fn run_hbc(
 }
 
 #[cfg(target_arch = "powerpc")]
+fn report_local_theme_result(
+    startup: &mut hbc_rs::platform::startup::WiiStartup,
+    result: Result<(), hbc_rs::platform::startup::StartupError>,
+) {
+    use hbc_rs::{app::NoticeKind, platform::startup::StartupError};
+    match result {
+        Ok(()) => ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=theme_apply status=ready\n")),
+        Err(error) => {
+            ogc_system::report(format_args!("HBC: theme application failed: {error:?}\n"));
+            let message = match error {
+                StartupError::ThemeStorage(_) => "Could not save this theme to NAND.",
+                StartupError::StorageScanPending => "Storage is busy. Try the theme again in a moment.",
+                _ => "Could not read or validate this theme.",
+            };
+            startup.runtime_mut().show_notice_with_kind(message, NoticeKind::Error);
+        }
+    }
+}
+
+#[cfg(target_arch = "powerpc")]
 /// Returns false while storage is busy so the main loop can retry.
 fn apply_confirmed_options(
     startup: &mut hbc_rs::platform::startup::WiiStartup,
     device: i32,
     reselect_device: bool,
+    save_after_scan: &mut bool,
 ) -> bool {
     use hbc_rs::platform::startup::StartupError;
-
-    let (persist, mut notice) = match startup.apply_options(device, reselect_device) {
-        Ok(true) => (true, None),
-        Ok(false) => (
-            true,
-            Some(String::from(
-                "The selected storage device is not available.",
-            )),
-        ),
+    match startup.queue_options_storage(device, reselect_device) {
+        Ok(()) if startup.storage_scan_pending() => *save_after_scan = true,
+        Ok(()) => save_confirmed_options(startup),
         Err(StartupError::StorageScanPending) => return false,
-        Err(StartupError::CatalogScan(error)) => (
-            true,
-            Some(alloc::format!("Could not scan apps: {error:?}.")),
-        ),
         Err(error) => {
             ogc_system::report(format_args!("HBC: applying Options failed: {error:?}\n"));
-            (
-                false,
-                Some(String::from("Could not change the storage device.")),
-            )
+            startup.runtime_mut().show_notice_with_kind(
+                "Could not change the storage device.",
+                hbc_rs::app::NoticeKind::Error,
+            );
         }
-    };
-    if persist
-        && startup
-            .runtime_mut()
-            .save_settings_if_dirty(hbc_rs::platform::settings::save)
-            .is_err()
-    {
-        notice = Some(String::from("Could not save the new settings to NAND."));
-    }
-    if let Some(notice) = notice {
-        startup
-            .runtime_mut()
-            .show_notice_with_kind(&notice, hbc_rs::app::NoticeKind::Error);
     }
     true
+}
+
+#[cfg(target_arch = "powerpc")]
+fn save_confirmed_options(startup: &mut hbc_rs::platform::startup::WiiStartup) {
+    if startup.runtime_mut().save_settings_if_dirty(hbc_rs::platform::settings::save).is_err() {
+        startup.runtime_mut().show_notice_with_kind(
+            "Could not save the new settings to NAND.",
+            hbc_rs::app::NoticeKind::Error,
+        );
+    }
 }
 
 #[cfg(target_arch = "powerpc")]
@@ -2384,6 +2388,7 @@ fn prepare_services_for_handoff(
         return Err(HandoffCleanupError::StartupUsbPending);
     }
     if usb_startup::usb_allowed() {
+        ogc_system::report(format_args!("HBC: {handoff:?} cleanup: USB input\n"));
         input::stop_usb_keyboard_for_handoff().map_err(HandoffCleanupError::Keyboard)?;
     }
     let result = run_handoff_cleanup(handoff, |step| {
@@ -2496,6 +2501,7 @@ fn transfer_executable(
         prepare_services_for_handoff(startup, hbc_rs::platform::lifecycle::Handoff::Application)
     {
         let message = format!("{error}. Application launch stopped.");
+        ogc_system::report(format_args!("HBC: app handoff refused: {error}\n"));
         if let Some(sequence) = upload_sequence {
             wiiload::record_upload_launch_failure(sequence, &message);
         }
@@ -2520,10 +2526,9 @@ fn exit_to_system(
     ogc_system::report(format_args!(
         "HBC_UI_EVENT v=1 name=system_exit_dispatch reset={reset}\n"
     ));
-    unsafe { ogc_system::reset_system(reset as i32, 0, 0) };
-    Err(String::from(
-        "The system reset call returned; reset completion is unconfirmed",
-    ))
+    // Video shutdown disabled GP FIFO reads. Do not resume drawing if a
+    // terminal system reset unexpectedly returns to this runtime.
+    reset_system(reset)
 }
 
 #[cfg(target_arch = "powerpc")]

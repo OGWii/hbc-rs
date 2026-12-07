@@ -123,7 +123,9 @@ mod wii {
                 null_mut(),
                 core::ptr::addr_of_mut!(STACK.0).cast(),
                 STACK_BYTES as u32,
-                80,
+                // A worker polling a stuck IOS reply must not preempt the
+                // main thread that enforces the startup deadline.
+                62,
             )
         };
         let Ok(thread) = result else {

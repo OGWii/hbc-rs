@@ -41,7 +41,9 @@ const STORAGE_SCAN_MII_STACK_SIZE: usize = 48 * 1024;
 // The main loop gives this worker a bounded 1 ms slice each frame while a scan
 // is pending, instead of yielding indefinitely to an equal-priority worker.
 const STORAGE_SCAN_PRIORITY: u8 = 62;
-const EXECUTABLE_READ_FRAME_BUDGET_MS: u64 = 8;
+// FAT open/read plus the loader parsers use a deeper call chain than the icon reader.
+const EXECUTABLE_STACK_SIZE: usize = 48 * 1024;
+const EXECUTABLE_STALL_TICKS: u64 = 5 * ogc_lwp::sys::TICKS_PER_SECOND;
 const STORAGE_SCAN_IDLE: u8 = 0;
 const STORAGE_SCAN_RUNNING: u8 = 1;
 const STORAGE_SCAN_READY: u8 = 2;
@@ -66,6 +68,7 @@ const DEVICE_PROBE_READY: u8 = 2;
 pub use crate::loader::EXECUTABLE_MEMORY;
 
 struct StorageScanResult {
+    catalog_only: bool,
     miis: Option<(MiiLoadStatus, Vec<crate::mii_picker::MiiEntry>)>,
     native_mii: Option<crate::mii_native::Resource>,
     volume: Option<Volume>,
@@ -254,6 +257,7 @@ static STORAGE_SCAN_LOAD_MII_AVATAR: AtomicBool = AtomicBool::new(false);
 static STORAGE_SCAN_APP_BADGES: AtomicBool = AtomicBool::new(false);
 static STORAGE_SCAN_SHUTDOWN_OLD: AtomicBool = AtomicBool::new(false);
 static STORAGE_SCAN_STAGE: AtomicU8 = AtomicU8::new(STORAGE_STAGE_START);
+static mut STORAGE_SCAN_MOUNTED: MaybeUninit<Option<(Volume, FatStorage)>> = MaybeUninit::uninit();
 static mut STORAGE_SCAN_RESULT: MaybeUninit<StorageScanResult> = MaybeUninit::uninit();
 static mut STORAGE_SCAN_STACK: StorageScanStack<STORAGE_SCAN_MII_STACK_SIZE> =
     StorageScanStack([0; STORAGE_SCAN_MII_STACK_SIZE]);
@@ -534,13 +538,10 @@ fn recover_app_install(
             .rename_path(backup, target)
             .map_err(ZipInstallError::Storage)?;
     } else if backup_exists {
-        let catalog =
-            scan_apps_and_record_duration(storage, "apps", EXECUTABLE_SIZE_LIMIT, THEME_SIZE_LIMIT)
-                .map_err(ZipInstallError::CatalogRefresh)?;
-        if catalog
-            .iter()
-            .any(|entry| entry.directory == target.rsplit('/').next().unwrap_or(""))
-        {
+        let valid_target = storage.path_is_directory(target).map_err(ZipInstallError::Storage)?
+            && crate::catalog::probe_app_binary(storage, target, EXECUTABLE_SIZE_LIMIT, THEME_SIZE_LIMIT)
+                .map_err(ZipInstallError::CatalogRefresh)?.is_some();
+        if valid_target {
             if !preserve_valid_backup {
                 storage
                     .remove_directory_tree(backup)
@@ -691,6 +692,43 @@ unsafe extern "C" fn device_probe_entry(argument: *mut c_void) -> *mut c_void {
 }
 
 unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
+    // A catalog refresh transfers the existing adapter rather than remounting
+    // it or reopening the same directory from the render thread.
+    let mounted = unsafe { addr_of_mut!(STORAGE_SCAN_MOUNTED).read().assume_init() };
+    if let Some((volume, mut storage)) = mounted {
+        STORAGE_SCAN_STAGE.store(STORAGE_STAGE_SCAN_APPS, Ordering::Release);
+        let scan = scan_mounted_apps(&mut storage);
+        let badges = scan.as_ref().map_or_else(
+            |_| Badges::new(),
+            |catalog| {
+                app_badges::scan(
+                    &mut storage,
+                    catalog,
+                    STORAGE_SCAN_APP_BADGES.load(Ordering::Acquire),
+                )
+            },
+        );
+        let (catalog, scan_error) = match scan {
+            Ok(catalog) => (catalog, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
+        let result = StorageScanResult {
+            catalog_only: true,
+            miis: None,
+            native_mii: None,
+            volume: Some(volume),
+            storage: Some(storage),
+            catalog,
+            app_badges: badges,
+            scan_error,
+            mount_errors: device_scan_order(volume.settings_index()).map(|volume| (volume, None)),
+            recovery_error: None,
+            shutdown_error: None,
+        };
+        unsafe { addr_of_mut!(STORAGE_SCAN_RESULT).write(MaybeUninit::new(result)) };
+        STORAGE_SCAN_STATE.store(STORAGE_SCAN_READY, Ordering::Release);
+        return null_mut();
+    }
     STORAGE_SCAN_STAGE.store(STORAGE_STAGE_SHUTDOWN, Ordering::Release);
     let shutdown_error = STORAGE_SCAN_SHUTDOWN_OLD
         .load(Ordering::Acquire)
@@ -700,6 +738,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
     if shutdown_error.is_some() {
         unsafe {
             addr_of_mut!(STORAGE_SCAN_RESULT).write(MaybeUninit::new(StorageScanResult {
+                catalog_only: false,
                 miis: None,
                 native_mii: None,
                 volume: None,
@@ -747,6 +786,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
         (status, entries)
     });
     let result = StorageScanResult {
+        catalog_only: false,
         miis,
         native_mii,
         volume: scan.volume,
@@ -796,6 +836,8 @@ pub struct WiiStartup {
     native_mii: Option<crate::mii_native::Resource>,
     scan_thread: Option<ogc_lwp::ThreadHandle>,
     scan_requested_volume: Option<Volume>,
+    scan_devfile_gate: Option<super::storage::DevfileMountGuard<'static>>,
+    theme_job: Option<super::theme_job::ThemeJob>,
     storage_presence: super::storage::StoragePresence,
     storage_failure_notice: super::storage::StorageFailureNotice<(Volume, StorageError)>,
     zip_install_thread: Option<ogc_lwp::ThreadHandle>,
@@ -804,13 +846,155 @@ pub struct WiiStartup {
 }
 
 struct PendingExecutableLoad {
-    file: ogc_fat::FatFile,
-    bytes: LaunchSource,
-    offset: usize,
+    _devfile_gate: super::storage::DevfileMountGuard<'static>,
+    thread: ogc_lwp::ThreadHandle,
     total: usize,
+    progress: crate::loader::read_window::LoadProgress,
+}
+
+struct ExecutableRequest {
+    path: alloc::ffi::CString,
+    size: usize,
     kind: AppKind,
     arguments: Vec<u8>,
     ios_policy: crate::loader::IosLaunchPolicy,
+}
+
+// The render thread owns the single request slot and one handle; the worker
+// exclusively owns its file and launch buffer. Publication follows all FAT I/O.
+static EXECUTABLE_BUSY: AtomicBool = AtomicBool::new(false);
+static EXECUTABLE_READY: AtomicBool = AtomicBool::new(false);
+static EXECUTABLE_CANCEL: AtomicBool = AtomicBool::new(false);
+static EXECUTABLE_BYTES: AtomicU32 = AtomicU32::new(0);
+static mut EXECUTABLE_REQUEST: MaybeUninit<ExecutableRequest> = MaybeUninit::uninit();
+static mut EXECUTABLE_RESULT: MaybeUninit<Result<LaunchImage, StartupError>> =
+    MaybeUninit::uninit();
+static mut EXECUTABLE_STACK: StorageScanStack<EXECUTABLE_STACK_SIZE> =
+    StorageScanStack([0; EXECUTABLE_STACK_SIZE]);
+
+#[cfg(feature = "launch-read-validation")]
+fn executable_worker_stage(stage: &str) {
+    ogc_system::report(format_args!(
+        "HBC: executable worker {stage} heap_free={}\n",
+        super::allocator::WII_ALLOCATOR.free_bytes(),
+    ));
+}
+
+unsafe extern "C" fn executable_load_entry(_argument: *mut c_void) -> *mut c_void {
+    // Only the worker reads an initialized request after a successful spawn.
+    #[cfg(feature = "launch-read-validation")]
+    executable_worker_stage("worker_entry");
+    let request = unsafe { addr_of_mut!(EXECUTABLE_REQUEST).read().assume_init_read() };
+    let result = read_executable(request);
+    unsafe { addr_of_mut!(EXECUTABLE_RESULT).write(MaybeUninit::new(result)) };
+    EXECUTABLE_READY.store(true, Ordering::Release);
+    null_mut()
+}
+
+fn read_executable(request: ExecutableRequest) -> Result<LaunchImage, StartupError> {
+    use crate::loader::read_window::{ReadError, read_all};
+
+    let fat_error = |error| StartupError::Storage(StorageError::Fat(error));
+    let mut bytes = LaunchSource::try_allocate(request.size)
+        .ok_or(StartupError::Storage(StorageError::Allocation))?;
+    #[cfg(feature = "launch-read-validation")]
+    executable_worker_stage("worker_open");
+    let mut file = ogc_fat::FatFile::open(&request.path).map_err(|error| match error {
+        ogc_fat::FatError::NotFound => StartupError::MissingExecutable,
+        error => fat_error(error),
+    })?;
+    if file.len() as usize != request.size {
+        file.close().map_err(fat_error)?;
+        return Err(StartupError::MissingExecutable);
+    }
+
+    #[cfg(feature = "launch-read-validation")]
+    let mut held_read = false;
+    let read = read_all(
+        bytes.as_mut_slice(),
+        |out| {
+            #[cfg(feature = "launch-read-validation")]
+            {
+                static INJECTED: AtomicBool = AtomicBool::new(false);
+                if request.path.to_bytes().ends_with(b":apps/launch-fixture/boot.dol")
+                    && !INJECTED.swap(true, Ordering::AcqRel)
+                {
+                    held_read = true;
+                    ogc_system::report(format_args!(
+                        "HBC_UI_EVENT v=1 name=executable_read_probe worker=held\n"
+                    ));
+                    ogc_lwp::sys::sleep_ticks(
+                        EXECUTABLE_STALL_TICKS + 2 * ogc_lwp::sys::TICKS_PER_SECOND,
+                    );
+                    if EXECUTABLE_CANCEL.load(Ordering::Acquire) {
+                        return Err(ogc_fat::FatError::Io);
+                    }
+                }
+            }
+            file.read(out)
+        },
+        |offset| EXECUTABLE_BYTES.store(offset as u32, Ordering::Relaxed),
+        || EXECUTABLE_CANCEL.load(Ordering::Acquire),
+    );
+    // Even errors and canceled loads close on this worker. Do not publish a
+    // completion until the close returns; the render thread must not unmount.
+    let closed = file.close();
+    #[cfg(feature = "launch-read-validation")]
+    if held_read {
+        ogc_system::report(format_args!(
+            "HBC_UI_EVENT v=1 name=executable_read_probe worker=released\n"
+        ));
+    }
+    read.map_err(|error| match error {
+        ReadError::Canceled => StartupError::ExecutableLoadTimedOut,
+        ReadError::UnexpectedEnd => StartupError::MissingExecutable,
+        ReadError::Backend(error) => fat_error(error),
+        ReadError::InvalidCount => fat_error(ogc_fat::FatError::Io),
+    })?;
+    closed.map_err(fat_error)?;
+    if EXECUTABLE_CANCEL.load(Ordering::Acquire) {
+        return Err(StartupError::ExecutableLoadTimedOut);
+    }
+    validate_executable(request, bytes)
+}
+
+fn validate_executable(
+    request: ExecutableRequest,
+    bytes: LaunchSource,
+) -> Result<LaunchImage, StartupError> {
+    let plan = match request.kind {
+        AppKind::Elf => parse_elf32_ppc(bytes.as_slice(), Some(EXECUTABLE_MEMORY.clone())),
+        AppKind::Dol => parse_dol(bytes.as_slice(), Some(EXECUTABLE_MEMORY.clone())),
+        AppKind::Theme => return Err(StartupError::NotExecutable),
+    }
+    .map_err(|error| {
+        let info = crate::loader::executable_diagnostics(bytes.as_slice());
+        ogc_system::report(format_args!(
+            "HBC: executable parse failure: {error:?}; bytes={} crc32={:08x}\n",
+            info.length, info.crc32
+        ));
+        for (index, chunk) in info.prefix.chunks(4).enumerate() {
+            let mut word = [0u8; 4];
+            word[..chunk.len()].copy_from_slice(chunk);
+            ogc_system::report(format_args!(
+                "HBC: executable header offset={:03x} bytes={} word={:08x}\n",
+                index * 4,
+                chunk.len(),
+                u32::from_be_bytes(word)
+            ));
+        }
+        StartupError::ExecutableParse {
+            error,
+            length: info.length,
+            crc32: info.crc32,
+        }
+    })?;
+    Ok(LaunchImage {
+        bytes,
+        plan,
+        arguments: request.arguments,
+        ios_policy: request.ios_policy,
+    })
 }
 
 struct IconRequest {
@@ -877,6 +1061,9 @@ fn read_icon(path: &core::ffi::CStr) -> Option<crate::png::GxRgba8Texture> {
 impl WiiStartup {
     /// Start a validated Wiiload app install on a worker, or apply a theme ZIP.
     pub fn start_received_zip(&mut self, bytes: Vec<u8>) -> Result<(), StartupError> {
+        if self.executable_load_pending() {
+            return Err(StartupError::ExecutableLoadPending);
+        }
         use crate::wiiload_zip::{WiiloadZipClassification, classify_received_zip};
         match classify_received_zip(&bytes).map_err(|error| match error {
             crate::wiiload_zip::WiiloadZipError::InvalidTheme(error) => StartupError::Theme(error),
@@ -1071,6 +1258,8 @@ impl WiiStartup {
             native_mii: None,
             scan_thread: None,
             scan_requested_volume: None,
+            scan_devfile_gate: None,
+            theme_job: None,
             storage_presence: super::storage::StoragePresence::default(),
             storage_failure_notice: super::storage::StorageFailureNotice::default(),
             zip_install_thread: None,
@@ -1290,7 +1479,7 @@ impl WiiStartup {
     }
 
     pub fn storage_scan_pending(&self) -> bool {
-        self.scan_thread.is_some()
+        self.scan_thread.is_some() || self.theme_job.is_some()
     }
 
     /// Current storage-worker stage for runtime diagnostics.
@@ -1316,20 +1505,46 @@ impl WiiStartup {
         shutdown_previous_mount: bool,
         requested_volume: Option<Volume>,
     ) -> Result<(), StartupError> {
-        if self.scan_thread.is_some() || self.device_probe_thread.is_some() {
-            return Ok(());
+        self.start_storage_job(preference, shutdown_previous_mount, requested_volume, false)
+    }
+
+    fn start_catalog_rescan(&mut self) -> Result<(), StartupError> {
+        self.start_storage_job(0, false, None, true)
+    }
+
+    fn start_storage_job(
+        &mut self,
+        preference: i32,
+        shutdown_previous_mount: bool,
+        requested_volume: Option<Volume>,
+        catalog_only: bool,
+    ) -> Result<(), StartupError> {
+        if self.storage_scan_pending() || self.device_probe_thread.is_some() {
+            return Err(StartupError::StorageScanPending);
         }
         if STORAGE_SCAN_STATE.load(Ordering::Acquire) != STORAGE_SCAN_IDLE {
             return Err(StartupError::ScanWorker(-1));
         }
 
+        let gate = super::wiiload::try_reserve_devfile_gate().ok_or(StartupError::StorageScanPending)?;
+        let mounted = if catalog_only {
+            let volume = self.volume.ok_or(StartupError::NoStorage)?;
+            let storage = self.storage.take().ok_or(StartupError::NoStorage)?;
+            Some((volume, storage))
+        } else {
+            None
+        };
+        unsafe { addr_of_mut!(STORAGE_SCAN_MOUNTED).write(MaybeUninit::new(mounted)) };
         STORAGE_SCAN_PREFERENCE.store(preference, Ordering::Release);
         STORAGE_SCAN_APP_BADGES.store(
             self.runtime.controller().app_badges_enabled(),
             Ordering::Release,
         );
         STORAGE_SCAN_LOAD_MII_AVATAR.store(
-            matches!(self.mii_load_status, MiiLoadStatus::Pending | MiiLoadStatus::IoError),
+            matches!(
+                self.mii_load_status,
+                MiiLoadStatus::Pending | MiiLoadStatus::IoError
+            ),
             Ordering::Release,
         );
         STORAGE_SCAN_STAGE.store(STORAGE_STAGE_START, Ordering::Release);
@@ -1350,12 +1565,18 @@ impl WiiStartup {
         match created {
             Ok(thread) => {
                 self.scan_thread = Some(thread);
+                self.scan_devfile_gate = Some(gate);
                 // Do not schedule the storage worker before the first GX frame.
                 // The main loop gives this lower-priority worker a bounded time
                 // slice after each presented frame while scanning is pending.
                 Ok(())
             }
             Err(error) => {
+                let mounted = unsafe { addr_of_mut!(STORAGE_SCAN_MOUNTED).read().assume_init() };
+                if let Some((_, storage)) = mounted {
+                    self.storage = Some(storage);
+                }
+                self.scan_requested_volume = None;
                 STORAGE_SCAN_STATE.store(STORAGE_SCAN_IDLE, Ordering::Release);
                 Err(StartupError::ScanWorker(error))
             }
@@ -1367,26 +1588,46 @@ impl WiiStartup {
         if STORAGE_SCAN_STATE.load(Ordering::Acquire) != STORAGE_SCAN_READY {
             return false;
         }
-        let join_failed = self
-            .scan_thread
-            .take()
-            .is_some_and(|thread| thread.join().is_err());
+        let Some(thread) = self.scan_thread.as_ref() else { return false };
+        if thread.join().is_err() {
+            // Leave the unjoined worker's ownership pinned; do not reuse its
+            // stack or let a handoff proceed based on a failed join.
+            STORAGE_SCAN_STATE.store(STORAGE_SCAN_RUNNING, Ordering::Release);
+            self.runtime.show_notice("Could not release the storage scan worker.");
+            return false;
+        }
+        self.scan_thread = None;
         let result = unsafe { addr_of_mut!(STORAGE_SCAN_RESULT).read().assume_init_read() };
         STORAGE_SCAN_STATE.store(STORAGE_SCAN_IDLE, Ordering::Release);
+        self.scan_devfile_gate = None;
 
         let requested_volume = self.scan_requested_volume.take();
+        if result.catalog_only {
+            self.storage = result.storage;
+            if let Some(error) = result.scan_error {
+                self.runtime.show_notice(&alloc::format!(
+                    "Could not refresh the app list ({error:?})."
+                ));
+            } else {
+                self.runtime.replace_catalog(result.catalog);
+                self.runtime.replace_app_badges(result.app_badges);
+                self.invalidate_icons();
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=catalog_refresh apps={}\n",
+                    self.runtime.catalog().len()
+                ));
+            }
+            // No mount or Mii resource change needs applying to the video.
+            return false;
+        }
         self.volume = result.volume;
         self.storage = result.storage;
-        if !join_failed {
-            self.runtime.replace_catalog(result.catalog);
-            self.native_mii = result.native_mii;
-            self.runtime.replace_app_badges(result.app_badges);
-            if let Some((status, entries)) = result.miis {
-                self.runtime.seed_mii_avatar(entries);
-                self.mii_load_status = status;
-            }
-        } else if self.mii_load_status == MiiLoadStatus::Pending {
-            self.mii_load_status = MiiLoadStatus::IoError;
+        self.runtime.replace_catalog(result.catalog);
+        self.native_mii = result.native_mii;
+        self.runtime.replace_app_badges(result.app_badges);
+        if let Some((status, entries)) = result.miis {
+            self.runtime.seed_mii_avatar(entries);
+            self.mii_load_status = status;
         }
         if self.mii_load_status == MiiLoadStatus::Pending {
             // Covers a worker which returned before it got to NAND.
@@ -1413,14 +1654,6 @@ impl WiiStartup {
             self.runtime.show_notice(&alloc::format!(
                 "Could not stop the previous storage mount ({error:?}). No new device was mounted."
             ));
-        } else if join_failed {
-            self.runtime.show_notice(
-                "The storage scan worker stopped unexpectedly. Its result was discarded.",
-            );
-            self.storage = None;
-            self.volume = None;
-            self.runtime.replace_catalog(Vec::new());
-            self.runtime.replace_app_badges(Badges::new());
         } else if let Some(error) = result.scan_error {
             self.runtime.show_notice(&alloc::format!(
                 "Could not scan apps on this device ({error:?})."
@@ -1457,6 +1690,9 @@ impl WiiStartup {
                 }
             }
         } else if requested_volume.is_some() && self.volume != requested_volume {
+            if let Some(active) = self.volume {
+                self.runtime.set_preferred_device(active.settings_index());
+            }
             self.runtime
                 .show_notice("The selected storage device is not available.");
         }
@@ -1660,14 +1896,42 @@ impl WiiStartup {
             || self.storage_scan_pending()
             || self.received_zip_install_pending()
             || self.device_probe_pending()
+            || self.executable_load_pending()
+            || super::wiiload::devfile_request_active()
         {
             return Ok(false);
         }
         if self.storage.is_none() {
             return Ok(false);
         }
-        self.rescan_mounted_catalog()?;
+        self.start_catalog_rescan()?;
         Ok(true)
+    }
+
+    /// Submit Options storage work without a FAT mount or catalog walk in the UI.
+    pub fn queue_options_storage(
+        &mut self,
+        preferred: i32,
+        reselect_device: bool,
+    ) -> Result<(), StartupError> {
+        if self.storage_scan_pending()
+            || self.icon_load_pending()
+            || self.device_probe_pending()
+            || self.received_zip_install_pending()
+            || self.executable_load_pending()
+            || super::wiiload::devfile_request_active()
+        {
+            return Err(StartupError::StorageScanPending);
+        }
+        let wanted = Volume::from_settings_index(preferred).unwrap_or(Volume::Sd);
+        if self.volume == Some(wanted) && self.storage.is_some() {
+            return if reselect_device {
+                self.start_catalog_rescan()
+            } else {
+                Ok(())
+            };
+        }
+        self.start_storage_scan(preferred, self.storage.is_some(), Some(wanted))
     }
 
     fn rescan_mounted_catalog(&mut self) -> Result<(), StartupError> {
@@ -1686,6 +1950,9 @@ impl WiiStartup {
 
     /// Delete the selected app folder and remove it from the live catalog.
     pub fn delete_selected_app(&mut self) -> Result<(), StartupError> {
+        if self.executable_load_pending() {
+            return Err(StartupError::ExecutableLoadPending);
+        }
         let directory = self
             .runtime
             .controller()
@@ -1708,9 +1975,14 @@ impl WiiStartup {
         Ok(())
     }
 
-    /// Begin reading the selected ELF or DOL without blocking the render loop.
+    /// Enqueue a selected executable. Only the worker opens or reads media.
     pub fn begin_selected_executable_load(&mut self) -> Result<(), StartupError> {
-        if self.pending_executable.is_some() {
+        if self.executable_load_pending()
+            || self.storage_scan_pending()
+            || self.icon_load_pending()
+            || self.device_probe_pending()
+            || self.received_zip_install_pending()
+        {
             return Err(StartupError::ExecutableLoadPending);
         }
         let entry = self
@@ -1720,129 +1992,122 @@ impl WiiStartup {
             .find(|entry| {
                 self.runtime.controller().selected_app.as_deref() == Some(&entry.directory)
             })
-            .cloned()
             .ok_or(StartupError::NoSelection)?;
         let filename = match entry.kind {
             AppKind::Elf => "boot.elf",
             AppKind::Dol => "boot.dol",
             AppKind::Theme => return Err(StartupError::NotExecutable),
         };
+        #[cfg(feature = "launch-read-validation")]
+        executable_worker_stage("build_request");
         let relative_path = alloc::format!("apps/{}/{}", entry.directory, filename);
-        let storage = self.storage.as_mut().ok_or(StartupError::NoStorage)?;
+        let storage = self.storage.as_ref().ok_or(StartupError::NoStorage)?;
         let executable_size = usize::try_from(entry.size).map_err(|_| StartupError::TooLarge)?;
-        let bytes = LaunchSource::try_allocate(executable_size)
-            .ok_or(StartupError::Storage(StorageError::Allocation))?;
-        let file = storage
-            .open_file(&relative_path)
-            .map_err(StartupError::Storage)?
-            .ok_or(StartupError::MissingExecutable)?;
-        if file.len() as usize != executable_size {
-            file.close()
-                .map_err(|error| StartupError::Storage(StorageError::Fat(error)))?;
-            return Err(StartupError::MissingExecutable);
-        }
-        let prefix = storage.prefix();
-        let executable_path = alloc::format!("{prefix}/{relative_path}");
+        let executable_path = alloc::format!("{}/{relative_path}", storage.prefix());
         let arguments = entry
             .metadata
             .as_ref()
             .map(|metadata| metadata.arguments.as_slice())
             .unwrap_or(&[]);
-        let launch_arguments =
-            build_launch_arguments(&executable_path, arguments).map_err(StartupError::Loader)?;
-        self.pending_executable = Some(PendingExecutableLoad {
-            file,
-            bytes,
-            offset: 0,
-            total: executable_size,
+        let request = ExecutableRequest {
+            path: storage
+                .full_path(&relative_path)
+                .map_err(StartupError::Storage)?,
+            size: executable_size,
             kind: entry.kind,
-            arguments: launch_arguments,
+            arguments: build_launch_arguments(&executable_path, arguments)
+                .map_err(StartupError::Loader)?,
             ios_policy: crate::loader::app_ios_launch_policy(entry.metadata.as_ref()),
+        };
+        #[cfg(feature = "launch-read-validation")]
+        executable_worker_stage("acquire_gate");
+        let devfile_gate = super::wiiload::try_reserve_devfile_gate()
+            .ok_or(StartupError::ExecutableLoadPending)?;
+        if EXECUTABLE_BUSY
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err(StartupError::ExecutableLoadPending);
+        }
+        EXECUTABLE_READY.store(false, Ordering::Relaxed);
+        EXECUTABLE_CANCEL.store(false, Ordering::Relaxed);
+        EXECUTABLE_BYTES.store(0, Ordering::Relaxed);
+        unsafe { addr_of_mut!(EXECUTABLE_REQUEST).write(MaybeUninit::new(request)) };
+        let mut raw_thread = ogc_lwp::sys::LWP_THREAD_NULL;
+        let created = unsafe {
+            ogc_lwp::ThreadHandle::create(
+                &mut raw_thread,
+                Some(executable_load_entry),
+                null_mut(),
+                addr_of_mut!(EXECUTABLE_STACK.0).cast(),
+                EXECUTABLE_STACK_SIZE as u32,
+                STORAGE_SCAN_PRIORITY,
+            )
+        };
+        let thread = match created {
+            Ok(thread) => thread,
+            Err(error) => {
+                drop(unsafe { addr_of_mut!(EXECUTABLE_REQUEST).read().assume_init_read() });
+                EXECUTABLE_BUSY.store(false, Ordering::Release);
+                return Err(StartupError::ScanWorker(error));
+            }
+        };
+        #[cfg(feature = "launch-read-validation")]
+        executable_worker_stage("enqueue_done");
+        self.pending_executable = Some(PendingExecutableLoad {
+            _devfile_gate: devfile_gate,
+            thread,
+            total: executable_size,
+            progress: crate::loader::read_window::LoadProgress::new(ogc_lwp::sys::now_ticks()),
         });
         self.runtime.show_executable_loading();
         Ok(())
     }
 
-    /// Read a bounded slice, update progress, and validate the completed file.
+    /// Poll without touching FAT. After a timeout the worker still owns the
+    /// storage operation until any outstanding IOS call returns and closes.
     pub fn advance_selected_executable_load(
         &mut self,
     ) -> Result<Option<LaunchImage>, StartupError> {
-        use crate::loader::read_window::{ReadError, read_window};
+        use crate::loader::read_window::LoadPoll;
 
         let Some(pending) = self.pending_executable.as_mut() else {
             return Ok(None);
         };
-        let started = ogc_lwp::sys::now_ticks();
-        let budget =
-            (ogc_lwp::sys::TICKS_PER_SECOND * EXECUTABLE_READ_FRAME_BUDGET_MS / 1000).max(1);
-        let read = match read_window(
-            &mut pending.bytes.as_mut_slice()[pending.offset..pending.total],
-            |bytes| pending.file.read(bytes),
-            || ogc_lwp::sys::now_ticks().wrapping_sub(started) >= budget,
+        let ready = EXECUTABLE_READY.load(Ordering::Acquire);
+        let bytes = EXECUTABLE_BYTES.load(Ordering::Relaxed);
+        match pending.progress.poll(
+            ogc_lwp::sys::now_ticks(),
+            bytes,
+            ready,
+            EXECUTABLE_STALL_TICKS,
         ) {
-            Ok(read) => read,
-            Err(error) => {
+            LoadPoll::Pending => {
+                self.runtime.set_operation_progress(
+                    crate::wiiload::progress_percent(bytes, pending.total as u32).min(99),
+                );
+                Ok(None)
+            }
+            LoadPoll::TimedOut => {
+                EXECUTABLE_CANCEL.store(true, Ordering::Release);
+                Err(StartupError::ExecutableLoadTimedOut)
+            }
+            LoadPoll::Draining => Ok(None),
+            poll @ (LoadPoll::Complete | LoadPoll::Discard) => {
+                // READY is published after all work; joining only reaps the
+                // returning LWP and protects reuse of the static stack.
+                let joined = pending.thread.join();
+                let result = unsafe { addr_of_mut!(EXECUTABLE_RESULT).read().assume_init_read() };
                 self.pending_executable = None;
-                return Err(match error {
-                    ReadError::UnexpectedEnd => StartupError::MissingExecutable,
-                    ReadError::Backend(error) => StartupError::Storage(StorageError::Fat(error)),
-                    ReadError::InvalidCount => {
-                        StartupError::Storage(StorageError::Fat(ogc_fat::FatError::Io))
-                    }
-                });
+                EXECUTABLE_BUSY.store(false, Ordering::Release);
+                joined.map_err(StartupError::ScanWorker)?;
+                if poll == LoadPoll::Discard {
+                    Ok(None)
+                } else {
+                    result.map(Some)
+                }
             }
-        };
-        pending.offset += read;
-        let progress =
-            crate::wiiload::progress_percent(pending.offset as u32, pending.total as u32);
-        self.runtime.set_operation_progress(progress);
-        if pending.offset < pending.total {
-            return Ok(None);
         }
-
-        let pending = self
-            .pending_executable
-            .take()
-            .ok_or(StartupError::ExecutableLoadPending)?;
-        pending
-            .file
-            .close()
-            .map_err(|error| StartupError::Storage(StorageError::Fat(error)))?;
-        let plan = match pending.kind {
-            AppKind::Elf => {
-                parse_elf32_ppc(pending.bytes.as_slice(), Some(EXECUTABLE_MEMORY.clone()))
-            }
-            AppKind::Dol => parse_dol(pending.bytes.as_slice(), Some(EXECUTABLE_MEMORY.clone())),
-            AppKind::Theme => return Err(StartupError::NotExecutable),
-        }
-        .map_err(|error| {
-            let info = crate::loader::executable_diagnostics(pending.bytes.as_slice());
-            ogc_system::report(format_args!(
-                "HBC: executable parse failure: {error:?}; bytes={} crc32={:08x}\n",
-                info.length, info.crc32
-            ));
-            for (index, chunk) in info.prefix.chunks(4).enumerate() {
-                let mut word = [0u8; 4];
-                word[..chunk.len()].copy_from_slice(chunk);
-                ogc_system::report(format_args!(
-                    "HBC: executable header offset={:03x} bytes={} word={:08x}\n",
-                    index * 4,
-                    chunk.len(),
-                    u32::from_be_bytes(word)
-                ));
-            }
-            StartupError::ExecutableParse {
-                error,
-                length: info.length,
-                crc32: info.crc32,
-            }
-        })?;
-        Ok(Some(LaunchImage {
-            bytes: pending.bytes,
-            plan,
-            arguments: pending.arguments,
-            ios_policy: pending.ios_policy,
-        }))
     }
 
     pub fn badge_launch_name(
@@ -1882,17 +2147,47 @@ impl WiiStartup {
         self.pending_executable.is_some()
     }
 
-    /// Read a selected theme ZIP and parse its bounded metadata.
-    pub fn prepare_selected_theme(&mut self) -> Result<PreparedTheme, StartupError> {
-        let entry = self
-            .runtime
-            .catalog()
-            .iter()
-            .find(|entry| {
-                self.runtime.controller().selected_app.as_deref() == Some(&entry.directory)
-            })
-            .cloned()
-            .ok_or(StartupError::NoSelection)?;
+    /// Queue local theme I/O and decoding without running it on the UI thread.
+    pub fn begin_selected_theme(&mut self) -> Result<(), StartupError> {
+        if self.storage_scan_pending()
+            || self.device_probe_pending()
+            || self.icon_load_pending()
+            || self.executable_load_pending()
+            || self.received_zip_install_pending()
+        {
+            return Err(StartupError::StorageScanPending);
+        }
+        let (path, size) = self.selected_theme_path_and_size()?;
+        let gate = super::wiiload::try_reserve_devfile_gate().ok_or(StartupError::StorageScanPending)?;
+        let storage = self.storage.take().ok_or(StartupError::NoStorage)?;
+        match super::theme_job::ThemeJob::start(storage, path, size, self.widescreen, gate) {
+            Ok(job) => { self.theme_job = Some(job); Ok(()) }
+            Err((storage, error)) => { self.storage = Some(storage); Err(error) }
+        }
+    }
+
+    pub fn poll_selected_theme(&mut self) -> Option<Result<(), StartupError>> {
+        let job = self.theme_job.as_ref()?;
+        if job.awaiting_release() {
+            // The preceding frame has passed its GX fence. Release the old
+            // textures before allocating the new package's decoded assets.
+            self.theme_textures = super::theme::ThemeTextures::empty_for_replacement(self.widescreen);
+            job.allow_decode();
+        }
+        match job.poll()? {
+            Ok((storage, result)) => {
+                self.storage = Some(storage);
+                self.theme_job = None;
+                Some(result.map(|theme| self.apply_theme(theme)))
+            }
+            Err(error) => Some(Err(error)),
+        }
+    }
+
+    fn selected_theme_path_and_size(&self) -> Result<(String, usize), StartupError> {
+        let entry = self.runtime.catalog().iter().find(|entry| {
+            self.runtime.controller().selected_app.as_deref() == Some(&entry.directory)
+        }).ok_or(StartupError::NoSelection)?;
         if entry.kind != AppKind::Theme {
             return Err(StartupError::NotExecutable);
         }
@@ -1900,7 +2195,15 @@ impl WiiStartup {
         if size > crate::theme::MAX_THEME_ARCHIVE_BYTES {
             return Err(StartupError::TooLarge);
         }
-        let relative_path = alloc::format!("apps/{}/theme.zip", entry.directory);
+        Ok((alloc::format!("apps/{}/theme.zip", entry.directory), size))
+    }
+
+    /// Read a selected theme ZIP synchronously for the acceptance probes.
+    pub fn prepare_selected_theme(&mut self) -> Result<PreparedTheme, StartupError> {
+        if self.executable_load_pending() {
+            return Err(StartupError::ExecutableLoadPending);
+        }
+        let (relative_path, size) = self.selected_theme_path_and_size()?;
         let storage = self.storage.as_mut().ok_or(StartupError::NoStorage)?;
         let bytes = storage
             .read_file(&relative_path, size)
@@ -2019,6 +2322,9 @@ impl WiiStartup {
 
     /// Unmount the selected volume before the one-way executable handoff.
     pub fn unmount_storage(&mut self) -> Result<(), StartupError> {
+        if self.executable_load_pending() {
+            return Err(StartupError::ExecutableLoadPending);
+        }
         if self.storage_scan_pending() || self.device_probe_pending() || self.icon_load_pending() {
             return Err(StartupError::StorageScanPending);
         }
@@ -2065,7 +2371,7 @@ pub struct LaunchImage {
 
 pub struct PreparedTheme {
     pub metadata: ThemeMetadata,
-    textures: super::theme::ThemeTextures,
+    pub(super) textures: super::theme::ThemeTextures,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2080,6 +2386,7 @@ pub enum StartupError {
     ScanWorker(i32),
     StorageScanPending,
     ExecutableLoadPending,
+    ExecutableLoadTimedOut,
     Loader(ParseError),
     ExecutableParse {
         error: ParseError,
