@@ -2375,7 +2375,11 @@ fn video_platform_api() -> i32 {
         ogc_system::report(format_args!("FAIL video frame presentation {error:?}\n"));
         return -10;
     }
-    video.wait_vsync();
+    if let Err(error) = video.wait_for_scanout() {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL video post-copy scanout {error:?}\n"));
+        return -11;
+    }
     video.show();
     video::shutdown();
     ogc_system::report(format_args!(
@@ -2436,7 +2440,11 @@ fn renderer_draw_frame_api() -> i32 {
         ogc_system::report(format_args!("FAIL renderer frame presentation {error:?}\n"));
         return -6;
     }
-    video.wait_vsync();
+    if let Err(error) = video.wait_for_scanout() {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL renderer post-copy scanout {error:?}\n"));
+        return -7;
+    }
     video.show();
     video::shutdown();
     ogc_system::report(format_args!(
@@ -2455,7 +2463,7 @@ fn wii_startup_state_api() -> i32 {
         || startup.has_storage()
         || startup.mounted_volume().is_some()
         || startup.storage_prefix().is_some()
-        || !startup.icon_textures().is_empty()
+        || !startup.icon_cache_is_empty()
         || startup.theme_textures().background_width != 640
     {
         ogc_system::report(format_args!("FAIL Wii startup initial state\n"));
@@ -2480,7 +2488,7 @@ fn wii_startup_state_api() -> i32 {
         || startup.executable_load_pending()
         || !matches!(startup.advance_selected_executable_load(), Ok(None))
         || startup.delete_selected_app() != Err(StartupError::NoSelection)
-        || startup.begin_selected_executable_load() != Err(StartupError::NoSelection)
+        || startup.begin_selected_executable_load() != Err(StartupError::ExecutableLoadPending)
         || !matches!(
             startup.prepare_selected_theme(),
             Err(StartupError::NoSelection)
@@ -2508,12 +2516,15 @@ fn wii_startup_state_api() -> i32 {
         || startup.has_storage()
         || startup.mounted_volume().is_some()
         || startup.storage_prefix().is_some()
+        || startup.begin_selected_executable_load() != Err(StartupError::NoSelection)
     {
         ogc_system::report(format_args!("FAIL Wii startup storage scan completion\n"));
         return -4;
     }
-    startup.refresh_visible_icons();
-    if !startup.icon_textures().is_empty() {
+    let scene =
+        crate::render::browser_frame(startup.runtime().controller(), startup.runtime().catalog());
+    startup.refresh_visible_icons(&scene);
+    if !startup.icon_cache_is_empty() {
         ogc_system::report(format_args!("FAIL Wii startup empty icon refresh\n"));
         return -5;
     }

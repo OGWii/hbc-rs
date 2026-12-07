@@ -19,6 +19,11 @@ impl<T> Default for IconCache<T> {
 }
 
 impl<T> IconCache<T> {
+    #[cfg(feature = "emulator-acceptance")]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub(crate) fn get(&self, index: usize) -> Option<&T> {
         self.entries
             .iter()

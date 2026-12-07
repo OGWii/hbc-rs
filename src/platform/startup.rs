@@ -1766,6 +1766,11 @@ impl WiiStartup {
         self.device_probe_thread.is_some()
     }
 
+    #[cfg(feature = "emulator-acceptance")]
+    pub(crate) fn icon_cache_is_empty(&self) -> bool {
+        self.icons.is_empty()
+    }
+
     pub fn icon_texture(&self, index: usize) -> Option<&crate::png::GxRgba8Texture> {
         self.icons.get(index)
     }

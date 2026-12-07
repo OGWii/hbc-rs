@@ -1,4 +1,4 @@
-//! One owner of synchronous USB discovery. The browser only copies samples.
+//! One LWP owns synchronous USB discovery and hotplug operations.
 #[cfg(target_arch = "powerpc")]
 use core::cell::UnsafeCell;
 #[cfg(target_arch = "powerpc")]
@@ -59,6 +59,7 @@ impl Lifecycle {
 #[cfg(target_arch = "powerpc")]
 mod wii {
     use super::*;
+    use ogc_controller::{ControllerManager, UsbHotplugCompletion, UsbHotplugJob};
     const STACK_BYTES: usize = 32 * 1024;
     const CHECKS_PER_SECOND: u32 = 100;
 
@@ -74,21 +75,46 @@ mod wii {
         pub count: usize,
     }
 
-    struct Mailbox(UnsafeCell<Option<Snapshot>>);
-    // SAFETY: Single PowerPC core; accesses mask interrupts and never do IOS I/O.
-    unsafe impl Sync for Mailbox {}
-    static MAILBOX: Mailbox = Mailbox(UnsafeCell::new(None));
+    struct Mailbox<T>(UnsafeCell<Option<T>>);
+    // SAFETY: The PowerPC core masks preemption for a bounded move. No
+    // allocation, destructor or IOS operation runs in the critical section.
+    unsafe impl<T: Send> Sync for Mailbox<T> {}
+    impl<T> Mailbox<T> {
+        const fn new() -> Self {
+            Self(UnsafeCell::new(None))
+        }
 
-    fn replace_snapshot(replacement: Option<Snapshot>) -> Option<Snapshot> {
-        let irq = ogc_irq::irq_disable();
-        // SAFETY: A competing thread cannot be scheduled inside this section.
-        let old = unsafe { core::mem::replace(&mut *MAILBOX.0.get(), replacement) };
-        ogc_irq::irq_restore(irq);
-        old
+        fn replace(&self, replacement: Option<T>) -> Option<T> {
+            let irq = ogc_irq::irq_disable();
+            let old = unsafe { core::mem::replace(&mut *self.0.get(), replacement) };
+            ogc_irq::irq_restore(irq);
+            old
+        }
     }
 
-    pub(crate) fn take_snapshot() -> Option<Snapshot> {
-        replace_snapshot(None)
+    static SNAPSHOT: Mailbox<Snapshot> = Mailbox::new();
+    static JOB: Mailbox<UsbHotplugJob> = Mailbox::new();
+    static COMPLETION: Mailbox<UsbHotplugCompletion> = Mailbox::new();
+
+    pub(crate) fn collect(manager: &mut ControllerManager, accept_discovery: bool) {
+        if let Some(sample) = SNAPSHOT.replace(None)
+            && accept_discovery
+        {
+            manager.publish_usb_discovery(&sample.entries[..sample.count]);
+        }
+        if let Some(result) = COMPLETION.replace(None) {
+            // SAFETY: all requests come from the same static manager.
+            unsafe { manager.finish_usb_hotplug_job(result) };
+        }
+    }
+
+    pub(crate) fn dispatch(manager: &mut ControllerManager) {
+        if STATE.0.load(Ordering::Acquire) == RUNNING
+            && let Some(job) = manager.take_usb_hotplug_job()
+        {
+            let old = JOB.replace(Some(job));
+            debug_assert!(old.is_none()); // only one in-flight
+        }
     }
 
     unsafe extern "C" fn worker(_: *mut c_void) -> *mut c_void {
@@ -115,12 +141,21 @@ mod wii {
                 if let Ok(count) = count
                     && count <= entries.len()
                 {
-                    replace_snapshot(Some(Snapshot { entries, count }));
+                    SNAPSHOT.replace(Some(Snapshot { entries, count }));
                 }
             }
             for _ in 0..CHECKS_PER_SECOND {
                 if STATE.finish_stop() {
                     return null_mut();
+                }
+                if let Some(job) = JOB.replace(None) {
+                    #[cfg(feature = "startup-diagnostics")]
+                    ogc_system::report(format_args!("HBC: USB hotplug worker job begin\n"));
+                    let result = job.run();
+                    #[cfg(feature = "startup-diagnostics")]
+                    ogc_system::report(format_args!("HBC: USB hotplug worker job done\n"));
+                    let old = COMPLETION.replace(Some(result));
+                    debug_assert!(old.is_none());
                 }
                 lwp::sleep_ticks((lwp::TICKS_PER_SECOND / u64::from(CHECKS_PER_SECOND)).max(1));
             }
@@ -135,7 +170,7 @@ mod wii {
         if !join_exited() {
             return;
         }
-        replace_snapshot(None);
+        SNAPSHOT.replace(None);
         STATE.start_after_join();
         let mut raw = lwp::LWP_THREAD_NULL;
         // SAFETY: Only the main thread creates workers; join_exited verified the
@@ -183,7 +218,7 @@ mod wii {
     pub(crate) fn stop() -> bool {
         STATE.request_stop();
         if join_exited() {
-            replace_snapshot(None);
+            SNAPSHOT.replace(None);
             true
         } else {
             false
@@ -191,7 +226,7 @@ mod wii {
     }
 }
 #[cfg(target_arch = "powerpc")]
-pub(super) use wii::{start, stop, take_snapshot};
+pub(super) use wii::{collect, dispatch, start, stop};
 
 #[cfg(test)]
 mod tests {

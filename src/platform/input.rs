@@ -112,14 +112,18 @@ pub fn stop_usb_keyboard_for_handoff() -> Result<(), &'static str> {
     let timeout = lwp::TICKS_PER_SECOND / 5;
     // SAFETY: handoff runs on the same thread that owns the manager.
     let manager = unsafe { &mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER) };
-    manager.clear_usb_discovery();
+    manager.pause_usb_hotplug(true);
     loop {
-        if usb_discovery::stop() && manager.shutdown_usb_boot_keyboards() {
+        usb_discovery::collect(manager, false);
+        let keyboards_drained = manager.shutdown_usb_boot_keyboards();
+        usb_discovery::dispatch(manager);
+        if keyboards_drained && manager.usb_hotplug_idle() && usb_discovery::stop() {
             KEYBOARD_HELD.store(0, Ordering::Relaxed);
             return Ok(());
         }
         if lwp::now_ticks().wrapping_sub(start) >= timeout {
             manager.enable_usb_boot_keyboards();
+            manager.pause_usb_hotplug(false);
             usb_discovery::start();
             return Err("USB input cleanup did not finish; unplug the USB device and retry");
         }
@@ -130,7 +134,11 @@ pub fn stop_usb_keyboard_for_handoff() -> Result<(), &'static str> {
 /// A later handoff stage failed; allow the browser to discover keyboards again.
 #[cfg(target_arch = "powerpc")]
 pub fn resume_usb_keyboard_after_handoff_failure() {
-    unsafe { (&mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER)).enable_usb_boot_keyboards() };
+    unsafe {
+        let manager = &mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER);
+        manager.enable_usb_boot_keyboards();
+        manager.pause_usb_hotplug(false);
+    }
     usb_discovery::start();
 }
 
@@ -954,7 +962,7 @@ pub fn initialize(view_width: u16, view_height: u16) -> Result<(), i32> {
             // SAFETY: the manager remains main-thread-owned during startup.
             unsafe {
                 let manager = &mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER);
-                manager.use_external_usb_discovery();
+                manager.use_external_usb_hotplug_worker();
                 manager.enable_usb_boot_keyboards();
                 if super::usb_startup::usb_allowed() {
                     manager.enable_usb_hid();
@@ -1027,10 +1035,10 @@ pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputSca
     // SAFETY: one main-thread scan owns the shared production manager.
     let raw = unsafe {
         let manager = &mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER);
-        if let Some(sample) = usb_discovery::take_snapshot() {
-            manager.publish_usb_discovery(&sample.entries[..sample.count]);
-        }
-        manager.scan_with_raw()
+        usb_discovery::collect(manager, true);
+        let frame = manager.scan_with_raw();
+        usb_discovery::dispatch(manager);
+        frame
     };
     diagnostic_scan_mark("WPAD SCAN DONE");
     diagnostic_scan_mark("ERROR REPORT START");
