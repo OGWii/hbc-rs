@@ -987,7 +987,7 @@ fn write_screenshot_chunk(
     mut bytes: &[u8],
 ) -> Result<(), ogc_fat::FatError> {
     while !bytes.is_empty() {
-        let written = file.write(bytes)?;
+        let written = file.write_checked(bytes)?;
         if written == 0 {
             return Err(ogc_fat::FatError::Io);
         }

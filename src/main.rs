@@ -4177,6 +4177,12 @@ fn run_home_overlay(
                                             "SD is read-only. Screenshot not saved.",
                                         StartupError::Storage(StorageError::Fat(FatError::DeviceUnavailable | FatError::MediaRemoved)) =>
                                             "SD unavailable. Screenshot not saved.",
+                                        StartupError::Storage(
+                                            StorageError::Fat(FatError::SdWrite(status))
+                                            | StorageError::ScreenshotCleanup {
+                                                operation: FatError::SdWrite(status), ..
+                                            },
+                                        ) => return format!("SD write failed (code {status}). Screenshot not saved."),
                                         StartupError::Storage(StorageError::ScreenshotLimit) =>
                                             "All 999 screenshot names are in use.",
                                         _ => "Could not save screenshot to SD.",

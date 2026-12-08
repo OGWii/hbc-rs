@@ -502,6 +502,14 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
             status = json.loads(hbc.request(ip, b'HBCS', timeout=4))
         if status['network'] != 'listening' or status['ip'] != ip:
             raise AssertionError(f"Incorrect listener status: {status['network']}, {status['ip']}")
+        if wiiload_boot in ('normal', 'wc24-recovery'):
+            expected_fallback = str(wiiload_boot == 'wc24-recovery').lower()
+            startup_trace = next((line for line in log_text().splitlines()
+                                  if 'Wiiload network start Finished(0)' in line
+                                  and 'IP Assigned, queries=' in line
+                                  and f'raw=0, wc24_fallback={expected_fallback}' in line), None)
+            if startup_trace is None:
+                raise AssertionError('SDK startup trace did not match the tested path')
         if wiiload_boot == 'wc24-recovery' and (status['net_starts'] != 1 or
                 'name=wiiload_auto_retry' in log_text()):
             raise AssertionError('WC24 recovery must complete during the first startup')

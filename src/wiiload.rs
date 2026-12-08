@@ -926,6 +926,10 @@ pub fn offline_network_reason(step: u8, code: i32) -> Option<alloc::string::Stri
         24 => "Listener setup",
         25 => "TCP accept",
         26 => "Network cleanup",
+        27 => "Startup deadline",
+        28 => "No IP after polling",
+        29 => "IOS IP error",
+        30 => "IPC IP error",
         _ => "IOS network",
     };
     Some(if code == 0 {
@@ -1170,6 +1174,10 @@ mod tests {
     #[test]
     fn offline_label_disambiguates_ip_timeout_listener_and_cleanup() {
         use super::offline_network_reason as label;
+        assert_eq!(label(27, -110).as_deref(), Some("Wiiload offline: Startup deadline (-110)"));
+        assert_eq!(label(28, -110).as_deref(), Some("Wiiload offline: No IP after polling (-110)"));
+        assert_eq!(label(29, -110).as_deref(), Some("Wiiload offline: IOS IP error (-110)"));
+        assert_eq!(label(30, -110).as_deref(), Some("Wiiload offline: IPC IP error (-110)"));
         assert_eq!(label(0, 0), None);
         assert_eq!(label(16, -110).as_deref(), Some("Wiiload offline: IP address (-110)"));
         assert_eq!(label(23, 0).as_deref(), Some("Wiiload offline: No usable IP"));
