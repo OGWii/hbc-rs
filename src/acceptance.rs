@@ -2763,6 +2763,7 @@ fn wii_startup_dol_load_api() -> i32 {
             },
             length: 256,
             crc32: 0x4daf_058b,
+            ..
         })
     ) || startup.executable_load_pending()
     {

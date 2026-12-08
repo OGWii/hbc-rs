@@ -908,6 +908,13 @@ fn read_executable(request: ExecutableRequest) -> Result<LaunchImage, StartupErr
         return Err(StartupError::MissingExecutable);
     }
 
+    #[cfg(feature = "launch-header-check")]
+    let (mut prefix_before, mut prefix_after) =
+        ([0; crate::loader::LAUNCH_HEADER_CHECK_BYTES], [0; crate::loader::LAUNCH_HEADER_CHECK_BYTES]);
+    #[cfg(feature = "launch-header-check")]
+    let header_len = request.size.min(prefix_before.len());
+    #[cfg(feature = "launch-header-check")]
+    let before = sample_launch_header(&mut file, &mut prefix_before[..header_len]);
     #[cfg(feature = "launch-read-validation")]
     let mut held_read = false;
     let read = read_all(
@@ -936,6 +943,17 @@ fn read_executable(request: ExecutableRequest) -> Result<LaunchImage, StartupErr
         |offset| EXECUTABLE_BYTES.store(offset as u32, Ordering::Relaxed),
         || EXECUTABLE_CANCEL.load(Ordering::Acquire),
     );
+    #[cfg(feature = "launch-header-check")]
+    let header_check = if read.is_ok() && !EXECUTABLE_CANCEL.load(Ordering::Acquire) {
+        let after = sample_launch_header(&mut file, &mut prefix_after[..header_len]);
+        let check = crate::loader::LaunchHeaderCheck::compare(
+            before, &bytes.as_slice()[..header_len], after,
+        );
+        ogc_system::report(format_args!("HBC: launch header comparison {check:?}\n"));
+        Some(check)
+    } else {
+        None
+    };
     // Even errors and canceled loads close on this worker. Do not publish a
     // completion until the close returns; the render thread must not unmount.
     let closed = file.close();
@@ -955,12 +973,28 @@ fn read_executable(request: ExecutableRequest) -> Result<LaunchImage, StartupErr
     if EXECUTABLE_CANCEL.load(Ordering::Acquire) {
         return Err(StartupError::ExecutableLoadTimedOut);
     }
-    validate_executable(request, bytes)
+    validate_executable(
+        request,
+        bytes,
+        #[cfg(feature = "launch-header-check")]
+        header_check,
+    )
+}
+
+#[cfg(feature = "launch-header-check")]
+fn sample_launch_header<'a>(file: &mut ogc_fat::FatFile, sample: &'a mut [u8]) -> Option<&'a [u8]> {
+    // Under one worker-owned handle and gate, a request of at most 256
+    // bytes uses a single sector; the normal 8 KiB window can use batches.
+    file.seek(0);
+    let read = file.read(sample);
+    file.seek(0);
+    matches!(read, Ok(count) if count == sample.len()).then_some(sample)
 }
 
 fn validate_executable(
     request: ExecutableRequest,
     bytes: LaunchSource,
+    #[cfg(feature = "launch-header-check")] header_check: Option<crate::loader::LaunchHeaderCheck>,
 ) -> Result<LaunchImage, StartupError> {
     let plan = match request.kind {
         AppKind::Elf => parse_elf32_ppc(bytes.as_slice(), Some(EXECUTABLE_MEMORY.clone())),
@@ -987,8 +1021,17 @@ fn validate_executable(
             error,
             length: info.length,
             crc32: info.crc32,
+            #[cfg(feature = "launch-header-check")]
+            header_check,
         }
     })?;
+    #[cfg(feature = "launch-header-check")]
+    if let Some(check) = header_check.filter(|check| check.changed) {
+        let info = crate::loader::executable_diagnostics(bytes.as_slice());
+        return Err(StartupError::ExecutableHeaderChanged {
+            length: info.length, crc32: info.crc32, check,
+        });
+    }
     Ok(LaunchImage {
         bytes,
         plan,
@@ -2450,6 +2493,14 @@ pub enum StartupError {
         error: ParseError,
         length: usize,
         crc32: u32,
+        #[cfg(feature = "launch-header-check")]
+        header_check: Option<crate::loader::LaunchHeaderCheck>,
+    },
+    #[cfg(feature = "launch-header-check")]
+    ExecutableHeaderChanged {
+        length: usize,
+        crc32: u32,
+        check: crate::loader::LaunchHeaderCheck,
     },
     Theme(crate::theme::ThemePackageError),
     ThemeStorage(super::settings::SettingsIoError),

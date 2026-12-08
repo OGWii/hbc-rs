@@ -21,14 +21,43 @@ fn executable_load_notice(error: &hbc_rs::platform::startup::StartupError) -> St
             error,
             length,
             crc32,
-        } => format!(
-            "Could not load this application: {error:?}. File size: {length} bytes. CRC32: {crc32:08x}."
-        ),
+            #[cfg(feature = "launch-header-check")]
+            header_check,
+        } => {
+            #[cfg(feature = "launch-header-check")]
+            if let Some(check) = header_check {
+                return launch_header_notice("DOL or ELF validation failed", *length, *crc32, check);
+            }
+            format!(
+                "Could not load this application: {error:?}. File size: {length} bytes. CRC32: {crc32:08x}."
+            )
+        }
+        #[cfg(feature = "launch-header-check")]
+        hbc_rs::platform::startup::StartupError::ExecutableHeaderChanged { length, crc32, check } =>
+            launch_header_notice("App not started", *length, *crc32, check),
         hbc_rs::platform::startup::StartupError::ExecutableLoadTimedOut => {
             String::from("The storage device stopped responding. No application was started.")
         }
         _ => format!("Could not load this application: {error:?}."),
     }
+}
+
+#[cfg(all(target_arch = "powerpc", feature = "launch-header-check"))]
+fn launch_header_notice(
+    headline: &str, length: usize, crc32: u32, check: &hbc_rs::loader::LaunchHeaderCheck,
+) -> String {
+    let sample = |crc: Option<u32>| crc.map_or_else(|| String::from("n/a"), |crc| format!("{crc:08x}"));
+    let status = if check.changed {
+        "Header reads differ"
+    } else if check.before.is_some() && check.after.is_some() {
+        "Header reads agree"
+    } else {
+        "Header check incomplete"
+    };
+    format!(
+        "{headline}. {status}. {length} bytes / CRC {crc32:08x}. Header CRC before / loaded / after: {} / {:08x} / {}.",
+        sample(check.before), check.loaded, sample(check.after),
+    )
 }
 
 // The storage/DEV-file gate is owned by a worker, never waited on by GX.

@@ -10,6 +10,30 @@ use core::ops::Range;
 // 0x100 is optional and must not be treated as part of the required header.
 const DOL_HEADER_SIZE: usize = 0xe4;
 
+#[cfg(any(feature = "launch-header-check", test))]
+pub(crate) const LAUNCH_HEADER_CHECK_BYTES: usize = 256;
+
+#[cfg(any(feature = "launch-header-check", test))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LaunchHeaderCheck {
+    pub before: Option<u32>,
+    pub loaded: u32,
+    pub after: Option<u32>,
+    pub changed: bool,
+}
+
+#[cfg(any(feature = "launch-header-check", test))]
+impl LaunchHeaderCheck {
+    pub(crate) fn compare(before: Option<&[u8]>, loaded: &[u8], after: Option<&[u8]>) -> Self {
+        Self {
+            before: before.map(crc32fast::hash),
+            loaded: crc32fast::hash(loaded),
+            after: after.map(crc32fast::hash),
+            changed: [before, after].into_iter().flatten().any(|sample| sample != loaded),
+        }
+    }
+}
+
 /// Record the executable bytes seen by the parser when validation fails.
 #[cfg(any(target_arch = "powerpc", test))]
 pub(crate) struct ExecutableDiagnostics<'a> {
@@ -471,6 +495,23 @@ fn be32(bytes: &[u8], offset: usize) -> Result<u32, ParseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_check_reports_missing_samples_and_compares_raw_bytes() {
+        let before = [9u8; LAUNCH_HEADER_CHECK_BYTES];
+        let mut loaded = before;
+        loaded[1] = 8;
+        let matching = LaunchHeaderCheck::compare(Some(&before), &before, Some(&before));
+        assert!(!matching.changed);
+        assert_eq!(matching.before, Some(matching.loaded));
+        assert_eq!(matching.after, matching.before);
+        let changed = LaunchHeaderCheck::compare(Some(&before), &loaded, None);
+        assert!(changed.changed);
+        assert_ne!(changed.before, Some(changed.loaded));
+        assert_eq!(changed.after, None);
+        assert!(LaunchHeaderCheck::compare(None, &before, Some(&loaded)).changed);
+        assert!(!LaunchHeaderCheck::compare(None, &before, None).changed);
+    }
 
     #[test]
     fn executable_diagnostics_report_exact_size_crc_and_bounded_prefix() {

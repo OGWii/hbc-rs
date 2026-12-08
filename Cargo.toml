@@ -32,6 +32,8 @@ network-clock-overlap-probe = ["clock-sync-dolphin-probe"]
 network-cleanup-validation = ["hbck-diagnostics"]
 # Dolphin-only fault injection: delay receiver cleanup on app handoff.
 launch-cleanup-validation = ["hbck-diagnostics"]
+# Read-only Wii diagnostic: compare header bytes from small and normal FAT reads.
+launch-header-check = []
 # Test fixture only: hold one worker-owned FAT read past the progress timeout.
 launch-read-validation = ["hbck-diagnostics"]
 # Test only: make the wireless scan worker stay pending across UI frames.
