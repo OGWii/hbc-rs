@@ -38,6 +38,13 @@ pub enum SettingsSaveError<E> {
     Backend(E),
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum HomeSettingsSaveError<E> {
+    NeedsInstalledChannel,
+    Context(E),
+    Save(SettingsSaveError<E>),
+}
+
 /// Result of preparing settings for an application or system exit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExitSettingsOutcome {
@@ -324,6 +331,19 @@ impl AppRuntime {
         self.settings
             .save_if_dirty(save)
             .map_err(SettingsSaveError::Backend)
+    }
+
+    /// DEV > Save matches C: a directly loaded DOL has no writable title
+    /// settings context. Check that before treating a clean state as saved.
+    pub fn save_settings_from_home<E>(
+        &mut self,
+        installed: Result<bool, E>,
+        save: impl FnOnce(&UserSettings) -> Result<(), E>,
+    ) -> Result<bool, HomeSettingsSaveError<E>> {
+        if !installed.map_err(HomeSettingsSaveError::Context)? {
+            return Err(HomeSettingsSaveError::NeedsInstalledChannel);
+        }
+        self.save_settings_if_dirty(save).map_err(HomeSettingsSaveError::Save)
     }
 
     /// Preserve unreadable settings without making their save a launch requirement.
@@ -1328,6 +1348,19 @@ mod tests {
             runtime.settings().current().selected_app.as_deref(),
             Some("a")
         );
+    }
+
+    #[test]
+    fn home_save_requires_installed_context_even_when_clean() {
+        let mut runtime = AppRuntime::default();
+        assert_eq!(runtime.save_settings_from_home(Ok::<_, i32>(false), |_| panic!("must not write NAND")),
+            Err(HomeSettingsSaveError::NeedsInstalledChannel));
+        assert_eq!(runtime.save_settings_from_home(Err(-1017), |_| panic!("must not write NAND")),
+            Err(HomeSettingsSaveError::Context(-1017)));
+        assert_eq!(runtime.save_settings_from_home(Ok::<_, i32>(true), |_| panic!("already saved")), Ok(false));
+        runtime.set_preferred_device(1);
+        assert_eq!(runtime.save_settings_from_home(Ok::<_, i32>(true), |_| Ok(())), Ok(true));
+        assert!(!runtime.settings().is_dirty());
     }
 
     #[test]

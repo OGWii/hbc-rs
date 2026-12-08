@@ -202,7 +202,7 @@ fn title_data_directory() -> Result<TitleDataDirectory, SettingsIoError> {
 /// Report whether the running title owns a writable NAND settings directory.
 /// A direct DOL has no installed ES data directory, and its development path is
 /// only a lookup fallback. Do not try to create that system path on NAND.
-pub(crate) fn persistence_available() -> Result<bool, SettingsIoError> {
+pub fn persistence_available() -> Result<bool, SettingsIoError> {
     title_data_directory().map(TitleDataDirectory::persistence_available)
 }
 

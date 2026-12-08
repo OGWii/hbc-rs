@@ -33,25 +33,25 @@ pub struct DisplaySnapshot {
 }
 
 impl DisplaySnapshot {
+    pub fn yuyv(&self) -> (u16, u16, usize, &[u8]) {
+        let (width, height) = (self.info.width, self.info.height);
+        (width, height, usize::from(width).next_multiple_of(16) * 2, &self.bytes)
+    }
+
+
     /// Build the HOME backdrop without allocating a linear RGBA frame.
     pub fn gx_backdrop(&self) -> Result<GxRgba8Texture, crate::png::PngError> {
-        GxRgba8Texture::from_yuyv(
-            self.info.width,
-            self.info.height,
-            usize::from(self.info.width).next_multiple_of(16) * 2,
-            &self.bytes,
-        )
+        let (width, height, stride, bytes) = self.yuyv();
+        GxRgba8Texture::from_yuyv(width, height, stride, bytes)
     }
 
     pub fn rgba(&self) -> Result<crate::png::RgbaImage, VideoError> {
-        let width = usize::from(self.info.width);
-        let height = usize::from(self.info.height);
+        let (width, height, stride, bytes) = self.yuyv();
+        let (width, height) = (usize::from(width), usize::from(height));
         if width == 0 || height == 0 || !width.is_multiple_of(2) {
             return Err(VideoError::InvalidCaptureDimensions);
         }
-        let stride = width.next_multiple_of(16) * 2;
-        let source = self
-            .bytes
+        let source = bytes
             .get(..stride * height)
             .ok_or(VideoError::InvalidCaptureDimensions)?;
         let mut pixels = alloc::vec::Vec::new();

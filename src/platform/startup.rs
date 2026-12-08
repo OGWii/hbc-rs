@@ -1478,6 +1478,35 @@ impl WiiStartup {
             .map_err(StartupError::Storage)
     }
 
+    /// The HOME Shot always targets SD, regardless of the browser volume.
+    /// Use the frozen XFB and keep any pre-existing mount registered.
+    pub fn save_home_shot(&self, snapshot: &super::video::DisplaySnapshot) -> Result<String, StartupError> {
+        if self.storage_scan_pending() || self.device_probe_pending() || self.icon_load_pending()
+            || self.executable_load_pending() || self.received_zip_install_pending()
+        {
+            return Err(StartupError::StorageScanPending);
+        }
+        let _gate = super::wiiload::try_reserve_devfile_gate().ok_or(StartupError::StorageScanPending)?;
+        let (width, height, stride, bytes) = snapshot.yuyv();
+        let write = |storage: &FatStorage| {
+            storage.save_home_shot(width, height, stride, bytes).map_err(StartupError::Storage)
+        };
+        let path = match (self.volume, self.storage.as_ref()) {
+            (Some(Volume::Sd), Some(storage)) => write(storage)?,
+            (Some(Volume::Sd), None) => return Err(StartupError::StorageScanPending),
+            _ => {
+                let already_mounted = ogc_fat::is_mounted(Volume::Sd.mount_name());
+                let storage = FatStorage::mount(Volume::Sd).map_err(StartupError::Storage)?;
+                let result = write(&storage);
+                if !already_mounted && let Err(error) = storage.unmount() {
+                    ogc_system::report(format_args!("HBC HOME: screenshot SD cleanup: {error:?}\n"));
+                }
+                result?
+            }
+        };
+        Ok(alloc::format!("sd:/{path}"))
+    }
+
     pub fn storage_scan_pending(&self) -> bool {
         self.scan_thread.is_some() || self.theme_job.is_some()
     }

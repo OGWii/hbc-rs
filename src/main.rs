@@ -3172,34 +3172,34 @@ fn run_home_overlay(
     };
 
     input::stop_pointer_rumble();
-    let frozen_frame = match video.snapshot_display() {
+    let (frozen_frame, frozen_texture) = match video.snapshot_display() {
         Ok(snapshot) => match snapshot.gx_backdrop() {
             Ok(texture) => {
                 ogc_system::report(format_args!(
                     "HBC_UI_EVENT v=1 name=home_backdrop mode=frozen bytes={}\n",
                     video.info().byte_len as usize + texture.len()
                 ));
-                Some((snapshot, texture))
+                (Some(snapshot), Some(texture))
             }
             Err(error) => {
                 ogc_system::report(format_args!(
                     "HBC_UI_EVENT v=1 name=home_backdrop mode=plain reason={error:?}\n"
                 ));
-                None
+                (Some(snapshot), None)
             }
         },
         Err(error) => {
             ogc_system::report(format_args!(
                 "HBC_UI_EVENT v=1 name=home_backdrop mode=plain reason={error:?}\n"
             ));
-            None
+            (None, None)
         }
     };
     let save_browser_frame = |startup: &hbc_rs::platform::startup::WiiStartup| {
         if !startup.has_storage() {
             return Err(String::from("No storage is mounted for the screenshot."));
         }
-        let (snapshot, _) = frozen_frame
+        let snapshot = frozen_frame
             .as_ref()
             .ok_or_else(|| String::from("No saved browser frame for the screenshot."))?;
         let image = snapshot
@@ -3968,22 +3968,59 @@ fn run_home_overlay(
                                 }
                             }
                         }
-                        Request::Screenshot => save_browser_frame(startup).map(|_| ()),
-                        Request::Save => startup
-                            .runtime_mut()
-                            .save_settings_if_dirty(hbc_rs::platform::settings::save)
-                            .map(|_| ())
-                            .map_err(|error| format!("Could not save settings: {error:?}.")),
+                        Request::Screenshot => {
+                            let result = if face_save.is_some() {
+                                Err(String::from("SD is busy. Try Shot again."))
+                            } else if let Some(snapshot) = frozen_frame.as_ref() {
+                                startup.save_home_shot(snapshot).map_err(|error| {
+                                    ogc_system::report(format_args!("HBC HOME: Shot SD write: {error:?}\n"));
+                                    if matches!(error, hbc_rs::platform::startup::StartupError::StorageScanPending) {
+                                        String::from("SD is busy. Try Shot again.")
+                                    } else {
+                                        String::from("Could not save screenshot to SD.")
+                                    }
+                                })
+                            } else {
+                                Err(String::from("No saved frame for the screenshot."))
+                            };
+                            let message = match &result {
+                                Ok(path) => format!("Saved {path}"),
+                                Err(message) => message.clone(),
+                            };
+                            overlay.set_strip_notice(&message);
+                            ogc_system::report(format_args!(
+                                "HBC_UI_EVENT v=1 name=home_shot ok={}\n", u8::from(result.is_ok())
+                            ));
+                            result.map(|_| ())
+                        }
+                        Request::Save => {
+                            use hbc_rs::runtime::{HomeSettingsSaveError, SettingsSaveError};
+                            let result = startup.runtime_mut().save_settings_from_home(
+                                hbc_rs::platform::settings::persistence_available(),
+                                hbc_rs::platform::settings::save,
+                            );
+                            let (notice, outcome) = match result {
+                                Ok(true) => ("Settings saved.", Ok(())),
+                                Ok(false) => ("Settings are already saved.", Ok(())),
+                                Err(HomeSettingsSaveError::NeedsInstalledChannel) => (
+                                    "Wiiload HBC: save needs the installed channel",
+                                    Err(String::from("No writable installed title settings context.")),
+                                ),
+                                Err(HomeSettingsSaveError::Save(SettingsSaveError::PreviousLoadFailed)) => (
+                                    "Settings unreadable. Original data kept.",
+                                    Err(String::from("Original settings were preserved after a load failure.")),
+                                ),
+                                Err(error) => (
+                                    "Settings could not be saved.",
+                                    Err(format!("Could not save settings: {error:?}.")),
+                                ),
+                            };
+                            overlay.set_dev_notice(notice);
+                            outcome
+                        }
                         _ => Err("The HOME action is unavailable in HBC.".into()),
                     };
                     if overlay.dev_view().is_some() {
-                        if request == Request::Save {
-                            overlay.set_dev_notice(if outcome.is_ok() {
-                                "Settings are up to date."
-                            } else {
-                                "Settings could not be saved."
-                            });
-                        }
                         ogc_system::report(format_args!(
                             "HBC_UI_EVENT v=1 name=home_dev_action request={request:?} ok={}\n",
                             u8::from(outcome.is_ok())
@@ -4178,7 +4215,7 @@ fn run_home_overlay(
                 renderer::draw_over_backdrop(
                     video,
                     &scene,
-                    frozen_frame.as_ref().map(|(_, texture)| texture),
+                    frozen_texture.as_ref(),
                     startup.theme_textures(),
                 )
                 .and_then(|()| video.present())
@@ -4205,7 +4242,7 @@ fn run_home_overlay(
     cancel_home_speaker(speaker);
     let result = hbc_rs::home_overlay_host::finish_overlay(result, || {
         // Without a frozen frame the main loop redraws the browser normally.
-        if let Some((snapshot, _)) = frozen_frame.as_ref() {
+        if let Some(snapshot) = frozen_frame.as_ref() {
             video
                 .restore_display(snapshot)
                 .map_err(|error| format!("Could not restore the browser: {error:?}."))?;

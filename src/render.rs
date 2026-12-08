@@ -598,13 +598,13 @@ pub fn home_overlay_animated_frame(
     let hbc_panel = overlay.hbc_panel_origin(width, height);
     // Draw each layer's glow before its buttons so it cannot tint its neighbors.
     let mut buttons = Vec::new();
-    let draw_buttons = |frame: &mut Frame, buttons: &mut Vec<(Rect, Color, bool)>| {
-        for &(bounds, _, focused) in buttons.iter() {
+    let draw_buttons = |frame: &mut Frame, buttons: &mut Vec<(Rect, Color, bool, bool)>| {
+        for &(bounds, _, focused, _) in buttons.iter() {
             if focused {
                 draw_home_focus_glow(frame, bounds);
             }
         }
-        for (bounds, color, focused) in buttons.drain(..) {
+        for (bounds, color, focused, current_tab) in buttons.drain(..) {
             let shades = if focused {
                 [138, 104, 85, 64]
             } else if color.red == 26 {
@@ -613,6 +613,12 @@ pub fn home_overlay_animated_frame(
                 [74, 54, 38, 26]
             };
             draw_home_gradient(frame, bounds, shades.map(|s| Rgba(s, s, s, 255)));
+            if current_tab {
+                frame.fill(
+                    rect(bounds.x + 6.0, bounds.bottom() - 2.0, bounds.width - 12.0, 2.0),
+                    Color::rgb(127, 196, 224),
+                );
+            }
         }
     };
     let _ = overlay.visit_rects(width, height, |item| {
@@ -697,7 +703,7 @@ pub fn home_overlay_animated_frame(
                         );
                     }
                 }
-                ChromeKind::Button { focused } => {
+                ChromeKind::Button { focused } | ChromeKind::CurrentDevTab { focused } => {
                     let shade = if focused {
                         85
                     } else if in_panel {
@@ -705,7 +711,7 @@ pub fn home_overlay_animated_frame(
                     } else {
                         38
                     };
-                    buttons.push((bounds, Color::rgb(shade, shade, shade), focused));
+                    buttons.push((bounds, Color::rgb(shade, shade, shade), focused, matches!(item.kind, ChromeKind::CurrentDevTab { .. })));
                 }
             }
             return;
@@ -713,7 +719,7 @@ pub fn home_overlay_animated_frame(
         match item.kind {
             ChromeKind::Panel => frame.theme_art(bounds, ThemeArt::Dialog, false),
             ChromeKind::Card { .. } => frame.fill(bounds, Color::rgb(0, 0, 0)),
-            ChromeKind::Button { focused } => {
+            ChromeKind::Button { focused } | ChromeKind::CurrentDevTab { focused } => {
                 let size = if item.width <= 160 {
                     ButtonSize::Tiny
                 } else {
@@ -762,6 +768,13 @@ pub fn home_overlay_animated_frame(
                 42,
             );
         }
+    }
+    if let Some((x, y)) = hbc_strip
+        && let Some(message) = overlay.strip_notice()
+    {
+        let region = rect(x as f32, (y - 32) as f32, (width - 54) as f32, 26);
+        draw_home_gradient(&mut frame, region, [Rgba(14, 35, 53, 240); 4]);
+        frame.text(region.x + 10.0, region.y + 5.0, message, 1.0, Color::rgb(255, 255, 255), 65);
     }
     if let Some((x, y)) = hbc_strip {
         use crate::controller_dashboard::HomePlayer;

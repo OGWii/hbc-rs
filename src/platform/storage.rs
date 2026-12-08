@@ -415,10 +415,13 @@ mod device_selection_tests {
         drop(active);
 
         let mut checks = 0;
-        assert!(gate.try_acquire_unless(|| {
-            checks += 1;
-            checks == 2
-        }).is_none());
+        assert!(
+            gate.try_acquire_unless(|| {
+                checks += 1;
+                checks == 2
+            })
+            .is_none()
+        );
         assert_eq!(checks, 2);
         assert!(gate.try_acquire().is_some());
     }
@@ -508,6 +511,7 @@ pub enum StorageError {
     Allocation,
     WriteZero,
     ScreenshotLimit,
+    ScreenshotDimensions,
     ScreenshotCleanup {
         operation: ogc_fat::FatError,
         cleanup: ogc_fat::FatError,
@@ -670,31 +674,71 @@ impl FatStorage {
         }
     }
 
+    /// Save the HOME Shot as a numbered BMP on SD; this is distinct from
+    /// the legacy PNG chord on the selected catalog volume.
+    pub fn save_home_shot(
+        &self,
+        width: u16,
+        height: u16,
+        source_stride: usize,
+        yuyv: &[u8],
+    ) -> Result<String, StorageError> {
+        use crate::screenshot::{HomeShot, SHOT_DIRECTORY, SaveError, ShotImageError};
+        if self.prefix != "sd:" {
+            return Err(StorageError::Fat(ogc_fat::FatError::DeviceUnavailable));
+        }
+        let mut shot =
+            HomeShot::new(width, height, source_stride, yuyv).map_err(|error| match error {
+                ShotImageError::Dimensions => StorageError::ScreenshotDimensions,
+                ShotImageError::Allocation => StorageError::Allocation,
+            })?;
+        self.ensure_directory(SHOT_DIRECTORY)?;
+        match crate::screenshot::save_home_shot_with(|path| {
+            self.write_screenshot_with(path, |file| {
+                let mut since_yield = 0;
+                shot.write(|row| {
+                    write_screenshot_chunk(file, row)?;
+                    since_yield += row.len();
+                    if since_yield >= SCREENSHOT_WRITE_CHUNK_BYTES {
+                        yield_screenshot_writer();
+                        since_yield = 0;
+                    }
+                    Ok(())
+                })
+            })
+        }) {
+            Ok(path) => Ok(path),
+            Err(SaveError::Storage(error)) => Err(error),
+            Err(SaveError::IndexExhausted) => Err(StorageError::ScreenshotLimit),
+            Err(SaveError::AllocationFailed) => Err(StorageError::Allocation),
+        }
+    }
+
     fn write_screenshot_file(&self, path: &str, bytes: &[u8]) -> Result<bool, StorageError> {
+        self.write_screenshot_with(path, |file| {
+            let mut chunks = bytes.chunks(SCREENSHOT_WRITE_CHUNK_BYTES).peekable();
+            while let Some(chunk) = chunks.next() {
+                write_screenshot_chunk(file, chunk)?;
+                if chunks.peek().is_some() {
+                    yield_screenshot_writer();
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn write_screenshot_with(
+        &self,
+        path: &str,
+        write: impl FnOnce(&mut ogc_fat::FatFile) -> Result<(), ogc_fat::FatError>,
+    ) -> Result<bool, StorageError> {
         let full = self.full_path(path)?;
         let mut file = match ogc_fat::FatFile::create_new(&full) {
             Ok(file) => file,
             Err(ogc_fat::FatError::AlreadyExists) => return Ok(false),
             Err(error) => return Err(StorageError::Fat(error)),
         };
-        let operation = (|| {
-            // Keep the FAT mount lock to bounded writes so the IOS socket
-            // worker can service outstanding command status requests.
-            const WRITE_CHUNK_BYTES: usize = 8 * 1024;
-            let mut offset = 0;
-            while offset < bytes.len() {
-                let end = offset.saturating_add(WRITE_CHUNK_BYTES).min(bytes.len());
-                let written = file.write(&bytes[offset..end])?;
-                if written == 0 {
-                    return Err(ogc_fat::FatError::Io);
-                }
-                offset += written;
-                if offset < bytes.len() {
-                    ogc_lwp::sys::sleep_ticks(ogc_lwp::sys::TICKS_PER_SECOND / 1000);
-                }
-            }
-            Ok(())
-        })();
+        let operation = write(&mut file);
         let close = file.close();
         if let Err(operation) = operation.and(close) {
             if let Err(cleanup) = ogc_fat::remove_file(&full) {
@@ -932,6 +976,30 @@ impl FatStorage {
         crate::archive::validate_archive_path(path).map_err(|_| StorageError::InvalidPath)?;
         CString::new(alloc::format!("{}{path}", self.prefix)).map_err(|_| StorageError::InvalidPath)
     }
+}
+
+#[cfg(target_arch = "powerpc")]
+const SCREENSHOT_WRITE_CHUNK_BYTES: usize = 8 * 1024;
+
+#[cfg(target_arch = "powerpc")]
+fn write_screenshot_chunk(
+    file: &mut ogc_fat::FatFile,
+    mut bytes: &[u8],
+) -> Result<(), ogc_fat::FatError> {
+    while !bytes.is_empty() {
+        let written = file.write(bytes)?;
+        if written == 0 {
+            return Err(ogc_fat::FatError::Io);
+        }
+        bytes = &bytes[written..];
+    }
+    Ok(())
+}
+
+/// Let the IOS socket worker service outstanding command status requests.
+#[cfg(target_arch = "powerpc")]
+fn yield_screenshot_writer() {
+    ogc_lwp::sys::sleep_ticks(ogc_lwp::sys::TICKS_PER_SECOND / 1000);
 }
 
 #[cfg(target_arch = "powerpc")]

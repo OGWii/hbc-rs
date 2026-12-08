@@ -49,6 +49,18 @@ For limitations, verification, and the optional same-session wake test, see
 [Joy-Con use and reconnect](docs/joycon-controllers.md). Bluetooth discovery,
 pairing, and output are implemented by the SDK, not by the HBC menu.
 
+## HOME actions
+
+- **Shot** writes the frozen browser view to
+  `sd:/screenshots/The Homebrew Channel-001.bmp` and uses the next free
+  name for later captures. The legacy screenshot shortcut still saves PNG
+  to the active storage volume.
+- **DEV → Actions** is a tab. Selecting it when it is active does not
+  perform an operation. **Save** writes settings only when running with
+  an installed HBC title's NAND context; Wiiload DOLs explain the limitation.
+- **Exit** retains **Restart Wii**, which the HBC drawer does not offer.
+  The overlapping System Menu and shutdown actions match the C layout.
+
 ## Wii build
 
 The Rust version shown in HOME and its info panes comes from the package

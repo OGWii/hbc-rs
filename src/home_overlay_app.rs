@@ -50,6 +50,7 @@ pub enum ChromeKind {
     Panel,
     Card { connected: bool },
     Button { focused: bool },
+    CurrentDevTab { focused: bool },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -166,6 +167,7 @@ pub struct AppHomeOverlay {
     dev_lines: Option<Rc<home_dev::Rows>>,
     dev_notice: Option<Rc<str>>,
     hbc_notice: Option<Rc<str>>,
+    strip_notice: Option<Rc<str>>,
 }
 
 impl Default for AppHomeOverlay {
@@ -188,6 +190,7 @@ impl Default for AppHomeOverlay {
             dev_lines: None,
             dev_notice: None,
             hbc_notice: None,
+            strip_notice: None,
             slots: [
                 None,
                 Some(Slot {
@@ -209,12 +212,23 @@ impl AppHomeOverlay {
     pub fn dev_view(&self) -> Option<DevView> {
         (self.page == Page::Dev && self.hbc_bootmii.is_some()).then_some(self.dev_view)
     }
+    fn dev_tab_selected(view: DevView, index: usize) -> bool {
+        matches!((view, index), (DevView::Actions, 0) | (DevView::Info, 1))
+    }
+
     pub fn dev_paused(&self) -> bool {
         self.dev_paused
     }
     pub fn set_dev_lines(&mut self, lines: home_dev::Rows) {
         self.dev_lines = Some(Rc::new(lines));
     }
+    pub fn set_strip_notice(&mut self, notice: &str) {
+        self.strip_notice = Some(Rc::from(notice));
+    }
+    pub(crate) fn strip_notice(&self) -> Option<&str> {
+        (self.page == Page::Strip).then_some(self.strip_notice.as_deref()).flatten()
+    }
+
     pub fn set_hbc_notice(&mut self, notice: &str) {
         self.hbc_notice = Some(Rc::from(notice));
     }
@@ -274,6 +288,7 @@ impl AppHomeOverlay {
         self.dev_paused = false;
         self.dev_notice = None;
         self.hbc_notice = None;
+        self.strip_notice = None;
         self.confirm = None;
         self.wait_home_release = require_release;
         self.pointer_anchor = None;
@@ -509,6 +524,9 @@ impl AppHomeOverlay {
             }
             return Ok(FrameAction::None);
         }
+        if pressed.is_some() {
+            self.strip_notice = None;
+        }
         match pressed {
             Some(Key::Home) => {
                 self.confirm = None;
@@ -742,7 +760,7 @@ impl AppHomeOverlay {
         let mut index = 0;
         let mut hit = None;
         let _ = self.visit_rects(width, height, |bounds| {
-            if matches!(bounds.kind, ChromeKind::Button { .. })
+            if matches!(bounds.kind, ChromeKind::Button { .. } | ChromeKind::CurrentDevTab { .. })
                 && (self.page == Page::Strip || bounds.y < height - 96)
             {
                 if self.enabled(index)
@@ -896,7 +914,11 @@ impl AppHomeOverlay {
                     view.label(index),
                     x + bx + bw / 2,
                     y + by + 7,
-                    self.enabled(index),
+                    if index < 2 && matches!(view, DevView::Actions | DevView::Info) {
+                        Self::dev_tab_selected(view, index) || self.selected == index
+                    } else {
+                        self.enabled(index)
+                    },
                 );
             }
             let (title, top) = match view {
@@ -1117,7 +1139,11 @@ impl AppHomeOverlay {
                     width: bw,
                     height: home_dev::BUTTON_HEIGHT,
                     color: [shade, shade, shade, 255],
-                    kind: ChromeKind::Button { focused },
+                    kind: if Self::dev_tab_selected(view, index) {
+                        ChromeKind::CurrentDevTab { focused }
+                    } else {
+                        ChromeKind::Button { focused }
+                    },
                 });
             }
         } else if let Some((x, y)) = self.hbc_panel_origin(width, height) {
@@ -1240,6 +1266,24 @@ mod tests {
         let (bx, by, _) = ui.dev_view().unwrap().button(index);
         assert!(ui.focus_hbc_button(640, 480, (px + bx + 10) as i16, (py + by + 10) as i16));
         ui.tick(Some(Key::Confirm), false).unwrap()
+    }
+
+    #[test]
+    fn active_actions_tab_remains_marked_when_save_has_focus() {
+        let mut ui = open_loader_dev();
+        assert_eq!(dev_click(&mut ui, 0), FrameAction::None);
+        assert_eq!(ui.dev_view(), Some(DevView::Actions));
+        let (x, y) = ui.dev_panel_origin(640, 480).unwrap();
+        let (dx, dy, _) = DevView::Actions.button(4);
+        assert!(ui.focus_hbc_button(640, 480, (x + dx + 10) as i16, (y + dy + 10) as i16));
+        let mut active = Vec::new();
+        ui.visit_rects(640, 480, |item| {
+            if let ChromeKind::CurrentDevTab { focused } = item.kind {
+                active.push(focused);
+            }
+        }).unwrap();
+        assert_eq!(active, [false]);
+        assert_eq!(ui.selected(), 4);
     }
 
     #[test]

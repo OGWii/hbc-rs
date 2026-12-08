@@ -134,6 +134,62 @@ def verify_player_lights(path, mixed):
     return counts
 
 
+SHOT_SENTINEL = b'HOME Shot collision probe: do not replace\n'
+SHOT_BASENAME = 'The Homebrew Channel'
+
+
+def shot_path(index):
+    return f'::/screenshots/{SHOT_BASENAME}-{index:03}.bmp'
+
+
+def seed_home_shot(sd, out):
+    # This mutates only the probe's disposable clone.
+    marker = out / 'home-shot-sentinel'
+    marker.write_bytes(SHOT_SENTINEL)
+    subprocess.run(['mmd', '-i', str(sd), '::/screenshots'],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(['mcopy', '-o', '-i', str(sd), str(marker), shot_path(1)], check=True)
+    subprocess.run(['mdel', '-i', str(sd), shot_path(2)],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def verify_home_shot(sd, out):
+    from PIL import Image, ImageChops, ImageStat
+
+    def sample(image):
+        # Exclude the render window borders and any letterboxing at the edge.
+        image = image.convert('RGB')
+        w, h = image.size
+        return image.crop((w // 8, h // 8, w * 7 // 8, h * 7 // 8)).resize((48, 36))
+
+    collision = subprocess.check_output(['mtype', '-i', str(sd), shot_path(1)])
+    if collision != SHOT_SENTINEL:
+        raise AssertionError('HOME Shot replaced an existing file')
+    path = out / 'home-shot.bmp'
+    subprocess.run(['mcopy', '-i', str(sd), shot_path(2), str(path)], check=True)
+    header = path.read_bytes()[:54]
+    with Image.open(path) as image:
+        if image.format != 'BMP' or image.mode != 'RGB' or int.from_bytes(header[28:30], 'little') != 24:
+            raise AssertionError('Shot is not a decodable 24-bit BMP')
+        image.load()
+        width, height = image.size
+        if width != 640 or not 400 <= height <= 576:
+            raise AssertionError(f'Unexpected XFB capture dimensions: {image.size}')
+        saved = sample(image)
+        if len(set(saved.getdata())) < 8:
+            raise AssertionError('HOME Shot was blank')
+    errors = {}
+    for stage in ('source', 'notice'):
+        with Image.open(out / f'home-shot-{stage}.png') as view:
+            errors[stage] = round(sum(ImageStat.Stat(
+                ImageChops.difference(saved, sample(view))).mean) / 3, 2)
+    if errors['source'] >= errors['notice']:
+        raise AssertionError(f'Shot is closer to HOME than the frozen browser: {errors}')
+    return {'collision_preserved': True, 'bmp_dimensions': [width, height],
+            'bmp_sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+            'mean_rgb_error': errors, 'matches_frozen_browser': True}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('dol', 'out', 'sd', 'mii'):
@@ -142,6 +198,8 @@ def main():
     mode.add_argument('--debugger', action='store_true')
     mode.add_argument('--hbc-menu', action='store_true')
     mode.add_argument('--hbc-actions', action='store_true')
+    mode.add_argument('--dev-save', action='store_true', help='Check direct-DOL DEV Save and the Actions tab')
+    mode.add_argument('--home-shot', action='store_true', help='Exercise the HOME Shot BMP path on cloned SD')
     mode.add_argument('--hbc-exit', choices=['system', 'shutdown'],
                       help='Verify only dispatch on a disposable Dolphin profile')
     mode.add_argument('--remote-reset', action='store_true', help='Verify output restoration with an emulated Wii Remote')
@@ -203,6 +261,8 @@ def main():
     # FAT fixtures contain large zero regions; keep the disposable copy
     # sparse rather than allocating every unused SD sector.
     subprocess.run(['cp', '--sparse=always', str(args.sd), str(sd)], check=True)
+    if args.home_shot:
+        seed_home_shot(sd, out)
     ini = config / 'Dolphin.ini'
     ini.write_text('[Core]\nCPUThread=False\nGFXBackend=OGL\nSIDevice0=6\n'
                    '[Input]\nBackgroundInput=True\n[Audio]\nBackend=No audio output\n'
@@ -254,16 +314,16 @@ def main():
             ['dolphin-2609b', '-b', '-u', str(profile), '-e', str(args.dol.resolve()),
              '-C', f'Dolphin.General.WiiSDCardPath={sd}',
              '-C', 'Dolphin.Core.WiiSDCardEnableFolderSync=False',
-             '-C', f'Dolphin.Core.WiiSDCardAllowWrites={bool(args.save_faces)}',
+             '-C', f'Dolphin.Core.WiiSDCardAllowWrites={bool(args.save_faces or args.home_shot)}',
              '-C', 'Dolphin.Display.Fullscreen=True', '-C', 'Dolphin.Core.PauseOnPanic=False',
              *aspect],
             stdout=log, stderr=log, env=dict(os.environ, XDG_CACHE_HOME=str(out / 'cache')))
         try:
-            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap, args.clock_restart_overlap, args.player_lights, args.native_radio_info, args.local_launch, args.controller_find)
+            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap, args.clock_restart_overlap, args.player_lights, args.native_radio_info, args.local_launch, args.controller_find, args.home_shot, args.dev_save)
             if hashlib.sha256(args.dol.read_bytes()).hexdigest() != dol_hash:
                 raise RuntimeError('The DOL changed during the probe')
             result['dol_sha256'] = dol_hash
-            (out / 'results.json').write_text(json.dumps(result, indent=2) + '\n')
+
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -273,9 +333,12 @@ def main():
                 process.kill()
                 process.wait()
             os.close(pipe)
+    if args.home_shot:
+        result['home_shot'] = verify_home_shot(sd, out)
+    (out / 'results.json').write_text(json.dumps(result, indent=2) + '\n')
 
 
-def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap, clock_restart_overlap=False, player_lights=None, native_radio_info=False, local_launch=None, controller_find=False):
+def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap, clock_restart_overlap=False, player_lights=None, native_radio_info=False, local_launch=None, controller_find=False, home_shot=False, dev_save=False):
     def log_text():
         return log_path.read_text(errors='replace')
 
@@ -320,6 +383,18 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
                 check['debugger'] = {'transport': gdb['transport'], 'authorization': gdb['authorization']}
         return check
 
+    if home_shot:
+        wait('name=display_fade direction=in state=complete frames=31', timeout=35)
+        wait('HBC: storage scan applied: volume=Some(Sd)', timeout=25)
+        # Let any visible-page artwork finish before HOME pauses the browser.
+        time.sleep(1)
+        snap('home-shot-source')
+        expect('h', 'name=home_overlay open=1')
+        expect('ra', 'name=home_shot ok=1', 'home-shot-notice')
+        expect('h', 'name=home_overlay open=0')
+        return {'success': True, 'cases': [
+            {'case': 'home-shot-frozen-bmp', 'success': True, 'result': 0}]}
+
     if player_lights:
         # This visual check doesn't depend on emulated Wi-Fi starting.
         wait('name=display_fade direction=in state=complete frames=31')
@@ -355,6 +430,23 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
 
     wait('receiver state changed to Listening')
     time.sleep(.7)
+    if dev_save:
+        expect('h', 'name=home_overlay open=1')
+        expect('lla', 'name=home_dev_view view=Some(Actions)', 'dev-actions-tab')
+        start = len(log_text())
+        keys('a')
+        assert 'name=home_dev_action request=' not in log_text()[start:], 'Actions tab ran a command'
+        expect('rdda', 'name=home_dev_view view=Some(Log)')
+        expect('b', 'name=home_dev_view view=Some(Actions)')
+        start = len(log_text())
+        expect('la', 'name=home_dev_action request=Save ok=0', 'dev-save-direct')
+        wait('No writable installed title settings context.', start)
+        expect('h', 'name=home_overlay open=0')
+        return {'success': True, 'cases': [{
+            'case': 'dev-save-direct-and-actions-tab', 'save_refused_without_installed_title': True,
+            'selected_tab_dispatched_no_action': True,
+        }]}
+
     if local_launch:
         wait('storage scan applied: volume=Some(Sd), apps=1')
         wait('name=display_fade direction=in state=complete frames=31')
@@ -905,14 +997,23 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
     expect('la', 'name=home_dev_action request=Save')
     action_log = log_text()[offset:]
     save_succeeded = 'request=Save ok=1' in action_log
-    if not save_succeeded and 'Could not save settings: PreviousLoadFailed' not in action_log:
-        wait('Could not save settings: PreviousLoadFailed', offset)
+    if not save_succeeded:
+        # The failure label is read after the action marker and detail report.
+        wait('HBC HOME:', offset)
+        action_log = log_text()[offset:]
+        if 'No writable installed title settings context.' in action_log:
+            save_refusal = 'Save safely refused: needs installed title'
+        elif 'Original settings were preserved after a load failure.' in action_log:
+            save_refusal = 'Save safely refused: unreadable prior settings'
+        else:
+            raise RuntimeError(f'Unexplained settings refusal: {action_log[-500:]}')
+        snap('rust-dev-save-refusal')
     expect('rua', 'name=home_dev_pause active=1', 'rust-dev-pause')
     expect('b', 'name=home_dev_pause active=0', 'rust-dev-resume')
     expect('h', 'name=home_overlay open=0')
     result['dev'] = {
         'views': ['Actions', 'Info', 'USB', 'Storage', 'Video', 'System', 'Network', 'Log'],
-        'actions': ['Save succeeded' if save_succeeded else 'Save safely refused: PreviousLoadFailed',
+        'actions': ['Save succeeded' if save_succeeded else save_refusal,
                     'Pause and resume observed'],
     }
     result.update(success=True, cases=[
