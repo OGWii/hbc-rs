@@ -201,6 +201,8 @@ def main():
     mode.add_argument('--wireless-settings', action='store_true', help='Check wireless families and Wii Remote idle selection')
     mode.add_argument('--dev-save', action='store_true', help='Check direct-DOL DEV Save and the Actions tab')
     mode.add_argument('--home-shot', action='store_true', help='Exercise the HOME Shot BMP path on cloned SD')
+    mode.add_argument('--home-shot-during-icon', action='store_true',
+                      help='Verify Shot can save after an icon read yields to HOME')
     mode.add_argument('--hbc-exit', choices=['system', 'shutdown'],
                       help='Verify only dispatch on a disposable Dolphin profile')
     mode.add_argument('--remote-reset', action='store_true', help='Verify output restoration with an emulated Wii Remote')
@@ -233,6 +235,9 @@ def main():
     parser.add_argument('--clock-restart-overlap', action='store_true',
                         help='Verify a delayed test clock request releases its socket before Restart network')
     args = parser.parse_args()
+    if args.home_shot_during_icon:
+        args.home_shot = 'icon'
+
     if bool(args.wiiload_boot) != bool(args.upload_fixture):
         parser.error('--wiiload-boot and --upload-fixture must be provided together')
     if args.controller_find and not args.player_lights:
@@ -270,6 +275,20 @@ def main():
     subprocess.run(['cp', '--sparse=always', str(args.sd), str(sd)], check=True)
     if args.home_shot:
         seed_home_shot(sd, out)
+    if args.home_shot_during_icon:
+        from PIL import Image
+
+        # The ordinary browser fixture has no artwork. Give its first app a
+        # valid icon in the disposable image so the real FAT worker will run.
+        apps = subprocess.check_output(
+            ['mdir', '-b', '-i', str(sd), '::/apps/*/boot.dol'], text=True
+        ).splitlines()
+        if not apps:
+            raise RuntimeError('HOME icon probe needs at least one fixture app')
+        icon = out / 'fixture-icon.png'
+        Image.new('RGBA', (128, 48), (32, 96, 192, 255)).save(icon)
+        target = apps[0].rsplit('/', 1)[0] + '/icon.png'
+        subprocess.run(['mcopy', '-o', '-i', str(sd), str(icon), target], check=True)
     ini = config / 'Dolphin.ini'
     ini.write_text('[Core]\nCPUThread=False\nGFXBackend=OGL\nSIDevice0=6\n'
                    '[Input]\nBackgroundInput=True\n[Audio]\nBackend=No audio output\n'
@@ -393,14 +412,28 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
     if home_shot:
         wait('name=display_fade direction=in state=complete frames=31', timeout=35)
         wait('HBC: storage scan applied: volume=Some(Sd)', timeout=25)
-        # Let any visible-page artwork finish before HOME pauses the browser.
-        time.sleep(1)
+        if home_shot == 'icon':
+            wait('name=icon_cancel_probe worker=held')
+        else:
+            # Let visible-page artwork finish for the ordinary Shot case.
+            time.sleep(1)
         snap('home-shot-source')
         expect('h', 'name=home_overlay open=1')
+        if home_shot == 'icon':
+            wait('name=icon_cancel_probe worker=canceled')
         expect('ra', 'name=home_shot ok=1', 'home-shot-notice')
+        events = log_text()
+        if home_shot == 'icon' and not (
+                0 <= events.find('name=icon_cancel_probe worker=held')
+                < events.find('name=home_overlay open=1')
+                and 0 <= events.find('name=icon_cancel_probe worker=canceled')
+                < events.find('name=home_shot ok=1')
+                and 'name=home_overlay open=0' not in events):
+            raise AssertionError('Shot did not save in the same HOME session as the held icon')
         expect('h', 'name=home_overlay open=0')
         return {'success': True, 'cases': [
-            {'case': 'home-shot-frozen-bmp', 'success': True, 'result': 0}]}
+            {'case': ('home-shot-after-held-icon' if home_shot == 'icon'
+                      else 'home-shot-frozen-bmp'), 'success': True, 'result': 0}]}
 
     if player_lights:
         # This visual check doesn't depend on emulated Wi-Fi starting.

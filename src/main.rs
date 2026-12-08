@@ -3232,6 +3232,9 @@ fn run_home_overlay(
     };
 
     input::stop_pointer_rumble();
+    // The browser will not request icons while HOME owns the display. Let an
+    // outstanding optional read stop cooperatively before Shot needs the SD.
+    startup.cancel_icon_load();
     let (frozen_frame, frozen_texture) = match video.snapshot_display() {
         Ok(snapshot) => match snapshot.gx_backdrop() {
             Ok(texture) => {
@@ -3322,6 +3325,18 @@ fn run_home_overlay(
     };
     let result = (|| {
         while overlay.is_open() || closing.is_some() {
+            // HOME pauses browser rendering, not completion of existing I/O.
+            // Without these polls a completed worker can keep Shot busy until
+            // the user closes HOME. Do not start scans or icon loads here.
+            if startup.poll_storage_scan() {
+                startup.apply_native_mii(video);
+            }
+            startup.poll_icon_load();
+            if let Err(error) = startup.poll_device_availability() {
+                ogc_system::report(format_args!(
+                    "HBC: storage availability probe failed in HOME: {error:?}\n"
+                ));
+            }
             dev_clock.poll_sync(hbc_rs::platform::network_restart::now_ms());
             // HOME runs its own frame loop. Network recovery must continue
             // here without resetting the retry budget or owning a second stack.
@@ -4150,11 +4165,23 @@ fn run_home_overlay(
                             } else if let Some(snapshot) = frozen_frame.as_ref() {
                                 startup.save_home_shot(snapshot).map_err(|error| {
                                     ogc_system::report(format_args!("HBC HOME: Shot SD write: {error:?}\n"));
-                                    if matches!(error, hbc_rs::platform::startup::StartupError::StorageScanPending) {
-                                        String::from("SD is busy. Try Shot again.")
-                                    } else {
-                                        String::from("Could not save screenshot to SD.")
-                                    }
+                                    use hbc_rs::platform::{startup::StartupError, storage::StorageError};
+                                    use ogc_fat::FatError;
+                                    let notice = match error {
+                                        StartupError::StorageScanPending
+                                        | StartupError::Storage(StorageError::Fat(FatError::Busy)) =>
+                                            "SD is busy. Try Shot again.",
+                                        StartupError::Storage(StorageError::Fat(FatError::NoSpace)) =>
+                                            "SD is full. Screenshot not saved.",
+                                        StartupError::Storage(StorageError::Fat(FatError::ReadOnly | FatError::PermissionDenied)) =>
+                                            "SD is read-only. Screenshot not saved.",
+                                        StartupError::Storage(StorageError::Fat(FatError::DeviceUnavailable | FatError::MediaRemoved)) =>
+                                            "SD unavailable. Screenshot not saved.",
+                                        StartupError::Storage(StorageError::ScreenshotLimit) =>
+                                            "All 999 screenshot names are in use.",
+                                        _ => "Could not save screenshot to SD.",
+                                    };
+                                    String::from(notice)
                                 })
                             } else {
                                 Err(String::from("No saved frame for the screenshot."))
@@ -4401,9 +4428,14 @@ fn run_home_overlay(
                 .and_then(|()| video.present())
                 .map_err(|error| format!("Could not display HOME: {error:?}."))?;
             }
-            if face_save.is_some() {
-                // Give the lower-priority FAT worker a slice between frames.
-                ogc_lwp::sys::sleep_ticks(ogc_lwp::sys::TICKS_PER_SECOND / 1000);
+            if face_save.is_some()
+                || startup.storage_scan_pending()
+                || startup.device_probe_pending()
+                || startup.icon_load_pending()
+                || receiver == hbc_rs::wiiload::ReceiverStatus::Starting
+            {
+                // Give lower-priority workers a bounded slice as in the browser.
+                ogc_lwp::sys::sleep_ticks((ogc_lwp::sys::TICKS_PER_SECOND / 1_000).max(1));
             }
             if let Some((phase, 0)) = presented_close {
                 ogc_system::report(format_args!(
