@@ -946,10 +946,9 @@ fn read_executable(request: ExecutableRequest) -> Result<LaunchImage, StartupErr
                     }
                 }
             }
-            // Physical Wii: the same header was stable in independent
-            // single-sector reads and differed in a successful batched read.
-            // Use the conservative route for the whole executable, not just its header.
-            file.read_single_sectors(out)
+            // The fixed SDK keeps the destination inside application MEM2.
+            // Use the normal batched FAT path for executable data again.
+            file.read(out)
         },
         |offset| EXECUTABLE_BYTES.store(offset as u32, Ordering::Relaxed),
         || EXECUTABLE_CANCEL.load(Ordering::Acquire),

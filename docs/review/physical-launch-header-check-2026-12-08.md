@@ -61,3 +61,13 @@ diagnostic logs the leased app buffer range. Validation, the single-sector
 fallback, and optional icon cancellation stay in place during this test.
 Whether the boundary correction resolves the physical Wii launch awaits
 the same-app retest.
+
+## Fast-path follow-up
+
+KG confirmed that the memory-boundary diagnostic build launched an app
+on the physical Wii. Restore the normal batched FAT read for executable
+data without changing the SDK, section checks or launch cleanup. Keep
+icon cancellation and the conservative icon read; optional artwork is
+separate from executable throughput. The successful physical observation
+was on the conservative build, so the restored fast variant needs its
+own same-app retest.
