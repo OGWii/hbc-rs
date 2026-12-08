@@ -220,7 +220,7 @@ def main():
                       help='Check rendered player lights for wired and mixed controller rosters')
     mode.add_argument('--native-radio-info', action='store_true',
                       help='Verify post-reset radio identity and capture DEV System')
-    mode.add_argument('--local-launch', choices=['normal', 'power', 'reset'],
+    mode.add_argument('--local-launch', choices=['normal', 'power', 'reset', 'icon-priority'],
                       help='Launch one synthetic FAT32 app or interrupt its read with a console button')
     parser.add_argument('--controller-find', action='store_true',
                         help='Also dispatch and stop Find for the emulated GameCube pad')
@@ -474,13 +474,20 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
     if local_launch:
         wait('storage scan applied: volume=Some(Sd), apps=1')
         wait('name=display_fade direction=in state=complete frames=31')
+        if local_launch == 'icon-priority':
+            wait('name=icon_cancel_probe worker=held')
         before = len(log_text())
         pad = RemotePipe(pipe)
         pad.button('A')
         pad.button('A')
         wait('HBC: reading selected executable', before)
-        if local_launch == 'normal':
-            wait('HBC: transferring executable control', before, timeout=30)
+        starts_app = local_launch in ('normal', 'icon-priority')
+        if local_launch == 'icon-priority':
+            events = log_text()[before:]
+            if not 0 <= events.find('name=icon_cancel_probe worker=canceled') < events.find('HBC: reading selected executable'):
+                raise AssertionError('The icon worker did not yield to local Load')
+        if starts_app:
+            wait('HBC: transferring executable control', before, timeout=90)
             handoff = log_text().index('HBC: transferring executable control', before)
             wait('name=startup_scanout', handoff, timeout=30)
         elif local_launch == 'reset':
@@ -495,10 +502,10 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
                 raise AssertionError(f'Guest Power did not complete: {shutdown}')
             if 'name=system_exit_dispatch reset=4' not in log_text()[before:]:
                 raise AssertionError('HBC never dispatched console Power')
-        if local_launch != 'normal' and 'HBC: transferring executable control' in log_text()[before:]:
+        if not starts_app and 'HBC: transferring executable control' in log_text()[before:]:
             raise AssertionError('App launched despite the console exit request')
         return {'success': True, 'cases': [{'case': f'fat32-local-launch-{local_launch}',
-                'app_took_control': local_launch == 'normal', 'success': True}]}
+                'app_took_control': starts_app, 'success': True}]}
     if native_radio_info:
         # A ready emulated Remote causes HBC to report the completed identity.
         wait('local_version_after_patch: Some(LocalControllerVersion', timeout=25)

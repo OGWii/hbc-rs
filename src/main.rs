@@ -531,6 +531,7 @@ fn run_hbc(
         }
         if deferred_exit.is_some() {
             startup.cancel_selected_executable_load();
+            startup.cancel_icon_load();
             // Do not start a deferred remount during shutdown; an active worker
             // still owns its device and is polled and joined normally.
             pending_options = None;
@@ -2137,6 +2138,7 @@ fn run_hbc(
                     u8::from(waiting.is_some()), waiting.unwrap_or("none")
 
                 ));
+                startup.cancel_icon_load();
                 queued_executable = Some(QueuedLocalLaunch {
                     started_at: ogc_lwp::sys::now_ticks(),
                     directory,

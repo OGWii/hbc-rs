@@ -938,7 +938,10 @@ fn read_executable(request: ExecutableRequest) -> Result<LaunchImage, StartupErr
                     }
                 }
             }
-            file.read(out)
+            // Physical Wii: the same header was stable in independent
+            // single-sector reads and differed in a successful batched read.
+            // Use the conservative route for the whole executable, not just its header.
+            file.read_single_sectors(out)
         },
         |offset| EXECUTABLE_BYTES.store(offset as u32, Ordering::Relaxed),
         || EXECUTABLE_CANCEL.load(Ordering::Acquire),
@@ -984,7 +987,7 @@ fn read_executable(request: ExecutableRequest) -> Result<LaunchImage, StartupErr
 #[cfg(feature = "launch-header-check")]
 fn sample_launch_header<'a>(file: &mut ogc_fat::FatFile, sample: &'a mut [u8]) -> Option<&'a [u8]> {
     // Under one worker-owned handle and gate, a request of at most 256
-    // bytes uses a single sector; the normal 8 KiB window can use batches.
+    // bytes reads only the first sector, independently of the full load.
     file.seek(0);
     let read = file.read(sample);
     file.seek(0);
@@ -1053,6 +1056,7 @@ struct IconResult {
 }
 
 static ICON_READY: AtomicBool = AtomicBool::new(false);
+static ICON_CANCEL: AtomicBool = AtomicBool::new(false);
 static mut ICON_REQUEST: MaybeUninit<IconRequest> = MaybeUninit::uninit();
 static mut ICON_RESULT: MaybeUninit<IconResult> = MaybeUninit::uninit();
 static mut ICON_STACK: StorageScanStack = StorageScanStack([0; STORAGE_SCAN_STACK_SIZE]);
@@ -1065,6 +1069,22 @@ unsafe extern "C" fn icon_load_entry(_argument: *mut c_void) -> *mut c_void {
         index,
         generation,
     } = unsafe { addr_of_mut!(ICON_REQUEST).read().assume_init_read() };
+    #[cfg(feature = "launch-icon-cancel-validation")]
+    {
+        static HOLD_ONCE: AtomicBool = AtomicBool::new(false);
+        if !HOLD_ONCE.swap(true, Ordering::AcqRel) {
+            ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=icon_cancel_probe worker=held\n"));
+            let start = ogc_lwp::sys::now_ticks();
+            while !ICON_CANCEL.load(Ordering::Acquire)
+                && ogc_lwp::sys::now_ticks().wrapping_sub(start) < 20 * ogc_lwp::sys::TICKS_PER_SECOND
+            {
+                ogc_lwp::sys::sleep_ticks((ogc_lwp::sys::TICKS_PER_SECOND / 100).max(1));
+            }
+            if ICON_CANCEL.load(Ordering::Acquire) {
+                ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=icon_cancel_probe worker=canceled\n"));
+            }
+        }
+    }
     let texture = read_icon(&path);
     unsafe {
         addr_of_mut!(ICON_RESULT).write(MaybeUninit::new(IconResult {
@@ -1078,6 +1098,11 @@ unsafe extern "C" fn icon_load_entry(_argument: *mut c_void) -> *mut c_void {
 }
 
 fn read_icon(path: &core::ffi::CStr) -> Option<crate::png::GxRgba8Texture> {
+    use crate::loader::read_window::read_all;
+    let canceled = || ICON_CANCEL.load(Ordering::Acquire);
+    if canceled() {
+        return None;
+    }
     let mut file = ogc_fat::FatFile::open(path).ok()?;
     let len = file.len() as usize;
     if len > crate::png::HBC_APP_ICON_MAX_PNG_BYTES {
@@ -1086,18 +1111,15 @@ fn read_icon(path: &core::ffi::CStr) -> Option<crate::png::GxRgba8Texture> {
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(len).ok()?;
     bytes.resize(len, 0);
-    let mut offset = 0;
-    while offset < len {
-        // Let other FAT clients contend between bounded reads, not after a
-        // whole optional asset has traversed the device.
-        let end = (offset + 8 * 1024).min(len);
-        let read = file.read(&mut bytes[offset..end]).ok()?;
-        if read == 0 {
-            return None;
-        }
-        offset += read;
+    // An optional read yields at the next bounded read boundary. Never
+    // kill the worker while IOS can own its buffer or the FAT lock.
+    let read = read_all(&mut bytes, |out| file.read_single_sectors(out), |_| {}, canceled);
+    let closed = file.close();
+    read.ok()?;
+    closed.ok()?;
+    if canceled() {
+        return None;
     }
-    drop(file);
     crate::png::decode_hbc_app_icon(&bytes).ok()
 }
 
@@ -1860,6 +1882,14 @@ impl WiiStartup {
         self.icon_thread.is_some()
     }
 
+    /// Yield optional artwork to a local app or system exit. An active IOS
+    /// call must return normally before its worker can finish and be joined.
+    pub fn cancel_icon_load(&self) {
+        if self.icon_load_pending() {
+            ICON_CANCEL.store(true, Ordering::Release);
+        }
+    }
+
     /// Harvest at the start of a frame, after the previous GX copy completed.
     pub fn poll_icon_load(&mut self) {
         if !ICON_READY.load(Ordering::Acquire) {
@@ -1871,7 +1901,7 @@ impl WiiStartup {
         let joined = thread.join().is_ok();
         let result = unsafe { addr_of_mut!(ICON_RESULT).read().assume_init_read() };
         ICON_READY.store(false, Ordering::Relaxed);
-        if joined && result.generation == self.icon_generation {
+        if joined && !ICON_CANCEL.load(Ordering::Acquire) && result.generation == self.icon_generation {
             self.icons.insert(result.index, result.texture);
         }
     }
@@ -1917,6 +1947,7 @@ impl WiiStartup {
         };
         // Only the frame thread manages the worker handle. A failed spawn
         // leaves ownership of the request with that thread.
+        ICON_CANCEL.store(false, Ordering::Relaxed);
         unsafe { addr_of_mut!(ICON_REQUEST).write(MaybeUninit::new(request)) };
         let mut raw_thread = ogc_lwp::sys::LWP_THREAD_NULL;
         let created = unsafe {

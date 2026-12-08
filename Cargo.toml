@@ -34,6 +34,8 @@ network-cleanup-validation = ["hbck-diagnostics"]
 launch-cleanup-validation = ["hbck-diagnostics"]
 # Read-only Wii diagnostic: compare header bytes from small and normal FAT reads.
 launch-header-check = []
+# Dolphin-only: hold an icon worker before I/O until local Load cancels it.
+launch-icon-cancel-validation = []
 # Test fixture only: hold one worker-owned FAT read past the progress timeout.
 launch-read-validation = ["hbck-diagnostics"]
 # Test only: make the wireless scan worker stay pending across UI frames.

@@ -21,3 +21,25 @@ or rewritten. On failure photograph the three CRCs in the dialog: before,
 loaded, after. Hardware testing can compare those values without requiring
 a new copy of the application. Matching reads do not prove that the
 whole file reached RAM intact, or that the directory selected the right file.
+
+## Physical comparison and mitigation
+
+A second Wii attempt reported a 565,504-byte app. Its short reads before
+and after the load agreed, while the header in the full-read buffer
+differed. This establishes an integrity problem before parsing. It does
+not identify the exact fault in the FAT, device or cache layer. A separate
+attempt timed out waiting for optional app artwork before reading the
+executable.
+
+Local executable and icon reads now request one device sector at a time.
+The executable uses that path for all bytes, not just the header. The
+regular reader still batches unrelated FAT reads. Local Load and system
+exit request cancellation of the artwork worker; it closes the file and
+checks cancellation before decoding, and the frame thread still reaps it
+safely. An in-flight IOS request is never forcibly abandoned. Parser
+bounds and launch cleanup are unchanged. The compatibility path can take
+longer; the underlying multiblock issue and speed recovery remain open.
+
+The hardware-test build keeps `launch-header-check` on but does not enable
+`launch-icon-cancel-validation`, which is a Dolphin-only pause used to
+prove Load cancels optional artwork before opening the executable.
