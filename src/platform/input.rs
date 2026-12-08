@@ -333,6 +333,32 @@ pub fn sync_switch_player_lights(roster: &[Option<ogc_controller::RosterPlayer>;
 }
 
 #[cfg(target_arch = "powerpc")]
+static REMOTE_IDLE_SECONDS: AtomicU32 = AtomicU32::new(WPAD_IDLE_TIMEOUT_SECONDS);
+
+#[cfg(target_arch = "powerpc")]
+pub fn remote_idle_seconds() -> u32 {
+    REMOTE_IDLE_SECONDS.load(Ordering::Acquire)
+}
+
+#[cfg(target_arch = "powerpc")]
+pub fn set_remote_idle_seconds(seconds: u32) {
+    REMOTE_IDLE_SECONDS.store(seconds, Ordering::Release);
+    wpad_sys::set_idle_timeout(seconds);
+}
+
+#[cfg(target_arch = "powerpc")]
+pub fn set_joycon_pair_mode(join: bool) -> bool {
+    // SAFETY: the HOME overlay and the input scan share this main-thread manager.
+    let manager = unsafe { &mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER) };
+    if join {
+        manager.pair_joycons()
+    } else {
+        manager.clear_joycon_pair();
+        true
+    }
+}
+
+#[cfg(target_arch = "powerpc")]
 pub fn stop_pointer_rumble() {
     let owner = POINTER_OWNER.load(Ordering::Acquire);
     if owner >= 0 {
@@ -1027,7 +1053,7 @@ fn configure_wpad(view_width: u32, view_height: u32, report_errors: bool) -> Res
     configure_wpad_channels(
         |channel| wpad_sys::set_data_format(channel, wpad_sys::WPAD_FMT_BTNS_ACC_IR),
         |channel| wpad_sys::set_v_res(channel, ir_width, ir_height),
-        || wpad_sys::set_idle_timeout(WPAD_IDLE_TIMEOUT_SECONDS),
+        || wpad_sys::set_idle_timeout(remote_idle_seconds()),
         |channel, operation, error| {
             if report_errors {
                 ogc_system::report(format_args!(

@@ -64,6 +64,9 @@ pub fn home_roster_button_bounds(width: u16, page: HomeRosterFocus) -> Rect {
                 CARD_BUTTON_HEIGHT,
             )
         }
+        HomeRosterFocus::WirelessSettings => rect(
+            left + COLUMN + GAP, PANEL_TOP + ACTION_Y, COLUMN, 29.0,
+        ),
         HomeRosterFocus::Scan | HomeRosterFocus::Disconnect => rect(
             left,
             PANEL_TOP
@@ -223,7 +226,13 @@ pub fn draw_controller_roster_panel(
         WHITE,
     );
 
-    draw_controller_pairing_help(frame, right_column, y + TOOL_Y, dashboard.joycon_session_bonds());
+    label(frame, right_column, y + TOOL_Y, "Controller Pairing", 1.1, WHITE);
+    let help = if cfg!(feature = "joycon-reconnect-probe") {
+        alloc::format!("Reconnect keys this session: {}", dashboard.joycon_session_bonds())
+    } else {
+        alloc::string::String::from("New controller? Enter pairing mode, then scan.")
+    };
+    label(frame, right_column, y + ACTION_Y + ACTION_STEP + 4.0, &help, 0.83, PALE);
     for (target, value, enabled) in [
         (
             HomeRosterFocus::Scan,
@@ -235,6 +244,7 @@ pub fn draw_controller_roster_panel(
             "Disconnect remotes",
             remotes.iter().any(|&on| on),
         ),
+        (HomeRosterFocus::WirelessSettings, "Wireless Controller Settings", true),
     ] {
         home_roster_button(
             frame,
@@ -290,24 +300,58 @@ fn home_roster_button(frame: &mut Frame, bounds: Rect, value: &str, focused: boo
     );
 }
 
-fn draw_controller_pairing_help(frame: &mut Frame, x: f32, y: f32, session_bonds: u8) {
-    let summary = if cfg!(feature = "joycon-reconnect-probe") {
-        alloc::format!("Reconnect keys this session: {session_bonds}")
-    } else {
-        "Join two Joy-Cons: hold L + R.".into()
-    };
-    label(frame, x, y, "Controller Pairing", 1.1, WHITE);
-    for (index, value) in [
-        "Enter pairing mode, then scan.",
-        "Wii Remote: press red SYNC on both",
-        "the Wii console and the remote.",
-        summary.as_str(),
-    ]
-    .iter()
-    .enumerate()
-    {
-        label(frame, x, y + 23.0 + index as f32 * 16.0, value, 0.9, PALE);
+fn wireless_row_bounds(width: u16, index: usize) -> Rect {
+    let x = (f32::from(width) - 416.0) * 0.5 + 14.0;
+    rect(x, 108.0 + 31.0 * index as f32, 388.0, 27.0)
+}
+
+pub fn wireless_settings_row_at(width: u16, count: usize, x: f32, y: f32) -> Option<usize> {
+    (0..count).find(|&i| {
+        let row = wireless_row_bounds(width, i);
+        (row.x..row.right()).contains(&x) && (row.y..row.bottom()).contains(&y)
+    })
+}
+
+pub fn draw_wireless_settings(
+    frame: &mut Frame,
+    menu: crate::wireless_settings::Menu,
+    idle_seconds: u32,
+    rumble: bool,
+    reconnecting: bool,
+    notice: Option<&str>,
+) {
+    use crate::wireless_settings::{Family, Row, idle_label};
+    let x = (f32::from(frame.logical_width) - 416.0) * 0.5;
+    let height = 72.0 + menu.rows().len() as f32 * 31.0;
+    super::draw_home_gradient(frame, rect(x, 68.0, 416.0, height),
+        [super::Rgba(20, 53, 74, 250), super::Rgba(10, 29, 46, 250),
+         super::Rgba(8, 23, 37, 250), super::Rgba(7, 20, 32, 250)]);
+    let title = menu.family.map_or("Wireless Controller Settings", Family::label);
+    label(frame, x + 14.0, 77.0, title, 1.3, WHITE);
+    for (index, row) in menu.rows().iter().enumerate() {
+        let value = match row {
+            Row::Family(family) => family.label().into(),
+            Row::Idle => alloc::format!("Auto power-off: {}  (Left / Right)", idle_label(idle_seconds)),
+            Row::Rumble => alloc::format!("Rumble, all Wii Remotes: {}", if rumble { "On" } else { "Off" }),
+            Row::Connect => "Connect Wii Remote".into(),
+            Row::Disconnect => "Disconnect all Wii Remotes".into(),
+            Row::Reconnect if reconnecting => "Done reconnecting".into(),
+            Row::Reconnect => "Reconnect in player order".into(),
+            Row::Join => "Join both Joy-Cons (upright)".into(),
+            Row::Split => "Use separately (sideways)".into(),
+            Row::Test => "Test connected controller".into(),
+            Row::Back => "Back".into(),
+        };
+        home_roster_button(frame, wireless_row_bounds(frame.logical_width, index), &value, menu.focus == index, true);
     }
+    let hint = notice.unwrap_or(match menu.family {
+        Some(Family::WiiRemote) => "Changes apply for this HBC session.",
+        Some(Family::JoyCon) => "Grip changes do not change Bluetooth pairing.",
+        Some(Family::Xbox) => "Xbox Bluetooth pairing is not verified on Wii.",
+        Some(Family::Generic) => "Only connected controllers can be tested here.",
+        None => "Choose a controller type.",
+    });
+    label(frame, x + 14.0, 118.0 + menu.rows().len() as f32 * 31.0, hint, 0.88, PALE);
 }
 
 const DETAILS_WIDTH: f32 = 400.0;
@@ -1248,6 +1292,7 @@ mod overlay_tests {
             SCAN_BLUETOOTH_LABEL,
             "Disconnect remotes",
             "Controller Pairing",
+            "Wireless Controller Settings",
         ] {
             assert!(
                 frame.text_runs.iter().any(|run| run.value == value),

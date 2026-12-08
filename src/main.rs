@@ -3222,6 +3222,9 @@ fn run_home_overlay(
         HomeRosterAction, HomeRosterFocus, LiveControllerTest, LiveTestAction, RemoteDetailsAction,
         WiiRemoteDetailsTarget,
     };
+    let mut wireless_menu = None::<hbc_rs::wireless_settings::Menu>;
+    let mut wireless_notice = None::<&'static str>;
+    let mut wireless_reconnecting = false;
     let mut roster_focus = HomeRosterFocus::default();
     let mut locator = None::<ControllerLocator>;
     let mut locate_status = None::<&'static str>;
@@ -3538,7 +3541,113 @@ fn run_home_overlay(
                     }
                 }
             }
+            let viewing_wireless = closing.is_none() && wireless_menu.is_some();
+            let leaving_wireless_home =
+                viewing_wireless && frame.pressed.contains(&hbc_rs::app::Input::Home);
+            if viewing_wireless && let Some(menu) = wireless_menu.as_mut() {
+                use hbc_rs::wireless_settings::{Event, Family, Row, step_idle};
+                // Keep live assignments and lights current while the roster is covered.
+                dashboard.update(&snapshot, false, false, false);
+                input::sync_switch_player_lights(dashboard.slots());
+                if wireless_reconnecting && remotes.iter().all(|&on| on) {
+                    let _ = wpad_sys::stop_search();
+                    wireless_reconnecting = false;
+                }
+                let pointer = frame.pointer.and_then(|point| hbc_rs::render::wireless_settings_row_at(
+                    HOME_WIDTH, menu.rows().len(), f32::from(point.x), f32::from(point.y)
+                ));
+                let before = menu.family;
+                let event = menu.update(&frame.pressed, pointer, frame.pointer_pressed);
+                if let Event::Use(item, forward) = event {
+                    wireless_notice = Some(match item {
+                        Row::Idle => {
+                            input::set_remote_idle_seconds(step_idle(input::remote_idle_seconds(), forward));
+                            ogc_system::report(format_args!(
+                                "HBC_UI_EVENT v=1 name=wireless_remote_idle seconds={}\n", input::remote_idle_seconds()
+                            ));
+                            "Auto power-off updated for this session."
+                        }
+                        Row::Rumble => {
+                            let enabled = !dashboard.remote_rumble_default();
+                            dashboard.set_all_remote_rumble(enabled);
+                            if !enabled {
+                                drop(locator.take());
+                                for (channel, present) in remotes.into_iter().enumerate() {
+                                    if present { let _ = wpad_sys::rumble(channel as i32, 0); }
+                                }
+                            }
+                            if enabled { "Wii Remote rumble enabled." } else { "Wii Remote rumble disabled." }
+                        }
+                        Row::Connect => match start_controller_discovery(dashboard, true) {
+                            Ok(()) => "Press the red SYNC button on the Wii Remote.",
+                            Err(message) => message,
+                        },
+                        Row::Disconnect => if disconnect_home_remotes().is_ok() {
+                            "Wii Remote disconnect requested."
+                        } else { "Could not disconnect all Wii Remotes." },
+                        Row::Reconnect => {
+                            if wireless_reconnecting {
+                                let _ = wpad_sys::stop_search();
+                                wireless_reconnecting = false;
+                                "Player-order reconnect finished."
+                            } else if wpad_sys::bluetooth_diagnostics().general_scan_active {
+                                "Wait for the Bluetooth scan to finish."
+                            } else if wpad_sys::search() == wpad_sys::WPAD_ERR_NONE as i32 {
+                                wireless_reconnecting = true;
+                                "Press 1 + 2 in player order."
+                            } else { "Could not start Wii Remote reconnect." }
+                        }
+                        Row::Join => {
+                            let count = |kind| snapshot.controllers().iter()
+                                .filter(|state| state.connected && state.kind == kind).count();
+                            if count(ogc_controller::ControllerKind::JoyConLeft) == 1
+                                && count(ogc_controller::ControllerKind::JoyConRight) == 1
+                                && input::set_joycon_pair_mode(true)
+                            { "Joy-Cons joined. Both are now upright." }
+                            else { "Connect exactly one left and one right Joy-Con first." }
+                        }
+                        Row::Split => {
+                            input::set_joycon_pair_mode(false);
+                            "Single Joy-Cons use sideways controls."
+                        }
+                        Row::Test => {
+                            let selected = menu.family.and_then(|family| dashboard.slots().iter()
+                                .enumerate()
+                                .find_map(|(index, player)| player
+                                    .filter(|player| family.contains(*player) && input::controller_is_current(player.id))
+                                    .map(|player| (index as u8, player))));
+                            if let Some((index, player)) = selected {
+                                live_test = Some(LiveControllerTest::new(player, index));
+                                wireless_menu = None;
+                                "Input test opened."
+                            } else if menu.family == Some(Family::Xbox) {
+                                "No Xbox controller connected. Pairing is not verified."
+                            } else { "No controller of this type is assigned." }
+                        }
+                        Row::Family(_) | Row::Back => unreachable!(),
+                    });
+                } else if event == Event::Close {
+                    wireless_menu = None;
+                    wireless_notice = None;
+                    if !leaving_wireless_home {
+                        dashboard.open_panel();
+                        roster_focus = HomeRosterFocus::WirelessSettings;
+                    }
+                } else if before != menu.family {
+                    wireless_notice = None;
+                    ogc_system::report(format_args!(
+                        "HBC_UI_EVENT v=1 name=wireless_settings family={:?}\n", menu.family
+                    ));
+                }
+                if (wireless_menu.is_none() || wireless_menu.and_then(|menu| menu.family) != Some(Family::WiiRemote))
+                    && wireless_reconnecting
+                {
+                    let _ = wpad_sys::stop_search();
+                    wireless_reconnecting = false;
+                }
+            }
             let testing_input = closing.is_none()
+                && !viewing_wireless
                 && !viewing_details
                 && overlay.page() == Page::Strip
                 && live_test.is_some();
@@ -3595,17 +3704,17 @@ fn run_home_overlay(
                 }
             }
             let roster_action =
-                if closing.is_none() && dashboard_was_open && !testing_input && !viewing_details {
-                    let confirm = if frame.pointer_pressed
-                        || frame.pressed.contains(&hbc_rs::app::Input::Confirm)
-                    {
-                        frame.pointer.map_or(Some(roster_focus), |point| {
+                if closing.is_none() && dashboard_was_open && !testing_input && !viewing_details && !viewing_wireless {
+                    let confirm = if frame.pointer_pressed {
+                        frame.pointer.and_then(|point| {
                             hbc_rs::render::home_roster_button_at(
                                 HOME_WIDTH,
                                 f32::from(point.x),
                                 f32::from(point.y),
                             )
                         })
+                    } else if frame.pressed.contains(&hbc_rs::app::Input::Confirm) {
+                        Some(roster_focus)
                     } else {
                         None
                     };
@@ -3617,7 +3726,9 @@ fn run_home_overlay(
                 locator = None;
                 locate_status = None;
             }
-            let dashboard_consumed = match roster_action {
+            let dashboard_consumed = if viewing_wireless {
+                !leaving_wireless_home
+            } else { match roster_action {
                 HomeRosterAction::Close => {
                     dashboard.close_panel();
                     // Give HOME to the overlay, so it dismisses both the roster and strip.
@@ -3658,6 +3769,14 @@ fn run_home_overlay(
                             details.map(|details| details.extension),
                         ));
                     }
+                    true
+                }
+                HomeRosterAction::Activate(HomeRosterFocus::WirelessSettings) => {
+                    drop(locator.take());
+                    wireless_menu = Some(Default::default());
+                    wireless_notice = None;
+                    dashboard.close_panel();
+                    ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=wireless_settings family=None\n"));
                     true
                 }
                 HomeRosterAction::Activate(HomeRosterFocus::Scan) => {
@@ -3735,7 +3854,7 @@ fn run_home_overlay(
                         false
                     }
                 }
-            };
+            }};
             if !dashboard.is_open() {
                 locator = None;
                 locate_status = None;
@@ -3745,6 +3864,8 @@ fn run_home_overlay(
                 && !testing_input
                 && remote_details.is_none()
                 && !viewing_details
+                && !viewing_wireless
+                && wireless_menu.is_none()
             {
                 roster_focus = Default::default();
                 overlay.focus_controllers();
@@ -4161,7 +4282,12 @@ fn run_home_overlay(
                     }) * 440
                         / 256) as i16,
                 );
-                if dashboard.is_open() {
+                if closing.is_none() && let Some(menu) = wireless_menu {
+                    hbc_rs::render::draw_wireless_settings(
+                        &mut scene, menu, input::remote_idle_seconds(), dashboard.remote_rumble_default(),
+                        wireless_reconnecting, wireless_notice,
+                    );
+                } else if dashboard.is_open() {
                     hbc_rs::render::draw_controller_roster_panel(
                         &mut scene,
                         dashboard,

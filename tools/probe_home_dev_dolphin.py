@@ -198,6 +198,7 @@ def main():
     mode.add_argument('--debugger', action='store_true')
     mode.add_argument('--hbc-menu', action='store_true')
     mode.add_argument('--hbc-actions', action='store_true')
+    mode.add_argument('--wireless-settings', action='store_true', help='Check wireless families and Wii Remote idle selection')
     mode.add_argument('--dev-save', action='store_true', help='Check direct-DOL DEV Save and the Actions tab')
     mode.add_argument('--home-shot', action='store_true', help='Exercise the HOME Shot BMP path on cloned SD')
     mode.add_argument('--hbc-exit', choices=['system', 'shutdown'],
@@ -319,7 +320,7 @@ def main():
              *aspect],
             stdout=log, stderr=log, env=dict(os.environ, XDG_CACHE_HOME=str(out / 'cache')))
         try:
-            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap, args.clock_restart_overlap, args.player_lights, args.native_radio_info, args.local_launch, args.controller_find, args.home_shot, args.dev_save)
+            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap, args.clock_restart_overlap, args.player_lights, args.native_radio_info, args.local_launch, args.controller_find, args.home_shot, args.dev_save, args.wireless_settings)
             if hashlib.sha256(args.dol.read_bytes()).hexdigest() != dol_hash:
                 raise RuntimeError('The DOL changed during the probe')
             result['dol_sha256'] = dol_hash
@@ -338,7 +339,7 @@ def main():
     (out / 'results.json').write_text(json.dumps(result, indent=2) + '\n')
 
 
-def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap, clock_restart_overlap=False, player_lights=None, native_radio_info=False, local_launch=None, controller_find=False, home_shot=False, dev_save=False):
+def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap, clock_restart_overlap=False, player_lights=None, native_radio_info=False, local_launch=None, controller_find=False, home_shot=False, dev_save=False, wireless_settings=False):
     def log_text():
         return log_path.read_text(errors='replace')
 
@@ -430,6 +431,29 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
 
     wait('receiver state changed to Listening')
     time.sleep(.7)
+    if wireless_settings:
+        def open_settings():
+            expect('h', 'name=home_overlay open=1')
+            expect('rra', 'name=home_controllers open=1')
+            expect('ra', 'name=wireless_settings family=None', 'wireless-controller-list')
+
+        open_settings()
+        expect('a', 'name=wireless_settings family=Some(WiiRemote)', 'wireless-wii-remote')
+        expect('r', 'name=wireless_remote_idle seconds=600', 'wireless-idle-ten-min')
+        for family in ('JoyCon', 'Xbox', 'Generic'):
+            expect('bda', f'name=wireless_settings family=Some({family})', f'wireless-{family.lower()}')
+        expect('h', 'name=home_overlay open=0')
+        open_settings()
+        expect('a', 'name=wireless_settings family=Some(WiiRemote)')
+        expect('r', 'name=wireless_remote_idle seconds=900')
+        return {'success': True, 'cases': [{
+            'case': 'wireless-family-settings',
+            'families': ['Wii Remote', 'Joy-Con', 'Xbox', 'Generic'],
+            'idle_seconds_applied': [600, 900],
+            'retained_across_home_reopen': True,
+            'physical_sleep_claimed': False,
+        }]}
+
     if dev_save:
         expect('h', 'name=home_overlay open=1')
         expect('lla', 'name=home_dev_view view=Some(Actions)', 'dev-actions-tab')

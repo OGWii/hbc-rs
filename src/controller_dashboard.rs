@@ -22,6 +22,7 @@ pub enum HomeRosterFocus {
     #[default]
     Scan,
     Disconnect,
+    WirelessSettings,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,7 +56,7 @@ impl HomeRosterFocus {
         Self::CARDS
             .into_iter()
             .flatten()
-            .chain([Self::Scan, Self::Disconnect])
+            .chain([Self::Scan, Self::Disconnect, Self::WirelessSettings])
     }
 
     pub fn update(&mut self, pressed: &[Input], confirm: Option<Self>) -> HomeRosterAction {
@@ -76,7 +77,11 @@ impl HomeRosterFocus {
             (Self::Scan, Some(Input::Up)) => Self::Find(2),
             (Self::Scan, Some(Input::Down)) => Self::Disconnect,
             (Self::Disconnect, Some(Input::Up)) => Self::Scan,
-            (Self::Scan | Self::Disconnect, _) => *self,
+            (Self::Disconnect | Self::Scan, Some(Input::Right))
+            | (Self::Disconnect, Some(Input::Down)) => Self::WirelessSettings,
+            (Self::WirelessSettings, Some(Input::Left)) => Self::Scan,
+            (Self::WirelessSettings, Some(Input::Up)) => Self::Find(3),
+            (Self::Scan | Self::Disconnect | Self::WirelessSettings, _) => *self,
             (target, direction) => {
                 let Some(index) = Self::CARDS
                     .into_iter()
@@ -402,6 +407,7 @@ pub struct ControllerDashboard {
     last_named_stage: Option<(BluetoothControllerName, ConnectionStage)>,
     joycon_session_bonds: u8,
     remote_sessions: [Option<(ControllerId, RemoteSession)>; 4],
+    remote_rumble_default: bool,
 }
 
 #[derive(Default)]
@@ -453,6 +459,7 @@ impl Default for ControllerDashboard {
             connecting_notice: None,
             last_named_stage: None,
             remote_sessions: [None; 4],
+            remote_rumble_default: true,
             joycon_session_bonds: 0,
         }
     }
@@ -476,7 +483,18 @@ impl ControllerDashboard {
             .copied()
             .flatten()
             .filter(|(owner, _)| *owner == id)
-            .map_or_else(RemoteSession::default, |(_, session)| session)
+            .map_or_else(|| RemoteSession { rumble: self.remote_rumble_default, ..RemoteSession::default() }, |(_, session)| session)
+    }
+
+    pub fn remote_rumble_default(&self) -> bool {
+        self.remote_rumble_default
+    }
+
+    pub fn set_all_remote_rumble(&mut self, enabled: bool) {
+        self.remote_rumble_default = enabled;
+        for (_, session) in self.remote_sessions.iter_mut().flatten() {
+            session.rumble = enabled;
+        }
     }
 
     pub fn set_remote_session(&mut self, id: ControllerId, session: RemoteSession) {

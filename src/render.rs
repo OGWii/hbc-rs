@@ -514,9 +514,9 @@ pub struct HitTarget {
 
 mod controller_dashboard;
 pub use controller_dashboard::{
-    controller_dashboard_frame, draw_controller_roster_panel, draw_live_controller_test,
+    controller_dashboard_frame, draw_controller_roster_panel, draw_live_controller_test, draw_wireless_settings,
     draw_wii_remote_details, home_roster_button_at, live_test_button_at, remote_details_back_at,
-    remote_details_button_at,
+    remote_details_button_at, wireless_settings_row_at,
 };
 
 pub struct HomeOverlayStatus<'a> {
