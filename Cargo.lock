@@ -191,6 +191,7 @@ name = "ogc-bt-sync"
 version = "0.1.0"
 dependencies = [
  "ogc-cache",
+ "ogc-controller-protocol",
  "ogc-ipc",
  "wiiuse-rs",
 ]
@@ -239,6 +240,7 @@ name = "ogc-controller"
 version = "0.1.0"
 dependencies = [
  "ogc-bt-sync",
+ "ogc-controller-protocol",
  "ogc-input",
  "ogc-ipc",
  "ogc-system",
@@ -246,6 +248,10 @@ dependencies = [
  "ogc-video",
  "wpad-sys",
 ]
+
+[[package]]
+name = "ogc-controller-protocol"
+version = "0.1.0"
 
 [[package]]
 name = "ogc-core"
