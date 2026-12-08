@@ -4075,7 +4075,6 @@ fn run_home_overlay(
                     view,
                     startup,
                     video.info(),
-                    "1.1.3",
                     &ios,
                     &clock,
                     remotes.iter().filter(|&&connected| connected).count(),
@@ -4110,7 +4109,6 @@ fn run_home_overlay(
                     HOME_WIDTH,
                     startup.runtime().theme(),
                     &hbc_rs::render::HomeOverlayStatus {
-                        version: "1.1.3",
                         ios: &ios,
                         network: &network,
                         clock: &clock,

@@ -520,7 +520,6 @@ pub use controller_dashboard::{
 };
 
 pub struct HomeOverlayStatus<'a> {
-    pub version: &'a str,
     pub ios: &'a str,
     pub network: &'a str,
     pub clock: &'a str,
@@ -738,7 +737,7 @@ pub fn home_overlay_animated_frame(
         && let Some((x, y)) = hbc_panel
     {
         for (index, (label, value)) in [
-            ("Version", status.version),
+            ("Version", crate::DISPLAY_VERSION),
             ("IOS", status.ios),
             ("Network", status.network),
         ]
@@ -765,17 +764,26 @@ pub fn home_overlay_animated_frame(
         }
     }
     if let Some((x, y)) = hbc_strip {
+        use crate::controller_dashboard::HomePlayer;
+        // A full set of battery gauges leaves the least room for the title.
+        let title_size = frame.text_size;
+        let batteries = status.players.iter().filter(|player| {
+            matches!(player, HomePlayer::Connected { battery: Some(_) })
+        }).count();
+        if logical_width <= LOGICAL_WIDTH && batteries >= 3 {
+            frame.text_size = Some(title_size.unwrap_or(16).min(13));
+        }
         frame.text(
             (x + 10) as f32,
             (y + 9) as f32,
-            &format!("The Homebrew Channel {}", status.version),
+            crate::DISPLAY_TITLE,
             1.0,
             Color::rgb(255, 255, 255),
-            32,
+            crate::DISPLAY_TITLE.len(),
         );
+        frame.text_size = title_size;
         let mut right = f32::from(logical_width) - 30.0;
         let top = (y + 10) as f32;
-        use crate::controller_dashboard::HomePlayer;
         for (index, player) in status.players.into_iter().enumerate().rev() {
             let (level, color) = match player {
                 HomePlayer::Connected { battery } => (battery, Color::rgb(127, 196, 224)),
@@ -2268,7 +2276,7 @@ pub fn browser_frame_with_storage_scan<'a>(
             // C uses FreeType's face height. Droid Sans Bold at 16 px rounds
             // to 19 px; keep that spacing proportional for a theme label size.
             let status_line = libm::ceilf(frame.text_size.unwrap_or(16) as f32 * 1.1875);
-            frame.text_right(status_right, 32.0, "1.1.3", text_color, 20);
+            frame.text_right(status_right, 32.0, crate::DISPLAY_VERSION, text_color, 20);
             frame.text_right(status_right, 32.0 + status_line, ios_label, text_color, 24);
         }
         Screen::About => {
@@ -3122,7 +3130,6 @@ mod tests {
         overlay.tick(Some(Key::Left), false).unwrap();
         overlay.tick(Some(Key::Confirm), false).unwrap();
         let status = HomeOverlayStatus {
-            version: "1.1.3",
             ios: "IOS58",
             network: "Connected",
             clock: "12:00",
@@ -3152,6 +3159,29 @@ mod tests {
     }
 
     #[test]
+    fn rust_title_uses_package_version_and_fits_with_four_players() {
+        use super::*;
+        let mut overlay = crate::home_overlay_app::AppHomeOverlay::default();
+        overlay.configure_hbc(false);
+        overlay.open_programmatically().unwrap();
+        let status = HomeOverlayStatus {
+            ios: "",
+            network: "",
+            clock: "12:00",
+            players: [crate::controller_dashboard::HomePlayer::Connected { battery: Some(104) }; 4],
+        };
+        let frame = home_overlay_frame(&overlay, LOGICAL_WIDTH, None, &status);
+        let title = frame.text_runs.iter().find(|run| run.value == crate::DISPLAY_TITLE).unwrap();
+        let clock = frame.text_runs.iter().find(|run| run.value == status.clock).unwrap();
+        let face = crate::font::ThemeFontFace::parse(
+            String::from("droidbold.ttf"), include_bytes!("../assets/droidbold.ttf").to_vec(),
+        ).unwrap();
+        assert_eq!(title.value, format!("The Homebrew Channel Rust {}", env!("CARGO_PKG_VERSION")));
+        assert!(title.x + face.measure_width(&title.value, title.size) <
+            clock.x - face.measure_width(&clock.value, clock.size));
+    }
+
+    #[test]
     fn home_player_lights_can_be_lit_without_a_battery_gauge() {
         use super::*;
         use crate::controller_dashboard::HomePlayer::*;
@@ -3159,7 +3189,6 @@ mod tests {
         overlay.configure_hbc(false);
         overlay.open_programmatically().unwrap();
         let mut status = HomeOverlayStatus {
-            version: "1.1.3",
             ios: "",
             network: "",
             clock: "12:00",
@@ -3187,7 +3216,6 @@ mod tests {
         overlay.configure_hbc(false);
         overlay.open_programmatically().unwrap();
         let status = HomeOverlayStatus {
-            version: "1.1.3",
             ios: "",
             network: "",
             clock: "12:00",

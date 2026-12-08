@@ -75,7 +75,6 @@ pub fn info(
     view: View,
     startup: &super::startup::WiiStartup,
     framebuffer: super::video::FramebufferInfo,
-    version: &str,
     ios: &str,
     clock: &str,
     remote_count: usize,
@@ -119,7 +118,7 @@ pub fn info(
                     }
                     .into(),
                 ),
-                ("App", format!("Homebrew Channel {version}")),
+                ("App", crate::DISPLAY_TITLE.into()),
                 ("KiB", "Free / Used / Total".into()),
                 (
                     "MEM1",
@@ -130,7 +129,7 @@ pub fn info(
         }
         View::Detail(InfoPage::System) => {
             let mut rows = vec![
-                ("App", format!("Homebrew Channel {version}")),
+                ("App", crate::DISPLAY_TITLE.into()),
                 ("IOS", ios.into()),
                 (
                     "Region",

@@ -51,6 +51,9 @@ pairing, and output are implemented by the SDK, not by the HBC menu.
 
 ## Wii build
 
+The Rust version shown in HOME and its info panes comes from the package
+version in `Cargo.toml`, not the C HBC version.
+
 From `hbc-rs`, build the ELF with the target and linker script from WeeToolz:
 
 ```sh

@@ -2464,7 +2464,6 @@ fn renderer_draw_frame_api() -> i32 {
         crate::render::LOGICAL_WIDTH,
         None,
         &crate::render::HomeOverlayStatus {
-            version: "test",
             ios: "",
             network: "",
             clock: "",

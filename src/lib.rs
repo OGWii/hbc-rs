@@ -7,6 +7,11 @@
 
 extern crate alloc;
 
+/// The Rust application's display version, sourced from Cargo.toml.
+pub const DISPLAY_VERSION: &str = concat!("Rust ", env!("CARGO_PKG_VERSION"));
+/// Product name and version used in the HBC interface.
+pub const DISPLAY_TITLE: &str = concat!("The Homebrew Channel Rust ", env!("CARGO_PKG_VERSION"));
+
 pub mod app;
 mod app_badges;
 pub mod archive;
