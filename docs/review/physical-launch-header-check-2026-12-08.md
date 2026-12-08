@@ -43,3 +43,21 @@ longer; the underlying multiblock issue and speed recovery remain open.
 The hardware-test build keeps `launch-header-check` on but does not enable
 `launch-icon-cancel-validation`, which is a Dolphin-only pause used to
 prove Load cancels optional artwork before opening the executable.
+
+## Arena boundary correction
+
+The next physical Wii attempt still reported different loaded header
+bytes with the single-sector mitigation. Therefore reducing read size did
+not resolve the failure.
+
+The SDK initialized Wii application Arena2Hi to the raw MEM2 end
+(`0x94000000`), although its own linker places the IPC reservation at
+`0x933e0000..0x93400000`. A 4,483,840-byte top-down app buffer would
+have occupied `0x93bb9500..0x94000000`, above the permitted application
+arena. C libogc initializes Arena2 from the loader's low-memory values.
+The Rust SDK now uses validated/aligned loader bounds and caps the high
+end at the linker IPC boundary or a lower runtime IPC boundary. HBC's
+diagnostic logs the leased app buffer range. Validation, the single-sector
+fallback, and optional icon cancellation stay in place during this test.
+Whether the boundary correction resolves the physical Wii launch awaits
+the same-app retest.

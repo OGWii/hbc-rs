@@ -895,8 +895,16 @@ fn read_executable(request: ExecutableRequest) -> Result<LaunchImage, StartupErr
     use crate::loader::read_window::{ReadError, read_all};
 
     let fat_error = |error| StartupError::Storage(StorageError::Fat(error));
+    #[cfg(feature = "launch-header-check")]
+    let arena_hi = ogc_system::get_arena2_hi() as usize;
     let mut bytes = LaunchSource::try_allocate(request.size)
         .ok_or(StartupError::Storage(StorageError::Allocation))?;
+    #[cfg(feature = "launch-header-check")]
+    ogc_system::report(format_args!(
+        "HBC: executable Arena2 lease start={:08x} limit={arena_hi:08x} bytes={}\n",
+        ogc_system::get_arena2_hi() as usize,
+        request.size,
+    ));
     #[cfg(feature = "launch-read-validation")]
     executable_worker_stage("worker_open");
     let mut file = ogc_fat::FatFile::open(&request.path).map_err(|error| match error {
