@@ -874,6 +874,41 @@ pub fn indicator_state(status: ReceiverStatus, gecko_ready: bool) -> IndicatorSt
     }
 }
 
+/// Bounded retries of the existing network worker, never turned into a
+/// settings write or a second owner. One boot has at most two retries.
+#[derive(Default)]
+pub struct AutomaticReceiverRetry {
+    failed_at: Option<u64>,
+    attempts: usize,
+}
+
+impl AutomaticReceiverRetry {
+    pub fn poll(&mut self, state: ReceiverStatus, now_ms: u64, idle_and_reaped: bool) -> bool {
+        const DELAYS: [u64; 2] = [2_000, 5_000];
+        if !matches!(state, ReceiverStatus::NetworkUnavailable | ReceiverStatus::ListenerError) {
+            self.failed_at = None;
+            return false;
+        }
+        let Some(&delay) = DELAYS.get(self.attempts) else {
+            return false;
+        };
+        let failed_at = *self.failed_at.get_or_insert(now_ms);
+        if !idle_and_reaped || now_ms.wrapping_sub(failed_at) < delay {
+            return false;
+        }
+        self.failed_at = None;
+        self.attempts += 1;
+        true
+    }
+}
+
+/// IOS can return a signed error in the same word as a host address. Keep
+/// valid high-bit private addresses, but never treat errors or zero as a host.
+pub fn is_listener_ipv4(address: u32) -> bool {
+    let first_octet = address >> 24;
+    (1..224).contains(&first_octet) && first_octet != 127
+}
+
 /// Match C HBC's network status light: it is disabled for the first 20
 /// initialization frames, enabled for the next 20, and repeats until ready.
 pub fn network_indicator_visible(status: ReceiverStatus, frame: u16) -> bool {
@@ -1076,6 +1111,47 @@ pub fn decode_reborn_upload_metadata(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn automatic_receiver_retries_only_reaped_failures_and_stops_after_two() {
+        use super::{AutomaticReceiverRetry, ReceiverStatus::*};
+        let mut retry = AutomaticReceiverRetry::default();
+        assert!(!retry.poll(Starting, 0, true));
+        assert!(!retry.poll(NetworkUnavailable, 1000, false));
+        assert!(!retry.poll(NetworkUnavailable, 2999, true));
+        assert!(!retry.poll(NetworkUnavailable, 3000, false));
+        assert!(retry.poll(NetworkUnavailable, 3001, true));
+        assert!(!retry.poll(Starting, 3100, true));
+        assert!(!retry.poll(ListenerError, 4000, true));
+        assert!(!retry.poll(ListenerError, 8999, true));
+        assert!(retry.poll(ListenerError, 9000, true));
+        for state in [NetworkUnavailable, ListenerError, Stopped, Receiving, CleanupError] {
+            assert!(!retry.poll(state, 100_000, true));
+        }
+    }
+
+    #[test]
+    fn automatic_receiver_does_not_retry_cleanup_errors_or_continue_expired_episodes() {
+        use super::{AutomaticReceiverRetry, ReceiverStatus::*};
+        let mut retry = AutomaticReceiverRetry::default();
+        assert!(!retry.poll(NetworkUnavailable, 0, true));
+        assert!(!retry.poll(Listening, 4000, true));
+        assert!(!retry.poll(ListenerError, 4001, true));
+        assert!(!retry.poll(ListenerError, 6000, true));
+        assert!(!retry.poll(CleanupError, 6001, true));
+        assert!(!retry.poll(Stopped, 100_000, true));
+    }
+
+    #[test]
+    fn listener_addresses_preserve_wii_private_ip_bits_but_reject_errors() {
+        use super::is_listener_ipv4 as valid;
+        for address in [0xc0a8_0203, 0x0a00_011e, 0xac10_0001] {
+            assert!(valid(address));
+        }
+        for address in [0, 0x7f00_0001, 0xe000_0001, (-110i32) as u32, u32::MAX] {
+            assert!(!valid(address));
+        }
+    }
+
     #[test]
     fn launch_cleanup_waits_only_to_deadline_and_keeps_late_ownership() {
         use core::cell::Cell;

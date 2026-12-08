@@ -21,3 +21,19 @@ second transition, and discarding an expired request. The local Dolphin
 clock/restart overlap uses a separately built, test-only delayed NTP fixture.
 The normal DOL omits the overlap and network debugger features. These results
 are not a test of a physical Wii radio, local router, or real controller pairing.
+
+## Automatic startup and Wiiload readiness
+
+A successful IOS startup is not enough for Wiiload. The receiver must
+obtain a usable unicast IPv4 address and successfully bind/listen on port
+4299. Use the same address for binding, the displayed IP, discovery, the
+existing local-peer filter, and status replies. Do not accept zero or a
+negative socket error reinterpreted as an IPv4 address.
+
+After a terminal startup or listener failure, HBC can retry twice without
+a menu action. The retries wait for the old worker and any SDK initializer
+to relinquish ownership. A cleanup error, active launch, shutdown, clock
+sync, or manual network operation isn't preempted. Network settings are not
+rewritten, and the local-peer filter is unchanged. These are LAN checks.
+They don't send a public Internet request or establish that a physical
+Wii's Wi-Fi, DNS or Internet route is working.

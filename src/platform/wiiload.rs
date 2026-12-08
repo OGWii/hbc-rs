@@ -549,6 +549,14 @@ pub fn status() -> ReceiverStatus {
     receiver_status()
 }
 
+/// A failed worker can be joined only after it has stopped touching IOS.
+pub fn automatic_restart_ready() -> bool {
+    WORKER_FINISHED.load(Ordering::Acquire)
+        && !RESTART_STOP_PENDING.load(Ordering::Acquire)
+        && !RESTART_WATCHER.load(Ordering::Acquire)
+        && !network::init_in_flight()
+}
+
 fn receiver_status() -> ReceiverStatus {
     match SHARED.status.load(Ordering::Acquire) {
         1 => ReceiverStatus::Starting,
@@ -998,8 +1006,24 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
         };
     }
     let local_ip = network::get_host_ip();
-    LISTENER_IP.store(local_ip, Ordering::Release);
-    let listener = match create_listener() {
+    #[cfg(feature = "network-auto-retry-validation")]
+    let local_ip = {
+        static INJECTED: AtomicBool = AtomicBool::new(false);
+        if !INJECTED.swap(true, Ordering::AcqRel) {
+            ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=network_auto_probe state=first_host_missing\n"));
+            0
+        } else {
+            local_ip
+        }
+    };
+    if !crate::wiiload::is_listener_ipv4(local_ip) {
+        ogc_system::report(format_args!("HBC: Wiiload did not get a usable local address ({local_ip:08x})\n"));
+        return finish_worker(shared, None, ReceiverStatus::NetworkUnavailable);
+    }
+    if shared.is_stopped() {
+        return finish_worker(shared, None, ReceiverStatus::Stopped);
+    }
+    let listener = match create_listener(local_ip) {
         Ok(listener) => listener,
         Err(error) => {
             ogc_system::report(format_args!(
@@ -1012,6 +1036,9 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
             return finish_worker(shared, None, ReceiverStatus::ListenerError);
         }
     };
+    // Bind, display, discovery and the peer filter use the same host ID.
+    // A second host-ID query here could bind elsewhere or return no address.
+    LISTENER_IP.store(local_ip, Ordering::Release);
     let mut discovery = match create_discovery() {
         Ok(socket) => Some(socket),
         Err(error) => {
@@ -1340,8 +1367,8 @@ fn create_bound_socket(kind: u32, address_ip: u32) -> Result<i32, ListenerCreate
     Ok(socket)
 }
 
-fn create_listener() -> Result<i32, ListenerCreateError> {
-    let socket = create_bound_socket(SOCK_STREAM, network::get_host_ip())?;
+fn create_listener(local_ip: u32) -> Result<i32, ListenerCreateError> {
+    let socket = create_bound_socket(SOCK_STREAM, local_ip)?;
     let listen = network::listen(socket, LISTEN_BACKLOG);
     if listen < 0 {
         return Err(ListenerCreateError {
@@ -2545,13 +2572,7 @@ fn status_json(shared: &Shared) -> alloc::string::String {
         shared.receive_completed.load(Ordering::Acquire),
         shared.receive_total.load(Ordering::Acquire),
     );
-    let address = network::get_host_ip();
-    let ip = [
-        network::ip4_addr1(address) as u8,
-        network::ip4_addr2(address) as u8,
-        network::ip4_addr3(address) as u8,
-        network::ip4_addr4(address) as u8,
-    ];
+    let ip = assigned_ip().unwrap_or([0; 4]);
     let device = crate::platform::storage::Volume::from_settings_index(
         MENU_DEVICE.load(Ordering::Acquire) as i32,
     );

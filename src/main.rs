@@ -409,6 +409,7 @@ fn run_hbc(
     let mut deferred_exit: Option<hbc_rs::platform::lifecycle::ExitRequest> = None;
     use hbc_rs::platform::{dev_clock_sync, network_coordinator};
     let mut network_owner = network_coordinator::NetworkCoordinator::default();
+    let mut automatic_receiver_retry = hbc_rs::wiiload::AutomaticReceiverRetry::default();
     let mut wiiload_cleanup_notice_shown = false;
     let mut network_check: Option<hbc_rs::platform::network_restart::ConnectionCheck> = None;
     let mut restart_check: Option<hbc_rs::platform::network_restart::RestartCheck> = None;
@@ -771,7 +772,25 @@ fn run_hbc(
                 "HBC_UI_EVENT v=1 name=network_scan_wait state=worker_pending\n"
             ));
         }
-        let receiver_status = hbc_rs::platform::wiiload::status();
+        let mut receiver_status = hbc_rs::platform::wiiload::status();
+        let no_network_work = !network_owner.busy(
+            restart_check.is_some() || scan_job.is_some() || network_save.is_some(),
+        ) && network_check.is_none()
+            && !dev_clock_sync::in_progress()
+            && queued_executable.is_none()
+            && !startup.executable_load_pending()
+            && deferred_exit.is_none();
+        if automatic_receiver_retry.poll(
+            receiver_status,
+            hbc_rs::platform::network_restart::now_ms(),
+            no_network_work && hbc_rs::platform::wiiload::automatic_restart_ready(),
+        ) {
+            let result = hbc_rs::platform::wiiload::start();
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=wiiload_auto_retry prior={receiver_status:?} result={result:?}\n",
+            ));
+            receiver_status = hbc_rs::platform::wiiload::status();
+        }
         if network_scan_receiver_recovery_pending
             && receiver_status != hbc_rs::wiiload::ReceiverStatus::Starting
         {

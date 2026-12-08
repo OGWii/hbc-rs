@@ -209,6 +209,10 @@ def main():
                       help='Exercise Save Mii faces on a writable clone of the fixture SD')
     mode.add_argument('--mii-movements', action='store_true', help='Exercise native rendering of procedural moves and poses')
     mode.add_argument('--wii-ir', action='store_true', help='Verify a bare emulated Wii Remote pointer')
+    mode.add_argument('--wiiload-boot', choices=['normal', 'retry'],
+                      help='Verify automatic boot networking and a complete Wiiload upload')
+    parser.add_argument('--upload-fixture', type=Path,
+                        help='Known-good DOL for the loopback-only Wiiload boot probe')
     mode.add_argument('--network-scan', choices=['normal', 'delayed'],
                       help='Verify Scan Networks and listener recovery with emulated input')
     mode.add_argument('--mii-carry', action='store_true', help='Exercise A+B carry with an emulated Wii Remote and working IR')
@@ -229,6 +233,8 @@ def main():
     parser.add_argument('--clock-restart-overlap', action='store_true',
                         help='Verify a delayed test clock request releases its socket before Restart network')
     args = parser.parse_args()
+    if bool(args.wiiload_boot) != bool(args.upload_fixture):
+        parser.error('--wiiload-boot and --upload-fixture must be provided together')
     if args.controller_find and not args.player_lights:
         parser.error('--controller-find requires --player-lights')
     if args.clock_restart_overlap and not args.clock_sync:
@@ -249,7 +255,7 @@ def main():
     profile = out / 'profile'
     config = profile / 'Config'
     config.mkdir(parents=True)
-    if args.network_scan or args.local_launch:
+    if args.network_scan or args.local_launch or args.wiiload_boot:
         # Synthetic guest-only profile: one active DHCP connection. Dolphin's
         # synthetic scan is not a valid Wii access-point scan result.
         net = profile / 'Wii/shared2/sys/net/02/config.dat'
@@ -320,7 +326,7 @@ def main():
              *aspect],
             stdout=log, stderr=log, env=dict(os.environ, XDG_CACHE_HOME=str(out / 'cache')))
         try:
-            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap, args.clock_restart_overlap, args.player_lights, args.native_radio_info, args.local_launch, args.controller_find, args.home_shot, args.dev_save, args.wireless_settings)
+            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap, args.clock_restart_overlap, args.player_lights, args.native_radio_info, args.local_launch, args.controller_find, args.home_shot, args.dev_save, args.wireless_settings, args.wiiload_boot, args.upload_fixture)
             if hashlib.sha256(args.dol.read_bytes()).hexdigest() != dol_hash:
                 raise RuntimeError('The DOL changed during the probe')
             result['dol_sha256'] = dol_hash
@@ -339,7 +345,7 @@ def main():
     (out / 'results.json').write_text(json.dumps(result, indent=2) + '\n')
 
 
-def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap, clock_restart_overlap=False, player_lights=None, native_radio_info=False, local_launch=None, controller_find=False, home_shot=False, dev_save=False, wireless_settings=False):
+def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap, clock_restart_overlap=False, player_lights=None, native_radio_info=False, local_launch=None, controller_find=False, home_shot=False, dev_save=False, wireless_settings=False, wiiload_boot=None, upload_fixture=None):
     def log_text():
         return log_path.read_text(errors='replace')
 
@@ -428,6 +434,30 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
             cases.append({'case': 'emulated-gamecube-find', 'start_submitted': True,
                           'stop_submitted': True})
         return {'success': True, 'cases': cases}
+
+    if wiiload_boot:
+        if wiiload_boot == 'retry':
+            wait('name=network_auto_probe state=first_host_missing')
+            wait('name=wiiload_auto_retry prior=NetworkUnavailable result=Ok(())', timeout=35)
+        wait('receiver state changed to Listening', timeout=40)
+        status = json.loads(hbc.request(ip, b'HBCS', timeout=4))
+        if status['network'] != 'listening' or status['ip'] != ip:
+            raise AssertionError(f"Incorrect listener status: {status['network']}, {status['ip']}")
+        min_starts = 2 if wiiload_boot == 'retry' else 1
+        if status['net_starts'] < min_starts:
+            raise AssertionError('The expected IOS network startup was not exercised')
+        # Known development DOL, private loopback namespace only. Measure
+        # receipt independently of the separately tested application handoff.
+        before = len(log_text())
+        hbc.send(ip, str(upload_fixture), [])
+        size = upload_fixture.stat().st_size
+        wait(f'HBC: received payload ready: {size} bytes', before, timeout=45)
+        return {'success': True, 'cases': [{
+            'case': f'wiiload-automatic-boot-{wiiload_boot}',
+            'assigned_ip': status['ip'], 'listener': status['network'],
+            'network_starts': status['net_starts'], 'upload_bytes_received': size,
+            'physical_or_public_internet_verified': False,
+        }]}
 
     wait('receiver state changed to Listening')
     time.sleep(.7)

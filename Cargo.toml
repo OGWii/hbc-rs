@@ -28,6 +28,8 @@ hbck-diagnostics = []
 clock-sync-dolphin-probe = []
 # Test-only: keep a silent local time request alive through HOME navigation.
 network-clock-overlap-probe = ["clock-sync-dolphin-probe"]
+# Dolphin-only fault injection: drop the first host address before binding.
+network-auto-retry-validation = []
 # Dolphin-only fault injection: holds the receiver at its cleanup ownership boundary.
 network-cleanup-validation = ["hbck-diagnostics"]
 # Dolphin-only fault injection: delay receiver cleanup on app handoff.
