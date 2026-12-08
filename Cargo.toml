@@ -30,6 +30,7 @@ clock-sync-dolphin-probe = []
 network-clock-overlap-probe = ["clock-sync-dolphin-probe"]
 # Dolphin-only fault injection: drop the first host address before binding.
 network-auto-retry-validation = []
+network-wc24-recovery-validation = ["ogc-network/wc24-startup-recovery-validation"]
 # Dolphin-only fault injection: holds the receiver at its cleanup ownership boundary.
 network-cleanup-validation = ["hbck-diagnostics"]
 # Dolphin-only fault injection: delay receiver cleanup on app handoff.

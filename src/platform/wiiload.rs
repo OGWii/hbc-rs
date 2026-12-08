@@ -1480,8 +1480,7 @@ fn initialize_network(shared: &Shared) -> StartupNetwork {
         budget,
         lwp_sys::now_ticks,
         || shared.is_stopped(),
-        // SAFETY: No callback or pointer to HBC-owned storage is supplied.
-        || unsafe { network::init_async(None, core::ptr::null_mut()) },
+        network::init_async_with_wc24_recovery,
         network::get_status,
         sleep_poll,
     );
@@ -1516,6 +1515,11 @@ fn initialize_network(shared: &Shared) -> StartupNetwork {
             }
             if result < 0 || shared.is_stopped() {
                 return StartupNetwork::NeedsCleanup;
+            }
+            if network::sys::initialization_recovered_wc24() {
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=wiiload_wc24_recovery result=socket_ready\n"
+                ));
             }
             let sockets = network::soc_init();
             ogc_system::report(format_args!(

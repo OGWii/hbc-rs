@@ -209,7 +209,7 @@ def main():
                       help='Exercise Save Mii faces on a writable clone of the fixture SD')
     mode.add_argument('--mii-movements', action='store_true', help='Exercise native rendering of procedural moves and poses')
     mode.add_argument('--wii-ir', action='store_true', help='Verify a bare emulated Wii Remote pointer')
-    mode.add_argument('--wiiload-boot', choices=['normal', 'retry', 'retry-home'],
+    mode.add_argument('--wiiload-boot', choices=['normal', 'retry', 'retry-home', 'wc24-recovery'],
                       help='Verify automatic boot networking and a complete Wiiload upload')
     parser.add_argument('--upload-fixture', type=Path,
                         help='Known-good DOL for the loopback-only Wiiload boot probe')
@@ -436,7 +436,9 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
         return {'success': True, 'cases': cases}
 
     if wiiload_boot:
-        if wiiload_boot != 'normal':
+        if wiiload_boot == 'wc24-recovery':
+            wait('name=wiiload_wc24_recovery result=socket_ready', timeout=40)
+        if wiiload_boot in ('retry', 'retry-home'):
             wait('name=network_auto_probe state=first_host_missing')
             if wiiload_boot == 'retry-home':
                 # HOME must open before the first retry, without using Wiiload.
@@ -467,7 +469,12 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
             status = json.loads(hbc.request(ip, b'HBCS', timeout=4))
         if status['network'] != 'listening' or status['ip'] != ip:
             raise AssertionError(f"Incorrect listener status: {status['network']}, {status['ip']}")
-        min_starts = 2 if wiiload_boot != 'normal' else 1
+        if wiiload_boot == 'wc24-recovery' and (status['net_starts'] != 1 or
+                'name=wiiload_auto_retry' in log_text()):
+            raise AssertionError('WC24 recovery must complete during the first startup')
+        if wiiload_boot == 'normal' and 'name=wiiload_wc24_recovery' in log_text():
+            raise AssertionError('Normal startup unexpectedly used the WC24 fallback')
+        min_starts = 2 if wiiload_boot in ('retry', 'retry-home') else 1
         if status['net_starts'] < min_starts:
             raise AssertionError('The expected IOS network startup was not exercised')
         if wiiload_boot == 'retry-home':
