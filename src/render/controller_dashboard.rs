@@ -28,15 +28,17 @@ const PADDING: f32 = 12.0;
 const GAP: f32 = 12.0;
 const COLUMN: f32 = (PANEL_WIDTH - 2.0 * PADDING - GAP) / 2.0;
 const CARD_Y: f32 = 37.0;
-const CARD_HEIGHT: f32 = 58.0;
+const CARD_HEIGHT: f32 = 64.0;
 const CARD_INSET: f32 = 5.0;
 const CARD_STEP: f32 = CARD_HEIGHT + 8.0;
 const CARD_BUTTON_WIDTH: f32 = 49.0;
 const CARD_BUTTON_HEIGHT: f32 = 24.0;
 const CARD_DEVICE_Y: f32 = 38.0;
-const DIVIDER_Y: f32 = CARD_Y + CARD_STEP + CARD_HEIGHT + 15.0;
+const CARD_COLOR_HEIGHT: f32 = 6.0;
+const CARD_LABEL_INSET: f32 = 10.0;
+const DIVIDER_Y: f32 = CARD_Y + CARD_STEP + CARD_HEIGHT + 9.0;
 const ACTION_Y: f32 = DIVIDER_Y + 14.0;
-const HELP_Y: f32 = ACTION_Y + 40.0;
+const HELP_Y: f32 = ACTION_Y + 36.0;
 const STATUS_Y: f32 = 252.0;
 const BACK_Y: f32 = 278.0;
 const PANEL_HEIGHT: f32 = 305.0;
@@ -165,7 +167,7 @@ pub fn draw_controller_roster_panel(
             },
         );
         let player = ["Player 1", "Player 2", "Player 3", "Player 4"][index];
-        label(frame, left + 10.0, top + 11.0, player, 1.0, ROSTER_MUTED);
+        label(frame, left + CARD_LABEL_INSET, top + 11.0, player, 1.0, ROSTER_MUTED);
         let name = slot.map_or_else(
             || "Not connected".into(),
             |player| {
@@ -176,13 +178,15 @@ pub fn draw_controller_roster_panel(
         );
         label(
             frame,
-            left + 10.0,
+            left + CARD_LABEL_INSET,
             top + CARD_DEVICE_Y,
             &name,
             0.87,
             if connected { WHITE } else { ROSTER_MUTED },
         );
-        draw_controller_colors(frame, left + COLUMN - PADDING, top + CARD_DEVICE_Y, dashboard.colors(index));
+        if let Some(player) = slot {
+            draw_controller_colors(frame, card, player.kind, dashboard.colors(index));
+        }
         let find_enabled =
             slot.is_some_and(|player| has_locator(player, dashboard.connections()[index]));
         let test_enabled = connected;
@@ -926,15 +930,29 @@ fn action(frame: &mut Frame, x: f32, name: &str, controls: &str) {
     centered(frame, x, 386.0, controls, 1.5, PALE);
 }
 
-// Keep the physical order of a pair even if only one half supplied color.
-// An outline keeps black and white shells visible on the dark card.
-fn draw_controller_colors(frame: &mut Frame, right: f32, y: f32, colors: ControllerColors) {
-    for (index, color) in colors.into_iter().enumerate() {
-        let Some(color) = color else { continue; };
-        let x = right - 30.0 + index as f32 * 17.0;
+// An outlined strip keeps dark shell colors visible without painting over
+// the label. A missing half leaves its own space blank rather than stretching
+// the other Joy-Con's color or inventing a fallback.
+fn draw_controller_colors(
+    frame: &mut Frame,
+    card: Rect,
+    kind: ControllerKind,
+    colors: ControllerColors,
+) {
+    const GAP: f32 = 4.0;
+    let paired = kind == ControllerKind::JoyConPair;
+    let span = card.width - 2.0 * CARD_LABEL_INSET;
+    let width = if paired { (span - GAP) / 2.0 } else { span };
+    let y = card.bottom() - 3.0 - CARD_COLOR_HEIGHT;
+    for (index, color) in colors.into_iter().take(if paired { 2 } else { 1 }).enumerate() {
+        let Some(color) = color else { continue };
+        let x = card.x + CARD_LABEL_INSET + index as f32 * (width + GAP);
         let [r, g, b] = color.body;
-        frame.fill(rect(x, y, 13.0, 12.0), BORDER);
-        frame.fill(rect(x + 1.0, y + 1.0, 11.0, 10.0), Color::rgb(r, g, b));
+        frame.fill(rect(x, y, width, CARD_COLOR_HEIGHT), BORDER);
+        frame.fill(
+            rect(x + 1.0, y + 1.0, width - 2.0, CARD_COLOR_HEIGHT - 2.0),
+            Color::rgb(r, g, b),
+        );
     }
 }
 
@@ -994,21 +1012,36 @@ mod overlay_tests {
     use super::*;
 
     #[test]
-    fn roster_color_chips_show_exact_rgb_in_left_right_order_and_no_guesses() {
+    fn roster_color_strip_runs_below_the_label_and_keeps_each_pair_half_in_place() {
         let mut frame = Frame::default();
-        let left = ogc_controller::SwitchColors { body: [0, 0x82, 0xda], buttons: [0; 3] };
-        let right = ogc_controller::SwitchColors { body: [0xff, 0x40, 0x53], buttons: [0; 3] };
-        draw_controller_colors(&mut frame, 270.0, 30.0, [Some(left), Some(right)]);
-        assert_eq!(frame.fills[1].color, Color::rgb(0, 0x82, 0xda));
-        assert_eq!(frame.fills[3].color, Color::rgb(0xff, 0x40, 0x53));
-        assert!(frame.fills[1].bounds.x < frame.fills[3].bounds.x);
-        let right_x = frame.fills[3].bounds.x;
-        frame = Frame::default();
-        draw_controller_colors(&mut frame, 270.0, 30.0, [None, Some(right)]);
+        let card = controller_card_bounds(640, 1);
+        let pair = ControllerKind::JoyConPair;
+        let left = ogc_controller::SwitchColors { body: [0xff, 0x90, 0xa0], buttons: [0; 3] };
+        let right = ogc_controller::SwitchColors { body: [0xf4, 0xe0, 0x40], buttons: [0; 3] };
+        draw_controller_colors(&mut frame, card, pair, [Some(left), Some(right)]);
+        assert_eq!(frame.fills[1].color, Color::rgb(0xff, 0x90, 0xa0));
+        assert_eq!(frame.fills[3].color, Color::rgb(0xf4, 0xe0, 0x40));
+        let left_bounds = frame.fills[0].bounds;
+        let right_bounds = frame.fills[2].bounds;
+        assert_eq!(left_bounds.width, right_bounds.width);
+        assert!(left_bounds.right() < right_bounds.x);
+        assert!(left_bounds.y > card.y + CARD_DEVICE_Y + 15.0);
+        assert!(left_bounds.bottom() < card.bottom());
+        assert_eq!(right_bounds.right(), card.right() - CARD_LABEL_INSET);
+
+        frame.fills.clear();
+        draw_controller_colors(&mut frame, card, pair, [None, Some(right)]);
         assert_eq!(frame.fills.len(), 2);
-        assert_eq!(frame.fills[1].bounds.x, right_x);
-        frame = Frame::default();
-        draw_controller_colors(&mut frame, 270.0, 30.0, [None; 2]);
+        assert_eq!(frame.fills[0].bounds, right_bounds);
+
+        frame.fills.clear();
+        draw_controller_colors(&mut frame, card, ControllerKind::JoyConRight, [Some(right), None]);
+        assert_eq!(frame.fills.len(), 2);
+        assert_eq!(frame.fills[0].bounds.x, left_bounds.x);
+        assert_eq!(frame.fills[0].bounds.right(), right_bounds.right());
+
+        frame.fills.clear();
+        draw_controller_colors(&mut frame, card, pair, [None; 2]);
         assert!(frame.fills.is_empty());
     }
 

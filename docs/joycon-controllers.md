@@ -68,8 +68,9 @@ same hash. Xbox pairing remains a separate issue and is deferred.
 The Controllers roster distinguishes Joy-Con (L), Joy-Con (R), a joined
 Joy-Con Pair, and the Switch Pro Controller. A connected original
 Nintendo controller can supply its shell and button RGB values. HBC shows
-a shell-color swatch, or two swatches in left/right order for a pair.
-If a device doesn't report usable color data, HBC shows no swatch for it.
+a shell-color strip below the controller name, split left/right for a
+joined pair. If a device doesn't report usable color data, its part of
+the strip stays blank.
 Xbox, Wii Remote and generic controllers do not get inferred colors.
 
 The SDK checks the reported Nintendo type and address, then makes a
