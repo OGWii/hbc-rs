@@ -1,5 +1,12 @@
 # Development results
 
+## Original Joy-Con hardware follow-up (2026-12-08 UTC)
+
+See [Joy-Con use and reconnect](docs/joycon-controllers.md) for the current
+control map, trace hashes, and separate physical Wii, Dolphin, and replay
+results. The earlier right-stick results below describe older builds; on
+current builds both single Joy-Cons use their sideways-grip axes.
+
 ## Wii test: controller and Mii notice
 
 The user reported that the normal HBC `b07f7a6` DOL built with libogc-rs

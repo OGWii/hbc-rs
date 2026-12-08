@@ -325,6 +325,14 @@ pub fn set_controller_locator(id: ogc_controller::ControllerId, player: u8, acti
 }
 
 #[cfg(target_arch = "powerpc")]
+pub fn sync_switch_player_lights(roster: &[Option<ogc_controller::RosterPlayer>; 4]) {
+    // SAFETY: output requests share the main-thread input manager.
+    unsafe {
+        (&mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER)).sync_switch_player_lights(roster);
+    }
+}
+
+#[cfg(target_arch = "powerpc")]
 pub fn stop_pointer_rumble() {
     let owner = POINTER_OWNER.load(Ordering::Acquire);
     if owner >= 0 {
@@ -615,12 +623,28 @@ fn map_normalized_controller_buttons(kind: ControllerKind, mask: u32, out: &mut 
     // These are HBC application defaults for normalized USB and Bluetooth
     // controllers. The C HBC mappings above remain authoritative for PAD and
     // WPAD sources.
+    let [up, down, left, right] = if kind == ControllerKind::JoyConLeft {
+        // A left Joy-Con's physical directions turn counterclockwise with the rail up.
+        [
+            ControllerButtons::RIGHT,
+            ControllerButtons::LEFT,
+            ControllerButtons::UP,
+            ControllerButtons::DOWN,
+        ]
+    } else {
+        [
+            ControllerButtons::UP,
+            ControllerButtons::DOWN,
+            ControllerButtons::LEFT,
+            ControllerButtons::RIGHT,
+        ]
+    };
     map_directions(
         mask as u16,
-        ControllerButtons::UP.bits() as u16,
-        ControllerButtons::DOWN.bits() as u16,
-        ControllerButtons::LEFT.bits() as u16,
-        ControllerButtons::RIGHT.bits() as u16,
+        up.bits() as u16,
+        down.bits() as u16,
+        left.bits() as u16,
+        right.bits() as u16,
         out,
     );
     let bindings: &[(ControllerButtons, u16)] = match kind {
@@ -701,11 +725,17 @@ fn is_additional_source(source: ControllerSource) -> bool {
     )
 }
 
+// Standalone Joy-Cons are held with SL/SR up and the stick on the left.
+fn single_joycon_stick(kind: ControllerKind, axes: ogc_controller::Axes) -> Option<(i16, i16)> {
+    match kind {
+        ControllerKind::JoyConLeft => Some((axes.left_y.saturating_neg(), axes.left_x)),
+        ControllerKind::JoyConRight => Some((axes.right_y, axes.right_x.saturating_neg())),
+        _ => None,
+    }
+}
+
 fn normalized_stick_scroll(kind: ControllerKind, axes: ogc_controller::Axes) -> i32 {
-    let axis = match kind {
-        ControllerKind::JoyConRight => axes.right_y,
-        _ => axes.left_y,
-    };
+    let axis = single_joycon_stick(kind, axes).map_or(axes.left_y, |(_, y)| y);
     deadzone(i32::from(axis) / 256)
 }
 
@@ -725,14 +755,16 @@ fn map_additional_controllers<const N: usize>(
         }
         map_controller_edges(controller, mapped);
         stick_scroll += normalized_stick_scroll(controller.kind, controller.axes);
-        if controller.kind == ControllerKind::JoyConRight && controller.connected {
+        if let Some((x, y)) = single_joycon_stick(controller.kind, controller.axes)
+            && controller.connected
+        {
             let id = snapshot
                 .controller_id(controller.source)
                 .ok_or(InputScanError::MissingControllerIdentity(controller.source))?;
             samples[sample_count].write(StickDirectionSample {
                 id,
-                x: controller.axes.right_x,
-                y: controller.axes.right_y,
+                x,
+                y,
                 threshold: RIGHT_STICK_THRESHOLD,
             });
             sample_count += 1;
@@ -1016,6 +1048,7 @@ pub fn initialize(view_width: u16, view_height: u16) -> Result<(), i32> {
     super::diagnostics::mark("PAD INIT");
     // SAFETY: HBC owns this manager from startup on its single main thread.
     let manager = unsafe { &mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER) };
+    manager.enable_joycon_join_chord();
     manager.set_bluetooth_startup_hook(Some(report_bluetooth_startup));
     manager.set_bluetooth_event_hook(Some(report_bluetooth_event));
     manager.set_bluetooth_diagnostics_hook(Some(report_bluetooth_diagnostics));
@@ -2054,25 +2087,23 @@ pub fn remote_frame(command: &crate::remote_input::Command) -> InputFrame {
             map_normalized_controller_buttons(kind, mask, &mut buttons);
         }
     }
-    // HBC scrolls with the left stick. It also gives the Right Joy-Con right
-    // stick the same per-controller directional transitions as local input.
     let axes = ogc_controller::Axes {
+        left_x: command.sticks[0],
         left_y: command.sticks[1],
+        right_x: command.sticks[2],
         right_y: command.sticks[3],
         ..ogc_controller::Axes::default()
     };
-    let kind = if command.kind == 8 {
-        ControllerKind::JoyConRight
-    } else {
-        ControllerKind::GenericUsbHid
+    let kind = match command.kind {
+        7 => ControllerKind::JoyConLeft,
+        8 => ControllerKind::JoyConRight,
+        _ => ControllerKind::GenericUsbHid,
     };
     let analog_scroll = scroll_pixels(normalized_stick_scroll(kind, axes));
     let mut stick_navigation = Buttons::default();
-    if command.kind == 8 {
-        // The fixed threshold is inside the projection API's valid range.
-        let directions =
-            project_stick_directions(command.sticks[2], command.sticks[3], RIGHT_STICK_THRESHOLD)
-                .expect("valid Right Joy-Con threshold");
+    if let Some((x, y)) = single_joycon_stick(kind, axes) {
+        let directions = project_stick_directions(x, y, RIGHT_STICK_THRESHOLD)
+            .expect("valid standalone Joy-Con threshold");
         map_normalized_controller_buttons(
             ControllerKind::JoyConRight,
             directions.to_buttons().bits(),
@@ -2096,6 +2127,56 @@ mod remote_scroll_tests {
     use super::*;
 
     #[test]
+    fn single_joycons_rotate_oppositely_without_rotating_joined_or_pro() {
+        use ogc_controller::Axes;
+        for (x, y, left, right) in [
+            (12000, 0, (0, 12000), (0, -12000)),
+            (-12000, 0, (0, -12000), (0, 12000)),
+            (0, 12000, (-12000, 0), (12000, 0)),
+            (0, -12000, (12000, 0), (-12000, 0)),
+            (0, 0, (0, 0), (0, 0)),
+            (
+                i16::MIN,
+                i16::MIN,
+                (i16::MAX, i16::MIN),
+                (i16::MIN, i16::MAX),
+            ),
+        ] {
+            let axes = Axes {
+                left_x: x,
+                left_y: y,
+                right_x: x,
+                right_y: y,
+                ..Axes::default()
+            };
+            assert_eq!(
+                single_joycon_stick(ControllerKind::JoyConLeft, axes),
+                Some(left)
+            );
+            assert_eq!(
+                single_joycon_stick(ControllerKind::JoyConRight, axes),
+                Some(right)
+            );
+            assert_eq!(single_joycon_stick(ControllerKind::JoyConPair, axes), None);
+            assert_eq!(single_joycon_stick(ControllerKind::SwitchPro, axes), None);
+        }
+        for (physical, logical) in [
+            (ControllerButtons::RIGHT, Buttons::UP),
+            (ControllerButtons::LEFT, Buttons::DOWN),
+            (ControllerButtons::UP, Buttons::LEFT),
+            (ControllerButtons::DOWN, Buttons::RIGHT),
+        ] {
+            let mut out = Buttons::default();
+            map_normalized_controller_buttons(
+                ControllerKind::JoyConLeft,
+                physical.bits(),
+                &mut out,
+            );
+            assert_eq!(out.0, logical);
+        }
+    }
+
+    #[test]
     fn remote_and_local_right_sticks_match_at_threshold_edges() {
         let id = ogc_controller::ControllerId {
             source: ControllerSource::BluetoothHid(0),
@@ -2103,15 +2184,15 @@ mod remote_scroll_tests {
         };
         for axis in [0, 1] {
             for (value, expected) in [
-                (
-                    -8193,
-                    Some(if axis == 0 { Input::Left } else { Input::Down }),
-                ),
+                (-8193, Some(if axis == 0 { Input::Up } else { Input::Left })),
                 (-8192, None),
                 (-8191, None),
                 (8191, None),
                 (8192, None),
-                (8193, Some(if axis == 0 { Input::Right } else { Input::Up })),
+                (
+                    8193,
+                    Some(if axis == 0 { Input::Down } else { Input::Right }),
+                ),
             ] {
                 let mut command = crate::remote_input::Command {
                     kind: 8,
@@ -2140,9 +2221,9 @@ mod remote_scroll_tests {
                 };
                 mapper.map(&[sample]).unwrap();
                 if axis == 0 {
-                    sample.x = value;
+                    sample.y = -value;
                 } else {
-                    sample.y = value;
+                    sample.x = value;
                 }
                 let frame = mapper.map(&[sample]).unwrap();
                 let mut mapped = MappedInput::default();
@@ -2162,7 +2243,7 @@ mod remote_scroll_tests {
                 duration_ms: 120,
                 pointer: None,
                 scroll: 0,
-                sticks: [0, 16384, 0, -16384],
+                sticks: [16384, 16384, 16384, -16384],
                 triggers: [0; 2],
                 screenshot: false,
             };
@@ -2185,7 +2266,7 @@ mod remote_scroll_tests {
                 (-32767, -14),
             ] {
                 command.scroll = 0;
-                command.sticks = [0, axis, 0, axis];
+                command.sticks = [axis, axis, -axis, axis];
                 assert_eq!(remote_frame(&command).stick_scroll_pixels, expected);
             }
         }

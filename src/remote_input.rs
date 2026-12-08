@@ -259,14 +259,14 @@ mod tests {
         let mailbox = Mailbox::new();
         let mut state = RemoteState::default();
         for (now, y, pressed, held, released) in [
-            (100, 8193i16, Some(Input::Up), Some(Input::Up), None),
-            (110, 8192, None, None, Some(Input::Up)),
-            (120, -8193, Some(Input::Down), Some(Input::Down), None),
-            (130, -8192, None, None, Some(Input::Down)),
-            (140, 8193, Some(Input::Up), Some(Input::Up), None),
+            (100, 8193i16, Some(Input::Right), Some(Input::Right), None),
+            (110, 8192, None, None, Some(Input::Right)),
+            (120, -8193, Some(Input::Left), Some(Input::Left), None),
+            (130, -8192, None, None, Some(Input::Left)),
+            (140, 8193, Some(Input::Right), Some(Input::Right), None),
         ] {
             let mut bytes = packet();
-            bytes[5] = 8; // Right Joy-Con, using the right Y axis.
+            bytes[5] = 8; // Right Joy-Con, native Y moves sideways when held horizontally.
             bytes[8..12].fill(0);
             bytes[26..28].copy_from_slice(&y.to_be_bytes());
             mailbox
@@ -281,11 +281,11 @@ mod tests {
         }
         let held = frame(&mailbox, &mut state, 259);
         assert!(held.pressed.is_empty());
-        assert_eq!(held.held, [Input::Up]);
+        assert_eq!(held.held, [Input::Right]);
         let expired = frame(&mailbox, &mut state, 260);
         assert!(expired.pressed.is_empty());
         assert!(expired.held.is_empty());
-        assert_eq!(expired.released, [Input::Up]);
+        assert_eq!(expired.released, [Input::Right]);
         assert!(frame(&mailbox, &mut state, 261).released.is_empty());
     }
 
@@ -406,12 +406,12 @@ mod tests {
         let first = frame(&mailbox, &mut state, 0);
         assert_eq!(first.pointer, Some(PointerPosition { x: 320, y: 240 }));
         assert!(first.pointer_pressed && first.pointer_held && first.screenshot_requested);
-        assert_eq!(first.stick_scroll_pixels, 1); // -5 explicit pixels + 6 analog pixels.
-        assert!(first.stick_navigation.contains(&Input::Left));
+        assert_eq!(first.stick_scroll_pixels, 3); // -5 explicit pixels + 8 analog pixels.
+        assert!(first.stick_navigation.contains(&Input::Right));
         assert!(first.stick_navigation.contains(&Input::Up));
         for input in [
             Input::Confirm,
-            Input::Left,
+            Input::Right,
             Input::Up,
             Input::PreviousPage,
             Input::NextPage,

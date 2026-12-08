@@ -2897,6 +2897,7 @@ fn update_controller_dashboard_with_request(
         can_open,
         home_find_request.is_none(),
     );
+    hbc_rs::platform::input::sync_switch_player_lights(controller_dashboard.slots());
     for state in snapshot.controllers().iter().filter(|state| state.connected) {
         if let ogc_controller::ControllerSource::WiiBluetooth(channel @ 0..=3) = state.source
             && matches!(state.kind, ogc_controller::ControllerKind::WiiRemote | ogc_controller::ControllerKind::WiiClassic)
@@ -3053,7 +3054,8 @@ struct ControllerLocator {
     player: u8,
     deadline: u64,
     speaker: Option<hbc_rs::platform::remote_speaker::Playback>,
-    _pulse: Option<RemoteRumblePulse>,
+    pulse: Option<RemoteRumblePulse>,
+    status: &'static str,
 }
 
 #[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
@@ -3072,47 +3074,72 @@ impl ControllerLocator {
         if !input::controller_is_current(id) {
             return Err("That controller is no longer connected.");
         }
-        let mut pulse = None;
-        let speaker = if let ogc_controller::ControllerSource::WiiBluetooth(channel) = id.source {
-            let stream = Playback::start(
-                channel,
-                Sound::Tune(TestFormat::Adpcm),
-                controls.volume,
-                startup,
-            )?;
-            if controls.rumble {
-                pulse = RemoteRumblePulse::start(id, now, 1000);
-            }
-            Some(stream)
-        } else {
-            if !input::set_controller_locator(id, player, true) {
-                return Err("Could not signal that controller.");
-            }
-            None
-        };
+        let (speaker, pulse, status) =
+            if let ogc_controller::ControllerSource::WiiBluetooth(channel) = id.source {
+                let speaker = Playback::start(
+                    channel,
+                    Sound::Tune(TestFormat::Adpcm),
+                    controls.volume,
+                    startup,
+                );
+                let pulse = controls
+                    .rumble
+                    .then(|| RemoteRumblePulse::start(id, now, 1000))
+                    .flatten();
+                match (speaker, pulse) {
+                    (Ok(speaker), pulse) => {
+                        let status = if controls.rumble && pulse.is_none() {
+                            "Playing sound; rumble unavailable."
+                        } else {
+                            "Signaling controller…"
+                        };
+                        (Some(speaker), pulse, status)
+                    }
+                    (Err(_), Some(pulse)) => (None, Some(pulse), "Rumbling; speaker unavailable."),
+                    (Err(message), None) => return Err(message),
+                }
+            } else {
+                if !input::set_controller_locator(id, player, true) {
+                    return Err("Could not signal that controller.");
+                }
+                (None, None, "Signaling controller…")
+            };
         Ok(Self {
             id,
             player,
             speaker,
-            _pulse: pulse,
+            pulse,
+            status,
             deadline: now.saturating_add(2 * ogc_lwp::sys::TICKS_PER_SECOND),
         })
     }
 
-    fn is_done(&self, now: u64) -> bool {
+    fn is_done(&mut self, now: u64) -> bool {
+        if self
+            .pulse
+            .as_ref()
+            .is_some_and(|pulse| now >= pulse.deadline)
+        {
+            self.pulse = None;
+        }
         now >= self.deadline
             || !hbc_rs::platform::input::controller_is_current(self.id)
-            || self
-                .speaker
-                .as_ref()
-                .is_some_and(|stream| !stream.pending())
+            || (matches!(
+                self.id.source,
+                ogc_controller::ControllerSource::WiiBluetooth(_)
+            ) && self.pulse.is_none()
+                && self.speaker.as_ref().is_none_or(|stream| !stream.pending()))
     }
 }
 
 #[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
 impl Drop for ControllerLocator {
     fn drop(&mut self) {
-        if self.speaker.is_none() && hbc_rs::platform::input::controller_is_current(self.id) {
+        if !matches!(
+            self.id.source,
+            ogc_controller::ControllerSource::WiiBluetooth(_)
+        ) && hbc_rs::platform::input::controller_is_current(self.id)
+        {
             let stopped =
                 hbc_rs::platform::input::set_controller_locator(self.id, self.player, false);
             ogc_system::report(format_args!(
@@ -3586,7 +3613,7 @@ fn run_home_overlay(
                 } else {
                     HomeRosterAction::Pass
                 };
-            if locator.as_ref().is_some_and(|signal| signal.is_done(now)) {
+            if locator.as_mut().is_some_and(|signal| signal.is_done(now)) {
                 locator = None;
                 locate_status = None;
             }
@@ -3668,12 +3695,13 @@ fn run_home_overlay(
                                 startup,
                             ) {
                                 Ok(signal) => {
+                                    let status = signal.status;
                                     locator = Some(signal);
                                     ogc_system::report(format_args!(
                                         "HBC_UI_EVENT v=1 name=controller_find player={} submitted=1\n",
                                         index + 1,
                                     ));
-                                    Some("Signaling controller…")
+                                    Some(status)
                                 }
                                 Err(message) => Some(message),
                             }
@@ -4311,5 +4339,6 @@ fn bluetooth_scan(d: ogc_bt_sync::HostDiagnostics) -> hbc_rs::controller_dashboa
         command_failures: d.hci_command_failures,
         connection_attempts: d.connection_attempts,
         ready_connections: d.ready_connections,
+        joycon_session_bonds: d.joycon_session_bonds,
     }
 }

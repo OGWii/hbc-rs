@@ -400,6 +400,7 @@ pub struct ControllerDashboard {
     discovery: Discovery,
     connecting_notice: Option<(BluetoothControllerName, alloc::string::String)>,
     last_named_stage: Option<(BluetoothControllerName, ConnectionStage)>,
+    joycon_session_bonds: u8,
     remote_sessions: [Option<(ControllerId, RemoteSession)>; 4],
 }
 
@@ -439,18 +440,20 @@ pub struct BluetoothScan {
     pub command_failures: u32,
     pub connection_attempts: u32,
     pub ready_connections: u32,
+    pub joycon_session_bonds: u8,
 }
 
 impl Default for ControllerDashboard {
     fn default() -> Self {
         Self {
-            roster: ControllerRoster::with_automatic_wii_remotes(),
+            roster: ControllerRoster::with_automatic_wii_remotes().with_automatic_joycons(),
             connections: Default::default(),
             open: false,
             discovery: Discovery::Idle,
             connecting_notice: None,
             last_named_stage: None,
             remote_sessions: [None; 4],
+            joycon_session_bonds: 0,
         }
     }
 }
@@ -577,7 +580,12 @@ impl ControllerDashboard {
         };
     }
 
+    pub fn joycon_session_bonds(&self) -> u8 {
+        self.joycon_session_bonds
+    }
+
     pub fn observe_discovery(&mut self, observed: BluetoothScan) {
+        self.joycon_session_bonds = observed.joycon_session_bonds;
         let Discovery::Pending { initial, .. } = self.discovery else {
             return;
         };

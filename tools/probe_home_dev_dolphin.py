@@ -163,11 +163,15 @@ def main():
                       help='Verify post-reset radio identity and capture DEV System')
     mode.add_argument('--local-launch', choices=['normal', 'power', 'reset'],
                       help='Launch one synthetic FAT32 app or interrupt its read with a console button')
+    parser.add_argument('--controller-find', action='store_true',
+                        help='Also dispatch and stop Find for the emulated GameCube pad')
     parser.add_argument('--mii-motion-source', choices=['sd', 'authored', 'builtin', 'invalid'],
                         help='Check the expected source during --mii-movements')
     parser.add_argument('--clock-restart-overlap', action='store_true',
                         help='Verify a delayed test clock request releases its socket before Restart network')
     args = parser.parse_args()
+    if args.controller_find and not args.player_lights:
+        parser.error('--controller-find requires --player-lights')
     if args.clock_restart_overlap and not args.clock_sync:
         parser.error('--clock-restart-overlap requires --clock-sync')
     if args.mii_motion_source and not args.mii_movements:
@@ -237,7 +241,8 @@ def main():
         '[GCPad1]\nDevice = Pipe/0/hbc-ui-remote\nButtons/B = `Button B`\n'
         'Triggers/R = `Button R`\nD-Pad/Right = `Button D_RIGHT`\n'
         + ('Buttons/A = `Button A`\n' if args.mii_swap or args.player_lights or args.local_launch else '')
-        + ('Buttons/Start = `Button START`\nButtons/Z = `Button Z`\n' if args.player_lights else ''))
+        + ('Buttons/Start = `Button START`\nButtons/Z = `Button Z`\n' if args.player_lights else '')
+        + ('D-Pad/Up = `Button D_UP`\n' if args.controller_find else ''))
     (config / 'Logger.ini').write_text(
         '[Options]\nWriteToFile=True\nWriteToConsole=True\nVerbosity=4\n[Logs]\nOSREPORT=True\nIOS_STM=True\n')
     configure_capture_profile(profile)
@@ -254,7 +259,7 @@ def main():
              *aspect],
             stdout=log, stderr=log, env=dict(os.environ, XDG_CACHE_HOME=str(out / 'cache')))
         try:
-            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap, args.clock_restart_overlap, args.player_lights, args.native_radio_info, args.local_launch)
+            result = run(hbc, process, out, log_path, ip, args.debugger, args.hbc_menu, args.native_mii, pipe, args.save_faces, args.clock_sync, args.hbc_actions, args.hbc_exit, args.remote_reset, args.mii_movements, args.mii_carry, args.mii_motion_source, args.wii_ir, args.network_scan, args.mii_swap, args.clock_restart_overlap, args.player_lights, args.native_radio_info, args.local_launch, args.controller_find)
             if hashlib.sha256(args.dol.read_bytes()).hexdigest() != dol_hash:
                 raise RuntimeError('The DOL changed during the probe')
             result['dol_sha256'] = dol_hash
@@ -270,7 +275,7 @@ def main():
             os.close(pipe)
 
 
-def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap, clock_restart_overlap=False, player_lights=None, native_radio_info=False, local_launch=None):
+def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, save_faces, clock_sync, hbc_actions, hbc_exit, remote_reset, mii_movements, mii_carry, mii_motion_source, wii_ir, network_scan, mii_swap, clock_restart_overlap=False, player_lights=None, native_radio_info=False, local_launch=None, controller_find=False):
     def log_text():
         return log_path.read_text(errors='replace')
 
@@ -332,11 +337,21 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
         time.sleep(.5)
         snap('controllers')
         mixed = player_lights == 'mixed'
-        return {'success': True, 'cases': [{
+        cases = [{
             'case': f'home-player-lights-{player_lights}',
             'active_players': [1, 2] if mixed else [1],
             'matching_pixels': verify_player_lights(out / 'controllers.png', mixed),
-        }]}
+        }]
+        if controller_find:
+            start = len(log_text())
+            for button in ('D_UP', 'D_UP', 'A'):
+                pad.button(button)
+            wait('name=controller_find player=1 submitted=1', start)
+            snap('controller-find')
+            wait('name=controller_find_stop player=1 submitted=1', start)
+            cases.append({'case': 'emulated-gamecube-find', 'start_submitted': True,
+                          'stop_submitted': True})
+        return {'success': True, 'cases': cases}
 
     wait('receiver state changed to Listening')
     time.sleep(.7)

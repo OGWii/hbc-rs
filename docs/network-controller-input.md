@@ -53,14 +53,17 @@ buttons, use the full WPAD mask, with extension bits in the upper 16 bits.
 The sender lists valid named buttons if a name is invalid. Logical names are
 `up down left right a b home 1 2 minus plus`.
 
-Stick values are -32767 through 32767. Positive X is right and positive Y is
-up. HBC scrolls memo text with left-stick Y. The Right Joy-Con right stick also
-uses the local 8192 threshold for directional navigation, in addition to memo
-scrolling from its Y axis. Other normalized right-stick directions do not create
-menu actions; the stick values remain valid in the command.
-Analog scroll uses the local HBC deadzone of 10 after division by 256,
-then divides the result by eight. Only the active Y axis contributes: left Y
-for other kinds and right Y for the Right Joy-Con.
+Stick values are -32767 through 32767. On the wire, positive X is right and
+positive Y is up in the device's native orientation. HBC rotates a standalone
+left Joy-Con's stick from `(x, y)` to `(-y, x)` and a standalone right Joy-Con's
+to `(y, -x)`. Both standalone profiles use the same 8192 directional threshold
+as their corresponding local controllers. Joy-Con Pair and Switch Pro keep
+native axes. A wire command injects input; it never scans, wakes or pairs a
+physical Bluetooth controller.
+
+Analog scroll uses logical Y on the standalone Joy-Con, or left-stick Y for
+the other kinds. It applies a deadzone of 10 after division by 256, then divides
+the result by eight.
 `--scroll` adds -512 through 512 logical pixels per frame. Analog triggers
 are 0 through 255; 128 or greater presses the mapped L or R button on
 GameCube, Classic, and normalized controller kinds. Pointer coordinates are logical screen coordinates, 0 through 4095.

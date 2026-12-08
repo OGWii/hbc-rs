@@ -51,6 +51,12 @@ separate targets.
   one payload for the main thread. The entry point starts the worker and sends
   validated ELF or DOL uploads through the existing launch path. ZIP uploads
   use a confirmation dialog, then install an app archive or apply a theme.
+- Original Joy-Cons on a native Wii radio: manual discovery and input,
+  sideways single grip, and upright paired grip sharing one HBC player slot.
+  Physical Wii tests confirmed connection and L + R joining with a wired
+  GameCube still in P1. Wake from sleep is opt-in and not yet verified on Wii.
+  Persistence and support across application launches remain open. See
+  [Joy-Con use and reconnect](joycon-controllers.md).
 - Input scanning for PAD and Wii Remotes, a frame-level application state
   driver, a bounded MEM2 allocator, and a Wii executable segment copier with
   cache maintenance and a one-way branch.

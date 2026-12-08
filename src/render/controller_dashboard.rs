@@ -115,8 +115,10 @@ pub fn draw_controller_roster_panel(
         y + 7.0,
         if cfg!(feature = "native-radio-diagnostics") {
             "BT radio probe + Net"
+        } else if cfg!(feature = "joycon-reconnect-probe") {
+            "BT reconnect probe"
         } else {
-            "BT trace 6 + Net"
+            "BT trace 10 + Net"
         },
         0.85,
         ROSTER_MUTED,
@@ -221,7 +223,7 @@ pub fn draw_controller_roster_panel(
         WHITE,
     );
 
-    draw_controller_pairing_help(frame, right_column, y + TOOL_Y);
+    draw_controller_pairing_help(frame, right_column, y + TOOL_Y, dashboard.joycon_session_bonds());
     for (target, value, enabled) in [
         (
             HomeRosterFocus::Scan,
@@ -288,13 +290,18 @@ fn home_roster_button(frame: &mut Frame, bounds: Rect, value: &str, focused: boo
     );
 }
 
-fn draw_controller_pairing_help(frame: &mut Frame, x: f32, y: f32) {
+fn draw_controller_pairing_help(frame: &mut Frame, x: f32, y: f32, session_bonds: u8) {
+    let summary = if cfg!(feature = "joycon-reconnect-probe") {
+        alloc::format!("Reconnect keys this session: {session_bonds}")
+    } else {
+        "Join two Joy-Cons: hold L + R.".into()
+    };
     label(frame, x, y, "Controller Pairing", 1.1, WHITE);
     for (index, value) in [
         "Enter pairing mode, then scan.",
         "Wii Remote: press red SYNC on both",
         "the Wii console and the remote.",
-        "Reconnect: press L+R in player order.",
+        summary.as_str(),
     ]
     .iter()
     .enumerate()
@@ -879,7 +886,8 @@ fn device_art(kind: ControllerKind) -> (&'static str, &'static [&'static str]) {
         ControllerKind::WiiClassic => ("Classic", GAMEPAD),
         ControllerKind::WiiUPro => ("Wii U Pro", GAMEPAD),
         ControllerKind::SwitchPro => ("Switch Pro", GAMEPAD),
-        ControllerKind::JoyConLeft | ControllerKind::JoyConRight => ("Joy-Con", JOY_CON),
+        ControllerKind::JoyConLeft => ("Joy-Con (L)", JOY_CON),
+        ControllerKind::JoyConRight => ("Joy-Con (R)", JOY_CON),
         ControllerKind::JoyConPair => ("Joy-Con Pair", GAMEPAD),
         ControllerKind::XboxOne => ("Xbox Pad", GAMEPAD),
         ControllerKind::GenericUsbHid => ("USB HID", GAMEPAD),
