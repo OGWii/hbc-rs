@@ -264,8 +264,11 @@ pub fn info(
         ],
         View::Detail(InfoPage::Usb) => usb_rows(),
         View::Detail(InfoPage::Network) => vec![
-            ("Listener IP", network()),
-            ("Wiiload", format!("{:?}", super::wiiload::status())),
+            ("Listener IP", super::wiiload::assigned_ip().map_or_else(
+                || "None".into(),
+                |ip| format!("{}", core::net::Ipv4Addr::from(ip)),
+            )),
+            ("Wiiload", network()),
             (
                 "Wiiload starts",
                 format!("{}", super::wiiload::successful_network_starts()),

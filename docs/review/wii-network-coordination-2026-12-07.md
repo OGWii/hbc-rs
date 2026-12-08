@@ -37,3 +37,18 @@ sync, or manual network operation isn't preempted. Network settings are not
 rewritten, and the local-peer filter is unchanged. These are LAN checks.
 They don't send a public Internet request or establish that a physical
 Wii's Wi-Fi, DNS or Internet route is working.
+
+### Recovery while HOME is open
+
+On a physical Wii, the DEV Network page showed no IP and zero successful
+starts. The manual restart then showed a LAN address and a listening
+receiver. The ordinary DEV log had already moved on to later UI events.
+
+The automatic retry service now runs in the HOME frame loop as well as
+the browser, using the same two-attempt budget and excluding manual
+transitions and active clock or storage work. DEV → Info → Network
+displays the address and receiver state separately, and shows the last
+failure's IOS initialization stage and result while offline. Reading
+these fields does not issue any additional IOS requests. The Dolphin
+probe uses only its isolated LAN and forces the first host address to
+be missing in the test-only fixture.

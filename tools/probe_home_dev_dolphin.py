@@ -209,7 +209,7 @@ def main():
                       help='Exercise Save Mii faces on a writable clone of the fixture SD')
     mode.add_argument('--mii-movements', action='store_true', help='Exercise native rendering of procedural moves and poses')
     mode.add_argument('--wii-ir', action='store_true', help='Verify a bare emulated Wii Remote pointer')
-    mode.add_argument('--wiiload-boot', choices=['normal', 'retry'],
+    mode.add_argument('--wiiload-boot', choices=['normal', 'retry', 'retry-home'],
                       help='Verify automatic boot networking and a complete Wiiload upload')
     parser.add_argument('--upload-fixture', type=Path,
                         help='Known-good DOL for the loopback-only Wiiload boot probe')
@@ -308,7 +308,7 @@ def main():
         '[GCPad1]\nDevice = Pipe/0/hbc-ui-remote\nButtons/B = `Button B`\n'
         'Triggers/R = `Button R`\nD-Pad/Right = `Button D_RIGHT`\n'
         + ('Buttons/A = `Button A`\n' if args.mii_swap or args.player_lights or args.local_launch else '')
-        + ('Buttons/Start = `Button START`\nButtons/Z = `Button Z`\n' if args.player_lights else '')
+        + ('Buttons/Start = `Button START`\nButtons/Z = `Button Z`\n' if args.player_lights or args.wiiload_boot == 'retry-home' else '')
         + ('D-Pad/Up = `Button D_UP`\n' if args.controller_find else ''))
     (config / 'Logger.ini').write_text(
         '[Options]\nWriteToFile=True\nWriteToConsole=True\nVerbosity=4\n[Logs]\nOSREPORT=True\nIOS_STM=True\n')
@@ -436,16 +436,42 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
         return {'success': True, 'cases': cases}
 
     if wiiload_boot:
-        if wiiload_boot == 'retry':
+        if wiiload_boot != 'normal':
             wait('name=network_auto_probe state=first_host_missing')
-            wait('name=wiiload_auto_retry prior=NetworkUnavailable result=Ok(())', timeout=35)
-        wait('receiver state changed to Listening', timeout=40)
-        status = json.loads(hbc.request(ip, b'HBCS', timeout=4))
+            if wiiload_boot == 'retry-home':
+                # HOME must open before the first retry, without using Wiiload.
+                wait('name=display_fade direction=in state=complete frames=31')
+                pad = RemotePipe(pipe)
+                pad.send('PRESS Z')
+                pad.button('START')
+                pad.send('RELEASE Z')
+                wait('name=home_overlay open=1')
+            wait('name=wiiload_auto_retry prior=NetworkUnavailable result=Ok(()) detail=Wiiload offline: No usable IP', timeout=35)
+        if wiiload_boot == 'retry-home':
+            events = log_text()
+            if not 0 <= events.find('name=home_overlay open=1') < events.find('name=wiiload_auto_retry'):
+                raise AssertionError('Automatic recovery did not occur while HOME was open')
+            deadline = time.monotonic() + 15
+            while True:
+                try:
+                    status = json.loads(hbc.request(ip, b'HBCS', timeout=1))
+                    break
+                except (OSError, hbc.HBCError):
+                    if time.monotonic() >= deadline or process.poll() is not None:
+                        raise
+                    time.sleep(.1)
+            if 'name=home_overlay open=0' in log_text():
+                raise AssertionError('HOME closed before Wiiload recovered')
+        else:
+            wait('receiver state changed to Listening', timeout=40)
+            status = json.loads(hbc.request(ip, b'HBCS', timeout=4))
         if status['network'] != 'listening' or status['ip'] != ip:
             raise AssertionError(f"Incorrect listener status: {status['network']}, {status['ip']}")
-        min_starts = 2 if wiiload_boot == 'retry' else 1
+        min_starts = 2 if wiiload_boot != 'normal' else 1
         if status['net_starts'] < min_starts:
             raise AssertionError('The expected IOS network startup was not exercised')
+        if wiiload_boot == 'retry-home':
+            expect('h', 'name=home_overlay open=0')
         # Known development DOL, private loopback namespace only. Measure
         # receipt independently of the separately tested application handoff.
         before = len(log_text())

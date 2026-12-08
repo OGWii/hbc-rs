@@ -772,7 +772,6 @@ fn run_hbc(
                 "HBC_UI_EVENT v=1 name=network_scan_wait state=worker_pending\n"
             ));
         }
-        let mut receiver_status = hbc_rs::platform::wiiload::status();
         let no_network_work = !network_owner.busy(
             restart_check.is_some() || scan_job.is_some() || network_save.is_some(),
         ) && network_check.is_none()
@@ -780,17 +779,7 @@ fn run_hbc(
             && queued_executable.is_none()
             && !startup.executable_load_pending()
             && deferred_exit.is_none();
-        if automatic_receiver_retry.poll(
-            receiver_status,
-            hbc_rs::platform::network_restart::now_ms(),
-            no_network_work && hbc_rs::platform::wiiload::automatic_restart_ready(),
-        ) {
-            let result = hbc_rs::platform::wiiload::start();
-            ogc_system::report(format_args!(
-                "HBC_UI_EVENT v=1 name=wiiload_auto_retry prior={receiver_status:?} result={result:?}\n",
-            ));
-            receiver_status = hbc_rs::platform::wiiload::status();
-        }
+        let receiver_status = service_automatic_wiiload(&mut automatic_receiver_retry, no_network_work);
         if network_scan_receiver_recovery_pending
             && receiver_status != hbc_rs::wiiload::ReceiverStatus::Starting
         {
@@ -1183,7 +1172,9 @@ fn run_hbc(
                 &mut deferred_exit,
                 &mut remote_result,
                 &mut dev_clock,
-                network_owner.busy(restart_check.is_some() || scan_job.is_some() || network_save.is_some()),
+                &mut automatic_receiver_retry,
+                network_owner.busy(restart_check.is_some() || scan_job.is_some() || network_save.is_some())
+                    || network_check.is_some(),
             );
             controller_dashboard.close_panel();
             match result {
@@ -2417,6 +2408,24 @@ fn publish_network_scan_result(
 }
 
 #[cfg(target_arch = "powerpc")]
+fn service_automatic_wiiload(
+    retry: &mut hbc_rs::wiiload::AutomaticReceiverRetry,
+    idle: bool,
+) -> hbc_rs::wiiload::ReceiverStatus {
+    use hbc_rs::platform::{network_restart, wiiload};
+    let state = wiiload::status();
+    if !retry.poll(state, network_restart::now_ms(), idle && wiiload::automatic_restart_ready()) {
+        return state;
+    }
+    let prior = wiiload::ui_network_status();
+    let result = wiiload::start();
+    ogc_system::report(format_args!(
+        "HBC_UI_EVENT v=1 name=wiiload_auto_retry prior={state:?} result={result:?} detail={prior}\n",
+    ));
+    wiiload::status()
+}
+
+#[cfg(target_arch = "powerpc")]
 fn start_wiiload_receiver(startup: &mut hbc_rs::platform::startup::WiiStartup) {
     if !hbc_rs::platform::usb_startup::usb_allowed() {
         return;
@@ -3211,6 +3220,7 @@ fn run_home_overlay(
     deferred_exit: &mut Option<hbc_rs::platform::lifecycle::ExitRequest>,
     remote_result: &mut Option<(u32, Result<String, String>)>,
     dev_clock: &mut hbc_rs::platform::home_dev::Clock,
+    automatic_receiver_retry: &mut hbc_rs::wiiload::AutomaticReceiverRetry,
     network_transition: bool,
 ) -> Result<hbc_rs::app::Action, String> {
     use hbc_rs::{
@@ -3313,7 +3323,14 @@ fn run_home_overlay(
     let result = (|| {
         while overlay.is_open() || closing.is_some() {
             dev_clock.poll_sync(hbc_rs::platform::network_restart::now_ms());
-            let latest_network = (wiiload::assigned_ip(), wiiload::status());
+            // HOME runs its own frame loop. Network recovery must continue
+            // here without resetting the retry budget or owning a second stack.
+            let receiver = service_automatic_wiiload(
+                automatic_receiver_retry,
+                !network_transition && !dev_clock.sync_in_progress() && deferred_exit.is_none()
+                    && closing.is_none() && !startup.executable_load_pending(),
+            );
+            let latest_network = (wiiload::assigned_ip(), receiver);
             if latest_network != network_state {
                 network_state = latest_network;
                 network = wiiload::ui_network_status();

@@ -909,6 +909,32 @@ pub fn is_listener_ipv4(address: u32) -> bool {
     (1..224).contains(&first_octet) && first_octet != 127
 }
 
+/// Format an offline reason compactly for the on-screen network label.
+pub fn offline_network_reason(step: u8, code: i32) -> Option<alloc::string::String> {
+    let label = match step {
+        0 => return None,
+        2 => "IOS startup",
+        10 | 17 | 18 => "Network service",
+        11 => "Link check",
+        12 => "IP service",
+        13 | 14 => "WC24 startup",
+        15 => "Socket startup",
+        16 => "IP address",
+        21 => "Start request",
+        22 => "Socket activation",
+        23 => "No usable IP",
+        24 => "Listener setup",
+        25 => "TCP accept",
+        26 => "Network cleanup",
+        _ => "IOS network",
+    };
+    Some(if code == 0 {
+        alloc::format!("Wiiload offline: {label}")
+    } else {
+        alloc::format!("Wiiload offline: {label} ({code})")
+    })
+}
+
 /// Match C HBC's network status light: it is disabled for the first 20
 /// initialization frames, enabled for the next 20, and repeats until ready.
 pub fn network_indicator_visible(status: ReceiverStatus, frame: u16) -> bool {
@@ -1139,6 +1165,16 @@ mod tests {
         assert!(!retry.poll(ListenerError, 6000, true));
         assert!(!retry.poll(CleanupError, 6001, true));
         assert!(!retry.poll(Stopped, 100_000, true));
+    }
+
+    #[test]
+    fn offline_label_disambiguates_ip_timeout_listener_and_cleanup() {
+        use super::offline_network_reason as label;
+        assert_eq!(label(0, 0), None);
+        assert_eq!(label(16, -110).as_deref(), Some("Wiiload offline: IP address (-110)"));
+        assert_eq!(label(23, 0).as_deref(), Some("Wiiload offline: No usable IP"));
+        assert_eq!(label(24, -98).as_deref(), Some("Wiiload offline: Listener setup (-98)"));
+        assert_eq!(label(26, -6).as_deref(), Some("Wiiload offline: Network cleanup (-6)"));
     }
 
     #[test]

@@ -281,6 +281,18 @@ pub fn record_mii_save(status: &'static str, start: u64) {
 }
 
 static NETWORK_STARTS: AtomicU32 = AtomicU32::new(0);
+static OFFLINE_STEP: AtomicU8 = AtomicU8::new(0);
+static OFFLINE_CODE: AtomicI32 = AtomicI32::new(0);
+
+fn remember_network_failure(step: u8, code: i32) {
+    OFFLINE_CODE.store(code, Ordering::Relaxed);
+    OFFLINE_STEP.store(step, Ordering::Release);
+}
+
+fn remember_ios_startup_failure(code: i32) {
+    let step = network::sys::initialization_stage() as u8;
+    remember_network_failure(step.max(1), code);
+}
 pub static REMOTE_CONTROL: crate::remote_control::Mailbox = crate::remote_control::Mailbox::new();
 static CONTROL_SESSION: AtomicU32 = AtomicU32::new(0);
 static SCREEN_FRAMEBUFFER: AtomicUsize = AtomicUsize::new(0);
@@ -506,6 +518,7 @@ pub fn start() -> Result<(), ReceiverError> {
         CONTROL_SESSION.store((remote_now_ms() as u32).max(1), Ordering::Release);
     }
     WORKER_FINISHED.store(false, Ordering::Release);
+    remember_network_failure(0, 0);
     LISTENER_IP.store(0, Ordering::Release);
     SHARED.stopped.store(false, Ordering::Release);
     SHARED.set_status(ReceiverStatus::Starting);
@@ -747,8 +760,20 @@ pub fn assigned_ip() -> Option<[u8; 4]> {
 }
 
 pub fn ui_network_status() -> String {
+    let state = status();
+    if state == ReceiverStatus::CleanupError {
+        if let Some(reason) = crate::wiiload::offline_network_reason(26, cleanup_error().unwrap_or(-1)) {
+            return reason;
+        }
+    } else if matches!(state, ReceiverStatus::NetworkUnavailable | ReceiverStatus::ListenerError) {
+        let step = OFFLINE_STEP.load(Ordering::Acquire);
+        let code = OFFLINE_CODE.load(Ordering::Relaxed);
+        if let Some(reason) = crate::wiiload::offline_network_reason(step, code) {
+            return reason;
+        }
+    }
     let address = assigned_ip().map(core::net::Ipv4Addr::from);
-    let receiver = match status() {
+    let receiver = match state {
         ReceiverStatus::Listening => "listening",
         ReceiverStatus::Receiving => "receiving",
         ReceiverStatus::PayloadReady => "upload ready",
@@ -1017,6 +1042,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
         }
     };
     if !crate::wiiload::is_listener_ipv4(local_ip) {
+        remember_network_failure(23, local_ip as i32);
         ogc_system::report(format_args!("HBC: Wiiload did not get a usable local address ({local_ip:08x})\n"));
         return finish_worker(shared, None, ReceiverStatus::NetworkUnavailable);
     }
@@ -1030,6 +1056,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
                 "HBC: Wiiload {} failed: {}\n",
                 error.stage, error.code
             ));
+            remember_network_failure(24, error.code);
             if let Some(cleanup) = error.cleanup {
                 record_cleanup_error(shared, cleanup);
             }
@@ -1140,6 +1167,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
             continue;
         }
         if client < 0 {
+            remember_network_failure(25, client);
             terminal_status = ReceiverStatus::ListenerError;
             break;
         }
@@ -1460,12 +1488,14 @@ fn initialize_network(shared: &Shared) -> StartupNetwork {
     match result {
         NetworkInitWait::Cancelled { in_flight } => abandon_network_start(in_flight),
         NetworkInitWait::TimedOut { in_flight } => {
+            remember_ios_startup_failure(-110);
             ogc_system::report(format_args!(
                 "HBC: Wiiload network startup timed out after {NETWORK_INIT_BUDGET_MS} ms\n"
             ));
             abandon_network_start(in_flight)
         }
         NetworkInitWait::SubmissionFailed(code) => {
+            remember_network_failure(21, code);
             ogc_system::report(format_args!(
                 "HBC: Wiiload IOS network startup submission failed: {code}\n"
             ));
@@ -1481,6 +1511,9 @@ fn initialize_network(shared: &Shared) -> StartupNetwork {
             ogc_system::report(format_args!(
                 "HBC: Wiiload IOS network startup result: {result}\n"
             ));
+            if result < 0 {
+                remember_ios_startup_failure(result);
+            }
             if result < 0 || shared.is_stopped() {
                 return StartupNetwork::NeedsCleanup;
             }
@@ -1493,6 +1526,9 @@ fn initialize_network(shared: &Shared) -> StartupNetwork {
             ogc_system::report(format_args!(
                 "HBC: Wiiload network startup took {elapsed_ms} ms\n"
             ));
+            if sockets < 0 {
+                remember_network_failure(22, sockets);
+            }
             if sockets < 0 || shared.is_stopped() {
                 return StartupNetwork::NeedsCleanup;
             }
