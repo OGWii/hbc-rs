@@ -1,7 +1,7 @@
 //! Controller dashboard layout and original controller silhouettes.
 
 use ogc_controller::{
-    Buttons, ControllerCapabilities, ControllerConnection, ControllerKind, ControllerSnapshot,
+    Buttons, ControllerCapabilities, ControllerColors, ControllerConnection, ControllerKind, ControllerSnapshot,
     ControllerSource, RosterPlayer,
 };
 
@@ -187,6 +187,7 @@ pub fn draw_controller_roster_panel(
             0.87,
             if connected { WHITE } else { ROSTER_MUTED },
         );
+        draw_controller_colors(frame, left + COLUMN - PADDING, top + CARD_DEVICE_Y, dashboard.colors(index));
         let find_enabled =
             slot.is_some_and(|player| has_locator(player, dashboard.connections()[index]));
         let test_enabled = connected;
@@ -929,11 +930,11 @@ fn device_art(kind: ControllerKind) -> (&'static str, &'static [&'static str]) {
         ControllerKind::WiiRemote => ("Wii Remote", REMOTE),
         ControllerKind::WiiClassic => ("Classic", GAMEPAD),
         ControllerKind::WiiUPro => ("Wii U Pro", GAMEPAD),
-        ControllerKind::SwitchPro => ("Switch Pro", GAMEPAD),
+        ControllerKind::SwitchPro => ("Switch Pro Controller", GAMEPAD),
         ControllerKind::JoyConLeft => ("Joy-Con (L)", JOY_CON),
         ControllerKind::JoyConRight => ("Joy-Con (R)", JOY_CON),
         ControllerKind::JoyConPair => ("Joy-Con Pair", GAMEPAD),
-        ControllerKind::XboxOne => ("Xbox Pad", GAMEPAD),
+        ControllerKind::XboxOne => ("Xbox Wireless Controller", GAMEPAD),
         ControllerKind::GenericUsbHid => ("USB HID", GAMEPAD),
         ControllerKind::GenericBluetoothHid => ("Bluetooth HID", GAMEPAD),
         _ => ("Gamepad", GAMEPAD),
@@ -953,6 +954,18 @@ fn join_hint(frame: &mut Frame, x: f32, device: &str, buttons: [&str; 2]) {
 fn action(frame: &mut Frame, x: f32, name: &str, controls: &str) {
     centered(frame, x, 364.0, name, 2.0, WHITE);
     centered(frame, x, 386.0, controls, 1.5, PALE);
+}
+
+// Keep the physical order of a pair even if only one half supplied color.
+// An outline keeps black and white shells visible on the dark card.
+fn draw_controller_colors(frame: &mut Frame, right: f32, y: f32, colors: ControllerColors) {
+    for (index, color) in colors.into_iter().enumerate() {
+        let Some(color) = color else { continue; };
+        let x = right - 25.0 + index as f32 * 14.0;
+        let [r, g, b] = color.body;
+        frame.fill(rect(x, y, 11.0, 10.0), BORDER);
+        frame.fill(rect(x + 1.0, y + 1.0, 9.0, 8.0), Color::rgb(r, g, b));
+    }
 }
 
 fn label(frame: &mut Frame, x: f32, y: f32, value: &str, scale: f32, color: Color) {
@@ -1009,6 +1022,25 @@ fn silhouette(
 #[cfg(test)]
 mod overlay_tests {
     use super::*;
+
+    #[test]
+    fn roster_color_chips_show_exact_rgb_in_left_right_order_and_no_guesses() {
+        let mut frame = Frame::default();
+        let left = ogc_controller::SwitchColors { body: [0, 0x82, 0xda], buttons: [0; 3] };
+        let right = ogc_controller::SwitchColors { body: [0xff, 0x40, 0x53], buttons: [0; 3] };
+        draw_controller_colors(&mut frame, 270.0, 30.0, [Some(left), Some(right)]);
+        assert_eq!(frame.fills[1].color, Color::rgb(0, 0x82, 0xda));
+        assert_eq!(frame.fills[3].color, Color::rgb(0xff, 0x40, 0x53));
+        assert!(frame.fills[1].bounds.x < frame.fills[3].bounds.x);
+        let right_x = frame.fills[3].bounds.x;
+        frame = Frame::default();
+        draw_controller_colors(&mut frame, 270.0, 30.0, [None, Some(right)]);
+        assert_eq!(frame.fills.len(), 2);
+        assert_eq!(frame.fills[1].bounds.x, right_x);
+        frame = Frame::default();
+        draw_controller_colors(&mut frame, 270.0, 30.0, [None; 2]);
+        assert!(frame.fills.is_empty());
+    }
 
     #[test]
     fn home_roster_renders_the_current_failure_code_and_not_a_previous_connection() {

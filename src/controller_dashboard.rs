@@ -401,6 +401,7 @@ pub fn has_locator(player: ogc_controller::RosterPlayer, link: ControllerConnect
 pub struct ControllerDashboard {
     roster: ControllerRoster,
     connections: [ControllerConnection; 4],
+    colors: [ogc_controller::ControllerColors; 4],
     open: bool,
     discovery: Discovery,
     connecting_notice: Option<(BluetoothControllerName, alloc::string::String)>,
@@ -454,6 +455,7 @@ impl Default for ControllerDashboard {
         Self {
             roster: ControllerRoster::with_automatic_wii_remotes().with_automatic_joycons(),
             connections: Default::default(),
+            colors: Default::default(),
             open: false,
             discovery: Discovery::Idle,
             connecting_notice: None,
@@ -532,6 +534,10 @@ impl ControllerDashboard {
 
     pub fn connections(&self) -> &[ControllerConnection; 4] {
         &self.connections
+    }
+
+    pub fn colors(&self, index: usize) -> ogc_controller::ControllerColors {
+        self.colors[index]
     }
 
     pub fn is_full(&self) -> bool {
@@ -698,6 +704,9 @@ impl ControllerDashboard {
             player.map_or(ControllerConnection::Unknown, |player| {
                 snapshot.connection(player.id.source)
             })
+        });
+        self.colors = self.roster.slots().map(|player| {
+            player.map_or([None; 2], |player| snapshot.colors(player.id.source))
         });
         result
     }

@@ -62,3 +62,18 @@ Reconnect probe DOL SHA-256:
 `5c3380dc70b93af27121cfc699b2bd65b0e68f3add36cf6a23e06daba64d3e99`.
 Those are the tested artifacts, not a claim that a clean rebuild has the
 same hash. Xbox pairing remains a separate issue and is deferred.
+
+## Controller type and color
+
+The Controllers roster distinguishes Joy-Con (L), Joy-Con (R), a joined
+Joy-Con Pair, and the Switch Pro Controller. A connected original
+Nintendo controller can supply its shell and button RGB values. HBC shows
+a shell-color swatch, or two swatches in left/right order for a pair.
+If a device doesn't report usable color data, HBC shows no swatch for it.
+Xbox, Wii Remote and generic controllers do not get inferred colors.
+
+The SDK checks the reported Nintendo type and address, then makes a
+read-only color request when the controller advertises its SPI palette.
+These are optional requests after input is ready; a missing or
+unsupported response does not prevent input. This does not add pairing
+support for any model.
