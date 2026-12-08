@@ -77,3 +77,10 @@ read-only color request when the controller advertises its SPI palette.
 These are optional requests after input is ready; a missing or
 unsupported response does not prevent input. This does not add pairing
 support for any model.
+
+## Wii Remote disconnect controls
+
+Use **HOME → Controllers → More** on an assigned Wii Remote to disconnect
+just that remote. To disconnect all Wii Remotes, open **Wireless Controller
+Settings → Wii Remote → Disconnect all Wii Remotes**. The main roster
+keeps Scan and Wireless Controller Settings as its only shared actions.

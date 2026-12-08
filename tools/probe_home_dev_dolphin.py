@@ -434,7 +434,7 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
     if wireless_settings:
         def open_settings():
             expect('h', 'name=home_overlay open=1')
-            expect('rra', 'name=home_controllers open=1')
+            expect('rra', 'name=home_controllers open=1', 'controller-roster')
             expect('ra', 'name=wireless_settings family=None', 'wireless-controller-list')
 
         open_settings()

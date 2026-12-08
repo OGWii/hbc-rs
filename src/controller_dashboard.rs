@@ -21,7 +21,6 @@ pub enum HomeRosterFocus {
     More(u8),
     #[default]
     Scan,
-    Disconnect,
     WirelessSettings,
 }
 
@@ -56,7 +55,7 @@ impl HomeRosterFocus {
         Self::CARDS
             .into_iter()
             .flatten()
-            .chain([Self::Scan, Self::Disconnect, Self::WirelessSettings])
+            .chain([Self::Scan, Self::WirelessSettings])
     }
 
     pub fn update(&mut self, pressed: &[Input], confirm: Option<Self>) -> HomeRosterAction {
@@ -75,13 +74,10 @@ impl HomeRosterFocus {
             .find(|&&key| matches!(key, Input::Up | Input::Down | Input::Left | Input::Right));
         *self = match (*self, direction) {
             (Self::Scan, Some(Input::Up)) => Self::Find(2),
-            (Self::Scan, Some(Input::Down)) => Self::Disconnect,
-            (Self::Disconnect, Some(Input::Up)) => Self::Scan,
-            (Self::Disconnect | Self::Scan, Some(Input::Right))
-            | (Self::Disconnect, Some(Input::Down)) => Self::WirelessSettings,
+            (Self::Scan, Some(Input::Right)) => Self::WirelessSettings,
             (Self::WirelessSettings, Some(Input::Left)) => Self::Scan,
             (Self::WirelessSettings, Some(Input::Up)) => Self::Find(3),
-            (Self::Scan | Self::Disconnect | Self::WirelessSettings, _) => *self,
+            (Self::Scan | Self::WirelessSettings, _) => *self,
             (target, direction) => {
                 let Some(index) = Self::CARDS
                     .into_iter()
@@ -96,7 +92,8 @@ impl HomeRosterFocus {
                 match direction {
                     Some(Input::Up) => Self::CARDS[row.saturating_sub(1)][col],
                     Some(Input::Down) if row == 0 => Self::CARDS[1][col],
-                    Some(Input::Down) => Self::Scan,
+                    Some(Input::Down) if col < columns / 2 => Self::Scan,
+                    Some(Input::Down) => Self::WirelessSettings,
                     Some(Input::Left) => Self::CARDS[row][col.saturating_sub(1)],
                     Some(Input::Right) => Self::CARDS[row][(col + 1).min(columns - 1)],
                     _ => *self,
@@ -923,9 +920,11 @@ mod tests {
             (Input::Right, Find(1)),
             (Input::Right, Test(1)),
             (Input::Down, Test(3)),
+            (Input::Down, WirelessSettings),
+            (Input::Left, Scan),
             (Input::Down, Scan),
-            (Input::Down, Disconnect),
-            (Input::Up, Scan),
+            (Input::Right, WirelessSettings),
+            (Input::Up, Find(3)),
         ] {
             assert_eq!(focus.update(&[direction], None), HomeRosterAction::Pass);
             assert_eq!(focus, target);

@@ -3784,18 +3784,6 @@ fn run_home_overlay(
                     let _ = start_controller_discovery(dashboard, false);
                     true
                 }
-                HomeRosterAction::Activate(HomeRosterFocus::Disconnect) => {
-                    if remotes.iter().any(|&on| on) {
-                        drop(locator.take());
-                        locate_status = Some(if let Err(error) = disconnect_home_remotes() {
-                            ogc_system::report(format_args!("HBC HOME: {error}\n"));
-                            "Could not disconnect all Wii Remotes."
-                        } else {
-                            "Wii Remote disconnect requested."
-                        });
-                    }
-                    true
-                }
                 HomeRosterAction::Activate(HomeRosterFocus::Find(index)) => {
                     drop(locator.take());
                     let slot = usize::from(index);
@@ -4292,7 +4280,6 @@ fn run_home_overlay(
                         &mut scene,
                         dashboard,
                         roster_focus,
-                        &remotes,
                         locate_status,
                     );
                 } else if closing.is_none()
