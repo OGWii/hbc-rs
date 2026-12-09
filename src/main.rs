@@ -725,7 +725,10 @@ fn run_hbc(
         if let Some(result) = restart_check.as_mut().and_then(|check| check.poll()) {
             restart_check = None;
             match result {
-                Ok(check) => network_check = Some(check),
+                Ok(check) => {
+                    ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=wiiload_manual_restart stage=restarted\n"));
+                    network_check = Some(check);
+                },
                 Err(hbc_rs::platform::network_restart::RestartError::CleanupTimedOut) => {
                     ogc_system::report(format_args!(
                         "HBC_UI_EVENT v=1 name=network_cleanup status=timed_out\n"
@@ -1948,7 +1951,10 @@ fn run_hbc(
                 continue;
             }
             if network_coordinator::changes_network(action) && !replaying {
-                match network_owner.request(action, now_ms, dev_clock_sync::in_progress(), transition_active) {
+                match network_owner.request(
+                    action, now_ms, dev_clock_sync::in_progress(),
+                    transition_active || network_check.is_some(),
+                ) {
                     network_coordinator::Admission::Run => {}
                     network_coordinator::Admission::DrainClock => {
                         dev_clock_sync::cancel_active();
@@ -2026,6 +2032,7 @@ fn run_hbc(
                 match hbc_rs::platform::network_restart::restart() {
                     Ok(check) => {
                         restart_check = Some(check);
+                        ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=wiiload_manual_restart stage=stop_requested\n"));
                         startup.runtime_mut().show_notice_with_kind(
                             "Restarting network. Waiting for the receiver...",
                             hbc_rs::app::NoticeKind::Information,

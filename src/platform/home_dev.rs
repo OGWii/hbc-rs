@@ -264,7 +264,7 @@ pub fn info(
         ],
         View::Detail(InfoPage::Usb) => usb_rows(),
         View::Detail(InfoPage::Network) => {
-            let (ip_checks, init_time) = super::wiiload::network_start_detail();
+            let (ip_checks, init_time, phase) = super::wiiload::network_start_detail();
             vec![
                 ("Listener IP", super::wiiload::assigned_ip().map_or_else(
                     || "None".into(),
@@ -277,6 +277,7 @@ pub fn info(
                 ),
                 ("IP checks", ip_checks),
                 ("Startup", init_time),
+                ("IOS phase", phase),
             ]
         },
     }

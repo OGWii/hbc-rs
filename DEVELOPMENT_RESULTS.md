@@ -796,3 +796,23 @@ See the [breakpoints and captures](docs/review/evidence/2026-12-04-startup-debug
   Nintendont played from a separate FAT32 USB drive. The combined build, its
   icon timing, screenshots, settings persistence, and exFAT writes/USB were
   not verified on physical hardware.
+
+### Wiiload startup deadline and manual restart
+
+On a physical Wii (previous address-loss candidate), IOS reached the
+host-address query but returned 92 empty replies in 30.003 seconds; no
+listener opened. A subsequent manual retry returned to C HBC for an
+unverified reason. Those observations are separate.
+
+This follow-up leaves the original 30-second deadline in place unless the
+IOS empty-address counter recently advanced during address polling. It then
+allows the same startup window up to 45 seconds. It does not reuse an
+unreleased worker or permit a second network action during a manual
+connection check. DEV > Info > Network shows the IOS phase.
+
+- 716 HBC host tests passed (one ignored); parity ledger: 454 areas.
+- Dolphin: ordinary boot received the full DOL; a separate HOME Restart
+  network run went from one listener start to two without exiting HBC.
+- A scripted clock verified late address completion without a resubmission
+  and that no-progress or deadline exhaustion stops the wait. The physical
+  network and earlier exit-to-C symptom are not proven fixed.

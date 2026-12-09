@@ -381,6 +381,39 @@ pub(crate) const NETWORK_INIT_BUSY: i32 = -16;
 pub(crate) const NETWORK_INIT_BUDGET_MS: u64 = 30_000;
 
 #[cfg(any(target_arch = "powerpc", test))]
+#[derive(Default)]
+pub(crate) struct StartupDeadline {
+    previous_empty: u32,
+    last_progress_ms: Option<u64>,
+    grace_used: bool,
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+impl StartupDeadline {
+    pub(crate) fn expired(&mut self, elapsed_ms: u64, empty: Option<u32>) -> bool {
+        // A reset count indicates a fresh SDK attempt; don't reuse evidence
+        // from the previous attempt to award more time.
+        match empty {
+            Some(count) if count > self.previous_empty => self.last_progress_ms = Some(elapsed_ms),
+            Some(count) if count < self.previous_empty => self.last_progress_ms = None,
+            None => self.last_progress_ms = None,
+            _ => {}
+        }
+        self.previous_empty = empty.unwrap_or(0);
+        if elapsed_ms < NETWORK_INIT_BUDGET_MS {
+            return false;
+        }
+        if !self.grace_used {
+            self.grace_used = self.last_progress_ms
+                .is_some_and(|last| elapsed_ms.saturating_sub(last) <= 2_000);
+        }
+        !self.grace_used || elapsed_ms >= NETWORK_INIT_BUDGET_MS + 15_000
+    }
+
+    pub(crate) fn used_grace(&self) -> bool { self.grace_used }
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum NetworkInitWait {
     Finished(i32),
@@ -392,11 +425,25 @@ pub(crate) enum NetworkInitWait {
 /// One wall-clock budget covers IOS status polls, retries, and retry sleeps.
 /// A timed-out or cancelled call may still own IOS buffers and must not be
 /// synchronously torn down while the backend says initialization is in flight.
-#[cfg(any(target_arch = "powerpc", test))]
+#[cfg(test)]
 pub(crate) fn wait_network_initialization(
     started_at: u64,
     budget_ticks: u64,
     mut now: impl FnMut() -> u64,
+    stopped: impl FnMut() -> bool,
+    submit: impl FnMut() -> i32,
+    status: impl FnMut() -> i32,
+    wait: impl FnMut(),
+) -> NetworkInitWait {
+    wait_network_initialization_with_deadline(
+        || client_deadline_expired(started_at, now(), budget_ticks),
+        stopped, submit, status, wait,
+    )
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+pub(crate) fn wait_network_initialization_with_deadline(
+    mut expired: impl FnMut() -> bool,
     mut stopped: impl FnMut() -> bool,
     mut submit: impl FnMut() -> i32,
     mut status: impl FnMut() -> i32,
@@ -409,7 +456,7 @@ pub(crate) fn wait_network_initialization(
         if stopped() {
             return NetworkInitWait::Cancelled { in_flight };
         }
-        if client_deadline_expired(started_at, now(), budget_ticks) {
+        if expired() {
             return NetworkInitWait::TimedOut { in_flight };
         }
         if !in_flight {
@@ -428,7 +475,7 @@ pub(crate) fn wait_network_initialization(
         if stopped() {
             return NetworkInitWait::Cancelled { in_flight };
         }
-        if client_deadline_expired(started_at, now(), budget_ticks) {
+        if expired() {
             return NetworkInitWait::TimedOut { in_flight };
         }
         if result != NETWORK_INIT_BUSY {
@@ -1910,6 +1957,45 @@ mod tests {
             ),
             NetworkInitWait::Cancelled { in_flight: false }
         );
+    }
+
+    #[test]
+    fn startup_grace_requires_recent_empty_replies_and_has_a_hard_cap() {
+        use super::StartupDeadline;
+        let mut moving = StartupDeadline::default();
+        assert!(!moving.expired(29_500, Some(91)));
+        assert!(!moving.expired(30_003, Some(92)));
+        assert!(moving.used_grace());
+        assert!(!moving.expired(44_999, Some(135)));
+        assert!(moving.expired(45_000, Some(136)));
+
+        let mut stalled = StartupDeadline::default();
+        assert!(!stalled.expired(27_000, Some(92)));
+        assert!(stalled.expired(30_003, Some(92)));
+        assert!(!stalled.used_grace());
+
+        let mut wrong_phase = StartupDeadline::default();
+        assert!(!wrong_phase.expired(29_700, Some(92)));
+        assert!(wrong_phase.expired(30_001, None));
+    }
+
+    #[test]
+    fn late_ip_completes_without_resubmitting_or_cancelling_an_active_attempt() {
+        use core::cell::Cell;
+        use super::{StartupDeadline, wait_network_initialization_with_deadline};
+        let now = Cell::new(0);
+        let submitted = Cell::new(0);
+        let mut deadline = StartupDeadline::default();
+        let result = wait_network_initialization_with_deadline(
+            || deadline.expired(now.get(), Some((now.get() / 326) as u32)),
+            || false,
+            || { submitted.set(submitted.get() + 1); 0 },
+            || if now.get() >= 33_000 { 0 } else { NETWORK_INIT_BUSY },
+            || now.set(now.get() + 50),
+        );
+        assert_eq!(result, NetworkInitWait::Finished(0));
+        assert_eq!(submitted.get(), 1);
+        assert!(deadline.used_grace());
     }
 
     #[test]

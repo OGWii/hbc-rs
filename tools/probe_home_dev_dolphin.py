@@ -827,6 +827,8 @@ def run(hbc, process, out, log_path, ip, debugger, hbc_menu, native_mii, pipe, s
         offset = len(log_text())
         keys('dda')
         wait('name=home_overlay open=0',offset)
+        wait('name=wiiload_manual_restart stage=stop_requested', offset)
+        wait('name=wiiload_manual_restart stage=restarted', offset)
         deadline = time.monotonic()+22
         while time.monotonic()<deadline:
             try:

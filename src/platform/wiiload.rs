@@ -288,17 +288,23 @@ static OFFLINE_CODE: AtomicI32 = AtomicI32::new(0);
 struct NetworkStartDiagnostic {
     trace: network::sys::HostIpTrace,
     elapsed_ms: u32,
+    stage: u8,
+    grace: bool,
 }
 
 static mut LAST_NETWORK_START_DIAGNOSTIC: NetworkStartDiagnostic = NetworkStartDiagnostic {
     trace: network::sys::HostIpTrace::EMPTY,
     elapsed_ms: 0,
+    stage: 0,
+    grace: false,
 };
 
-fn network_start_diagnostic(elapsed_ms: u64) -> NetworkStartDiagnostic {
+fn network_start_diagnostic(elapsed_ms: u64, grace: bool) -> NetworkStartDiagnostic {
     let diag = NetworkStartDiagnostic {
         trace: network::sys::initialization_host_ip_trace(),
         elapsed_ms: elapsed_ms.min(u64::from(u32::MAX)) as u32,
+        stage: network::sys::initialization_stage() as u8,
+        grace,
     };
     let irq = ogc_irq::irq_disable();
     // SAFETY: single-core IRQ critical section; no references escape.
@@ -307,7 +313,7 @@ fn network_start_diagnostic(elapsed_ms: u64) -> NetworkStartDiagnostic {
     diag
 }
 
-pub(super) fn network_start_detail() -> (String, String) {
+pub(super) fn network_start_detail() -> (String, String, String) {
     use network::sys::HostIpState;
     let starting = status() == ReceiverStatus::Starting;
     let irq = ogc_irq::irq_disable();
@@ -324,6 +330,19 @@ pub(super) fn network_start_detail() -> (String, String) {
         HostIpState::IosError => format!("IOS error {}", trace.raw_error),
         HostIpState::Exhausted => String::from("no address (exhausted)"),
     };
+    let stage = if starting { network::sys::initialization_stage() as u8 } else { ended.stage };
+    let phase = match stage {
+        0 => "Not started",
+        2 => "Starting IOS",
+        10 | 17 | 18 => "Opening network service",
+        11 => "Checking link",
+        12 => "Opening socket service",
+        13 | 14 => "WC24 startup",
+        15 => "Starting sockets",
+        16 => "Waiting for IP",
+        20 | 30 => "IOS ready",
+        _ => "IOS network",
+    };
     (
         format!("{state}, {}/{} empty", trace.zero_replies, trace.queries),
         if starting {
@@ -331,8 +350,11 @@ pub(super) fn network_start_detail() -> (String, String) {
         } else if ended.elapsed_ms == 0 && trace.state == HostIpState::NotStarted {
             String::from("not measured")
         } else {
-            format!("{} ms{}", ended.elapsed_ms, if trace.wc24_fallback { ", WC24 fallback" } else { "" })
+            format!("{} ms{}{}", ended.elapsed_ms,
+                if ended.grace { ", DHCP grace" } else { "" },
+                if trace.wc24_fallback { ", WC24 fallback" } else { "" })
         },
+        phase.into(),
     )
 }
 
@@ -554,6 +576,9 @@ pub fn start() -> Result<(), ReceiverError> {
     if STARTED.load(Ordering::Acquire) {
         match status() {
             ReceiverStatus::NetworkUnavailable | ReceiverStatus::ListenerError => {
+                if !WORKER_FINISHED.load(Ordering::Acquire) {
+                    return Err(ReceiverError::RestartCleanupPending);
+                }
                 // A terminal worker can be joined and restarted by this control thread.
                 // SAFETY: the terminal status is published only after worker_main exits.
                 let joined = unsafe { ThreadHandle::new(THREAD) }.join().map(|_| ());
@@ -1544,23 +1569,39 @@ fn abandon_network_start(in_flight: bool) -> StartupNetwork {
 }
 
 fn initialize_network(shared: &Shared) -> StartupNetwork {
-    use crate::wiiload::{NETWORK_INIT_BUDGET_MS, NETWORK_INIT_BUSY, NetworkInitWait};
-    // Match Reborn: submit NWC24 first and cap the entire series of accepted
-    // startup attempts at one timebase deadline, including any retry sleeps.
+    use crate::wiiload::{NETWORK_INIT_BUSY, NetworkInitWait, StartupDeadline};
     let started_at = lwp_sys::now_ticks();
-    let budget = NETWORK_INIT_BUDGET_MS * (lwp_sys::TICKS_PER_SECOND / 1_000);
     let elapsed_ms = || lwp_sys::now_ticks().wrapping_sub(started_at)
         / (lwp_sys::TICKS_PER_SECOND / 1_000);
-    let result = crate::wiiload::wait_network_initialization(
-        started_at,
-        budget,
-        lwp_sys::now_ticks,
+    let mut deadline = StartupDeadline::default();
+    let mut previous_stage = u32::MAX;
+    let result = crate::wiiload::wait_network_initialization_with_deadline(
+        || {
+            let elapsed = elapsed_ms();
+            let stage = network::sys::initialization_stage();
+            if stage != previous_stage {
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=wiiload_start_phase stage={stage} elapsed_ms={elapsed}\n"
+                ));
+                previous_stage = stage;
+            }
+            let trace = network::sys::initialization_host_ip_trace();
+            let empty = (stage == 16 && trace.zero_replies != 0
+                && !matches!(trace.state, network::sys::HostIpState::IpcError | network::sys::HostIpState::IosError))
+                .then_some(trace.zero_replies);
+            let grace_before = deadline.used_grace();
+            let expired = deadline.expired(elapsed, empty);
+            if !grace_before && deadline.used_grace() {
+                ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=wiiload_dhcp_grace elapsed_ms={elapsed}\n"));
+            }
+            expired
+        },
         || shared.is_stopped(),
         network::init_async_with_wc24_recovery,
         network::sys::initialization_released_status,
         sleep_poll,
     );
-    let diag = network_start_diagnostic(elapsed_ms());
+    let diag = network_start_diagnostic(elapsed_ms(), deadline.used_grace());
     ogc_system::report(format_args!(
         "HBC: Wiiload network start {result:?} after {} ms; IP {:?}, queries={}, empty={}, raw={}, wc24_fallback={}\n",
         diag.elapsed_ms, diag.trace.state, diag.trace.queries, diag.trace.zero_replies,
@@ -1569,9 +1610,10 @@ fn initialize_network(shared: &Shared) -> StartupNetwork {
     match result {
         NetworkInitWait::Cancelled { in_flight } => abandon_network_start(in_flight),
         NetworkInitWait::TimedOut { in_flight } => {
-            remember_network_failure(27, -110);
+            let step = if diag.stage == 16 && diag.trace.zero_replies != 0 { 28 } else { 27 };
+            remember_network_failure(step, -110);
             ogc_system::report(format_args!(
-                "HBC: Wiiload network startup timed out after {NETWORK_INIT_BUDGET_MS} ms\n"
+                "HBC: Wiiload network startup timed out after {} ms at IOS stage {}\n", diag.elapsed_ms, diag.stage
             ));
             abandon_network_start(in_flight)
         }
