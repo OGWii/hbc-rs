@@ -18,6 +18,7 @@ struct ScanLimits {
     directory_entries: usize,
     metadata_input: usize,
     metadata_heap: usize,
+    defer_icons: bool,
 }
 
 fn metadata_heap_size(metadata: &AppMetadata) -> usize {
@@ -107,12 +108,23 @@ pub fn scan_apps<S: CatalogStorage>(
     max_executable_size: u64,
     max_theme_size: u64,
 ) -> Result<Vec<AppEntry>, ScanError<S::Error>> {
+    scan_apps_with_icon_policy(storage, apps_root, max_executable_size, max_theme_size, false)
+}
+
+pub(crate) fn scan_apps_with_icon_policy<S: CatalogStorage>(
+    storage: &mut S,
+    apps_root: &str,
+    max_executable_size: u64,
+    max_theme_size: u64,
+    defer_icons: bool,
+) -> Result<Vec<AppEntry>, ScanError<S::Error>> {
     scan_apps_with_limits(
         storage,
         apps_root,
         max_executable_size,
         max_theme_size,
         ScanLimits {
+            defer_icons,
             directory_entries: MAX_SCANNED_DIRECTORY_ENTRIES,
             metadata_input: MAX_SCANNED_METADATA_BYTES,
             metadata_heap: MAX_RETAINED_METADATA_BYTES,
@@ -176,13 +188,14 @@ fn scan_apps_with_limits<S: CatalogStorage>(
                 limits.metadata_heap = heap_left;
             }
             let icon_path = join_path(&folder_path, "icon.png");
-            let has_icon = storage
-                .read_file(&icon_path, crate::png::HBC_APP_ICON_MAX_PNG_BYTES)
-                .map_err(|source| ScanError::Storage {
-                    path: icon_path,
-                    source,
-                })?
-                .is_some_and(|bytes| crate::png::validate_hbc_app_icon(&bytes).is_ok());
+            let has_icon = if limits.defer_icons {
+                storage.file_size(&icon_path)
+                    .map(|size| size.is_some_and(|n| n > 0 && n <= crate::png::HBC_APP_ICON_MAX_PNG_BYTES as u64))
+            } else {
+                storage.read_file(&icon_path, crate::png::HBC_APP_ICON_MAX_PNG_BYTES)
+                    .map(|bytes| bytes.is_some_and(|bytes| crate::png::validate_hbc_app_icon(&bytes).is_ok()))
+            }
+            .map_err(|source| ScanError::Storage { path: icon_path, source })?;
 
             apps.push(AppEntry {
                 directory: folder.name,
@@ -600,6 +613,28 @@ mod tests {
         }
     }
     #[test]
+    fn deferred_icon_scan_only_uses_a_bounded_file_size() {
+        let mut fs = MemoryStorage::default();
+        let root = "sd:/apps";
+        let names = ["candidate", "empty", "oversized"];
+        fs.directories.insert(root.into(), names.iter().map(|name| DirectoryEntry {
+            name: (*name).into(), is_directory: true,
+        }).collect());
+        for (name, size) in names.into_iter().zip([
+            10, 0, crate::png::HBC_APP_ICON_MAX_PNG_BYTES as u64 + 1,
+        ]) {
+            fs.sizes.insert(format!("{root}/{name}/boot.dol"), 12);
+            fs.sizes.insert(format!("{root}/{name}/icon.png"), size);
+        }
+        // None of these has a payload: the eager public path must reject all,
+        // but the Wii scan can queue the bounded candidate for real decoding.
+        let deferred = scan_apps_with_icon_policy(&mut fs, root, 100, 50, true).unwrap();
+        assert_eq!(deferred.iter().filter(|entry| entry.has_icon).count(), 1);
+        assert!(deferred[0].has_icon);
+        assert!(scan_apps(&mut fs, root, 100, 50).unwrap().iter().all(|entry| !entry.has_icon));
+    }
+
+    #[test]
     fn date_sort_matches_reborn_month_end_normalization() {
         let entries = [
             AppEntry {
@@ -911,6 +946,7 @@ mod tests {
             100,
             50,
             ScanLimits {
+                defer_icons: false,
                 directory_entries: 2,
                 metadata_input: MAX_SCANNED_METADATA_BYTES,
                 metadata_heap: MAX_RETAINED_METADATA_BYTES,
@@ -958,6 +994,7 @@ mod tests {
                 100,
                 50,
                 ScanLimits {
+                    defer_icons: false,
                     directory_entries: MAX_SCANNED_DIRECTORY_ENTRIES,
                     metadata_input,
                     metadata_heap,

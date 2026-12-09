@@ -2566,9 +2566,7 @@ fn wii_startup_state_api() -> i32 {
         ogc_system::report(format_args!("FAIL Wii startup storage scan completion\n"));
         return -4;
     }
-    let scene =
-        crate::render::browser_frame(startup.runtime().controller(), startup.runtime().catalog());
-    startup.refresh_visible_icons(&scene);
+    startup.refresh_visible_icons();
     if !startup.icon_cache_is_empty() {
         ogc_system::report(format_args!("FAIL Wii startup empty icon refresh\n"));
         return -5;

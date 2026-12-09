@@ -21,3 +21,22 @@ and output arguments. The probe checks that HBC selects read-only exFAT,
 discovers the app, hands control to it, sees its first frame, and leaves the
 image unchanged. Repeat with the same child and no `--sd-source` or
 `--expect-exfat` for the FAT32 regression.
+
+## Release scope
+
+A physical Wii launched Nintendont from an exFAT SD card in a prior test.
+The game then ran from a separate FAT32 USB drive. That does not validate
+exFAT USB, write support, or the performance of the current icon loader.
+
+On Wii, catalog scanning checks only whether an icon is a candidate, without
+reading or validating its payload. One background worker validates and decodes
+bounded PNGs. App Details requests its own icon; the browser fills the current
+page before prefetching the next. Initial icon warm-up can wait at most 750 ms
+after discovery and ends on input. An app launch cancels optional reads at
+short read boundaries and waits for the worker to close its file; it does not
+tear down a file or mount still owned by that worker.
+
+For a generated child that supports exFAT, pass `--expect-child-exfat` to
+also require the child to remount the same card. With a diagnostic build,
+`--expect-icon` checks decoding; `--expect-icon-yield` verifies that a held
+icon file yields to Load. These are emulator checks on disposable images.

@@ -437,6 +437,8 @@ fn run_hbc(
     let mut devfile_transfer_identity: Option<(u8, String)> = None;
     let mut devfile_transfer_started_at = 0;
     let mut devfile_catalog_generation = 0;
+    let mut first_icons_deadline = None;
+    let mut first_icons_done = false;
     let mut pending_options = None;
     let mut save_options_after_scan = false;
     #[cfg(not(feature = "legacy-main-menu"))]
@@ -516,6 +518,9 @@ fn run_hbc(
         }
 
         if startup.poll_storage_scan() {
+            if !first_icons_done {
+                first_icons_deadline = Some(hbc_rs::platform::network_restart::now_ms().saturating_add(750));
+            }
             startup.apply_native_mii(&video);
         }
         if let Some(result) = startup.poll_selected_theme() {
@@ -1218,7 +1223,18 @@ fn run_hbc(
             ogc_conf::get_language(),
             startup.runtime().theme(),
         );
-        let pointer_target = pointer.and_then(|position| {
+        if !frame.pressed.is_empty() || frame.pointer_pressed || frame.screenshot_requested
+            || startup.runtime().controller().screen != hbc_rs::app::Screen::Browser
+        {
+            first_icons_done = true;
+        }
+        let warming_icons = !first_icons_done && first_icons_deadline.is_some_and(|deadline| {
+            hbc_rs::platform::network_restart::now_ms() < deadline && startup.visible_icons_pending()
+        });
+        if first_icons_deadline.is_some() && !warming_icons {
+            first_icons_done = true;
+        }
+        let pointer_target = pointer.filter(|_| !warming_icons).and_then(|position| {
             hbc_rs::render::browser_frame_with_storage_scan(
                 startup.runtime().controller(),
                 startup.runtime().catalog_view(),
@@ -1328,20 +1344,25 @@ fn run_hbc(
                 .runtime_mut()
                 .set_main_menu_status(ios_label, network_label);
         }
+        let catalog = if warming_icons {
+            (&[] as &[hbc_rs::catalog::AppEntry]).into()
+        } else {
+            startup.runtime().catalog_view()
+        };
         let mut scene = hbc_rs::render::browser_frame_with_storage_scan(
             startup.runtime().controller(),
-            startup.runtime().catalog_view(),
+            catalog,
             startup.runtime().theme(),
             startup.logical_width(),
             language,
-            storage_scan_pending,
+            storage_scan_pending || warming_icons,
         );
         if display_ready
             && deferred_exit.is_none()
             && queued_executable.is_none()
             && !controller_dashboard.is_open()
         {
-            startup.refresh_visible_icons(&scene);
+            startup.refresh_visible_icons();
         }
         if let Some((operation, name, completed, total)) =
             hbc_rs::platform::wiiload::devfile_transfer_progress()

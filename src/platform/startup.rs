@@ -12,7 +12,7 @@ use core::{
 };
 
 use crate::{
-    catalog::{AppEntry, AppKind, CatalogStorage, scan_apps},
+    catalog::{AppEntry, AppKind, CatalogStorage, scan_apps_with_icon_policy},
     loader::{
         LaunchSource, LoadPlan, ParseError, build_launch_arguments, parse_dol, parse_elf32_ppc,
     },
@@ -234,7 +234,7 @@ fn scan_apps_and_record_duration(
     max_theme_size: u64,
 ) -> Result<Vec<AppEntry>, crate::catalog::ScanError<StorageError>> {
     let started_at = ogc_lwp::sys::now_ticks();
-    let result = scan_apps(storage, root, max_executable_size, max_theme_size);
+    let result = scan_apps_with_icon_policy(storage, root, max_executable_size, max_theme_size, true);
     let duration = crate::wiiload::elapsed_ticks_to_milliseconds(
         started_at,
         ogc_lwp::sys::now_ticks(),
@@ -1077,22 +1077,6 @@ unsafe extern "C" fn icon_load_entry(_argument: *mut c_void) -> *mut c_void {
         index,
         generation,
     } = unsafe { addr_of_mut!(ICON_REQUEST).read().assume_init_read() };
-    #[cfg(feature = "launch-icon-cancel-validation")]
-    {
-        static HOLD_ONCE: AtomicBool = AtomicBool::new(false);
-        if !HOLD_ONCE.swap(true, Ordering::AcqRel) {
-            ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=icon_cancel_probe worker=held\n"));
-            let start = ogc_lwp::sys::now_ticks();
-            while !ICON_CANCEL.load(Ordering::Acquire)
-                && ogc_lwp::sys::now_ticks().wrapping_sub(start) < 20 * ogc_lwp::sys::TICKS_PER_SECOND
-            {
-                ogc_lwp::sys::sleep_ticks((ogc_lwp::sys::TICKS_PER_SECOND / 100).max(1));
-            }
-            if ICON_CANCEL.load(Ordering::Acquire) {
-                ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=icon_cancel_probe worker=canceled\n"));
-            }
-        }
-    }
     let texture = read_icon(&path);
     unsafe {
         addr_of_mut!(ICON_RESULT).write(MaybeUninit::new(IconResult {
@@ -1112,8 +1096,24 @@ fn read_icon(path: &core::ffi::CStr) -> Option<crate::png::GxRgba8Texture> {
         return None;
     }
     let mut file = StorageFile::open(path).ok()?;
+    #[cfg(feature = "launch-icon-cancel-validation")]
+    {
+        static HOLD_ONCE: AtomicBool = AtomicBool::new(false);
+        if !HOLD_ONCE.swap(true, Ordering::AcqRel) {
+            ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=icon_cancel_probe worker=held\n"));
+            let start = ogc_lwp::sys::now_ticks();
+            while !ICON_CANCEL.load(Ordering::Acquire)
+                && ogc_lwp::sys::now_ticks().wrapping_sub(start) < 20 * ogc_lwp::sys::TICKS_PER_SECOND
+            {
+                ogc_lwp::sys::sleep_ticks((ogc_lwp::sys::TICKS_PER_SECOND / 100).max(1));
+            }
+            if ICON_CANCEL.load(Ordering::Acquire) {
+                ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=icon_cancel_probe worker=canceled\n"));
+            }
+        }
+    }
     let len = usize::try_from(file.len().ok()?).ok()?;
-    if len > crate::png::HBC_APP_ICON_MAX_PNG_BYTES {
+    if len == 0 || len > crate::png::HBC_APP_ICON_MAX_PNG_BYTES {
         return None;
     }
     let mut bytes = Vec::new();
@@ -1121,7 +1121,10 @@ fn read_icon(path: &core::ffi::CStr) -> Option<crate::png::GxRgba8Texture> {
     bytes.resize(len, 0);
     // An optional read yields at the next bounded read boundary. Never
     // kill the worker while IOS can own its buffer or the FAT lock.
-    let read = read_all(&mut bytes, |out| file.read_single_sectors(out), |_| {}, canceled);
+    let read = read_all(&mut bytes, |out| {
+        let limit = out.len().min(2048);
+        file.read_single_sectors(&mut out[..limit])
+    }, |_| {}, canceled);
     let closed = file.close();
     read.ok()?;
     closed.ok()?;
@@ -1912,40 +1915,49 @@ impl WiiStartup {
         let result = unsafe { addr_of_mut!(ICON_RESULT).read().assume_init_read() };
         ICON_READY.store(false, Ordering::Relaxed);
         if joined && !ICON_CANCEL.load(Ordering::Acquire) && result.generation == self.icon_generation {
+            #[cfg(feature = "hbck-diagnostics")]
+            if result.texture.is_some() {
+                ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=app_icon status=decoded index={}\n", result.index));
+            }
             self.icons.insert(result.index, result.texture);
         }
     }
 
-    /// Schedule at most one missing icon from the currently visible page.
-    /// The browser never opens, reads or decodes an icon on its frame thread.
-    pub fn refresh_visible_icons(&mut self, scene: &crate::render::Frame) {
+    pub fn visible_icons_pending(&self) -> bool {
+        let controller = self.runtime.controller();
+        let ordered = controller.ordered_apps(self.runtime.catalog_view());
+        let page = controller.page_navigation_for_count(ordered.len());
+        ordered.page(page.start, page.capacity).any(|(i, entry)| {
+            entry.has_icon && self.icons.needs_load(i)
+        })
+    }
+
+    /// One worker owns the optional read. Details and the visible page outrank prefetch.
+    pub fn refresh_visible_icons(&mut self) {
         if self.icon_load_pending()
             || self.storage_scan_pending()
             || self.received_zip_install_pending()
             || self.device_probe_pending()
             || self.executable_load_pending()
             || super::wiiload::devfile_request_active()
-            || self.runtime.controller().screen != crate::app::Screen::Browser
         {
             return;
         }
-        let Some(storage) = self.storage.as_ref() else {
+        let Some(storage) = self.storage.as_ref() else { return; };
+        let controller = self.runtime.controller();
+        let ordered = controller.ordered_apps(self.runtime.catalog_view());
+        let page = controller.page_navigation_for_count(ordered.len());
+        let (start, count, prefetch) = match controller.screen {
+            crate::app::Screen::AppDetails => (controller.selected_index(), 1, 0),
+            crate::app::Screen::Browser => (page.start, page.capacity, page.capacity),
+            _ => return,
+        };
+        let candidates = || ordered.page(start, count + prefetch)
+            .filter(|(_, entry)| entry.has_icon);
+        let Some((index, entry)) = candidates().find(|(index, _)| self.icons.needs_load(*index)) else {
             return;
         };
-        let visible = || {
-            scene.commands.iter().filter_map(|command| match command {
-                crate::render::FrameCommand::Icon { catalog_index, .. } => Some(*catalog_index),
-                _ => None,
-            })
-        };
-        let Some(index) = visible().find(|&index| self.icons.needs_load(index)) else {
-            return;
-        };
-        self.icons
-            .retain_recent_page(|index| visible().any(|visible| visible == index));
-        let Some(entry) = self.runtime.catalog().get(index) else {
-            return;
-        };
+        self.icons.retain_recent_page(|index| candidates().any(|(i, _)| i == index));
         let Ok(path) = storage.full_path(&format!("apps/{}/icon.png", entry.directory)) else {
             self.icons.insert(index, None);
             return;

@@ -11,6 +11,7 @@ import socket
 import struct
 import subprocess
 import time
+import zlib
 
 from dolphin_capture_config import configure_capture_profile
 
@@ -170,6 +171,16 @@ def retry_launch(process, log, fifo, output, worker_released):
     return retry_offset
 
 
+def icon_fixture():
+    """A synthetic 128×48 RGBA icon with no external assets."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", 128, 48, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress((b"\0" + b"\x22\x99\xdc\xff" * 128) * 48))
+            + chunk(b"IEND", b""))
+
+
 def run(args, size):
     out = args.output / f"{size}-bytes"
     out.mkdir(parents=True)
@@ -208,6 +219,7 @@ def run(args, size):
         with (fixture / "boot.dol").open("wb") as target:
             target.write(source)
             target.truncate(size)  # legal trailing data; does not alter any load segment
+        (fixture / "icon.png").write_bytes(icon_fixture())
         (fixture / "meta.xml").write_text(
             "<app><name>Launch timing fixture</name><no_ios_reload/></app>")
         with (out / "disposable-sd.raw").open("wb") as data:
@@ -239,6 +251,10 @@ def run(args, size):
                 wait_for(process, log, rb"name=display_fade direction=in state=complete frames=31")
             if args.expect_network_stop_timeout or args.expect_fade or args.hold_client_drain:
                 wait_for(process, log, rb"Wiiload receiver state changed to Listening")
+            if args.expect_icon:
+                wait_for(process, log, rb"name=app_icon status=decoded index=0")
+            if args.expect_icon_yield:
+                wait_for(process, log, rb"name=icon_cancel_probe worker=held")
             os.write(fifo, b"PRESS Z\n")
             time.sleep(.8)
             press_confirm(fifo)
@@ -249,6 +265,8 @@ def run(args, size):
                 client.sendall(b"HBCV")
                 time.sleep(.12)
             press_confirm(fifo)
+            if args.expect_icon_yield:
+                wait_for(process, log, rb"name=icon_cancel_probe worker=canceled", timeout=5)
             if args.hold_client_drain:
                 wait_for(process, log, rb"name=wiiload_client_drain state=interrupted", timeout=5)
 
@@ -298,6 +316,8 @@ def run(args, size):
         fade_result["fade_out_ms"] = (timing(data, fade_end) - timing(data, fade_start)) % 3_600_000
     return {
         **fade_result,
+        "icon_decoded": args.expect_icon,
+        "icon_yielded": args.expect_icon_yield,
         "child_exfat_remounted": args.expect_child_exfat,
         "client_drain_interrupted": args.hold_client_drain,
         "bytes": size, "sd_sha256": sd_sha, "expected_exfat": args.expect_exfat,
@@ -326,6 +346,10 @@ def main():
     parser.add_argument("--expect-child-exfat", action="store_true", help="Require the child to remount exFAT")
     parser.add_argument("--expect-fade", action="store_true",
                         help="Wait for the Reborn startup fade and verify the launch exit fade")
+    icons = parser.add_mutually_exclusive_group()
+    icons.add_argument("--expect-icon", action="store_true", help="Require a decoded icon (hbck-diagnostics)")
+    icons.add_argument("--expect-icon-yield", action="store_true",
+                       help="Require a held icon file to yield to Load (launch-icon-cancel-validation)")
     fault = parser.add_mutually_exclusive_group()
     fault.add_argument("--hold-client-drain", action="store_true",
                        help="Use hbck-diagnostics and hold a benign version connection open across Load")
