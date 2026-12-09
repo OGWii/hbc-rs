@@ -14,6 +14,7 @@ import time
 import zlib
 
 from dolphin_capture_config import configure_capture_profile
+from make_exfat_launch_fixture import WRITE_GUARD
 
 
 def digest(path):
@@ -187,9 +188,12 @@ def run(args, size):
     profile = out / "profile"
     configure_capture_profile(profile)
     config = profile / "Config"
+    child_event = (rb"EXFAT_WRITE_FIXTURE_PASS written_bytes=6200" if args.expect_exfat_write_child
+                   else rb"name=startup_scanout")
     (config / "Dolphin.ini").write_text(
         "[Core]\nCPUThread=False\nGFXBackend=OGL\nSIDevice0=0\nWiimote1=1\n"
-        "WiiSDCard=True\nWiiSDCardAllowWrites=False\nWiiSDCardEnableFolderSync=False\n"
+        f"WiiSDCard=True\nWiiSDCardAllowWrites={'True' if args.expect_exfat_write_child else 'False'}\n"
+        "WiiSDCardEnableFolderSync=False\n"
         "[Input]\nBackgroundInput=True\n[Audio]\nBackend=No audio output\n"
         "[Interface]\nUsePanicHandlers=False\nConfirmStop=False\n"
     )
@@ -205,8 +209,15 @@ def run(args, size):
     os.mkfifo(pipe)
     fifo = os.open(pipe, os.O_RDWR | os.O_NONBLOCK)
     if args.sd_source:
-        (out / "disposable-sd.raw").write_bytes(
-            (args.sd_source / f"{size}-bytes" / "disposable-sd.raw").read_bytes())
+        source = args.sd_source / f"{size}-bytes" / "disposable-sd.raw"
+        if not source.is_file():
+            raise ValueError("The SD fixture must be a regular file")
+        image = source.read_bytes()
+        if args.expect_exfat_write_child and (
+            len(image) != 64 * 1024 * 1024 or image[3:11] != b"EXFAT   " or WRITE_GUARD not in image
+        ):
+            raise ValueError("Write probe needs the guarded, disposable 64 MiB exFAT image")
+        (out / "disposable-sd.raw").write_bytes(image)
     else:
         apps = out / "apps"
         fixture = apps / "launch-fixture"
@@ -278,7 +289,7 @@ def run(args, size):
             after_transfer = log.read_bytes().find(b"HBC: transferring executable control")
             # The child is a known HBC DOL. Its own initial frame proves
             # it actually took control instead of just reaching cleanup.
-            wait_for(process, log, rb"name=startup_scanout", after_transfer)
+            wait_for(process, log, child_event, after_transfer)
             if args.expect_child_exfat:
                 wait_for(process, log, rb"HBC: mounted SD as exFAT \(read-only\)", after_transfer)
                 wait_for(process, log, rb"storage scan applied: volume=Some\(Sd\), apps=1\b", after_transfer)
@@ -293,13 +304,18 @@ def run(args, size):
                 process.wait()
             finally:
                 os.close(fifo)
-    if digest(sd) != sd_sha:
+    final_sd_sha = digest(sd)
+    if args.expect_exfat_write_child:
+        if final_sd_sha == sd_sha or digest(source) != sd_sha:
+            raise AssertionError("Only the private exFAT image copy should change")
+        subprocess.run(["fsck.exfat", "-n", sd], check=True)
+    elif final_sd_sha != sd_sha:
         raise AssertionError("Read-only SD fixture was changed")
     data = log.read_bytes()
     load = timing(data, b"HBC: reading selected executable", retry_offset)
     validated = timing(data, b"HBC: selected executable read and validated", retry_offset)
     transfer = timing(data, b"HBC: transferring executable control")
-    first_child_frame = timing(data, b"name=startup_scanout", after_transfer)
+    child_ready = timing(data, child_event, after_transfer)
     fade_result = {}
     if args.expect_fade:
         startup_end = b"name=display_fade direction=in state=complete frames=31"
@@ -319,14 +335,18 @@ def run(args, size):
         "icon_decoded": args.expect_icon,
         "icon_yielded": args.expect_icon_yield,
         "child_exfat_remounted": args.expect_child_exfat,
+        "child_exfat_write_verified": args.expect_exfat_write_child,
+        "sd_sha256_after": final_sd_sha,
         "client_drain_interrupted": args.hold_client_drain,
         "bytes": size, "sd_sha256": sd_sha, "expected_exfat": args.expect_exfat,
         "network_stop_timeout_retried": args.expect_network_stop_timeout,
         "read_timeout_retried": args.expect_read_timeout,
         "read_and_validate_ms": (validated - load) % 3_600_000,
         "validated_to_transfer_ms": (transfer - validated) % 3_600_000,
-        "transfer_to_first_child_frame_ms": (first_child_frame - transfer) % 3_600_000,
-        "load_to_first_child_frame_ms": (first_child_frame - load) % 3_600_000,
+        ("transfer_to_child_write_verified_ms" if args.expect_exfat_write_child else
+         "transfer_to_first_child_frame_ms"): (child_ready - transfer) % 3_600_000,
+        ("load_to_child_write_verified_ms" if args.expect_exfat_write_child else
+         "load_to_first_child_frame_ms"): (child_ready - load) % 3_600_000,
     }
 
 
@@ -344,6 +364,8 @@ def main():
                         help="Require the exact legacy cache-sync vector before executing sc")
     parser.add_argument("--expect-exfat", action="store_true", help="Require an exFAT read-only mount")
     parser.add_argument("--expect-child-exfat", action="store_true", help="Require the child to remount exFAT")
+    parser.add_argument("--expect-exfat-write-child", action="store_true",
+                        help="Enable writes only to the guarded private image and require the child write check")
     parser.add_argument("--expect-fade", action="store_true",
                         help="Wait for the Reborn startup fade and verify the launch exit fade")
     icons = parser.add_mutually_exclusive_group()
@@ -359,6 +381,8 @@ def main():
                        help="Use a launch-read-validation DOL and assert refusal, then retry")
     parser.add_argument("--bytes", type=int, nargs="+", default=[3145728, 8388608])
     args = parser.parse_args()
+    if args.expect_exfat_write_child and (not args.sd_source or not args.expect_exfat or args.expect_child_exfat):
+        parser.error("--expect-exfat-write-child requires --sd-source and --expect-exfat; omit --expect-child-exfat")
     if args.verify_legacy_vector and not args.early_syscall:
         parser.error("--verify-legacy-vector requires --early-syscall")
     if args.sd_source and args.early_syscall:

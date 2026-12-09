@@ -39,7 +39,10 @@ def allocate(image, count):
     return first
 
 
-def make_fixture(path, dol, icon):
+WRITE_GUARD = b"WeeToolz disposable exFAT write fixture v1\n"
+
+
+def make_fixture(path, dol, icon, write_probe=False):
     sdk = Path(__file__).resolve().parents[2] / "libogc-rs"
     fixture = runpy.run_path(str(sdk / "scripts/create-exfat-probe-image.py"))["Fixture"]
     with path.open("xb") as raw:
@@ -52,7 +55,11 @@ def make_fixture(path, dol, icon):
         slot = next(i for i in range(0, len(root), 32) if root[i] == 0)
         apps = allocate(image, 1)
         app = allocate(image, 1)
-        write_entry(image, image.root + slot, "apps", apps, cluster_bytes, True)
+        root_end = write_entry(image, image.root + slot, "apps", apps, cluster_bytes, True)
+        if write_probe:
+            guard = allocate(image, 1)
+            image.write(image.cluster_offset(guard), WRITE_GUARD)
+            write_entry(image, root_end, "hbc-write-fixture.guard", guard, len(WRITE_GUARD), False)
         write_entry(image, image.cluster_offset(apps), "launch-fixture",
                     app, cluster_bytes, True)
         offset = image.cluster_offset(app)
@@ -75,5 +82,6 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--dol", required=True, type=Path)
     parser.add_argument("--icon", required=True, type=Path)
+    parser.add_argument("--write-probe", action="store_true", help="Add a guard to the disposable 64 MiB image")
     args = parser.parse_args()
-    make_fixture(args.output, args.dol, args.icon)
+    make_fixture(args.output, args.dol, args.icon, args.write_probe)
