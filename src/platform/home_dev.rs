@@ -278,6 +278,7 @@ pub fn info(
                 ("IP checks", ip_checks),
                 ("Startup", init_time),
                 ("IOS phase", phase),
+                ("TCP accepts", format!("{}", super::wiiload::tcp_accept_count())),
             ]
         },
     }

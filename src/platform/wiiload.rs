@@ -281,6 +281,7 @@ pub fn record_mii_save(status: &'static str, start: u64) {
 }
 
 static NETWORK_STARTS: AtomicU32 = AtomicU32::new(0);
+static TCP_ACCEPTS: AtomicU32 = AtomicU32::new(0);
 static OFFLINE_STEP: AtomicU8 = AtomicU8::new(0);
 static OFFLINE_CODE: AtomicI32 = AtomicI32::new(0);
 
@@ -480,6 +481,11 @@ pub fn successful_network_starts() -> u32 {
     NETWORK_STARTS.load(Ordering::Acquire)
 }
 
+/// Counts actual same-subnet TCP accepts for the current listener, not binds.
+pub(super) fn tcp_accept_count() -> u32 {
+    TCP_ACCEPTS.load(Ordering::Acquire)
+}
+
 struct RebornKeys {
     lock: AtomicBool,
     queue: UnsafeCell<crate::reborn_keys::KeyQueue>,
@@ -609,6 +615,7 @@ pub fn start() -> Result<(), ReceiverError> {
     WORKER_FINISHED.store(false, Ordering::Release);
     remember_network_failure(0, 0);
     LISTENER_IP.store(0, Ordering::Release);
+    TCP_ACCEPTS.store(0, Ordering::Release);
     SHARED.stopped.store(false, Ordering::Release);
     SHARED.set_status(ReceiverStatus::Starting);
     SHARED.gecko_ready.store(false, Ordering::Release);
@@ -1268,6 +1275,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
             }
             continue;
         }
+        TCP_ACCEPTS.fetch_add(1, Ordering::Relaxed);
         let flags = network::fcntl(client, F_GETFL, 0);
         if flags < 0 || network::fcntl(client, F_SETFL, (flags as u32) | O_NONBLOCK) < 0 {
             if let Err(error) = close_socket(client) {

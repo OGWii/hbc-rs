@@ -816,3 +816,24 @@ connection check. DEV > Info > Network shows the IOS phase.
 - A scripted clock verified late address completion without a resubmission
   and that no-progress or deadline exhaustion stops the wait. The physical
   network and earlier exit-to-C symptom are not proven fixed.
+
+### Preserve IOS socket flags and count real Wiiload accepts
+
+C carries the return value of F_GETFL into F_SETFL. The SDK's FIONBIO path
+instead operated on the initially zero third input word. Set or clear only
+IOS's nonblocking bit, preserving the other returned flags. Socket creation
+with SOCK_NONBLOCK now returns an error and closes the new socket on setup
+failure instead of reporting a blocking socket as nonblocking.
+
+DEV > Info > Network shows the number of actual local-subnet TCP connections
+accepted by the current receiver. It does not increment merely because a
+local address was assigned or IOS reported a listen socket. On the previous
+physical build, the Mac's TCP connect and ping both timed out while Rust
+displayed Listening. Without a packet trace or this new counter from a
+physical run, the flag defect is not established as the cause.
+
+The normal combined DOL `3a8a64635d6b4e7196a2e574b4fe5ec141109d2b3ab751305727eefa34ddca1f`
+passed full Wiiload receipt and a manual network restart in Dolphin.
+The six focused SDK flag tests and 716 HBC host tests passed; the
+454-area parity ledger was current. On physical Wii, C HBC accepted
+the transfer of this build. Rust Wiiload receipt remains unverified.
