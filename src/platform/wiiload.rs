@@ -12,7 +12,7 @@ use core::sync::atomic::{
 
 pub use crate::wiiload::{BootStage, ReceiverStatus};
 use crate::wiiload::{
-    IndicatorState, RebornUploadMetadata, UploadCompletion, WIILOAD_CLIENT_TIMEOUT_TICKS,
+    IndicatorState, RebornUploadMetadata, ReceiverPhase, UploadCompletion, WIILOAD_CLIENT_TIMEOUT_TICKS,
     WIILOAD_HEADER_LEN, WIILOAD_TCP_PORT, WiiloadError, WiiloadHeader, WiiloadPayload,
     client_deadline_expired, decode_reborn_upload_metadata, indicator_state as map_indicator_state,
     same_local_subnet_16, socket_would_block,
@@ -534,6 +534,28 @@ fn remote_now_ms() -> u64 {
     lwp_sys::now_ticks() / (lwp_sys::TICKS_PER_SECOND / 1000)
 }
 
+static RECEIVER_PROGRESS: AtomicU32 = AtomicU32::new(0);
+
+fn mark_receiver_phase(phase: ReceiverPhase) {
+    RECEIVER_PROGRESS.store(phase.stamp(remote_now_ms() as u32), Ordering::Release);
+}
+
+fn receiver_progress() -> Option<(ReceiverPhase, u32)> {
+    let stamp = RECEIVER_PROGRESS.load(Ordering::Acquire);
+    ReceiverPhase::snapshot(stamp, remote_now_ms() as u32)
+}
+
+pub(super) fn receiver_progress_detail() -> String {
+    receiver_progress().map_or_else(
+        || "Not running".into(),
+        |(phase, elapsed)| format!("{} ({elapsed} ms)", phase.label()),
+    )
+}
+
+fn stalled_receiver_phase() -> Option<ReceiverPhase> {
+    receiver_progress().and_then(|(phase, elapsed)| phase.is_stalled(elapsed).then_some(phase))
+}
+
 static STARTED: AtomicBool = AtomicBool::new(false);
 // The receiver owns its static stack and IOS objects until it is reaped.
 static WORKER_FINISHED: AtomicBool = AtomicBool::new(false);
@@ -616,6 +638,7 @@ pub fn start() -> Result<(), ReceiverError> {
     remember_network_failure(0, 0);
     LISTENER_IP.store(0, Ordering::Release);
     TCP_ACCEPTS.store(0, Ordering::Release);
+    RECEIVER_PROGRESS.store(0, Ordering::Release);
     SHARED.stopped.store(false, Ordering::Release);
     SHARED.set_status(ReceiverStatus::Starting);
     SHARED.gecko_ready.store(false, Ordering::Release);
@@ -830,7 +853,7 @@ pub fn local_ip() -> Option<[u8; 4]> {
     if !matches!(
         status(),
         ReceiverStatus::Listening | ReceiverStatus::Receiving
-    ) {
+    ) || stalled_receiver_phase().is_some() {
         return None;
     }
     assigned_ip()
@@ -866,6 +889,11 @@ pub fn ui_network_status() -> String {
         let code = OFFLINE_CODE.load(Ordering::Relaxed);
         if let Some(reason) = crate::wiiload::offline_network_reason(step, code) {
             return reason;
+        }
+    }
+    if matches!(state, ReceiverStatus::Starting | ReceiverStatus::Listening | ReceiverStatus::Receiving) {
+        if let Some(phase) = stalled_receiver_phase() {
+            return format!("Wiiload stalled: {}", phase.label());
         }
     }
     let address = assigned_ip().map(core::net::Ipv4Addr::from);
@@ -1089,6 +1117,7 @@ unsafe extern "C" fn worker(arg: *mut c_void) -> *mut c_void {
     #[cfg(feature = "network-cleanup-validation")]
     hold_restart_probe_worker(shared);
     let result = worker_main(shared);
+    RECEIVER_PROGRESS.store(0, Ordering::Release);
     #[cfg(feature = "debugger-network")]
     COOPERATIVE_CONTROL.worker_stopped();
     shared.gecko_ready.store(false, Ordering::Release);
@@ -1145,6 +1174,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
     if shared.is_stopped() {
         return finish_worker(shared, None, ReceiverStatus::Stopped);
     }
+    mark_receiver_phase(ReceiverPhase::Setup);
     let listener = match create_listener(local_ip) {
         Ok(listener) => listener,
         Err(error) => {
@@ -1162,19 +1192,8 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
     // Bind, display, discovery and the peer filter use the same host ID.
     // A second host-ID query here could bind elsewhere or return no address.
     LISTENER_IP.store(local_ip, Ordering::Release);
-    let mut discovery = match create_discovery() {
-        Ok(socket) => Some(socket),
-        Err(error) => {
-            ogc_system::report(format_args!(
-                "HBC: discovery {} failed: {}\n",
-                error.stage, error.code
-            ));
-            if let Some(cleanup) = error.cleanup {
-                record_cleanup_error(shared, cleanup);
-            }
-            None
-        }
-    };
+    let mut discovery = None;
+    let mut discovery_attempted = false;
     #[cfg(feature = "debugger-network")]
     let mut debugger_diagnostics = libdb_sys::wii_network::ListenerDiagnostics::new();
     #[cfg(feature = "debugger-network")]
@@ -1195,30 +1214,23 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
                 None
             }
         };
+    mark_receiver_phase(ReceiverPhase::Gecko);
     let gecko_present = usbgecko::is_gecko_alive(USBGECKO_CHANNEL) != 0;
     if gecko_present {
         usbgecko::flush(USBGECKO_CHANNEL);
     }
     shared.gecko_ready.store(gecko_present, Ordering::Release);
-    shared.set_status(ReceiverStatus::Listening);
     let mut gecko = GeckoReceive::new();
     let mut terminal_status = ReceiverStatus::Stopped;
+    let mut tcp_polled = false;
     #[cfg(feature = "debugger-network")]
     let mut debugger_poll_enabled = true;
 
     while !shared.is_stopped() {
-        if let Some(socket) = discovery {
-            if let Err(error) = poll_discovery(socket, local_ip) {
-                ogc_system::report(format_args!("HBC: discovery failed: {}\n", error));
-                if let Err(cleanup) = close_socket(socket) {
-                    record_cleanup_error(shared, cleanup);
-                }
-                discovery = None;
-            }
-        }
         #[cfg(feature = "debugger-network")]
         if debugger_poll_enabled && let Some(transport) = debugger_transport.as_mut() {
-            let now_ms = lwp_sys::now_ticks() / (lwp_sys::TICKS_PER_SECOND / 1000);
+            mark_receiver_phase(ReceiverPhase::Debugger);
+            let now_ms = remote_now_ms();
             match transport.poll(now_ms) {
                 Ok(_) => {}
                 Err(error) => {
@@ -1231,9 +1243,11 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
             }
         }
         if has_pending_payload(shared) {
+            mark_receiver_phase(ReceiverPhase::Idle);
             sleep_poll();
             continue;
         }
+        mark_receiver_phase(ReceiverPhase::Gecko);
         match gecko.poll(shared) {
             GeckoPoll::Complete(payload) => {
                 let _guard = shared.lock_payload();
@@ -1257,8 +1271,18 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
             GeckoPoll::Idle => {}
         }
         let mut peer = SockaddrIn::default();
+        mark_receiver_phase(ReceiverPhase::Accept);
         let client = network::accept_addr(listener, &mut peer);
-        if socket_would_block(client) {
+        let would_block = socket_would_block(client);
+        if !tcp_polled && (client >= 0 || would_block) {
+            tcp_polled = true;
+            shared.set_status(ReceiverStatus::Listening);
+        }
+        if would_block {
+            // A unicast upload must get its accept attempt before optional
+            // discovery can enter another synchronous IOS call.
+            service_discovery(shared, local_ip, &mut discovery_attempted, &mut discovery);
+            mark_receiver_phase(ReceiverPhase::Idle);
             sleep_poll();
             continue;
         }
@@ -1267,6 +1291,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
             terminal_status = ReceiverStatus::ListenerError;
             break;
         }
+        mark_receiver_phase(ReceiverPhase::Client);
         if !same_local_subnet_16(peer.sin_addr.s_addr, local_ip) {
             if let Err(error) = close_socket(client) {
                 record_cleanup_error(shared, error);
@@ -1365,6 +1390,41 @@ struct ListenerCreateError {
     stage: &'static str,
     code: i32,
     cleanup: Option<i32>,
+}
+
+fn service_discovery(
+    shared: &Shared,
+    local_ip: u32,
+    attempted: &mut bool,
+    discovery: &mut Option<i32>,
+) {
+    if !*attempted {
+        *attempted = true;
+        mark_receiver_phase(ReceiverPhase::Discovery);
+        *discovery = match create_discovery() {
+            Ok(socket) => Some(socket),
+            Err(error) => {
+                ogc_system::report(format_args!(
+                    "HBC: discovery {} failed: {}\n",
+                    error.stage, error.code
+                ));
+                if let Some(cleanup) = error.cleanup {
+                    record_cleanup_error(shared, cleanup);
+                }
+                None
+            }
+        };
+    }
+    if let Some(socket) = *discovery {
+        mark_receiver_phase(ReceiverPhase::Discovery);
+        if let Err(error) = poll_discovery(socket, local_ip) {
+            ogc_system::report(format_args!("HBC: discovery failed: {}\n", error));
+            if let Err(cleanup) = close_socket(socket) {
+                record_cleanup_error(shared, cleanup);
+            }
+            *discovery = None;
+        }
+    }
 }
 
 fn create_discovery() -> Result<i32, ListenerCreateError> {

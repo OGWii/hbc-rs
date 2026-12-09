@@ -288,6 +288,62 @@ pub const WIILOAD_MAX_DATA: usize = 0x0132_c7ff;
 /// Maximum time allowed for one TCP upload, including the header and body.
 pub const WIILOAD_CLIENT_TIMEOUT_TICKS: u64 = 120 * 60_750_000;
 
+// One atomic word keeps the worker phase and its timestamp coherent on Broadway.
+// The timestamp wraps every ~6 days; durations use modular subtraction.
+#[cfg(any(test, target_arch = "powerpc"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub(crate) enum ReceiverPhase {
+    Idle = 1,
+    Discovery = 2,
+    Gecko = 3,
+    Accept = 4,
+    Client = 5,
+    Debugger = 6,
+    Setup = 7,
+}
+
+#[cfg(any(test, target_arch = "powerpc"))]
+impl ReceiverPhase {
+    const TIME_MASK: u32 = (1 << 29) - 1;
+    const STALL_MS: u32 = 3_000;
+
+    pub(crate) fn stamp(self, now_ms: u32) -> u32 {
+        ((self as u32) << 29) | (now_ms & Self::TIME_MASK)
+    }
+
+    pub(crate) fn snapshot(stamp: u32, now_ms: u32) -> Option<(Self, u32)> {
+        let phase = match stamp >> 29 {
+            1 => Self::Idle,
+            2 => Self::Discovery,
+            3 => Self::Gecko,
+            4 => Self::Accept,
+            5 => Self::Client,
+            6 => Self::Debugger,
+            7 => Self::Setup,
+            _ => return None,
+        };
+        Some((phase, now_ms.wrapping_sub(stamp & Self::TIME_MASK) & Self::TIME_MASK))
+    }
+
+    pub(crate) fn is_stalled(self, elapsed_ms: u32) -> bool {
+        matches!(self, Self::Discovery | Self::Gecko | Self::Accept | Self::Debugger)
+            && elapsed_ms >= Self::STALL_MS
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "Idle",
+            Self::Discovery => "UDP discovery",
+            Self::Gecko => "USB Gecko",
+            Self::Accept => "TCP accept",
+            Self::Client => "TCP client",
+            Self::Debugger => "Network debugger",
+            Self::Setup => "Setup",
+        }
+    }
+}
+
 /// IOS socket errors use a different namespace from the network init API.
 /// IOS SO_EAGAIN is 6; network initialization uses POSIX EAGAIN (11).
 pub fn socket_would_block(result: i32) -> bool {
@@ -1191,6 +1247,28 @@ pub fn decode_reborn_upload_metadata(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn receiver_progress_distinguishes_idle_clients_and_blocked_operations() {
+        assert_eq!(super::ReceiverPhase::snapshot(0, 1), None);
+        let near_wrap = super::ReceiverPhase::TIME_MASK - 10;
+        for phase in [super::ReceiverPhase::Idle, super::ReceiverPhase::Discovery, super::ReceiverPhase::Gecko,
+                      super::ReceiverPhase::Accept, super::ReceiverPhase::Client, super::ReceiverPhase::Debugger,
+                      super::ReceiverPhase::Setup] {
+            let stamp = phase.stamp(near_wrap);
+            let (observed, elapsed) = super::ReceiverPhase::snapshot(stamp, near_wrap + 2_999).unwrap();
+            assert_eq!(observed, phase);
+            assert_eq!(elapsed, 2_999);
+            assert!(!observed.is_stalled(elapsed));
+            let (observed, elapsed) = super::ReceiverPhase::snapshot(stamp, near_wrap + 3_000).unwrap();
+            assert_eq!(elapsed, 3_000);
+            assert_eq!(observed.is_stalled(elapsed),
+                matches!(phase, super::ReceiverPhase::Discovery | super::ReceiverPhase::Gecko |
+                                super::ReceiverPhase::Accept | super::ReceiverPhase::Debugger));
+            assert!(!observed.label().is_empty());
+        }
+    }
+
+
     #[test]
     fn automatic_receiver_retries_only_reaped_failures_and_stops_after_two() {
         use super::{AutomaticReceiverRetry, ReceiverStatus::*};

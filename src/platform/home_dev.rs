@@ -279,6 +279,7 @@ pub fn info(
                 ("Startup", init_time),
                 ("IOS phase", phase),
                 ("TCP accepts", format!("{}", super::wiiload::tcp_accept_count())),
+                ("Worker", super::wiiload::receiver_progress_detail()),
             ]
         },
     }
