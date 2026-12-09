@@ -19,7 +19,7 @@ use crate::{
     metadata::{ThemeMetadata, UserSettings},
     platform::{
         input, settings,
-        storage::{FatStorage, StorageError, Volume, classify_device_presence, device_scan_order},
+        storage::{FatStorage, StorageError, StorageFile, Volume, classify_device_presence, device_scan_order},
     },
     runtime::AppRuntime,
 };
@@ -78,7 +78,7 @@ struct StorageScanResult {
     scan_error: Option<crate::catalog::ScanError<StorageError>>,
     mount_errors: [(Volume, Option<StorageError>); super::storage::DEVICE_COUNT],
     recovery_error: Option<ZipInstallError>,
-    shutdown_error: Option<ogc_fat::FatError>,
+    shutdown_error: Option<StorageError>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -644,6 +644,9 @@ unsafe extern "C" fn zip_install_entry(_argument: *mut c_void) -> *mut c_void {
 }
 
 fn probe_one_device(volume: Volume) -> Result<bool, StorageError> {
+    if volume == Volume::Sd && ogc_blockfs::exfat_is_mounted() {
+        return ogc_blockfs::probe_exfat_sd().map_err(StorageError::Exfat);
+    }
     if matches!(volume, Volume::Usb | Volume::Usb2) && !super::usb_startup::usb_allowed() {
         return Ok(false);
     }
@@ -732,7 +735,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
     STORAGE_SCAN_STAGE.store(STORAGE_STAGE_SHUTDOWN, Ordering::Release);
     let shutdown_error = STORAGE_SCAN_SHUTDOWN_OLD
         .load(Ordering::Acquire)
-        .then(ogc_fat::shutdown_all)
+        .then(FatStorage::shutdown_all)
         .transpose()
         .err();
     if shutdown_error.is_some() {
@@ -894,7 +897,6 @@ unsafe extern "C" fn executable_load_entry(_argument: *mut c_void) -> *mut c_voi
 fn read_executable(request: ExecutableRequest) -> Result<LaunchImage, StartupError> {
     use crate::loader::read_window::{ReadError, read_all};
 
-    let fat_error = |error| StartupError::Storage(StorageError::Fat(error));
     #[cfg(feature = "launch-header-check")]
     let arena_hi = ogc_system::get_arena2_hi() as usize;
     let mut bytes = LaunchSource::try_allocate(request.size)
@@ -907,12 +909,11 @@ fn read_executable(request: ExecutableRequest) -> Result<LaunchImage, StartupErr
     ));
     #[cfg(feature = "launch-read-validation")]
     executable_worker_stage("worker_open");
-    let mut file = ogc_fat::FatFile::open(&request.path).map_err(|error| match error {
-        ogc_fat::FatError::NotFound => StartupError::MissingExecutable,
-        error => fat_error(error),
+    let mut file = StorageFile::open(&request.path).map_err(|error| {
+        if error.is_not_found() { StartupError::MissingExecutable } else { StartupError::Storage(error) }
     })?;
-    if file.len() as usize != request.size {
-        file.close().map_err(fat_error)?;
+    if file.len().map_err(StartupError::Storage)? != request.size as u64 {
+        file.close().map_err(StartupError::Storage)?;
         return Err(StartupError::MissingExecutable);
     }
 
@@ -942,7 +943,7 @@ fn read_executable(request: ExecutableRequest) -> Result<LaunchImage, StartupErr
                         EXECUTABLE_STALL_TICKS + 2 * ogc_lwp::sys::TICKS_PER_SECOND,
                     );
                     if EXECUTABLE_CANCEL.load(Ordering::Acquire) {
-                        return Err(ogc_fat::FatError::Io);
+                        return Err(StorageError::Fat(ogc_fat::FatError::Io));
                     }
                 }
             }
@@ -976,10 +977,10 @@ fn read_executable(request: ExecutableRequest) -> Result<LaunchImage, StartupErr
     read.map_err(|error| match error {
         ReadError::Canceled => StartupError::ExecutableLoadTimedOut,
         ReadError::UnexpectedEnd => StartupError::MissingExecutable,
-        ReadError::Backend(error) => fat_error(error),
-        ReadError::InvalidCount => fat_error(ogc_fat::FatError::Io),
+        ReadError::Backend(error) => StartupError::Storage(error),
+        ReadError::InvalidCount => StartupError::Storage(StorageError::Fat(ogc_fat::FatError::Io)),
     })?;
-    closed.map_err(fat_error)?;
+    closed.map_err(StartupError::Storage)?;
     if EXECUTABLE_CANCEL.load(Ordering::Acquire) {
         return Err(StartupError::ExecutableLoadTimedOut);
     }
@@ -992,12 +993,12 @@ fn read_executable(request: ExecutableRequest) -> Result<LaunchImage, StartupErr
 }
 
 #[cfg(feature = "launch-header-check")]
-fn sample_launch_header<'a>(file: &mut ogc_fat::FatFile, sample: &'a mut [u8]) -> Option<&'a [u8]> {
+fn sample_launch_header<'a>(file: &mut StorageFile, sample: &'a mut [u8]) -> Option<&'a [u8]> {
     // Under one worker-owned handle and gate, a request of at most 256
     // bytes reads only the first sector, independently of the full load.
-    file.seek(0);
+    file.rewind().ok()?;
     let read = file.read(sample);
-    file.seek(0);
+    file.rewind().ok()?;
     matches!(read, Ok(count) if count == sample.len()).then_some(sample)
 }
 
@@ -1110,8 +1111,8 @@ fn read_icon(path: &core::ffi::CStr) -> Option<crate::png::GxRgba8Texture> {
     if canceled() {
         return None;
     }
-    let mut file = ogc_fat::FatFile::open(path).ok()?;
-    let len = file.len() as usize;
+    let mut file = StorageFile::open(path).ok()?;
+    let len = usize::try_from(file.len().ok()?).ok()?;
     if len > crate::png::HBC_APP_ICON_MAX_PNG_BYTES {
         return None;
     }
@@ -1162,6 +1163,8 @@ impl WiiStartup {
                 if ZIP_INSTALL_STATE.load(Ordering::Acquire) != ZIP_INSTALL_IDLE {
                     return Err(StartupError::ScanWorker(-1));
                 }
+                self.storage.as_ref().ok_or(StartupError::NoStorage)?
+                    .require_writable().map_err(StartupError::Storage)?;
                 let storage = self.storage.take().ok_or(StartupError::NoStorage)?;
                 let request = ZipInstallRequest {
                     storage,
@@ -1567,7 +1570,7 @@ impl WiiStartup {
             (Some(Volume::Sd), Some(storage)) => write(storage)?,
             (Some(Volume::Sd), None) => return Err(StartupError::StorageScanPending),
             _ => {
-                let already_mounted = ogc_fat::is_mounted(Volume::Sd.mount_name());
+                let already_mounted = FatStorage::is_mounted(Volume::Sd) || ogc_blockfs::exfat_is_mounted();
                 let storage = FatStorage::mount(Volume::Sd).map_err(StartupError::Storage)?;
                 let result = write(&storage);
                 if !already_mounted && let Err(error) = storage.unmount() {
@@ -1994,7 +1997,7 @@ impl WiiStartup {
         }
         if self
             .volume
-            .is_some_and(|volume| ogc_fat::is_mounted(volume.mount_name()))
+            .is_some_and(FatStorage::is_mounted)
         {
             return Ok(false);
         }
@@ -2393,7 +2396,7 @@ impl WiiStartup {
             wanted,
             self.volume == Some(wanted)
                 && self.storage.is_some()
-                && ogc_fat::is_mounted(wanted.mount_name()),
+                && FatStorage::is_mounted(wanted),
             reselect_device,
             self.storage_scan_pending()
                 || self.icon_load_pending()
@@ -2413,8 +2416,7 @@ impl WiiStartup {
             super::storage::OptionsStoragePlan::Remount => {}
         }
         if self.storage.is_some() {
-            ogc_fat::shutdown_all()
-                .map_err(|error| StartupError::Storage(StorageError::Fat(error)))?;
+            FatStorage::shutdown_all().map_err(StartupError::Storage)?;
             self.storage = None;
             self.volume = None;
         }
@@ -2467,7 +2469,7 @@ impl WiiStartup {
         if self.storage_scan_pending() || self.device_probe_pending() || self.icon_load_pending() {
             return Err(StartupError::StorageScanPending);
         }
-        ogc_fat::shutdown_all().map_err(|error| StartupError::Storage(StorageError::Fat(error)))?;
+        FatStorage::shutdown_all().map_err(StartupError::Storage)?;
         self.storage = None;
         self.volume = None;
         Ok(())
@@ -2569,7 +2571,11 @@ fn mount_preferred_volume(preference: i32, badges_enabled: bool) -> MountScanRes
             }
         };
         STORAGE_SCAN_STAGE.store(STORAGE_STAGE_RECOVER, Ordering::Release);
-        let recovery_error = recover_app_install_artifacts(&mut storage).err();
+        let recovery_error = if storage.is_read_only() {
+            None
+        } else {
+            recover_app_install_artifacts(&mut storage).err()
+        };
         if recovery_error.is_some() {
             return MountScanResult {
                 volume: Some(volume),
@@ -2618,9 +2624,7 @@ fn scan_mounted_apps(
 ) -> Result<Vec<AppEntry>, crate::catalog::ScanError<StorageError>> {
     match scan_apps_and_record_duration(storage, "apps", EXECUTABLE_SIZE_LIMIT, THEME_SIZE_LIMIT) {
         // A mounted volume without an apps directory has an empty catalog.
-        Err(crate::catalog::ScanError::AppDirectory(StorageError::Fat(
-            ogc_fat::FatError::NotFound,
-        ))) => Ok(Vec::new()),
+        Err(crate::catalog::ScanError::AppDirectory(error)) if error.is_not_found() => Ok(Vec::new()),
         result => result,
     }
 }

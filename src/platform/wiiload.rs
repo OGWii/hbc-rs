@@ -2245,7 +2245,7 @@ fn handle_devfile(
             started_at,
         );
     };
-    if let Err(error) = crate::platform::storage::FatStorage::mount(volume) {
+    if let Err(error) = crate::platform::storage::FatStorage::mount_fat(volume) {
         let errno = match error {
             crate::platform::storage::StorageError::Fat(error)
             | crate::platform::storage::StorageError::UsbMount { error, .. } => {

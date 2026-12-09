@@ -501,6 +501,7 @@ mod device_selection_tests {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StorageError {
     Fat(ogc_fat::FatError),
+    Exfat(ogc_blockfs::Error),
     UsbMount {
         error: ogc_fat::FatError,
         probe: ogc_usbstorage_sys::UsbProbeStatus,
@@ -523,18 +524,139 @@ pub enum StorageError {
 }
 
 #[cfg(target_arch = "powerpc")]
+impl StorageError {
+    pub fn is_not_found(self) -> bool {
+        matches!(self, Self::Fat(ogc_fat::FatError::NotFound)
+            | Self::Exfat(ogc_blockfs::Error::Exfat(ogc_exfat::Error::NotFound)))
+    }
+
+    fn is_directory(self) -> bool {
+        matches!(self, Self::Fat(ogc_fat::FatError::IsDirectory)
+            | Self::Exfat(ogc_blockfs::Error::Exfat(ogc_exfat::Error::IsDirectory)))
+    }
+}
+
+#[cfg(target_arch = "powerpc")]
+pub enum StorageFile {
+    Fat(ogc_fat::FatFile),
+    Exfat(ogc_blockfs::File),
+}
+
+#[cfg(target_arch = "powerpc")]
+impl StorageFile {
+    pub fn open(path: &core::ffi::CStr) -> Result<Self, StorageError> {
+        if let Some(relative) = path.to_bytes().strip_prefix(b"sd:")
+            && ogc_blockfs::exfat_is_mounted()
+        {
+            let relative = core::str::from_utf8(relative).map_err(|_| StorageError::InvalidPath)?;
+            return ogc_blockfs::open(relative).map(Self::Exfat).map_err(StorageError::Exfat);
+        }
+        ogc_fat::FatFile::open(path).map(Self::Fat).map_err(StorageError::Fat)
+    }
+
+    pub fn len(&mut self) -> Result<u64, StorageError> {
+        match self {
+            Self::Fat(file) => Ok(u64::from(file.len())),
+            Self::Exfat(file) => file.len().map_err(StorageError::Exfat),
+        }
+    }
+
+    pub fn read(&mut self, out: &mut [u8]) -> Result<usize, StorageError> {
+        match self {
+            Self::Fat(file) => file.read(out).map_err(StorageError::Fat),
+            Self::Exfat(file) => {
+                let limit = out.len().min(8 * 1024);
+                file.read(&mut out[..limit]).map_err(StorageError::Exfat)
+            }
+        }
+    }
+
+    pub fn read_single_sectors(&mut self, out: &mut [u8]) -> Result<usize, StorageError> {
+        match self {
+            Self::Fat(file) => file.read_single_sectors(out).map_err(StorageError::Fat),
+            Self::Exfat(file) => {
+                let limit = out.len().min(8 * 1024);
+                file.read(&mut out[..limit]).map_err(StorageError::Exfat)
+            }
+        }
+    }
+
+    #[cfg(feature = "launch-header-check")]
+    pub fn rewind(&mut self) -> Result<(), StorageError> {
+        match self {
+            Self::Fat(file) => { file.seek(0); Ok(()) }
+            Self::Exfat(file) => file.seek(0).map_err(StorageError::Exfat),
+        }
+    }
+
+    pub fn close(self) -> Result<(), StorageError> {
+        match self {
+            Self::Fat(file) => file.close().map_err(StorageError::Fat),
+            Self::Exfat(file) => { drop(file); Ok(()) }
+        }
+    }
+}
+
+#[cfg(target_arch = "powerpc")]
+enum StorageDirectory {
+    Fat(ogc_fat::FatDirectory),
+    Exfat(ogc_blockfs::Directory),
+}
+
+#[cfg(target_arch = "powerpc")]
+impl StorageDirectory {
+    fn next_entry(&mut self) -> Result<Option<DirectoryEntry>, StorageError> {
+        match self {
+            Self::Fat(dir) => dir.next_entry().map(|entry| entry.map(|e| DirectoryEntry {
+                name: String::from_utf8_lossy(&e.name).into_owned(),
+                is_directory: e.is_directory,
+            })).map_err(StorageError::Fat),
+            Self::Exfat(dir) => dir.next_entry().map(|entry| entry.map(|e| DirectoryEntry {
+                name: e.name,
+                is_directory: e.is_dir,
+            })).map_err(StorageError::Exfat),
+        }
+    }
+}
+
+#[cfg(target_arch = "powerpc")]
 const MAX_RECOVERY_DIRECTORY_ENTRIES: usize = 4096;
 
 #[cfg(target_arch = "powerpc")]
 pub struct FatStorage {
     prefix: &'static str,
-    catalog_directory: Option<ogc_fat::FatDirectory>,
+    catalog_directory: Option<StorageDirectory>,
+    exfat: bool,
 }
 
 #[cfg(target_arch = "powerpc")]
 impl FatStorage {
     /// Mount a device and create a storage adapter for its root.
     pub fn mount(volume: Volume) -> Result<Self, StorageError> {
+        if volume == Volume::Sd && ogc_blockfs::exfat_is_mounted() {
+            return Self::mount_exfat_sd();
+        }
+        match Self::mount_fat(volume) {
+            Err(StorageError::Fat(ogc_fat::FatError::InvalidBootSector
+                | ogc_fat::FatError::UnsupportedVariant
+                | ogc_fat::FatError::ReadOnly)) if volume == Volume::Sd => {
+                Self::mount_exfat_sd()
+            }
+            result => result,
+        }
+    }
+
+    fn mount_exfat_sd() -> Result<Self, StorageError> {
+        ogc_blockfs::mount_sd_exfat_read_only().map_err(StorageError::Exfat)?;
+        ogc_system::report(format_args!("HBC: mounted SD as exFAT (read-only)\n"));
+        Ok(Self { prefix: "sd:", catalog_directory: None, exfat: true })
+    }
+
+    /// FAT-only callers (e.g. remote file management) must not own the exFAT mount.
+    pub fn mount_fat(volume: Volume) -> Result<Self, StorageError> {
+        if volume == Volume::Sd && ogc_blockfs::exfat_is_mounted() {
+            return Err(StorageError::Fat(ogc_fat::FatError::ReadOnly));
+        }
         if matches!(volume, Volume::Usb | Volume::Usb2) && !super::usb_startup::usb_allowed() {
             return Err(StorageError::Fat(ogc_fat::FatError::DeviceUnavailable));
         }
@@ -574,6 +696,7 @@ impl FatStorage {
         Ok(Self {
             prefix,
             catalog_directory: None,
+            exfat: false,
         })
     }
 
@@ -581,87 +704,101 @@ impl FatStorage {
         self.prefix
     }
 
-    /// Check whether a validated path is an existing directory on this volume.
-    pub fn path_is_directory(&self, path: &str) -> Result<bool, StorageError> {
+    pub fn is_read_only(&self) -> bool {
+        self.exfat
+    }
+
+    pub fn is_mounted(volume: Volume) -> bool {
+        (volume == Volume::Sd && ogc_blockfs::exfat_is_online())
+            || ogc_fat::is_mounted(volume.mount_name())
+    }
+
+    pub fn shutdown_all() -> Result<(), StorageError> {
+        if ogc_blockfs::exfat_is_mounted() {
+            ogc_blockfs::unmount_sd().map_err(StorageError::Exfat)?;
+        }
+        ogc_fat::shutdown_all().map_err(StorageError::Fat)
+    }
+
+    pub fn require_writable(&self) -> Result<(), StorageError> {
+        if self.is_read_only() { Err(StorageError::Fat(ogc_fat::FatError::ReadOnly)) } else { Ok(()) }
+    }
+
+    fn metadata(&self, path: &str) -> Result<Option<(u64, bool)>, StorageError> {
         let full = self.full_path(path)?;
-        match ogc_fat::stat(&full) {
-            Ok(metadata) => Ok(metadata.is_directory),
-            Err(ogc_fat::FatError::NotFound) => Ok(false),
-            Err(error) => Err(StorageError::Fat(error)),
+        let result = if self.exfat {
+            ogc_blockfs::stat(path).map(|info| (info.size, info.is_dir)).map_err(StorageError::Exfat)
+        } else {
+            ogc_fat::stat(&full).map(|info| (u64::from(info.size), info.is_directory)).map_err(StorageError::Fat)
+        };
+        match result {
+            Ok(info) => Ok(Some(info)),
+            Err(error) if error.is_not_found() => Ok(None),
+            Err(error) => Err(error),
         }
     }
 
-    /// Read the bounded app root while recovery checks hidden install entries.
+    fn directory(&self, path: &str) -> Result<StorageDirectory, StorageError> {
+        let full = self.full_path(path)?;
+        if self.exfat {
+            ogc_blockfs::open_dir(path).map(StorageDirectory::Exfat).map_err(StorageError::Exfat)
+        } else {
+            ogc_fat::FatDirectory::open(&full).map(StorageDirectory::Fat).map_err(StorageError::Fat)
+        }
+    }
+
+    /// Check whether a validated path is an existing directory on this volume.
+    pub fn path_is_directory(&self, path: &str) -> Result<bool, StorageError> {
+        Ok(self.metadata(path)?.is_some_and(|(_, directory)| directory))
+    }
+
     pub fn read_dir(&mut self, path: &str) -> Result<Vec<DirectoryEntry>, StorageError> {
-        let path = self.full_path(path)?;
-        let mut directory = ogc_fat::FatDirectory::open(&path).map_err(StorageError::Fat)?;
+        let mut directory = self.directory(path)?;
         let mut entries = Vec::new();
-        while let Some(entry) = directory.next_entry().map_err(StorageError::Fat)? {
+        while let Some(entry) = directory.next_entry()? {
             if entries.len() == MAX_RECOVERY_DIRECTORY_ENTRIES {
                 return Err(StorageError::DirectoryEntryLimit);
             }
-            entries
-                .try_reserve(1)
-                .map_err(|_| StorageError::Allocation)?;
-            entries.push(DirectoryEntry {
-                name: String::from_utf8_lossy(&entry.name).into_owned(),
-                is_directory: entry.is_directory,
-            });
+            entries.try_reserve(1).map_err(|_| StorageError::Allocation)?;
+            entries.push(entry);
         }
         Ok(entries)
     }
 
     pub fn path_exists(&self, path: &str) -> Result<bool, StorageError> {
-        let full = self.full_path(path)?;
-        match ogc_fat::stat(&full) {
-            Ok(_) => Ok(true),
-            Err(ogc_fat::FatError::NotFound) => Ok(false),
-            Err(error) => Err(StorageError::Fat(error)),
-        }
+        Ok(self.metadata(path)?.is_some())
     }
 
     pub fn file_size(&self, path: &str) -> Result<Option<u64>, StorageError> {
-        let full = self.full_path(path)?;
-        match ogc_fat::stat(&full) {
-            Ok(metadata) if metadata.is_directory => Err(StorageError::InvalidPath),
-            Ok(metadata) => Ok(Some(u64::from(metadata.size))),
-            Err(ogc_fat::FatError::NotFound) => Ok(None),
-            Err(error) => Err(StorageError::Fat(error)),
+        match self.metadata(path)? {
+            Some((_, true)) => Err(StorageError::InvalidPath),
+            info => Ok(info.map(|(size, _)| size)),
         }
     }
 
-    /// Read an executable directly into its reserved launch buffer.
-    pub fn read_file_into(
-        &mut self,
-        path: &str,
-        bytes: &mut [u8],
-    ) -> Result<Option<usize>, StorageError> {
-        let path = self.full_path(path)?;
-        let mut file = match ogc_fat::FatFile::open(&path) {
-            Ok(file) => file,
-            Err(ogc_fat::FatError::NotFound) => return Ok(None),
-            Err(error) => return Err(StorageError::Fat(error)),
-        };
-        let len = file.len() as usize;
-        if len > bytes.len() {
+    pub fn read_file_into(&mut self, path: &str, bytes: &mut [u8]) -> Result<Option<usize>, StorageError> {
+        let Some(mut file) = self.open_file(path)? else { return Ok(None) };
+        let length = file.len()?;
+        if length > bytes.len() as u64 {
             return Ok(None);
         }
-        read_exact_file(&mut file, &mut bytes[..len]).map_err(StorageError::Fat)?;
+        let len = length as usize;
+        read_exact_file(&mut file, &mut bytes[..len])?;
         Ok(Some(len))
     }
 
     /// Open a mounted file for a caller that reads it across multiple frames.
-    pub fn open_file(&self, path: &str) -> Result<Option<ogc_fat::FatFile>, StorageError> {
-        let path = self.full_path(path)?;
-        match ogc_fat::FatFile::open(&path) {
+    pub fn open_file(&self, path: &str) -> Result<Option<StorageFile>, StorageError> {
+        match StorageFile::open(&self.full_path(path)?) {
             Ok(file) => Ok(Some(file)),
-            Err(ogc_fat::FatError::NotFound) => Ok(None),
-            Err(error) => Err(StorageError::Fat(error)),
+            Err(error) if error.is_not_found() => Ok(None),
+            Err(error) => Err(error),
         }
     }
 
     /// Save a screenshot to the active volume without replacing an existing capture.
     pub fn save_screenshot_png(&self, bytes: &[u8]) -> Result<String, StorageError> {
+        self.require_writable()?;
         match crate::screenshot::save_png_with(
             bytes,
             |path| self.path_exists(path),
@@ -732,6 +869,7 @@ impl FatStorage {
         path: &str,
         write: impl FnOnce(&mut ogc_fat::FatFile) -> Result<(), ogc_fat::FatError>,
     ) -> Result<bool, StorageError> {
+        self.require_writable()?;
         let full = self.full_path(path)?;
         let mut file = match ogc_fat::FatFile::create_new(&full) {
             Ok(file) => file,
@@ -775,6 +913,7 @@ impl FatStorage {
     }
 
     pub(super) fn remove_badge_file(&self, path: &str) -> Result<(), StorageError> {
+        self.require_writable()?;
         let full = self.full_path(path)?;
         match ogc_fat::remove_file(&full) {
             Ok(()) | Err(ogc_fat::FatError::NotFound) => Ok(()),
@@ -783,6 +922,7 @@ impl FatStorage {
     }
 
     pub fn rename_path(&self, old_path: &str, new_path: &str) -> Result<(), StorageError> {
+        self.require_writable()?;
         let old_path = self.full_path(old_path)?;
         let new_path = self.full_path(new_path)?;
         ogc_fat::rename(&old_path, &new_path).map_err(StorageError::Fat)
@@ -793,6 +933,7 @@ impl FatStorage {
         primary_path: &str,
         alias_path: &str,
     ) -> Result<bool, StorageError> {
+        self.require_writable()?;
         let primary_path = self.full_path(primary_path)?;
         let alias_path = self.full_path(alias_path)?;
         ogc_fat::repair_interrupted_directory_rename(&primary_path, &alias_path)
@@ -801,6 +942,7 @@ impl FatStorage {
 
     /// Create a directory, accepting an existing directory at the same path.
     pub fn ensure_directory(&self, path: &str) -> Result<(), StorageError> {
+        self.require_writable()?;
         let full = self.full_path(path)?;
         match ogc_fat::create_directory(&full) {
             Ok(()) => Ok(()),
@@ -818,7 +960,11 @@ impl FatStorage {
         }
     }
 
-    pub fn unmount(self) -> Result<(), StorageError> {
+    pub fn unmount(mut self) -> Result<(), StorageError> {
+        self.catalog_directory = None;
+        if self.exfat {
+            return ogc_blockfs::unmount_sd().map_err(StorageError::Exfat);
+        }
         let Some(name) = unmount_name(self.prefix) else {
             return Err(StorageError::InvalidPath);
         };
@@ -851,6 +997,7 @@ impl FatStorage {
     where
         F: FnMut(u64, u64),
     {
+        self.require_writable()?;
         crate::archive::validate_archive_path(destination)
             .map_err(|_| StorageError::InvalidPath)?;
         let mut completed_bytes = 0u64;
@@ -907,6 +1054,7 @@ impl FatStorage {
     }
 
     pub fn remove_directory_tree(&self, path: &str) -> Result<(), StorageError> {
+        self.require_writable()?;
         crate::archive::validate_archive_path(path).map_err(|_| StorageError::InvalidPath)?;
         let mut remaining_entries = MAX_RECOVERY_DIRECTORY_ENTRIES * 4;
         let mut deletion_plan = Vec::new();
@@ -1016,26 +1164,12 @@ impl CatalogStorage for FatStorage {
     type Error = StorageError;
 
     fn open_dir(&mut self, path: &str) -> Result<(), Self::Error> {
-        let path = self.full_path(path)?;
-        let directory = ogc_fat::FatDirectory::open(&path).map_err(StorageError::Fat)?;
-        self.catalog_directory = Some(directory);
+        self.catalog_directory = Some(self.directory(path)?);
         Ok(())
     }
 
     fn next_dir_entry(&mut self) -> Result<Option<DirectoryEntry>, Self::Error> {
-        let directory = self
-            .catalog_directory
-            .as_mut()
-            .ok_or(StorageError::DirectoryNotOpen)?;
-        directory
-            .next_entry()
-            .map(|entry| {
-                entry.map(|entry| DirectoryEntry {
-                    name: String::from_utf8_lossy(&entry.name).into_owned(),
-                    is_directory: entry.is_directory,
-                })
-            })
-            .map_err(StorageError::Fat)
+        self.catalog_directory.as_mut().ok_or(StorageError::DirectoryNotOpen)?.next_entry()
     }
 
     fn close_dir(&mut self) {
@@ -1043,44 +1177,39 @@ impl CatalogStorage for FatStorage {
     }
 
     fn file_size(&mut self, path: &str) -> Result<Option<u64>, Self::Error> {
-        let path = self.full_path(path)?;
-        match ogc_fat::stat(&path) {
-            Ok(metadata) => Ok(Some(u64::from(metadata.size))),
-            Err(ogc_fat::FatError::NotFound) => Ok(None),
-            Err(error) => Err(StorageError::Fat(error)),
-        }
+        // FAT intentionally returns its original stat size for directories.
+        Ok(self.metadata(path)?.map(|(size, _)| size))
     }
 
     fn read_file(&mut self, path: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, Self::Error> {
-        let path = self.full_path(path)?;
-        let mut file = match ogc_fat::FatFile::open(&path) {
-            Ok(file) => file,
-            Err(ogc_fat::FatError::NotFound | ogc_fat::FatError::IsDirectory) => {
-                return Ok(None);
-            }
-            Err(error) => return Err(StorageError::Fat(error)),
+        let mut file = match self.open_file(path) {
+            Ok(Some(file)) => file,
+            Ok(None) => return Ok(None),
+            Err(error) if error.is_directory() => return Ok(None),
+            Err(error) => return Err(error),
         };
-        let len = file.len() as usize;
-        if len > max_bytes {
+        let length = file.len()?;
+        if length > max_bytes as u64 {
             return Ok(None);
         }
+        let len = length as usize;
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(len)
             .map_err(|_| StorageError::Allocation)?;
         bytes.resize(len, 0);
-        read_exact_file(&mut file, &mut bytes).map_err(StorageError::Fat)?;
+        read_exact_file(&mut file, &mut bytes)?;
         Ok(Some(bytes))
     }
 }
 
 #[cfg(target_arch = "powerpc")]
-fn read_exact_file(file: &mut ogc_fat::FatFile, bytes: &mut [u8]) -> Result<(), ogc_fat::FatError> {
+fn read_exact_file(file: &mut StorageFile, bytes: &mut [u8]) -> Result<(), StorageError> {
     let mut offset = 0;
     while offset < bytes.len() {
         let read = file.read(&mut bytes[offset..])?;
         if read == 0 {
-            return Err(ogc_fat::FatError::Io);
+            return Err(StorageError::Fat(ogc_fat::FatError::Io));
         }
         offset += read;
     }

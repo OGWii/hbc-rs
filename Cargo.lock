@@ -87,6 +87,7 @@ dependencies = [
  "miniz_oxide",
  "ogc-alloc",
  "ogc-audio",
+ "ogc-blockfs",
  "ogc-bt-sync",
  "ogc-cache",
  "ogc-card-sys",
@@ -95,6 +96,7 @@ dependencies = [
  "ogc-core",
  "ogc-di",
  "ogc-es-sys",
+ "ogc-exfat",
  "ogc-fat",
  "ogc-filesystem",
  "ogc-gx",
@@ -184,6 +186,18 @@ dependencies = [
  "ogc-irq",
  "ogc-lwp-driver",
  "ogc-sys",
+]
+
+[[package]]
+name = "ogc-blockfs"
+version = "0.1.0"
+dependencies = [
+ "ogc-exfat",
+ "ogc-fat",
+ "ogc-filesystem-sys",
+ "ogc-lwp-sys",
+ "ogc-sysbase",
+ "ogc-wiisd",
 ]
 
 [[package]]
@@ -302,6 +316,13 @@ dependencies = [
  "ogc-lwp-sys",
  "ogc-sys",
  "ogc-sysbase",
+]
+
+[[package]]
+name = "ogc-exfat"
+version = "0.1.0"
+dependencies = [
+ "ogc-filesystem-sys",
 ]
 
 [[package]]

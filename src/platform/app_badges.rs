@@ -98,6 +98,7 @@ fn snapshot(storage: &mut FatStorage, name: &str) -> Result<Option<AppStamp>, St
 }
 
 pub(super) fn scan(storage: &mut FatStorage, apps: &[AppEntry], enabled: bool) -> Badges {
+    if storage.is_read_only() { return Badges::new(); }
     if !enabled {
         return Badges::new();
     }
@@ -153,7 +154,7 @@ pub(super) fn scan(storage: &mut FatStorage, apps: &[AppEntry], enabled: bool) -
 }
 
 pub(super) fn note_run(storage: &mut FatStorage, name: &str) -> Result<bool, StorageError> {
-    if !storage.badge_media_present() {
+    if storage.is_read_only() || !storage.badge_media_present() {
         return Ok(false);
     }
     let Some(stamp) = snapshot(storage, name)? else {
@@ -182,15 +183,15 @@ pub(super) fn matching_upload<'a>(
     caption: &'a str,
     data: &[u8],
 ) -> Result<Option<&'a str>, StorageError> {
+    if storage.is_read_only() { return Ok(None); }
     let Some((name, file)) = app_badges::executable_caption(caption) else {
         return Ok(None);
     };
     let Some(mut file) = storage.open_file(&app_badges::stamp_path(name, file))? else {
         return Ok(None);
     };
-    let len = u64::from(file.len());
-    let equal = app_badges::same_payload(data, len, |buffer| file.read(buffer))
-        .map_err(StorageError::Fat)?;
-    file.close().map_err(StorageError::Fat)?;
+    let len = file.len()?;
+    let equal = app_badges::same_payload(data, len, |buffer| file.read(buffer))?;
+    file.close()?;
     Ok(equal.then_some(name))
 }

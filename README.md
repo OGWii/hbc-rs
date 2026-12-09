@@ -120,3 +120,12 @@ The parity and localization tools require separate C source checkouts in the
 workspace layout described by their scripts. Historical test reports can contain
 paths and commands from the original development machine; they are evidence,
 not portable setup instructions.
+
+### exFAT SD cards
+
+HBC can browse an exFAT SD card and launch compatible apps from its
+`apps/` directory. The SDK mounts exFAT read-only. HBC will not install or
+delete apps, save screenshots, or update app badge history on that volume.
+FAT32 and USB keep their existing behavior. An app that needs to write to the
+card or has its own FAT-only storage driver may still need FAT32; HBC's
+mount does not give the launched app exFAT support.

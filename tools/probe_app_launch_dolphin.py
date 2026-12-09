@@ -229,6 +229,12 @@ def run(args, size):
         )
         try:
             wait_for(process, log, rb"storage scan applied: volume=Some\(Sd\), apps=1\b")
+            if args.expect_exfat:
+                wait_for(process, log, rb"HBC: mounted SD as exFAT \(read-only\)")
+                windows = subprocess.check_output(["xwininfo", "-root", "-tree"])
+                window = next(line.strip().split()[0].decode() for line in windows.splitlines()
+                              if b"Dolphin" in line and b"OpenGL" in line)
+                subprocess.run(["import", "-window", window, out / "exfat-browser.png"], check=True)
             if args.expect_fade or args.hold_client_drain:
                 wait_for(process, log, rb"name=display_fade direction=in state=complete frames=31")
             if args.expect_network_stop_timeout or args.expect_fade or args.hold_client_drain:
@@ -290,7 +296,7 @@ def run(args, size):
     return {
         **fade_result,
         "client_drain_interrupted": args.hold_client_drain,
-        "bytes": size, "sd_sha256": sd_sha,
+        "bytes": size, "sd_sha256": sd_sha, "expected_exfat": args.expect_exfat,
         "network_stop_timeout_retried": args.expect_network_stop_timeout,
         "read_timeout_retried": args.expect_read_timeout,
         "read_and_validate_ms": (validated - load) % 3_600_000,
@@ -312,6 +318,7 @@ def main():
                         help="Make the synthetic child execute sc before its normal entry")
     parser.add_argument("--verify-legacy-vector", action="store_true",
                         help="Require the exact legacy cache-sync vector before executing sc")
+    parser.add_argument("--expect-exfat", action="store_true", help="Require an exFAT read-only mount")
     parser.add_argument("--expect-fade", action="store_true",
                         help="Wait for the Reborn startup fade and verify the launch exit fade")
     fault = parser.add_mutually_exclusive_group()
