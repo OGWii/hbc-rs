@@ -38,6 +38,9 @@ fn executable_load_notice(error: &hbc_rs::platform::startup::StartupError) -> St
         hbc_rs::platform::startup::StartupError::ExecutableLoadTimedOut => {
             String::from("The storage device stopped responding. No application was started.")
         }
+        hbc_rs::platform::startup::StartupError::Storage(
+            hbc_rs::platform::storage::StorageError::Exfat(ogc_blockfs::Error::CardStatus(code)),
+        ) => format!("SD card status check failed (IOS {code}). The card is still mounted. Try Load again."),
         _ => format!("Could not load this application: {error:?}."),
     }
 }

@@ -261,6 +261,9 @@ def run(args, size):
             # The child is a known HBC DOL. Its own initial frame proves
             # it actually took control instead of just reaching cleanup.
             wait_for(process, log, rb"name=startup_scanout", after_transfer)
+            if args.expect_child_exfat:
+                wait_for(process, log, rb"HBC: mounted SD as exFAT \(read-only\)", after_transfer)
+                wait_for(process, log, rb"storage scan applied: volume=Some\(Sd\), apps=1\b", after_transfer)
         finally:
             if client is not None:
                 client.close()
@@ -295,6 +298,7 @@ def run(args, size):
         fade_result["fade_out_ms"] = (timing(data, fade_end) - timing(data, fade_start)) % 3_600_000
     return {
         **fade_result,
+        "child_exfat_remounted": args.expect_child_exfat,
         "client_drain_interrupted": args.hold_client_drain,
         "bytes": size, "sd_sha256": sd_sha, "expected_exfat": args.expect_exfat,
         "network_stop_timeout_retried": args.expect_network_stop_timeout,
@@ -319,6 +323,7 @@ def main():
     parser.add_argument("--verify-legacy-vector", action="store_true",
                         help="Require the exact legacy cache-sync vector before executing sc")
     parser.add_argument("--expect-exfat", action="store_true", help="Require an exFAT read-only mount")
+    parser.add_argument("--expect-child-exfat", action="store_true", help="Require the child to remount exFAT")
     parser.add_argument("--expect-fade", action="store_true",
                         help="Wait for the Reborn startup fade and verify the launch exit fade")
     fault = parser.add_mutually_exclusive_group()
