@@ -778,3 +778,21 @@ and the first two GX clear submissions. Both clears completed. The captured
 browser shows the diagnostic white square. The retained ZIP contains the
 same DOL, and Wii Clippy passed. The physical Wii was unavailable.
 See the [breakpoints and captures](docs/review/evidence/2026-12-04-startup-debugger/README.md).
+
+### Read-only exFAT SD, icon loading and Wiiload handoff
+
+- Locked HBC host suite: 714 passed, 1 ignored. C parity ledger: 454 areas.
+- SDK exFAT host suite: 27 passed, 1 ignored. Wii network error mapping
+  tests: 18 passed.
+- Dolphin 2609b: the ordinary DOL reached Wiiload Listening and launched the
+  synthetic child on the first attempt from FAT32 and read-only exFAT SD. The
+  child remounted the exFAT fixture; the image hash did not change and
+  `fsck.exfat -n` reported it clean.
+- Separate diagnostic runs: a held icon file yielded to Load; a decoded icon
+  was observed and an open Wiiload connection did not delay app handoff.
+- Ordinary DOL SHA-256:
+  `c7d429f971381a9730b254f45372b80578f095afd868545704fe8335a8e5d0b1`.
+- Prior physical Wii test: HBC launched Nintendont from exFAT SD, then
+  Nintendont played from a separate FAT32 USB drive. The combined build, its
+  icon timing, screenshots, settings persistence, and exFAT writes/USB were
+  not verified on physical hardware.
