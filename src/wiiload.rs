@@ -326,13 +326,16 @@ pub(crate) fn finish_tcp_connection(
     mut read: impl FnMut() -> i32,
     mut wait: impl FnMut(),
     mut now_ms: impl FnMut() -> u64,
+    mut stopping: impl FnMut() -> bool,
     mut close: impl FnMut() -> i32,
 ) -> Result<(), i32> {
     let shutdown_result = shutdown();
     let mut error = (shutdown_result < 0).then_some(shutdown_result);
     if error.is_none() {
         let start = now_ms();
-        while now_ms().wrapping_sub(start) < 1_000 {
+        // The grace period is for a normal reply. During teardown the worker
+        // still closes the socket, but a peer must not hold up IOS handoff.
+        while !stopping() && now_ms().wrapping_sub(start) < 1_000 {
             let result = read();
             if socket_would_block(result) {
                 wait();
@@ -1315,6 +1318,7 @@ mod tests {
             },
             || time.set(time.get() + 10),
             || time.get(),
+            || false,
             || {
                 closes.set(closes.get() + 1);
                 0
@@ -1333,6 +1337,7 @@ mod tests {
             || 0,
             || {},
             || 0,
+            || false,
             || {
                 closed.set(true);
                 0
@@ -1350,9 +1355,30 @@ mod tests {
             || -6,
             || time.set(time.get() + 10),
             || time.get(),
+            || false,
             || -9,
         );
         assert_eq!(time.get(), 1_000);
+        assert_eq!(result, Err(-9));
+    }
+    #[test]
+    fn graceful_close_cancels_the_optional_drain_but_checks_the_close() {
+        use core::cell::Cell;
+        let elapsed = Cell::new(0);
+        let calls = Cell::new(0);
+        let result = super::finish_tcp_connection(
+            || 0,
+            || -6,
+            || elapsed.set(elapsed.get() + 10),
+            || elapsed.get(),
+            || elapsed.get() >= 10,
+            || {
+                calls.set(calls.get() + 1);
+                -9
+            },
+        );
+        assert_eq!(elapsed.get(), 10);
+        assert_eq!(calls.get(), 1);
         assert_eq!(result, Err(-9));
     }
     use super::*;

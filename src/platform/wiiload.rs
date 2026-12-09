@@ -1261,7 +1261,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
         );
         shared.receive_completed.store(0, Ordering::Release);
         shared.receive_total.store(0, Ordering::Release);
-        if let Err(error) = close_client(client) {
+        if let Err(error) = close_client(shared, client) {
             record_cleanup_error(shared, error);
             terminal_status = ReceiverStatus::CleanupError;
             break;
@@ -1477,13 +1477,23 @@ fn close_socket(socket: i32) -> Result<(), i32> {
     if result < 0 { Err(result) } else { Ok(()) }
 }
 
-fn close_client(socket: i32) -> Result<(), i32> {
+fn close_client(shared: &Shared, socket: i32) -> Result<(), i32> {
     let mut drain = [0u8; 64];
     crate::wiiload::finish_tcp_connection(
         || network::shutdown(socket, 1),
         || network::recv_slice(socket, &mut drain, 0),
         || lwp_sys::sleep_ticks((lwp_sys::TICKS_PER_SECOND / 100).max(1)),
         remote_now_ms,
+        || {
+            let stopping = shared.is_stopped();
+            #[cfg(feature = "hbck-diagnostics")]
+            if stopping {
+                ogc_system::report(format_args!(
+                    "HBC_UI_EVENT v=1 name=wiiload_client_drain state=interrupted\n"
+                ));
+            }
+            stopping
+        },
         || network::close(socket),
     )
 }

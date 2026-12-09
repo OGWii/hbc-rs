@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import struct
 import subprocess
 import time
@@ -217,6 +218,7 @@ def run(args, size):
     sd = out / "disposable-sd.raw"
     sd_sha = digest(sd)
     log = out / "dolphin.log"
+    client = None
     with log.open("wb") as capture:
         process = subprocess.Popen(
             [args.dolphin, "-b", "-u", profile, "-e", args.dol,
@@ -227,14 +229,23 @@ def run(args, size):
         )
         try:
             wait_for(process, log, rb"storage scan applied: volume=Some\(Sd\), apps=1\b")
-            if args.expect_fade:
+            if args.expect_fade or args.hold_client_drain:
                 wait_for(process, log, rb"name=display_fade direction=in state=complete frames=31")
-            if args.expect_network_stop_timeout or args.expect_fade:
+            if args.expect_network_stop_timeout or args.expect_fade or args.hold_client_drain:
                 wait_for(process, log, rb"Wiiload receiver state changed to Listening")
             os.write(fifo, b"PRESS Z\n")
             time.sleep(.8)
             press_confirm(fifo)
+            if args.hold_client_drain:
+                # Leave a benign version request incomplete while Load starts.
+                # The receiver must not wait for us to send a FIN at teardown.
+                client = socket.create_connection(("10.0.1.30", 4299), timeout=2)
+                client.sendall(b"HBCV")
+                time.sleep(.12)
             press_confirm(fifo)
+            if args.hold_client_drain:
+                wait_for(process, log, rb"name=wiiload_client_drain state=interrupted", timeout=5)
+
             retry_offset = (retry_after_held_network(process, log, fifo, out)
                             if args.expect_network_stop_timeout else
                             retry_after_held_read(process, log, fifo, out)
@@ -245,6 +256,8 @@ def run(args, size):
             # it actually took control instead of just reaching cleanup.
             wait_for(process, log, rb"name=startup_scanout", after_transfer)
         finally:
+            if client is not None:
+                client.close()
             process.terminate()
             try:
                 process.wait(timeout=4)
@@ -276,6 +289,7 @@ def run(args, size):
         fade_result["fade_out_ms"] = (timing(data, fade_end) - timing(data, fade_start)) % 3_600_000
     return {
         **fade_result,
+        "client_drain_interrupted": args.hold_client_drain,
         "bytes": size, "sd_sha256": sd_sha,
         "network_stop_timeout_retried": args.expect_network_stop_timeout,
         "read_timeout_retried": args.expect_read_timeout,
@@ -301,6 +315,8 @@ def main():
     parser.add_argument("--expect-fade", action="store_true",
                         help="Wait for the Reborn startup fade and verify the launch exit fade")
     fault = parser.add_mutually_exclusive_group()
+    fault.add_argument("--hold-client-drain", action="store_true",
+                       help="Use hbck-diagnostics and hold a benign version connection open across Load")
     fault.add_argument("--expect-network-stop-timeout", action="store_true",
                         help="Use a launch-cleanup-validation DOL and assert refusal, then retry")
     fault.add_argument("--expect-read-timeout", action="store_true",
