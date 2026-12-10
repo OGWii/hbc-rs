@@ -31,6 +31,19 @@ pub fn load_or_create<E>(
     }
 }
 
+/// Read existing preferences without creating or repairing any file.
+pub(crate) fn load_read_only<E>(
+    defaults: UserSettings,
+    load: impl FnOnce() -> Result<UserSettings, E>,
+    is_missing: impl FnOnce(&E) -> bool,
+) -> Result<UserSettings, E> {
+    match load() {
+        Ok(settings) => Ok(settings),
+        Err(error) if is_missing(&error) => Ok(defaults),
+        Err(error) => Err(error),
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SettingsCodecError {
     InvalidXml(String),
@@ -159,6 +172,17 @@ mod tests {
         Missing,
         Read,
         Write,
+    }
+
+    #[test]
+    fn read_only_startup_restores_mii_and_defaults_only_when_missing() {
+        let xml = b"<hbc><avatar_mii>80000110c0ffee00</avatar_mii></hbc>";
+        let defaults = UserSettings::default();
+        let loaded = load_read_only(defaults.clone(), || decode_settings_xml(xml), |_| false)
+            .unwrap();
+        assert_eq!(loaded.avatar_mii.unwrap().to_string(), "80000110c0ffee00");
+        assert_eq!(load_read_only(defaults.clone(), || Err(-106), |e| *e == -106), Ok(defaults.clone()));
+        assert_eq!(load_read_only(defaults, || Err(-102), |e| *e == -106), Err(-102));
     }
 
     #[test]

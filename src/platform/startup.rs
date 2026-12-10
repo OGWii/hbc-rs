@@ -194,14 +194,34 @@ fn load_startup_settings() -> (UserSettings, Option<String>, bool) {
     super::diagnostics::mark("NAND SETTINGS LOAD");
     let default_settings = UserSettings::default();
     let loaded = match settings::persistence_available() {
-        Ok(false) => (default_settings.clone(), None, false),
-        persistence => match crate::settings::load_or_create(
+        Ok(false) => match crate::settings::load_read_only(
+            default_settings.clone(),
+            settings::load_read_only,
+            |error| matches!(error, settings::SettingsIoError::Missing),
+        ) {
+            Ok(settings) => (settings, None, false),
+            Err(error) => (
+                default_settings,
+                Some(alloc::format!(
+                    "Could not read saved settings ({error:?}). HBC will use defaults."
+                )),
+                false,
+            ),
+        },
+        Err(error) => (
+            default_settings,
+            Some(alloc::format!(
+                "Could not access saved settings ({error:?}). HBC will not overwrite them."
+            )),
+            false,
+        ),
+        Ok(true) => match crate::settings::load_or_create(
             default_settings.clone(),
             settings::load,
             |error| matches!(error, settings::SettingsIoError::Missing),
             settings::save,
         ) {
-            Ok(settings) => (settings, None, persistence == Ok(true)),
+            Ok(settings) => (settings, None, true),
             Err(crate::settings::SettingsInitializationError::Load(error)) => (
                 default_settings,
                 Some(alloc::format!(

@@ -348,6 +348,16 @@ pub fn load() -> Result<UserSettings, SettingsIoError> {
     }
 }
 
+/// Read an existing settings file in a context that must never write NAND.
+pub(super) fn load_read_only() -> Result<UserSettings, SettingsIoError> {
+    let path = settings_path()?;
+    let rc = isfs::initialize();
+    if rc < 0 {
+        return Err(SettingsIoError::Isfs(rc));
+    }
+    read_settings_file(&path)
+}
+
 fn read_settings_file(path: &CString) -> Result<UserSettings, SettingsIoError> {
     let file = match isfs::open(path, isfs::ISFS_OPEN_READ) {
         Ok(file) => file,
