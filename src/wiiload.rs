@@ -303,6 +303,21 @@ pub(crate) fn reborn_version_reply(header: &[u8; WIILOAD_HEADER_LEN]) -> Option<
         .then_some(concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes())
 }
 
+/// Only attempt discovery receive when IOS reports a readable socket.
+#[cfg_attr(not(any(target_arch = "powerpc", test)), allow(dead_code))]
+pub(crate) fn discovery_poll_result(code: i32, readable: bool, fault: bool) -> Result<bool, i32> {
+    if socket_would_block(code) {
+        return Ok(false);
+    }
+    if code < 0 {
+        return Err(code);
+    }
+    if fault {
+        return Err(-5);
+    }
+    Ok(code > 0 && readable)
+}
+
 #[cfg_attr(not(any(target_arch = "powerpc", test)), allow(dead_code))]
 pub(crate) fn discovery_query(query: &[u8], port: u16, peer: u32, local: u32) -> bool {
     query.len() == 16
@@ -1290,6 +1305,17 @@ mod tests {
             super::wait_for_handoff_cleanup(10, || 0, || Err(-37), || panic!("error waited")),
             Err(-37)
         );
+    }
+
+    #[test]
+    fn discovery_poll_requires_readable_and_preserves_errors() {
+        assert_eq!(discovery_poll_result(0, false, false), Ok(false));
+        assert_eq!(discovery_poll_result(0, true, false), Ok(false));
+        assert_eq!(discovery_poll_result(-6, false, false), Ok(false));
+        assert_eq!(discovery_poll_result(1, false, false), Ok(false));
+        assert_eq!(discovery_poll_result(1, true, false), Ok(true));
+        assert_eq!(discovery_poll_result(1, true, true), Err(-5));
+        assert_eq!(discovery_poll_result(-11, true, false), Err(-11));
     }
 
     #[test]

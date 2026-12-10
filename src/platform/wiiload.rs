@@ -1374,6 +1374,22 @@ fn create_discovery() -> Result<i32, ListenerCreateError> {
 fn poll_discovery(socket: i32, local_ip: u32) -> Result<(), i32> {
     let raw = network::socket_raw_fd(socket).ok_or(-1)?;
     for _ in 0..8 {
+        // Real IOS can leave an empty receive pending even with MSG_DONTWAIT.
+        // Do not consume the shared IPC slot unless a datagram is readable.
+        let mut descriptor = network::sys::PollSd {
+            socket: raw,
+            events: network::POLLIN as u32,
+            revents: 0,
+        };
+        // SAFETY: One live mutable descriptor for this synchronous poll.
+        let ready = unsafe { network::sys::net_poll(&mut descriptor, 1, 0) };
+        if !crate::wiiload::discovery_poll_result(
+            ready,
+            descriptor.revents & network::POLLIN as u32 != 0,
+            descriptor.revents & (network::POLLERR | network::POLLHUP | network::POLLNVAL) as u32 != 0,
+        )? {
+            return Ok(());
+        }
         let mut query = [0u8; 17];
         let mut peer = SockaddrIn::default();
         let mut length = core::mem::size_of::<SockaddrIn>() as network::SockLenT;
@@ -1383,7 +1399,7 @@ fn poll_discovery(socket: i32, local_ip: u32) -> Result<(), i32> {
                 raw,
                 query.as_mut_ptr().cast(),
                 query.len() as i32,
-                0,
+                network::MSG_DONTWAIT,
                 (&mut peer as *mut SockaddrIn).cast(),
                 &mut length,
             )
