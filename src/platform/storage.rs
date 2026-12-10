@@ -829,16 +829,21 @@ impl FatStorage {
                 ShotImageError::Dimensions => StorageError::ScreenshotDimensions,
                 ShotImageError::Allocation => StorageError::Allocation,
             })?;
+        // A BMP row and its header do not align to SD sectors. Only the
+        // final block needs a partial-sector write when storage gets 8 KiB
+        // chunks, so the driver need not reread and rewrite row boundaries.
+        let mut buffer = Vec::new();
+        buffer
+            .try_reserve_exact(SCREENSHOT_WRITE_CHUNK_BYTES)
+            .map_err(|_| StorageError::Allocation)?;
+        buffer.resize(SCREENSHOT_WRITE_CHUNK_BYTES, 0);
         self.ensure_directory(SHOT_DIRECTORY)?;
         match crate::screenshot::save_home_shot_with(|path| {
             self.write_screenshot_with(path, |file| {
-                let mut since_yield = 0;
-                shot.write(|row| {
-                    write_screenshot_chunk(file, row)?;
-                    since_yield += row.len();
-                    if since_yield >= SCREENSHOT_WRITE_CHUNK_BYTES {
+                shot.write_buffered(&mut buffer, |chunk| {
+                    write_screenshot_chunk(file, chunk)?;
+                    if chunk.len() == SCREENSHOT_WRITE_CHUNK_BYTES {
                         yield_screenshot_writer();
-                        since_yield = 0;
                     }
                     Ok(())
                 })

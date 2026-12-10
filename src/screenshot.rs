@@ -141,12 +141,71 @@ impl<'a> HomeShot<'a> {
         }
         Ok(())
     }
+
+    /// Coalesce the BMP header and rows before passing them to storage.
+    pub(crate) fn write_buffered<E>(
+        &mut self,
+        buffer: &mut [u8],
+        mut write: impl FnMut(&[u8]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if buffer.is_empty() {
+            return self.write(write);
+        }
+        let mut filled = 0;
+        self.write(|mut bytes| {
+            while !bytes.is_empty() {
+                let count = bytes.len().min(buffer.len() - filled);
+                buffer[filled..filled + count].copy_from_slice(&bytes[..count]);
+                filled += count;
+                bytes = &bytes[count..];
+                if filled == buffer.len() {
+                    write(buffer)?;
+                    filled = 0;
+                }
+            }
+            Ok(())
+        })?;
+        if filled != 0 {
+            write(&buffer[..filled])?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{SaveError, save_png_with};
     use alloc::{string::String, vec::Vec};
+
+    #[test]
+    fn buffered_shot_preserves_bmp_and_only_submits_full_chunks_before_tail() {
+        let yuyv = [42, 128, 61, 128, 100, 128, 150, 128];
+        let mut shot = super::HomeShot::new(2, 2, 4, &yuyv).unwrap();
+        let mut expected = Vec::new();
+        shot.write(|bytes| {
+            expected.extend_from_slice(bytes);
+            Ok::<_, i32>(())
+        })
+        .unwrap();
+        let mut actual = Vec::new();
+        let mut lengths = Vec::new();
+        shot.write_buffered(&mut [0; 16], |bytes| {
+            lengths.push(bytes.len());
+            actual.extend_from_slice(bytes);
+            Ok::<_, i32>(())
+        })
+        .unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(lengths, [16, 16, 16, 16, 6]);
+
+        let mut calls = 0;
+        let failed = shot.write_buffered(&mut [0; 16], |_| {
+            calls += 1;
+            Err(-8)
+        });
+        assert_eq!(failed, Err(-8));
+        assert_eq!(calls, 1);
+    }
 
     #[test]
     fn skips_existing_names_and_saves_the_exact_png_bytes() {
