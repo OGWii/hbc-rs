@@ -197,6 +197,7 @@ dependencies = [
  "ogc-filesystem-sys",
  "ogc-lwp-sys",
  "ogc-sysbase",
+ "ogc-usbstorage-sys",
  "ogc-wiisd",
 ]
 
@@ -323,6 +324,8 @@ name = "ogc-exfat"
 version = "0.1.0"
 dependencies = [
  "ogc-filesystem-sys",
+ "ogc-usbstorage-lifecycle",
+ "ogc-usbstorage-sys",
 ]
 
 [[package]]
