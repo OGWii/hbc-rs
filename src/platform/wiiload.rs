@@ -1599,6 +1599,7 @@ fn initialize_network(shared: &Shared) -> StartupNetwork {
         / (lwp_sys::TICKS_PER_SECOND / 1_000);
     let mut deadline = StartupDeadline::default();
     let mut previous_stage = u32::MAX;
+    let mut reported_busy = false;
     let result = crate::wiiload::wait_network_initialization_with_deadline(
         || {
             let elapsed = elapsed_ms();
@@ -1621,7 +1622,16 @@ fn initialize_network(shared: &Shared) -> StartupNetwork {
             expired
         },
         || shared.is_stopped(),
-        network::init_async_with_wc24_recovery,
+        || {
+            let result = network::init_async_with_wc24_recovery();
+            if result == NETWORK_INIT_BUSY && !reported_busy {
+                reported_busy = true;
+                ogc_system::report(format_args!(
+                    "HBC: Wiiload startup busy; waiting for shared network initialization\n"
+                ));
+            }
+            result
+        },
         network::sys::initialization_released_status,
         sleep_poll,
     );
@@ -1646,13 +1656,7 @@ fn initialize_network(shared: &Shared) -> StartupNetwork {
             ogc_system::report(format_args!(
                 "HBC: Wiiload IOS network startup submission failed: {code}\n"
             ));
-            // A rejected busy submission did not grant ownership of another
-            // initializer's IOS call, so it must never join or deinit it.
-            if code == NETWORK_INIT_BUSY {
-                StartupNetwork::PreserveStack
-            } else {
-                StartupNetwork::NeedsCleanup
-            }
+            StartupNetwork::NeedsCleanup
         }
         NetworkInitWait::Finished(result) => {
             ogc_system::report(format_args!(

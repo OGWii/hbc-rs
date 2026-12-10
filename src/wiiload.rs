@@ -476,6 +476,13 @@ pub(crate) fn wait_network_initialization_with_deadline(
         }
         if !in_flight {
             let result = submit();
+            if result == NETWORK_INIT_BUSY {
+                // Another initializer owns the shared startup path. Retry
+                // admission within this deadline, without polling or
+                // cancelling an operation this worker did not submit.
+                wait();
+                continue;
+            }
             if result != 0 {
                 return NetworkInitWait::SubmissionFailed(result);
             }
@@ -2063,6 +2070,53 @@ mod tests {
     }
 
     #[test]
+    fn busy_submission_retries_without_polling_or_claiming_foreign_init() {
+        use core::cell::Cell;
+        let now = Cell::new(0);
+        let accepted = Cell::new(false);
+        let submits = Cell::new(0);
+        let result = wait_network_initialization(
+            0, 80, || now.get(), || false,
+            || {
+                submits.set(submits.get() + 1);
+                if now.get() < 30 {
+                    NETWORK_INIT_BUSY
+                } else {
+                    accepted.set(true);
+                    0
+                }
+            },
+            || {
+                assert!(accepted.get());
+                0
+            },
+            || now.set(now.get() + 10),
+        );
+        assert_eq!(result, NetworkInitWait::Finished(0));
+        assert_eq!(submits.get(), 4);
+    }
+
+    #[test]
+    fn busy_submission_expires_without_owning_or_polling_the_other_init() {
+        use core::cell::Cell;
+        let now = Cell::new(0);
+        for cancelled in [false, true] {
+            now.set(0);
+            let result = wait_network_initialization(
+                0, 30, || now.get(), || cancelled && now.get() == 20,
+                || NETWORK_INIT_BUSY,
+                || panic!("another initializer owns the status"),
+                || now.set(now.get() + 10),
+            );
+            assert_eq!(result, if cancelled {
+                NetworkInitWait::Cancelled { in_flight: false }
+            } else {
+                NetworkInitWait::TimedOut { in_flight: false }
+            });
+        }
+    }
+
+    #[test]
     fn network_initialization_keeps_terminal_ios_errors_and_stops_at_retry_limit() {
         assert_eq!(
             wait_network_initialization(
@@ -2082,11 +2136,11 @@ mod tests {
                 NETWORK_INIT_BUDGET_MS,
                 || 0,
                 || false,
-                || NETWORK_INIT_BUSY,
+                || -99,
                 || panic!("must not poll an unaccepted submission"),
                 || unreachable!(),
             ),
-            NetworkInitWait::SubmissionFailed(NETWORK_INIT_BUSY)
+            NetworkInitWait::SubmissionFailed(-99)
         );
         let count = core::cell::Cell::new(0);
         assert_eq!(
