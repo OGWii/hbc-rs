@@ -1,5 +1,23 @@
 # Development results
 
+## Wii: FAT32 Shot and Mii selection (2026-12-10 UTC)
+
+- Shot: Wiiload run `1796881606-226846000`, DOL
+  `643d93870820a7e0d0028ae6b13057479b5cc20333309abc30e40d82efb2364f`.
+  The Wii saved a new 640×480, 24-bit BMP. C HBC read back all 921,654
+  bytes after return. The save notice appeared between the 10- and
+  31-second observations.
+- Mii selection: Wiiload run `1796881969-117589000`, DOL
+  `8428ebcd6640976f019d78b11b66859dbec0423362b25c39c1edceba276b5578`.
+  The Wii displayed the new Mii and accepted input after dismissing
+  the session-only notice. No installed-title settings save was tested.
+  Dolphin also restored a seeded Mii preference at startup.
+- C HBC returned with Wiiload ready after both physical tests. The
+  report receiver did not accept a connection during either run;
+  screen capture and readback supplied independent evidence.
+- The combined code ran in Dolphin with disposable NAND and FAT32 SD.
+  The two physical runs tested separate builds, not the combined DOL.
+
 ## Original Joy-Con hardware follow-up (2026-12-08 UTC)
 
 See [Joy-Con use and reconnect](docs/joycon-controllers.md) for the current

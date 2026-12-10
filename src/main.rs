@@ -2128,27 +2128,8 @@ fn run_hbc(
             }
             if action == hbc_rs::app::Action::SaveMiiChoice {
                 let start = ogc_lwp::sys::now_ticks();
-                match startup
-                    .runtime_mut()
-                    .save_settings_if_dirty(hbc_rs::platform::settings::save)
-                {
-                    Ok(_) => hbc_rs::platform::wiiload::record_mii_save("persisted", start),
-                    Err(hbc_rs::runtime::SettingsSaveError::PreviousLoadFailed) => {
-                        hbc_rs::platform::wiiload::record_mii_save("session_only", start);
-                        startup.runtime_mut().show_notice(
-                            "Mii selected for this session. Settings cannot be saved here.",
-                        );
-                    }
-                    Err(error) => {
-                        hbc_rs::platform::wiiload::record_mii_save("io_error", start);
-                        ogc_system::report(format_args!(
-                            "HBC: Mii selection save failed: {error:?}\n"
-                        ));
-                        startup
-                            .runtime_mut()
-                            .show_notice("Could not save the Mii choice.");
-                    }
-                }
+                let status = startup.runtime_mut().complete_mii_choice();
+                hbc_rs::platform::wiiload::record_mii_save(status, start);
                 continue;
             }
             if let hbc_rs::app::Action::ApplyOptions { reselect_device } = action {

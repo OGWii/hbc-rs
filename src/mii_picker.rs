@@ -405,6 +405,9 @@ mod tests {
         press(&mut runtime, Input::NextPage);
         press(&mut runtime, Input::Right);
         assert_eq!(press(&mut runtime, Input::Confirm), [Action::SaveMiiChoice]);
+        assert_eq!(runtime.complete_mii_choice(), "deferred");
+        assert_eq!(runtime.controller().screen, Screen::Browser);
+        assert!(runtime.settings().is_dirty());
         let mut saved = String::new();
         assert_eq!(
             runtime.save_settings_if_dirty(|settings| {
@@ -420,6 +423,34 @@ mod tests {
         assert_eq!(restarted.controller().mii_picker.page(), 1);
         assert_eq!(restarted.controller().mii_picker.focused_cell(), 1);
         assert!(!restarted.settings().is_dirty());
+    }
+
+    #[test]
+    fn choosing_a_mii_keeps_it_for_the_session_when_settings_cannot_save() {
+        let selected = MiiId([0x80, 0, 1, 1, 0xc0, 0xff, 0xee, 0]);
+        let mut runtime = AppRuntime::default();
+        runtime.set_settings_persistence_enabled(false);
+        runtime.show_mii_picker(vec![MiiEntry {
+            raw: [0; 74],
+            id: selected,
+            name: "Test Mii".into(),
+            favorite: false,
+            appearance: Appearance::default(),
+        }]);
+
+        assert_eq!(press(&mut runtime, Input::Confirm), [Action::SaveMiiChoice]);
+        assert_eq!(runtime.complete_mii_choice(), "session_only");
+        assert_eq!(runtime.controller().screen, Screen::Notice);
+        assert_eq!(runtime.controller().avatar_mii, Some(selected));
+        press(&mut runtime, Input::Confirm);
+        assert_eq!(runtime.controller().screen, Screen::Browser);
+        assert_eq!(runtime.controller().avatar_mii, Some(selected));
+        assert_eq!(
+            runtime.prepare_settings_for_exit(|_| -> Result<(), ()> {
+                panic!("session-only Mii must not write NAND")
+            }),
+            Ok(crate::runtime::ExitSettingsOutcome::PreservedAfterLoadFailure)
+        );
     }
 
     #[test]

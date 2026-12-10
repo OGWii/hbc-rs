@@ -321,6 +321,18 @@ impl AppRuntime {
         self.sync_settings();
     }
 
+    /// The picker already updated the active avatar and its pending settings.
+    /// Do not run synchronous NAND I/O before showing the new avatar.
+    pub fn complete_mii_choice(&mut self) -> &'static str {
+        if self.settings_persistence_enabled {
+            // Installed titles still save through DEV > Save or a normal exit.
+            "deferred"
+        } else {
+            self.show_notice("Mii selected for this session. Settings cannot be saved here.");
+            "session_only"
+        }
+    }
+
     pub fn save_settings_if_dirty<E>(
         &mut self,
         save: impl FnOnce(&UserSettings) -> Result<(), E>,
