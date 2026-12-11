@@ -767,7 +767,7 @@ fn run_hbc(
                 .is_some_and(|deadline| hbc_rs::platform::network_restart::now_ms() >= deadline)
         {
             *slow_after = None;
-            startup.runtime_mut().show_notice_with_kind(
+            startup.runtime_mut().show_network_scan_progress(
                 "The network scan is taking longer than expected. HBC is still usable, but networking is busy until the scan finishes.",
                 hbc_rs::app::NoticeKind::Information,
             );
@@ -1874,9 +1874,10 @@ fn run_hbc(
                 if action == hbc_rs::app::Action::ScanNetworks {
                     ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=network_scan_busy\n"));
                 }
-                startup
-                    .runtime_mut()
-                    .show_notice("Wait for the current network scan to finish.");
+                startup.runtime_mut().show_network_wait(
+                    action,
+                    "Wait for the current network scan to finish.",
+                );
                 continue;
             }
 
@@ -1940,7 +1941,10 @@ fn run_hbc(
                     network_coordinator::Admission::DrainClock => {
                         dev_clock_sync::cancel_active();
                         ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=network_clock_drain state=waiting action={action:?}\n"));
-                        startup.runtime_mut().show_notice("Waiting for clock sync to release the network.");
+                        startup.runtime_mut().show_network_wait(
+                            action,
+                            "Waiting for clock sync to release the network.",
+                        );
                         continue;
                     }
                     network_coordinator::Admission::Busy => {
@@ -2076,7 +2080,7 @@ fn run_hbc(
                             Some(hbc_rs::platform::network_restart::now_ms() + 8_000),
                         ));
                         scan_frame_reported = false;
-                        startup.runtime_mut().show_notice_with_kind(
+                        startup.runtime_mut().show_network_scan_progress(
                             "Scanning for Wi-Fi networks. You can go back while it runs.",
                             hbc_rs::app::NoticeKind::Information,
                         );
@@ -2084,9 +2088,9 @@ fn run_hbc(
                             "HBC_UI_EVENT v=1 name=network_scan_begin\n"
                         ));
                     }
-                    Err(error) => startup
-                        .runtime_mut()
-                        .show_notice_with_kind(error, hbc_rs::app::NoticeKind::Error),
+                    Err(error) => {
+                        startup.runtime_mut().finish_network_scan(Err(error));
+                    }
                 }
                 continue;
             }
@@ -2332,38 +2336,37 @@ fn publish_network_scan_result(
     startup: &mut hbc_rs::platform::startup::WiiStartup,
     result: Result<hbc_rs::platform::network_scan::ScanResult, i32>,
 ) -> bool {
-    use hbc_rs::app::NoticeKind;
     use hbc_rs::platform::network_restart::StopError;
+    let mut show_error = |message: &str| {
+        if startup.runtime_mut().finish_network_scan(Err(message)) {
+            "notice"
+        } else {
+            "background"
+        }
+    };
     let outcome = match result {
         Ok(Ok(outcome)) => outcome,
         Ok(Err(StopError::UploadPending)) => {
+            let ui = show_error("Could not stop Wiiload before scanning: an upload is pending.");
             ogc_system::report(format_args!(
-                "HBC_UI_EVENT v=1 name=network_scan_complete status=blocked reason=upload_pending restart=not_attempted ui=notice\n"
+                "HBC_UI_EVENT v=1 name=network_scan_complete status=blocked reason=upload_pending restart=not_attempted ui={ui}\n"
             ));
-            startup.runtime_mut().show_notice_with_kind(
-                "Could not stop Wiiload before scanning: an upload is pending.",
-                NoticeKind::Error,
-            );
             return false;
         }
         Ok(Err(StopError::Stop(error))) => {
+            let ui = show_error(&format!("Could not stop Wiiload before scanning: {error:?}."));
             ogc_system::report(format_args!(
-                "HBC_UI_EVENT v=1 name=network_scan_complete status=blocked reason=stop_error restart=not_attempted ui=notice\n"
+                "HBC_UI_EVENT v=1 name=network_scan_complete status=blocked reason=stop_error restart=not_attempted ui={ui}\n"
             ));
-            startup.runtime_mut().show_notice_with_kind(
-                &format!("Could not stop Wiiload before scanning: {error:?}."),
-                NoticeKind::Error,
-            );
             return false;
         }
         Err(error) => {
-            ogc_system::report(format_args!(
-                "HBC: could not join wireless scan worker: {error}\n"
-            ));
-            startup.runtime_mut().show_notice_with_kind(
+            let ui = show_error(
                 "Could not release the network scan worker. Restart the Wii before scanning again.",
-                NoticeKind::Error,
             );
+            ogc_system::report(format_args!(
+                "HBC: could not join wireless scan worker: {error} ui={ui}\n"
+            ));
             return false;
         }
     };
@@ -2372,12 +2375,15 @@ fn publish_network_scan_result(
     match outcome.work {
         Ok(networks) => {
             let count = networks.len;
-            startup.runtime_mut().set_scanned_networks(networks);
-            let ui = if let Err(error) = outcome.restart {
-                startup.runtime_mut().show_notice_with_kind(
-                    &format!("Scan finished, but Wiiload could not restart: {error:?}."),
-                    NoticeKind::Warning,
-                );
+            let warning = outcome.restart.err().map(|error| {
+                format!("Scan finished, but Wiiload could not restart: {error:?}.")
+            });
+            let visible = startup
+                .runtime_mut()
+                .finish_network_scan(Ok((networks, warning.as_deref())));
+            let ui = if !visible {
+                "background"
+            } else if warning.is_some() {
                 "notice"
             } else {
                 "results"
@@ -2391,11 +2397,9 @@ fn publish_network_scan_result(
             if let Err(restart_error) = outcome.restart {
                 let _ = write!(message, " Wiiload restart also failed: {restart_error:?}.");
             }
-            startup
-                .runtime_mut()
-                .show_notice_with_kind(&message, NoticeKind::Error);
+            let ui = show_error(&message);
             ogc_system::report(format_args!(
-                "HBC_UI_EVENT v=1 name=network_scan_complete status=error restart={restart} ui=notice\n"
+                "HBC_UI_EVENT v=1 name=network_scan_complete status=error restart={restart} ui={ui}\n"
             ));
         }
     }

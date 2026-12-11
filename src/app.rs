@@ -339,6 +339,7 @@ pub struct AppController {
     network_focus: usize,
     scanned_networks: crate::network_config::ScannedNetworks,
     network_scan_focus: usize,
+    network_scan_foreground: bool,
     keyboard_focus: usize,
     keyboard_symbols: bool,
     keyboard_shift: bool,
@@ -867,6 +868,7 @@ impl AppController {
     }
 
     pub fn show_notice_with_kind(&mut self, message: String, kind: NoticeKind) {
+        self.network_scan_foreground = false;
         self.notice_is_upload_result = false;
         if self.screen != Screen::Notice {
             // An interruption must not restore a previously armed Yes.
@@ -990,6 +992,7 @@ impl AppController {
     }
 
     pub fn set_network_config(&mut self, config: crate::network_config::NetworkConfig) {
+        self.network_scan_foreground = false;
         let profile_index = config.active_profile().unwrap_or(0);
         let wifi = config
             .profile(profile_index)
@@ -1011,7 +1014,24 @@ impl AppController {
         self.screen = Screen::NetworkSettings;
     }
 
+    // Dismissing scan progress to stay in Settings is not leaving the scan.
+    // A different notice, editor, decision or Settings session takes focus.
+    pub(crate) fn network_scan_foreground(&self) -> bool {
+        self.network_scan_foreground
+            && (self.screen == Screen::NetworkSettings
+                || (self.screen == Screen::Notice
+                    && self.notice_return_screen == Screen::NetworkSettings))
+    }
+
+    pub(crate) fn show_network_scan_progress(&mut self, message: &str, kind: NoticeKind) {
+        if self.network_scan_foreground() {
+            self.show_notice_with_kind(message.into(), kind);
+            self.network_scan_foreground = true;
+        }
+    }
+
     pub fn set_scanned_networks(&mut self, networks: crate::network_config::ScannedNetworks) {
+        self.network_scan_foreground = false;
         self.scanned_networks = networks;
         self.network_scan_focus = if self.scanned_networks.as_slice().is_empty() {
             NETWORK_SCAN_BACK
@@ -1352,7 +1372,15 @@ impl AppController {
                 Action::None
             }
             Screen::Options => self.handle_options(input, catalog),
-            Screen::NetworkSettings => self.handle_network_settings(input),
+            Screen::NetworkSettings => {
+                let action = self.handle_network_settings(input);
+                if self.screen != Screen::NetworkSettings {
+                    self.network_scan_foreground = false;
+                } else if action == Action::ScanNetworks {
+                    self.network_scan_foreground = true;
+                }
+                action
+            }
             Screen::NetworkScan => self.handle_network_scan(input),
             Screen::NetworkKeyboard => self.handle_network_keyboard(input),
             Screen::MiiPicker => self.handle_mii_picker(input),

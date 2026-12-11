@@ -163,6 +163,38 @@ impl AppRuntime {
         self.controller.set_scanned_networks(networks);
     }
 
+    pub fn show_network_scan_progress(&mut self, message: &str, kind: NoticeKind) {
+        self.controller.show_network_scan_progress(message, kind);
+    }
+
+    pub fn show_network_wait(&mut self, action: Action, message: &str) {
+        if action == Action::ScanNetworks {
+            self.show_network_scan_progress(message, NoticeKind::Generic);
+        } else {
+            self.show_notice(message);
+        }
+    }
+
+    /// The caller has already collected the worker. Only presentation is conditional.
+    pub fn finish_network_scan(
+        &mut self,
+        result: Result<(crate::network_config::ScannedNetworks, Option<&str>), &str>,
+    ) -> bool {
+        if !self.controller.network_scan_foreground() {
+            return false;
+        }
+        match result {
+            Ok((networks, warning)) => {
+                self.set_scanned_networks(networks);
+                if let Some(message) = warning {
+                    self.show_notice_with_kind(message, NoticeKind::Warning);
+                }
+            }
+            Err(message) => self.show_notice_with_kind(message, NoticeKind::Error),
+        }
+        true
+    }
+
     pub fn network_config_for_save(
         &self,
     ) -> Result<crate::network_config::NetworkConfig, crate::app::NetworkConfigEditError> {
@@ -1333,6 +1365,105 @@ mod tests {
         assert_eq!(runtime.controller().screen, crate::app::Screen::Notice);
         runtime.update(&InputFrame::default());
         assert_eq!(runtime.controller().screen, crate::app::Screen::Browser);
+    }
+
+    fn scanning_settings() -> AppRuntime {
+        let mut runtime = AppRuntime::default();
+        runtime.set_network_config(crate::network_config::NetworkConfig::from_bytes(
+            [0; crate::network_config::CONFIG_LEN],
+        ));
+        assert_eq!(
+            runtime
+                .controller
+                .handle_pointer(Some(PointerTarget::NetworkOption(6)), true, &[]),
+            Action::ScanNetworks
+        );
+        runtime.show_network_scan_progress("Scanning", NoticeKind::Information);
+        runtime
+    }
+
+    #[test]
+    fn late_network_scan_cannot_reopen_settings_after_back() {
+        let mut runtime = scanning_settings();
+        runtime.controller.handle(Input::Back, &[]);
+        runtime.controller.handle(Input::Back, &[]);
+        assert_eq!(runtime.controller.screen, Screen::Options);
+        let before = runtime.clone();
+        runtime.show_network_scan_progress("Still scanning", NoticeKind::Information);
+        assert!(!runtime.finish_network_scan(Ok((Default::default(), None))));
+        assert_eq!(runtime.controller.screen, Screen::Options);
+        assert_eq!(runtime, before);
+    }
+
+    #[test]
+    fn late_network_scan_cannot_replace_the_keyboard_or_an_unrelated_notice() {
+        let mut runtime = scanning_settings();
+        runtime.controller.handle(Input::Back, &[]);
+        runtime
+            .controller
+            .handle_pointer(Some(PointerTarget::NetworkOption(0)), true, &[]);
+        assert_eq!(runtime.controller.screen, Screen::NetworkKeyboard);
+        assert!(!runtime.finish_network_scan(Err("No results")));
+        assert_eq!(runtime.controller.screen, Screen::NetworkKeyboard);
+        runtime.controller.handle(Input::Back, &[]);
+        assert_eq!(runtime.controller.screen, Screen::NetworkSettings);
+        assert!(!runtime.finish_network_scan(Ok((Default::default(), None))));
+        assert_eq!(runtime.controller.screen, Screen::NetworkSettings);
+
+        let mut runtime = scanning_settings();
+        runtime.show_notice("Unrelated notice");
+        assert!(!runtime.finish_network_scan(Ok((Default::default(), None))));
+        assert_eq!(runtime.controller.screen, Screen::Notice);
+        assert_eq!(runtime.controller.notice(), Some("Unrelated notice"));
+    }
+
+    #[test]
+    fn late_network_scan_leaves_an_unbacked_save_confirmation_alone() {
+        let mut runtime = scanning_settings();
+        runtime.controller.handle(Input::Back, &[]);
+        runtime
+            .controller
+            .handle_pointer(Some(PointerTarget::NetworkOption(7)), true, &[]);
+        assert_eq!(runtime.controller.screen, Screen::WiiloadConfirm);
+        runtime.show_network_scan_progress("Still scanning", NoticeKind::Information);
+        assert!(!runtime.finish_network_scan(Err("Scan failed")));
+        assert_eq!(runtime.controller.screen, Screen::WiiloadConfirm);
+        assert_eq!(runtime.controller.handle(Input::Back, &[]), Action::None);
+        assert_eq!(runtime.controller.screen, Screen::NetworkSettings);
+    }
+
+    #[test]
+    fn foreground_network_scan_keeps_results_and_restart_warnings_in_order() {
+        let mut runtime = scanning_settings();
+        runtime.controller.handle(Input::Back, &[]);
+        assert_eq!(runtime.controller.screen, Screen::NetworkSettings);
+        assert_eq!(
+            runtime.controller.handle(Input::Confirm, &[]),
+            Action::ScanNetworks
+        );
+        runtime.show_network_wait(Action::ScanNetworks, "Busy");
+        assert_eq!(runtime.controller.notice(), Some("Busy"));
+        runtime.show_network_scan_progress("Still scanning", NoticeKind::Information);
+        assert_eq!(runtime.controller.notice(), Some("Still scanning"));
+        let results = crate::network_config::ScannedNetworks {
+            len: 1,
+            ..Default::default()
+        };
+        assert!(runtime.finish_network_scan(Ok((results, Some("Restart failed")))));
+        assert_eq!(runtime.controller.notice(), Some("Restart failed"));
+        runtime.controller.handle(Input::Back, &[]);
+        assert_eq!(runtime.controller.screen, Screen::NetworkScan);
+        assert_eq!(runtime.controller.scanned_networks().len(), 1);
+        assert!(!runtime.finish_network_scan(Ok((Default::default(), None))));
+
+        let mut runtime = scanning_settings();
+        assert!(runtime.finish_network_scan(Err("Scan failed")));
+        runtime.controller.handle(Input::Back, &[]);
+        assert_eq!(runtime.controller.screen, Screen::NetworkSettings);
+
+        let mut runtime = scanning_settings();
+        assert!(runtime.finish_network_scan(Ok((Default::default(), None))));
+        assert_eq!(runtime.controller.screen, Screen::NetworkScan);
     }
 
     #[test]
