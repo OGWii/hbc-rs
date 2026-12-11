@@ -176,6 +176,22 @@ pub fn run_handoff_cleanup<E>(
     Ok(())
 }
 
+/// Last mounted point after the receiver has stopped. A badge records this
+/// accepted handoff, not successful unmount, later cleanup, or child execution.
+#[cfg(any(target_arch = "powerpc", test))]
+pub(super) fn finish_mounted_storage<E>(
+    ready: Result<(), E>,
+    launch_badge: Option<&str>,
+    record: impl FnOnce(&str),
+    unmount: impl FnOnce() -> Result<(), E>,
+) -> Result<(), E> {
+    ready?;
+    if let Some(name) = launch_badge {
+        record(name);
+    }
+    unmount()
+}
+
 /// Preserve the system-exit API for callers that do not launch applications.
 pub fn run_exit_cleanup<E>(
     cleanup: impl FnMut(ExitCleanupStep) -> Result<(), E>,
@@ -284,6 +300,62 @@ mod tests {
                 ExitCleanupStep::Controllers,
             ]
         );
+    }
+
+    #[test]
+    fn launch_badge_waits_for_receiver_and_storage_readiness() {
+        use core::cell::Cell;
+        for (receiver, ready, name) in [
+            (Err(-7), Ok(()), Some("Original.App")),
+            (Ok(()), Err(-8), Some("Original.App")),
+            (Ok(()), Ok(()), None),
+            (Ok(()), Ok(()), Some("Original.App")),
+        ] {
+            let stopped = Cell::new(false);
+            let unmounted = Cell::new(false);
+            let recorded = Cell::new(false);
+            let result = run_handoff_cleanup(Handoff::Application, |step| match step {
+                ExitCleanupStep::NetworkReceiver => {
+                    receiver?;
+                    stopped.set(true);
+                    Ok(())
+                }
+                ExitCleanupStep::Storage => finish_mounted_storage(
+                    ready,
+                    name,
+                    |original| {
+                        assert!(stopped.get());
+                        assert!(!unmounted.get());
+                        assert_eq!(Some(original), name);
+                        assert!(!recorded.replace(true));
+                    },
+                    || {
+                        assert_eq!(recorded.get(), name.is_some());
+                        unmounted.set(true);
+                        Ok(())
+                    },
+                ),
+                ExitCleanupStep::Disc | ExitCleanupStep::Controllers => {
+                    assert!(unmounted.get());
+                    Ok(())
+                }
+            });
+            let expected = receiver
+                .map_err(|e| (ExitCleanupStep::NetworkReceiver, e))
+                .and_then(|_| ready.map_err(|e| (ExitCleanupStep::Storage, e)));
+            assert_eq!(result, expected);
+            assert_eq!(unmounted.get(), expected.is_ok());
+            assert_eq!(recorded.get(), expected.is_ok() && name.is_some());
+        }
+    }
+
+    #[test]
+    fn launch_badge_does_not_retry_or_hide_a_later_unmount_failure() {
+        let mut writes = 0;
+        let result =
+            finish_mounted_storage(Ok(()), Some("Original.App"), |_| writes += 1, || Err(-9));
+        assert_eq!(result, Err(-9));
+        assert_eq!(writes, 1);
     }
 
     #[test]

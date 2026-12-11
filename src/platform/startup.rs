@@ -2566,13 +2566,26 @@ impl WiiStartup {
 
     /// Unmount the selected volume before the one-way executable handoff.
     pub fn unmount_storage(&mut self) -> Result<(), StartupError> {
-        if self.executable_load_pending() {
-            return Err(StartupError::ExecutableLoadPending);
-        }
-        if self.storage_scan_pending() || self.device_probe_pending() || self.icon_load_pending() {
-            return Err(StartupError::StorageScanPending);
-        }
-        FatStorage::shutdown_all().map_err(StartupError::Storage)?;
+        self.unmount_storage_for_handoff(None)
+    }
+
+    pub fn unmount_storage_for_handoff(
+        &mut self,
+        launch_badge: Option<&str>,
+    ) -> Result<(), StartupError> {
+        let ready = if self.executable_load_pending() {
+            Err(StartupError::ExecutableLoadPending)
+        } else if self.storage_scan_pending() || self.device_probe_pending() || self.icon_load_pending() {
+            Err(StartupError::StorageScanPending)
+        } else {
+            Ok(())
+        };
+        super::lifecycle::finish_mounted_storage(
+            ready,
+            launch_badge,
+            |name| self.record_badge_launch(name),
+            || FatStorage::shutdown_all().map_err(StartupError::Storage),
+        )?;
         self.storage = None;
         self.volume = None;
         Ok(())

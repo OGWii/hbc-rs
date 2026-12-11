@@ -2177,6 +2177,7 @@ fn run_hbc(
                     if let Err(error) = prepare_services_for_handoff(
                         &mut startup,
                         hbc_rs::platform::lifecycle::Handoff::Application,
+                        None,
                     ) {
                         startup.runtime_mut().show_notice_with_kind(
                             &format!("{error}. BootMii launch stopped."),
@@ -2701,6 +2702,7 @@ impl core::fmt::Display for HandoffCleanupError {
 fn prepare_services_for_handoff(
     startup: &mut hbc_rs::platform::startup::WiiStartup,
     handoff: hbc_rs::platform::lifecycle::Handoff,
+    launch_badge: Option<&str>,
 ) -> Result<(), HandoffCleanupError> {
     use hbc_rs::platform::lifecycle::{ExitCleanupStep, run_handoff_cleanup};
     use hbc_rs::platform::{input, usb_startup};
@@ -2722,7 +2724,7 @@ fn prepare_services_for_handoff(
         ogc_system::report(format_args!("HBC: {handoff:?} cleanup: {step:?}\n"));
         match step {
             ExitCleanupStep::Storage => startup
-                .unmount_storage()
+                .unmount_storage_for_handoff(launch_badge)
                 .map_err(HandoffCleanupError::Storage),
             ExitCleanupStep::Disc => shutdown_disc_services().map_err(HandoffCleanupError::Disc),
             ExitCleanupStep::NetworkReceiver => match handoff {
@@ -2820,14 +2822,13 @@ fn transfer_executable(
         }
         return Err(message);
     }
-    if let Some(name) = badge_launch {
-        startup.record_badge_launch(&name);
-    }
     // Reborn publishes the accepted executable before it stops the listener.
     let upload_sequence = remote.then(wiiload::record_upload_launch);
-    if let Err(error) =
-        prepare_services_for_handoff(startup, hbc_rs::platform::lifecycle::Handoff::Application)
-    {
+    if let Err(error) = prepare_services_for_handoff(
+        startup,
+        hbc_rs::platform::lifecycle::Handoff::Application,
+        badge_launch.as_deref(),
+    ) {
         let message = format!("{error}. Application launch stopped.");
         ogc_system::report(format_args!("HBC: app handoff refused: {error}\n"));
         if let Some(sequence) = upload_sequence {
@@ -2858,7 +2859,7 @@ fn exit_to_system(
 ) -> Result<(), String> {
     prepare_settings_for_exit(startup)
         .map_err(|error| format!("Could not save settings. System exit stopped: {error:?}."))?;
-    prepare_services_for_handoff(startup, hbc_rs::platform::lifecycle::Handoff::SystemExit)
+    prepare_services_for_handoff(startup, hbc_rs::platform::lifecycle::Handoff::SystemExit, None)
         .map_err(|error| format!("{error}. System exit stopped."))?;
     fade_out_if_visible(video, "exit");
     hbc_rs::platform::video::shutdown();
