@@ -855,7 +855,7 @@ fn run_hbc(
             startup
                 .runtime_mut()
                 .set_wiiload_install_progress(hbc_rs::wiiload::progress_percent(completed, total));
-        } else if startup.runtime().controller().screen == hbc_rs::app::Screen::WiiloadReceiving {
+        } else {
             startup.runtime_mut().finish_wiiload_receiving();
         }
         if let Some(completion) = startup.poll_received_zip_install() {

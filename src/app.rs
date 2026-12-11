@@ -584,9 +584,7 @@ impl AppController {
     }
 
     pub fn finish_wiiload_receiving(&mut self) {
-        if self.screen == Screen::WiiloadReceiving {
-            self.screen = Screen::Browser;
-        }
+        self.finish_operation(Screen::WiiloadReceiving);
     }
 
     pub fn set_wiiload_install_progress(&mut self, percent: u8) {
@@ -619,17 +617,19 @@ impl AppController {
         }
     }
 
-    pub fn finish_executable_loading(&mut self) {
+    fn finish_operation(&mut self, operation: Screen) {
         let screen = self.screen_under_notice();
-        if *screen == Screen::ExecutableLoading {
+        if *screen == operation {
             *screen = Screen::Browser;
         }
     }
 
+    pub fn finish_executable_loading(&mut self) {
+        self.finish_operation(Screen::ExecutableLoading);
+    }
+
     pub fn finish_wiiload_installing(&mut self) {
-        if self.screen == Screen::WiiloadInstalling {
-            self.screen = Screen::Browser;
-        }
+        self.finish_operation(Screen::WiiloadInstalling);
     }
 
     pub fn detail_description_scroll(&self) -> usize {
@@ -3068,6 +3068,28 @@ mod tests {
             controller.handle_pointer(Some(PointerTarget::WiiloadChoice { yes: false }), true, &[]),
             Action::RejectWiiloadZip
         );
+    }
+
+    #[test]
+    fn wiiload_ui_completed_work_does_not_resume_after_a_notice() {
+        for installing in [true, false] {
+            let mut controller = AppController::new();
+            if installing {
+                controller.show_wiiload_installing();
+            } else {
+                controller.show_wiiload_receiving();
+            }
+            controller.show_notice("Controller warning".into());
+            if installing {
+                controller.finish_wiiload_installing();
+            } else {
+                controller.finish_wiiload_receiving();
+            }
+            assert_eq!(controller.notice(), Some("Controller warning"));
+            controller.show_notice("Completed".into());
+            assert_eq!(controller.handle(Input::Back, &[]), Action::None);
+            assert_eq!(controller.screen, Screen::Browser);
+        }
     }
 
     #[test]
