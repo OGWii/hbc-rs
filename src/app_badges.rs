@@ -58,6 +58,9 @@ impl History {
             let Some((name, stamps)) = line.split_once('\t') else {
                 continue;
             };
+            // Backslash is forbidden in folder names. Only the leading
+            // comment marker has an escape, leaving all legacy rows intact.
+            let name = if name.starts_with("\\#") { &name[1..] } else { name };
             if !valid_name(name) || history.find(name).is_some() {
                 continue;
             }
@@ -99,6 +102,9 @@ impl History {
     pub(crate) fn encode(&self) -> String {
         let mut out = String::from("# HBC app badges: recorded at last launch\n");
         for record in &self.0 {
+            if record.name.starts_with('#') {
+                out.push('\\');
+            }
             let _ = write!(out, "{}\t", record.name);
             for (i, stamp) in record.stamp.iter().enumerate() {
                 if i != 0 {
@@ -336,6 +342,25 @@ pub(crate) fn stamp_path(name: &str, file: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hash_prefixed_folders_round_trip_without_reinterpreting_comments() {
+        let old = b"# comment\r\n#Disabled\tboot.dol=7@314 boot.elf=- meta.xml=- icon.png=-\r\nDemo\tboot.dol=7@314 boot.elf=- meta.xml=- icon.png=-\r\n";
+        let mut history = History::decode(old).unwrap();
+        assert!(!history.has_run("#Disabled"));
+        let stamp = history.0[history.find("Demo").unwrap()].stamp;
+        let longest = format!("#{}", "é".repeat(127));
+        for name in ["#Demo", "#", "# Demo", &longest] {
+            assert!(history.record_run(name, stamp));
+        }
+        let encoded = history.encode();
+        assert!(encoded.contains("\nDemo\tboot.dol=7@314 boot.elf=- meta.xml=- icon.png=-\n"));
+        let mut restored = History::decode(encoded.as_bytes()).unwrap();
+        for name in ["#Demo", "#", "# Demo", &longest, "Demo"] {
+            assert_eq!(restored.classify(name, Some(stamp)), None, "{name}");
+        }
+        assert_eq!(restored.encode(), encoded);
+    }
 
     #[test]
     fn reborn_rows_and_badge_lifecycle() {
