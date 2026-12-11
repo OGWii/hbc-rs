@@ -321,8 +321,8 @@ pub struct AppController {
     preferred_device: i32,
     active_device: Option<i32>,
     device_available: [Option<bool>; crate::platform::storage::DEVICE_COUNT],
-    pending_device: i32,
-    device_reselected: bool,
+    // Only an explicit choice may replace the saved preference.
+    pending_device: Option<i32>,
     pending_sort: SortOrder,
     options_focus: usize,
     app_badges_enabled: bool,
@@ -752,6 +752,10 @@ impl AppController {
         self.ignore_pointer_once = true;
     }
 
+    pub(crate) fn take_pointer_suppression(&mut self) -> bool {
+        core::mem::take(&mut self.ignore_pointer_once)
+    }
+
     fn dismiss_notice(&mut self) {
         self.notice = None;
         self.screen = self.notice_return_screen;
@@ -1025,8 +1029,17 @@ impl AppController {
         self.pointer_target
     }
 
+    /// The logical target for Options, including an automatic fallback mount.
     pub fn pending_device(&self) -> i32 {
         self.pending_device
+            .or(self.active_device)
+            .filter(|&device| {
+                crate::platform::storage::Volume::from_settings_index(device).is_some()
+            })
+            .unwrap_or_else(|| {
+                self.preferred_device
+                    .clamp(0, crate::platform::storage::DEVICE_COUNT as i32 - 1)
+            })
     }
 
     pub fn pending_sort(&self) -> SortOrder {
@@ -1057,6 +1070,13 @@ impl AppController {
         availability: [bool; crate::platform::storage::DEVICE_COUNT],
     ) {
         self.device_available = availability.map(Some);
+        // A later insertion must require a fresh choice, even at the same port.
+        if self
+            .pending_device
+            .is_some_and(|device| !self.option_enabled(device as usize))
+        {
+            self.pending_device = None;
+        }
     }
 
     pub(crate) fn menu_items(&self) -> impl Iterator<Item = MainMenuItem> + use<> {
@@ -1370,7 +1390,7 @@ impl AppController {
         catalog: impl Into<CatalogView<'a>>,
     ) -> Action {
         let catalog = catalog.into();
-        if core::mem::replace(&mut self.ignore_pointer_once, false) {
+        if self.take_pointer_suppression() {
             return Action::None;
         }
         self.pointer_target = target;
@@ -1618,18 +1638,7 @@ impl AppController {
                 Action::None
             }
             Input::OpenOptions => {
-                self.device_reselected = false;
-                self.pending_device = match self.active_device {
-                    Some(device)
-                        if crate::platform::storage::Volume::from_settings_index(device)
-                            .is_some() =>
-                    {
-                        device
-                    }
-                    _ => self
-                        .preferred_device
-                        .clamp(0, crate::platform::storage::DEVICE_COUNT as i32 - 1),
-                };
+                self.pending_device = None;
                 self.pending_sort = self.sort;
                 self.pending_app_badges = self.app_badges_enabled;
                 self.pending_edge_paging = self.edge_paging;
@@ -1758,8 +1767,7 @@ impl AppController {
 
     fn activate_option(&mut self, index: usize, catalog: CatalogView<'_>) -> Action {
         if index < crate::platform::storage::DEVICE_COUNT {
-            self.pending_device = index as i32;
-            self.device_reselected = true;
+            self.pending_device = Some(index as i32);
             return Action::None;
         }
         match index {
@@ -1787,7 +1795,9 @@ impl AppController {
                 self.edge_paging = self.pending_edge_paging;
                 let badges_changed = self.app_badges_enabled != self.pending_app_badges;
                 self.app_badges_enabled = self.pending_app_badges;
-                self.preferred_device = self.pending_device;
+                if let Some(device) = self.pending_device {
+                    self.preferred_device = device;
+                }
                 self.sort = self.pending_sort;
                 self.filter = match self.pending_sort {
                     SortOrder::Name | SortOrder::Custom => Filter::All,
@@ -1796,7 +1806,7 @@ impl AppController {
                 self.reconcile_selection(catalog);
                 self.screen = Screen::Browser;
                 Action::ApplyOptions {
-                    reselect_device: self.device_reselected || badges_changed,
+                    reselect_device: self.pending_device.is_some() || badges_changed,
                 }
             }
             OPTION_BACK => {
@@ -3596,6 +3606,42 @@ mod tests {
         assert!(!controller.option_enabled(1));
         controller.handle(Input::Up, &[]);
         assert_ne!(controller.options_focus(), 1);
+    }
+
+    #[test]
+    fn options_device_refresh_cancels_stale_selection_without_changing_saved_preference() {
+        let mut controller = AppController::new();
+        // Auto device preference, with USB 1 actually mounted.
+        controller.set_preferred_device(-1);
+        controller.set_active_device(Some(1));
+        controller.set_device_availability([true, true, false, false, true]);
+        controller.handle(Input::OpenOptions, &[]);
+        controller.handle_pointer(Some(PointerTarget::Option(4)), true, &[]);
+        assert_eq!(controller.pending_device(), 4);
+        controller.set_device_availability([true, true, false, false, false]);
+        assert_eq!(controller.pending_device(), 1);
+        // Reinsertion must not silently restore a canceled choice.
+        controller.set_device_availability([true, true, false, false, true]);
+        controller.handle_pointer(Some(PointerTarget::Option(OPTION_SORT_DATE)), true, &[]);
+        assert_eq!(
+            controller.handle_pointer(Some(PointerTarget::Option(OPTION_OK)), true, &[]),
+            Action::ApplyOptions {
+                reselect_device: false
+            }
+        );
+        assert_eq!(controller.preferred_device(), -1);
+        assert_eq!(controller.pending_device(), 1);
+        assert_eq!(controller.sort, SortOrder::ReleaseDate);
+
+        controller.handle(Input::OpenOptions, &[]);
+        controller.handle_pointer(Some(PointerTarget::Option(4)), true, &[]);
+        assert_eq!(
+            controller.handle_pointer(Some(PointerTarget::Option(OPTION_OK)), true, &[]),
+            Action::ApplyOptions {
+                reselect_device: true
+            }
+        );
+        assert_eq!(controller.preferred_device(), 4);
     }
 
     #[test]

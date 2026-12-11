@@ -2127,7 +2127,9 @@ fn run_hbc(
                 continue;
             }
             if let hbc_rs::app::Action::ApplyOptions { reselect_device } = action {
-                let device = startup.runtime().settings().current().device;
+                // A sort-only change keeps the actual mount, even when that
+                // mount is a temporary fallback for a saved preference.
+                let device = startup.runtime().controller().pending_device();
                 pending_options = (!(options_may_reselect_storage(
                     queued_executable.is_some(),
                     startup.executable_load_pending(),

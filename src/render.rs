@@ -2301,6 +2301,7 @@ pub fn browser_frame_with_storage_scan<'a>(
             frame.text(299.0, 60.0, tr("Options"), 1.0, text_color, 24);
             frame.set_text_style(theme_text_style(theme, "label", text_color));
             frame.text(92.0, 80.0, tr("Device:"), 1.0, text_color, 32);
+            let pending = controller.pending_device();
             for (index, x, y, label) in [
                 (0, 112.0, 96.0, tr("SD card")),
                 (1, 256.0, 96.0, tr("USB 1")),
@@ -2310,22 +2311,29 @@ pub fn browser_frame_with_storage_scan<'a>(
             ]
             .into_iter()
             {
-                let available = controller.device_available(index) == Some(true);
-                let color = if controller.pending_device() == index as i32 {
-                    ACCENT
-                } else if available {
-                    text_color
+                let available = controller.option_enabled(index);
+                let status_color = if !available {
+                    Some(MUTED)
+                } else if pending == index as i32 {
+                    Some(ACCENT)
                 } else {
-                    MUTED
+                    None
                 };
+                let label_index = frame.text_runs.len();
                 let bounds = frame.button(
                     x,
                     y,
                     ButtonSize::Tiny,
-                    controller.options_focus() == index,
+                    available && controller.options_focus() == index,
                     label,
-                    color,
+                    status_color.unwrap_or(text_color),
                 );
+                // Button font styles otherwise mask the device state color.
+                if let Some(color) = status_color
+                    && let Some(run) = frame.text_runs.get_mut(label_index)
+                {
+                    run.color = color;
+                }
                 if available {
                     frame.hit_target(PointerTarget::Option(index), bounds);
                 }
@@ -4699,6 +4707,38 @@ mod tests {
         assert!(line_ys.contains(&20.0));
         assert!(line_ys.contains(&29.0));
         assert!(line_ys.iter().all(|y| *y < 36.0));
+    }
+
+    #[test]
+    fn options_device_refresh_removes_unavailable_highlight_and_target() {
+        let mut controller = AppController::new();
+        controller.set_active_device(Some(1));
+        controller.set_device_availability([true, true, false, false, false]);
+        controller.handle(crate::app::Input::OpenOptions, &[]);
+        controller.handle_pointer(Some(PointerTarget::Option(1)), true, &[]);
+        controller.set_device_availability([true, false, false, false, false]);
+        let frame = browser_frame(&controller, &[]);
+        assert_eq!(frame.hit_test(310.0, 120.0), None);
+        assert!(frame.commands.iter().any(|command| matches!(
+            command,
+            FrameCommand::ThemeArt {
+                art: ThemeArt::Button(ButtonSize::Tiny),
+                bounds,
+                focused: false,
+                ..
+            } if *bounds == rect(256, 96, 132, 48)
+        )));
+        let usb_color = |frame: &Frame| {
+            frame
+                .text_runs
+                .iter()
+                .find(|run| run.value == "USB 1")
+                .unwrap()
+                .color
+        };
+        assert_eq!(usb_color(&frame), MUTED);
+        controller.set_device_availability([true, true, false, false, false]);
+        assert_eq!(usb_color(&browser_frame(&controller, &[])), ACCENT);
     }
 
     #[test]

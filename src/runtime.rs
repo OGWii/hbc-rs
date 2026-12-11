@@ -691,6 +691,11 @@ impl AppRuntime {
                 && (self.controller.page_start() != page_before
                     || self.controller.browser_layout() != layout_before))
         {
+            if screen_before == Screen::Notice {
+                // We already skipped this frame's pointer. Do not carry the
+                // split-input dismissal guard into the next frame.
+                self.controller.take_pointer_suppression();
+            }
             return actions;
         }
         actions.extend(self.update_pointer_frame(target, pointer_y, pointer_pressed, pointer_held));
@@ -1169,6 +1174,69 @@ mod tests {
         );
 
         assert_eq!(runtime.controller().screen, crate::app::Screen::Browser);
+    }
+
+    #[test]
+    fn timed_notice_allows_the_first_click_after_timeout_or_button_dismissal() {
+        for button in [None, Some(Input::Back)] {
+            let mut runtime = AppRuntime::new(vec![app("one")]);
+            runtime.show_notice_with_kind("Theme warning", crate::app::NoticeKind::Warning);
+            if button.is_none() {
+                for _ in 0..299 {
+                    runtime.update_frame_with_pointer(
+                        &mut InputFrame::default(),
+                        None,
+                        None,
+                        false,
+                        false,
+                    );
+                }
+            }
+            assert_eq!(runtime.controller().screen, Screen::Notice);
+            hover_frame(&mut runtime, 200, 95, button, false);
+            assert_eq!(runtime.controller().screen, Screen::Browser);
+            hover_frame(&mut runtime, 200, 95, Some(Input::Confirm), true);
+            assert_eq!(
+                runtime.controller().screen,
+                Screen::AppDetails,
+                "{button:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn timed_notice_does_not_pass_a_simultaneous_click_to_the_browser() {
+        let mut runtime = AppRuntime::new(vec![app("one")]);
+        runtime.show_notice_with_kind("Storage error", crate::app::NoticeKind::Error);
+        let mut frame = InputFrame {
+            pressed: vec![Input::Back, Input::Confirm],
+            ..InputFrame::default()
+        };
+        runtime.update_frame_with_pointer(
+            &mut frame,
+            Some(PointerTarget::App(0)),
+            Some(95),
+            true,
+            true,
+        );
+        assert_eq!(runtime.controller().screen, Screen::Browser);
+        assert_eq!(runtime.controller().pointer_target(), None);
+        hover_frame(&mut runtime, 200, 95, Some(Input::Confirm), true);
+        assert_eq!(runtime.controller().screen, Screen::AppDetails);
+    }
+
+    #[test]
+    fn timed_notice_split_input_still_consumes_the_dismissal_frame_pointer() {
+        let mut runtime = AppRuntime::new(vec![app("one")]);
+        runtime.show_notice_with_kind("Storage error", crate::app::NoticeKind::Error);
+        runtime.update(&InputFrame {
+            pressed: vec![Input::Back],
+            ..InputFrame::default()
+        });
+        runtime.update_pointer(Some(PointerTarget::App(0)), true);
+        assert_eq!(runtime.controller().screen, Screen::Browser);
+        runtime.update_pointer(Some(PointerTarget::App(0)), true);
+        assert_eq!(runtime.controller().screen, Screen::AppDetails);
     }
 
     #[test]
