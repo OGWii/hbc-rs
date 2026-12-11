@@ -1196,6 +1196,10 @@ impl FatStorage {
         let plan = crate::management::plan_app_deletion(directory)
             .map_err(|_| StorageError::InvalidPath)?;
         let path = alloc::format!("apps/{}", plan.directory);
+        #[cfg(not(feature = "exfat-sd-geometry-trace"))]
+        if self.exfat {
+            return ogc_blockfs::remove_directory_tree(&path).map_err(StorageError::Exfat);
+        }
         self.remove_directory_tree(&path)
     }
 

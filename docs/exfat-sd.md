@@ -26,10 +26,20 @@ image unchanged. Repeat with the same child and no `--sd-source` or
 
 The exFAT Shot preview tries the SDK writer for new BMP and PNG
 screenshots without a build flag. The geometry diagnostic remains
-read-only. The preview does not
-enable writes through app installation, deletion, or Wiiload file management.
-The HOME Shot requires an existing `screenshots` directory. The SDK does
-not create directories or remove incomplete files yet.
+read-only. The preview does not enable writes through app installation
+or Wiiload file management. The HOME Shot requires an existing
+`screenshots` directory. The SDK does not create directories or remove
+incomplete screenshots.
+
+The confirmed menu action can remove an app directory and its contents
+on a writable exFAT volume. Before changing the disk, the SDK checks
+the directory tree and rejects overlapping allocations, unsupported
+entries, read-only targets, and outstanding file or directory handles.
+It marks the volume dirty, removes children before their directories,
+and marks each entry unused before returning its clusters to the free
+bitmap. A failed write may leave part of the tree deleted and the
+volume dirty. Do not retry on a dirty mount; check the card outside
+HBC. Test on a backed-up spare card before using important media.
 
 Writes require a supported sector-zero or primary MBR volume and a capacity
 reported by the SD driver. If capacity is unavailable, or the layout or volume

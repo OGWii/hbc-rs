@@ -2115,9 +2115,16 @@ impl WiiStartup {
             .as_deref()
             .ok_or(StartupError::NoSelection)?;
         let storage = self.storage.as_ref().ok_or(StartupError::NoStorage)?;
-        storage
-            .remove_app_folder(directory)
-            .map_err(StartupError::Storage)?;
+        let exfat = storage.is_read_only();
+        if let Err(error) = storage.remove_app_folder(directory) {
+            if exfat {
+                // A failed write may already have removed some catalog entries.
+                if let Err(rescan) = self.rescan_mounted_catalog() {
+                    ogc_system::report(format_args!("HBC: catalog refresh after delete failed: {rescan:?}\n"));
+                }
+            }
+            return Err(StartupError::Storage(error));
+        }
         let catalog = self
             .runtime
             .catalog()
