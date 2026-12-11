@@ -16,6 +16,11 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(client.packet(0,7), b"HBCQ\x01\0\0\0\0\0\0\x07\0\0\0\0")
         with self.assertRaises(ValueError): client.packet(1,0)
 
+    def test_switch_idle_argument_has_fixed_wire_bytes(self):
+        self.assertEqual(client.packet(15,7,300), b"HBCC\x01\x0f\0\0\0\0\0\x07\0\0\x01\x2c")
+        with self.assertRaises(ValueError): client.packet(15,7,301)
+        with self.assertRaises(ValueError): client.packet(1,7,300)
+
     def peer(self, response, raises=False):
         received = bytearray()
         errors = []
