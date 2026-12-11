@@ -848,13 +848,10 @@ fn run_hbc(
             && queued_executable.is_none()
             && !startup.executable_load_pending()
         {
-            if startup.runtime().controller().screen != hbc_rs::app::Screen::WiiloadReceiving {
-                startup.runtime_mut().show_wiiload_receiving();
-            }
             let (completed, total) = hbc_rs::platform::wiiload::receive_progress();
             startup
                 .runtime_mut()
-                .set_wiiload_install_progress(hbc_rs::wiiload::progress_percent(completed, total));
+                .show_wiiload_receiving_at(hbc_rs::wiiload::progress_percent(completed, total));
         } else {
             startup.runtime_mut().finish_wiiload_receiving();
         }
@@ -891,7 +888,7 @@ fn run_hbc(
                     );
                 }
             }
-            startup.runtime_mut().show_notice_with_kind(&message, kind);
+            startup.runtime_mut().show_wiiload_result(&message, kind);
         }
         if let Some(progress) = startup.received_zip_install_progress() {
             startup.runtime_mut().set_wiiload_install_progress(progress);
@@ -936,6 +933,7 @@ fn run_hbc(
             && pending_zip.is_none()
             && !startup.executable_load_pending()
             && !startup.received_zip_install_pending()
+            && startup.runtime().controller().can_present_upload()
             && let Some(upload) = hbc_rs::platform::wiiload::take_payload()
         {
             let hbc_rs::platform::wiiload::ReceivedUpload { payload, metadata } = upload;
@@ -2773,7 +2771,7 @@ fn start_wiiload_install(
             hbc_rs::platform::wiiload::record_upload_result("error", Some("extract"), message);
             startup
                 .runtime_mut()
-                .show_notice_with_kind(message, hbc_rs::app::NoticeKind::Error);
+                .show_wiiload_result(message, hbc_rs::app::NoticeKind::Error);
             None
         }
     }

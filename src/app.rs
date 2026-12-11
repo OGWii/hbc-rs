@@ -311,6 +311,7 @@ pub struct AppController {
     operation_progress: u8,
     notice: Option<String>,
     notice_kind: NoticeKind,
+    notice_is_upload_result: bool,
     notice_idle_ticks: u16,
     ignore_pointer_once: bool,
     notice_scroll: usize,
@@ -573,9 +574,29 @@ impl AppController {
         self.screen = Screen::WiiloadInstalling;
     }
 
+    // The receiver can process a second upload while the first owns the UI.
+    // Keep the next payload in its slot until the decision or result is closed.
+    pub fn can_present_upload(&self) -> bool {
+        let screen = if self.screen == Screen::Notice {
+            if self.notice_is_upload_result {
+                return false;
+            }
+            self.notice_return_screen
+        } else {
+            self.screen
+        };
+        !matches!(screen, Screen::WiiloadConfirm | Screen::WiiloadInstalling)
+    }
+
     pub fn show_wiiload_receiving(&mut self) {
-        self.operation_progress = 0;
-        self.screen = Screen::WiiloadReceiving;
+        self.show_wiiload_receiving_at(0);
+    }
+
+    pub(crate) fn show_wiiload_receiving_at(&mut self, percent: u8) {
+        if self.can_present_upload() {
+            self.screen = Screen::WiiloadReceiving;
+            self.set_operation_progress(percent);
+        }
     }
 
     pub fn show_executable_loading(&mut self) {
@@ -747,7 +768,7 @@ impl AppController {
         }
     }
 
-    /// Close warning and error notices after five seconds without input.
+    /// Close warnings, errors, and Wiiload results after five seconds without input.
     pub fn tick_timed_notice(&mut self) {
         if !self.timed_notice_active() {
             return;
@@ -769,6 +790,7 @@ impl AppController {
 
     fn dismiss_notice(&mut self) {
         self.notice = None;
+        self.notice_is_upload_result = false;
         self.screen = self.notice_return_screen;
         self.notice_idle_ticks = 0;
     }
@@ -801,7 +823,8 @@ impl AppController {
 
     pub fn timed_notice_active(&self) -> bool {
         self.screen == Screen::Notice
-            && matches!(self.notice_kind, NoticeKind::Warning | NoticeKind::Error)
+            && (self.notice_is_upload_result
+                || matches!(self.notice_kind, NoticeKind::Warning | NoticeKind::Error))
     }
 
     pub fn notice_scroll(&self) -> usize {
@@ -838,7 +861,13 @@ impl AppController {
         self.show_notice_with_kind(message, NoticeKind::Generic);
     }
 
+    pub(crate) fn show_wiiload_result(&mut self, message: String, kind: NoticeKind) {
+        self.show_notice_with_kind(message, kind);
+        self.notice_is_upload_result = true;
+    }
+
     pub fn show_notice_with_kind(&mut self, message: String, kind: NoticeKind) {
+        self.notice_is_upload_result = false;
         if self.screen != Screen::Notice {
             // An interruption must not restore a previously armed Yes.
             self.delete_confirmation_yes = false;
@@ -3090,6 +3119,76 @@ mod tests {
             assert_eq!(controller.handle(Input::Back, &[]), Action::None);
             assert_eq!(controller.screen, Screen::Browser);
         }
+    }
+
+    #[test]
+    fn wiiload_ui_second_receive_preserves_confirmation_and_deadline() {
+        let mut controller = AppController::new();
+        controller.request_timed_wiiload_zip_confirmation(100);
+        controller.show_wiiload_receiving();
+        controller.update_wiiload_confirmation_timer(900, false);
+        controller.finish_wiiload_receiving();
+        assert_eq!(controller.screen, Screen::WiiloadConfirm);
+        assert_eq!(
+            controller.update_wiiload_confirmation_timer(10_100, false),
+            Action::RejectWiiloadZip
+        );
+        assert_eq!(
+            controller.update_wiiload_confirmation_timer(10_101, false),
+            Action::None
+        );
+        controller.show_wiiload_receiving();
+        assert_eq!(controller.screen, Screen::WiiloadReceiving);
+    }
+
+    #[test]
+    fn wiiload_ui_install_success_does_not_starve_the_next_upload() {
+        let mut controller = AppController::new();
+        controller.show_wiiload_result("Completed".into(), NoticeKind::Information);
+        for _ in 0..299 {
+            controller.show_wiiload_receiving_at(94);
+            controller.tick_timed_notice();
+        }
+        assert_eq!(controller.screen, Screen::Notice);
+        assert!(!controller.can_present_upload());
+        controller.tick_timed_notice();
+        assert_eq!(controller.screen, Screen::Browser);
+        assert!(controller.can_present_upload());
+        controller.show_notice_with_kind("Ordinary notice".into(), NoticeKind::Information);
+        assert!(!controller.timed_notice_active());
+    }
+
+    #[test]
+    fn wiiload_ui_second_receive_does_not_replace_a_pending_install() {
+        let mut controller = AppController::new();
+        controller.request_timed_wiiload_zip_confirmation(100);
+        controller.handle(Input::Right, &[]);
+        controller.show_notice("Controller warning".into());
+        controller.show_wiiload_receiving();
+        assert_eq!(controller.screen, Screen::Notice);
+        controller.handle(Input::Back, &[]);
+        assert_eq!(controller.screen, Screen::WiiloadConfirm);
+        controller.handle(Input::Right, &[]);
+        assert_eq!(
+            controller.handle(Input::Confirm, &[]),
+            Action::AcceptWiiloadZip
+        );
+        controller.show_wiiload_installing();
+        controller.set_wiiload_install_progress(47);
+        controller.show_wiiload_receiving_at(84);
+        assert_eq!(controller.screen, Screen::WiiloadInstalling);
+        assert_eq!(controller.operation_progress(), 47);
+        controller.finish_wiiload_installing();
+        controller.show_wiiload_result("Completed".into(), NoticeKind::Information);
+        assert!(!controller.can_present_upload());
+        controller.show_wiiload_receiving_at(93);
+        assert_eq!(controller.notice(), Some("Completed"));
+        assert_eq!(controller.screen, Screen::Notice);
+        controller.handle(Input::Back, &[]);
+        assert!(controller.can_present_upload());
+        controller.show_wiiload_receiving_at(94);
+        assert_eq!(controller.screen, Screen::WiiloadReceiving);
+        assert_eq!(controller.operation_progress(), 94);
     }
 
     #[test]

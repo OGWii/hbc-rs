@@ -114,6 +114,14 @@ impl AppRuntime {
         self.controller.show_wiiload_receiving();
     }
 
+    pub fn show_wiiload_receiving_at(&mut self, percent: u8) {
+        self.controller.show_wiiload_receiving_at(percent);
+    }
+
+    pub fn show_wiiload_result(&mut self, message: &str, kind: NoticeKind) {
+        self.controller.show_wiiload_result(String::from(message), kind);
+    }
+
     pub fn show_executable_loading(&mut self) {
         self.controller.show_executable_loading();
     }
