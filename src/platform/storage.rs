@@ -514,6 +514,8 @@ pub enum StorageError {
     ScreenshotLimit,
     ScreenshotDimensions,
     ExfatScreenshotDirectoryMissing,
+    ExfatScreenshotLookup(ogc_blockfs::Error),
+    ExfatScreenshotCreate(ogc_blockfs::Error),
     ExfatScreenshotIncomplete(ogc_blockfs::Error),
     ScreenshotCleanup {
         operation: ogc_fat::FatError,
@@ -942,7 +944,13 @@ impl FatStorage {
         buffer.resize(SCREENSHOT_WRITE_CHUNK_BYTES, 0);
         self.require_screenshot_writable()?;
         if self.exfat {
-            if !self.path_is_directory(SHOT_DIRECTORY)? {
+            let is_directory = self.path_is_directory(SHOT_DIRECTORY).map_err(|error| {
+                match error {
+                    StorageError::Exfat(error) => StorageError::ExfatScreenshotLookup(error),
+                    other => other,
+                }
+            })?;
+            if !is_directory {
                 return Err(StorageError::ExfatScreenshotDirectoryMissing);
             }
         } else {
@@ -999,7 +1007,7 @@ impl FatStorage {
             let mut file = match ogc_blockfs::create_file(path) {
                 Ok(file) => StorageFile::Exfat(file),
                 Err(ogc_blockfs::Error::Exfat(ogc_exfat::Error::AlreadyExists)) => return Ok(false),
-                Err(error) => return Err(StorageError::Exfat(error)),
+                Err(error) => return Err(StorageError::ExfatScreenshotCreate(error)),
             };
             // The SDK cannot unlink yet. Surface a partial capture rather than
             // retrying a dirty filesystem or implying that cleanup succeeded.

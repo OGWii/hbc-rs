@@ -4197,6 +4197,14 @@ fn run_home_overlay(
                                         ) => return format!("SD write failed (code {status}). Screenshot not saved."),
                                         StartupError::Storage(StorageError::ExfatScreenshotDirectoryMissing) =>
                                             "Create a screenshots folder on the exFAT SD card first.",
+                                        StartupError::Storage(StorageError::ExfatScreenshotCreate(
+                                            ogc_blockfs::Error::Exfat(error),
+                                        )) if error.is_sd_write_protected() =>
+                                            "The Wii sees the SD card as locked. Check its lock tab.",
+                                        StartupError::Storage(StorageError::ExfatScreenshotIncomplete(
+                                            ogc_blockfs::Error::Exfat(error),
+                                        )) if error.is_sd_write_protected() =>
+                                            "SD card locked. A partial screenshot may remain.",
                                         StartupError::Storage(StorageError::ExfatScreenshotIncomplete(_)) =>
                                             "exFAT write failed. A partial screenshot may remain.",
                                         StartupError::Storage(StorageError::ScreenshotLimit) =>
