@@ -10,6 +10,8 @@ use crate::{
     platform::input::{InputFrame, PointerPosition},
     settings::SettingsState,
 };
+#[cfg(any(target_arch = "powerpc", test))]
+use crate::platform::storage::Volume;
 use ogc_ui::KeyRepeat;
 
 /// A missing row in a bounded scan isn't evidence that the app was removed.
@@ -340,7 +342,24 @@ impl AppRuntime {
 
     pub fn set_preferred_device(&mut self, device: i32) {
         self.controller.set_preferred_device(device);
+        self.settings.current_mut().device = device;
         self.sync_settings();
+    }
+
+    /// Options exposes a requested device immediately. The settings copy is
+    /// authoritative for saves until that exact volume has scanned successfully.
+    #[cfg(any(target_arch = "powerpc", test))]
+    pub(crate) fn resolve_options_device(&mut self, requested: Volume, verified: Option<Volume>) {
+        if self.controller.preferred_device() != requested.settings_index() {
+            // A fallback used for a sort-only edit, or a superseded request.
+            return;
+        }
+        if verified == Some(requested) {
+            self.settings.current_mut().device = requested.settings_index();
+        } else {
+            self.controller
+                .set_preferred_device(self.settings.current().device);
+        }
     }
 
     /// The picker already updated the active avatar and its pending settings.
@@ -711,7 +730,6 @@ impl AppRuntime {
             crate::catalog::SortOrder::ReleaseDate => 1,
             crate::catalog::SortOrder::Custom => 2,
         };
-        current.device = self.controller.preferred_device();
         current.new_badges = self.controller.app_badges_enabled();
         current.edge_paging = self.controller.edge_paging();
         current.avatar_mii = self.controller.avatar_mii;
@@ -1416,6 +1434,54 @@ mod tests {
             crate::catalog::SortOrder::Custom
         );
         assert_eq!(restored.controller().filter, crate::catalog::Filter::All);
+    }
+
+    #[test]
+    fn options_device_changes_only_after_a_matching_successful_scan() {
+        use crate::app::{OPTION_OK, OPTION_SORT_DATE};
+        let mut runtime = AppRuntime::default();
+        runtime.load_settings(UserSettings::default());
+        runtime.set_active_device(Some(1));
+        runtime.set_device_availability([false, true, false, false, true]);
+        runtime.update(&InputFrame {
+            pressed: vec![Input::OpenOptions],
+            ..Default::default()
+        });
+        for index in [4, OPTION_SORT_DATE, OPTION_OK] {
+            runtime.update_pointer(Some(PointerTarget::Option(index)), true);
+        }
+        assert_eq!(runtime.controller().preferred_device(), 4);
+        assert_eq!(runtime.settings().current().device, -1);
+        for (verified, expected) in [
+            (None, -1),
+            (Some(Volume::Usb), -1),
+            (Some(Volume::Usb2), 4),
+        ] {
+            let mut resolved = runtime.clone();
+            resolved.resolve_options_device(Volume::Usb2, verified);
+            resolved.update(&InputFrame::default());
+            assert_eq!(resolved.controller().preferred_device(), expected);
+            let mut saved = None;
+            resolved
+                .save_settings_if_dirty(|settings| {
+                    saved = Some(settings.clone());
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+            let saved = saved.unwrap();
+            assert_eq!(saved.device, expected);
+            assert_eq!(saved.sort_order, 1);
+        }
+
+        // A successful badge-only rescan of a fallback is not a device change.
+        runtime.set_preferred_device(-1);
+        runtime.resolve_options_device(Volume::Usb, Some(Volume::Usb));
+        assert_eq!(runtime.settings().current().device, -1);
+
+        // A previous result cannot override a newer choice.
+        runtime.set_preferred_device(0);
+        runtime.resolve_options_device(Volume::Usb2, Some(Volume::Usb2));
+        assert_eq!(runtime.settings().current().device, 0);
     }
 
     #[test]

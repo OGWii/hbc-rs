@@ -1729,6 +1729,15 @@ impl WiiStartup {
         self.scan_devfile_gate = None;
 
         let requested_volume = self.scan_requested_volume.take();
+        if let Some(requested) = requested_volume {
+            let verified = result.volume.filter(|_| {
+                result.storage.is_some()
+                    && result.shutdown_error.is_none()
+                    && result.recovery_error.is_none()
+                    && result.scan_error.is_none()
+            });
+            self.runtime.resolve_options_device(requested, verified);
+        }
         if result.catalog_only {
             self.storage = result.storage;
             if let Some(error) = result.scan_error {
@@ -1822,9 +1831,6 @@ impl WiiStartup {
                 }
             }
         } else if requested_volume.is_some() && self.volume != requested_volume {
-            if let Some(active) = self.volume {
-                self.runtime.set_preferred_device(active.settings_index());
-            }
             self.runtime
                 .show_notice("The selected storage device is not available.");
         }
@@ -2079,14 +2085,31 @@ impl WiiStartup {
             return Err(StartupError::StorageScanPending);
         }
         let wanted = Volume::from_settings_index(preferred).unwrap_or(Volume::Sd);
-        if self.volume == Some(wanted) && self.storage.is_some() {
-            return if reselect_device {
-                self.start_catalog_rescan()
-            } else {
-                Ok(())
-            };
+        let keep_mount = self.volume == Some(wanted) && self.storage.is_some();
+        if keep_mount && !reselect_device {
+            return Ok(());
         }
-        self.start_storage_scan(preferred, self.storage.is_some(), Some(wanted))
+        // A presence probe can finish after OK while this request is queued.
+        let result = if reselect_device
+            && self
+                .runtime
+                .controller()
+                .device_available(wanted.settings_index() as usize)
+                == Some(false)
+        {
+            Err(StartupError::NoStorage)
+        } else {
+            self.start_storage_job(
+                preferred,
+                !keep_mount && self.storage.is_some(),
+                Some(wanted),
+                keep_mount,
+            )
+        };
+        if !matches!(result, Ok(()) | Err(StartupError::StorageScanPending)) {
+            self.runtime.resolve_options_device(wanted, None);
+        }
+        result
     }
 
     fn rescan_mounted_catalog(&mut self) -> Result<(), StartupError> {
@@ -2435,6 +2458,19 @@ impl WiiStartup {
         reselect_device: bool,
     ) -> Result<bool, StartupError> {
         let wanted = Volume::from_settings_index(preferred).unwrap_or(Volume::Sd);
+        let result = self.try_apply_options(wanted, reselect_device);
+        if !matches!(result, Err(StartupError::StorageScanPending)) {
+            let verified = self.volume.filter(|_| matches!(result, Ok(true)));
+            self.runtime.resolve_options_device(wanted, verified);
+        }
+        result
+    }
+
+    fn try_apply_options(
+        &mut self,
+        wanted: Volume,
+        reselect_device: bool,
+    ) -> Result<bool, StartupError> {
         match super::storage::plan_options_storage(
             self.volume,
             wanted,
@@ -2464,8 +2500,10 @@ impl WiiStartup {
             self.storage = None;
             self.volume = None;
         }
-        let scan =
-            mount_preferred_volume(preferred, self.runtime.controller().app_badges_enabled());
+        let scan = mount_preferred_volume(
+            wanted.settings_index(),
+            self.runtime.controller().app_badges_enabled(),
+        );
         for (volume, error) in scan.mount_errors {
             if let Some(error) = error
                 .filter(|error| *error != StorageError::Fat(ogc_fat::FatError::DeviceUnavailable))
@@ -2481,9 +2519,6 @@ impl WiiStartup {
         self.runtime.replace_app_badges(scan.app_badges);
         self.invalidate_icons();
         let selected = scan.volume == Some(wanted);
-        if !selected && let Some(active) = scan.volume {
-            self.runtime.set_preferred_device(active.settings_index());
-        }
         if let Some(error) = scan.scan_error {
             return Err(StartupError::CatalogScan(error));
         }
