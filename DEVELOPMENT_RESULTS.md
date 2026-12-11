@@ -871,3 +871,16 @@ An independent AES and SHA-1 check of the byte-identical reconstructed WAD
 matched both TMD hashes using the installer's content offsets and lengths.
 This does not establish what bytes the Wii imported. Physical install,
 Priiloader cold boot and return after launching an app remain unverified.
+
+## 2026-12-11: Try the Wii WAD installer in Dolphin
+
+YAWM ModMii Edition 1.0.1 ran under IOS58 v6176 in a disposable Dolphin
+2609b profile. It opened both the C Reborn recovery WAD and the exact
+Rust Return-Stub-Fix WAD from a FAT32 image. Both files were read back
+and compared byte for byte before the run.
+
+Both attempts stopped at ticket verification with `-2011`. Dolphin's
+IOS ES log reports a public-key signature verification failure for each
+attempt. Neither reached content import. This test did not reproduce or
+explain the Wii's `-1022`. The installer binary on the physical Wii was
+not independently matched to the local 1.0.1 build.
