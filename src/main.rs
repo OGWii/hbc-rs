@@ -592,18 +592,7 @@ fn run_hbc(
             ogc_system::report(format_args!(
                 "HBC: storage availability probe failed: {error:?}\n"
             ));
-            let notice = match error {
-                hbc_rs::platform::startup::StartupError::Storage(
-                    hbc_rs::platform::storage::StorageError::UsbMount { probe, .. },
-                ) => format!(
-                    "USB storage check failed at {:?}. Error: {}. Devices found: {}.",
-                    probe.stage, probe.result, probe.candidates
-                ),
-                _ => String::from("Could not refresh storage devices."),
-            };
-            startup
-                .runtime_mut()
-                .show_notice_with_kind(&notice, hbc_rs::app::NoticeKind::Error);
+            startup.show_device_probe_error(error);
         }
         if deferred_exit.is_some() && queued_executable.take().is_some() {
             startup.runtime_mut().finish_executable_loading();

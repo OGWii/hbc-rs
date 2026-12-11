@@ -60,6 +60,17 @@ impl<E: Copy + PartialEq> StorageFailureNotice<E> {
     }
 }
 
+/// Keep the device identity when two ports return the same probe status.
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) fn first_device_probe_error<E: Copy>(
+    probes: &[Result<bool, E>; DEVICE_COUNT],
+) -> Option<(Volume, E)> {
+    VOLUMES
+        .into_iter()
+        .zip(probes)
+        .find_map(|(volume, result)| result.err().map(|error| (volume, error)))
+}
+
 /// Treat absent interfaces and removed media as unavailable devices. Preserve
 /// other probe failures so Options can report real storage errors.
 #[cfg(any(test, target_arch = "powerpc"))]
@@ -355,6 +366,29 @@ mod device_selection_tests {
             plan_options_storage(Some(Volume::Usb), Volume::Usb, true, true, false),
             OptionsStoragePlan::Rescan
         );
+    }
+
+    #[test]
+    fn device_probe_notice_tracks_the_failed_volume_and_rearms_on_success() {
+        let mut notice = StorageFailureNotice::default();
+        let mut show = |probes| notice.report(super::first_device_probe_error(&probes));
+        let mut probes = [Ok(false); super::DEVICE_COUNT];
+        let usb = Volume::Usb.settings_index() as usize;
+        let usb2 = Volume::Usb2.settings_index() as usize;
+        probes[usb] = Err(-6);
+        assert!(show(probes));
+        probes[Volume::Sd.settings_index() as usize] = Ok(true);
+        assert!(!show(probes));
+        probes[usb] = Err(-5);
+        assert!(show(probes));
+        probes[usb] = Ok(false);
+        probes[usb2] = Err(-5);
+        assert!(show(probes));
+        assert!(!show(probes));
+        probes[usb2] = Ok(false);
+        assert!(!show(probes));
+        probes[usb2] = Err(-5);
+        assert!(show(probes));
     }
 
     #[test]

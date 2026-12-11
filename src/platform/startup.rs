@@ -130,7 +130,7 @@ struct MountScanResult {
 #[derive(Clone, Copy)]
 struct DeviceProbeResult {
     availability: [bool; super::storage::DEVICE_COUNT],
-    error: Option<StorageError>,
+    error: Option<(Volume, StorageError)>,
 }
 
 fn load_default_theme_textures(widescreen: bool) -> super::theme::ThemeTextures {
@@ -703,7 +703,7 @@ unsafe extern "C" fn device_probe_entry(argument: *mut c_void) -> *mut c_void {
     let probes = super::storage::VOLUMES.map(probe_one_device);
     let availability =
         crate::app::device_availability_snapshot(probes.map(|result| matches!(result, Ok(true))));
-    let error = probes.into_iter().find_map(Result::err);
+    let error = super::storage::first_device_probe_error(&probes);
     unsafe {
         addr_of_mut!(DEVICE_PROBE_RESULT).write(MaybeUninit::new(DeviceProbeResult {
             availability,
@@ -863,6 +863,7 @@ pub struct WiiStartup {
     theme_job: Option<super::theme_job::ThemeJob>,
     storage_presence: super::storage::StoragePresence,
     storage_failure_notice: super::storage::StorageFailureNotice<(Volume, StorageError)>,
+    device_probe_notice: super::storage::StorageFailureNotice<(Volume, StorageError)>,
     zip_install_thread: Option<ogc_lwp::ThreadHandle>,
     device_probe_thread: Option<ogc_lwp::ThreadHandle>,
     pending_executable: Option<PendingExecutableLoad>,
@@ -1360,6 +1361,7 @@ impl WiiStartup {
             theme_job: None,
             storage_presence: super::storage::StoragePresence::default(),
             storage_failure_notice: super::storage::StorageFailureNotice::default(),
+            device_probe_notice: super::storage::StorageFailureNotice::default(),
             zip_install_thread: None,
             device_probe_thread: None,
             pending_executable: None,
@@ -1894,10 +1896,33 @@ impl WiiStartup {
         self.runtime.set_device_availability(result.availability);
         DEVICE_PROBE_STATE.store(DEVICE_PROBE_IDLE, Ordering::Release);
         join_result.map_err(StartupError::ScanWorker)?;
-        if let Some(error) = result.error {
-            return Err(StartupError::Storage(error));
+        if let Some((volume, error)) = result.error {
+            return Err(StartupError::DeviceProbe { volume, error });
         }
+        // A completed probe, not an idle frame, rearms the notice.
+        self.device_probe_notice.report(None);
         Ok(true)
+    }
+
+    /// Keep reporting every failure to the caller. Only deduplicate the dialog.
+    pub fn show_device_probe_error(&mut self, failure: StartupError) {
+        if let StartupError::DeviceProbe { volume, error } = failure
+            && !self.device_probe_notice.report(Some((volume, error)))
+        {
+            return;
+        }
+        let message = match failure {
+            StartupError::DeviceProbe {
+                error: StorageError::UsbMount { probe, .. },
+                ..
+            } => format!(
+                "USB storage check failed at {:?}. Error: {}. Devices found: {}.",
+                probe.stage, probe.result, probe.candidates
+            ),
+            _ => String::from("Could not refresh storage devices."),
+        };
+        self.runtime
+            .show_notice_with_kind(&message, crate::app::NoticeKind::Error);
     }
 
     pub fn device_probe_pending(&self) -> bool {
@@ -2603,6 +2628,7 @@ pub enum StartupError {
     NotExecutable,
     TooLarge,
     Storage(StorageError),
+    DeviceProbe { volume: Volume, error: StorageError },
     ScanWorker(i32),
     StorageScanPending,
     ExecutableLoadPending,
