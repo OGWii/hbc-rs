@@ -1,5 +1,11 @@
 # HOME overlay host bridge checkpoint
 
+**Current source:** the portable overlay and host bridge are in the SDK's
+`ogc-home-overlay` component, including the Controllers screen. HBC keeps
+its input, video, and device-operation adapters. The remainder of this document
+records the original HBC checkpoint. Physical validation in a second
+SDK app is pending.
+
 `src/home_overlay_host.rs` adds an application-owned `HomeOverlaySession` that receives the existing `InputFrame`. The host supplies a safe copied RGBA frame, shared text rendering, frame presentation, and result-checked operations. UI control stays in `AppHomeOverlay`; no new controller mapper, font rasterizer, or filesystem implementation was added.
 
 ## Host integration requirements

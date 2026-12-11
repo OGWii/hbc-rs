@@ -1,5 +1,11 @@
 # HOME overlay: app-side integration checkpoint
 
+**Current source:** the portable overlay and host bridge are in the SDK's
+`ogc-home-overlay` component, including the Controllers screen. HBC keeps
+its input, video, and device-operation adapters. The remainder of this document
+records the original HBC checkpoint. Physical validation in a second
+SDK app is pending.
+
 The reusable `AppHomeOverlay` has a frame-based input adapter and an RGBA8888
 software menu compositor. Use `tick` on controller press edges and pass the HOME
 held state. Release the HOME key before dispatching further commands. Call
