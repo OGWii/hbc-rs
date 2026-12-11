@@ -11,12 +11,15 @@ path = "src/bin/emulator_acceptance.rs"
 required-features = ["emulator-acceptance"]
 
 [features]
+joycon-record-readback-probe = ["joycon-scoped-startup-probe", "ogc-bt-sync/joycon-record-readback-probe"]
+joycon-live-auth-probe = ["joycon-scoped-startup-probe", "ogc-bt-sync/joycon-live-auth-probe"]
+joycon-scoped-startup-probe = ["joycon-reconnect-probe", "native-radio-diagnostics", "ogc-bt-sync/joycon-scoped-startup-probe", "ogc-controller/bluetooth-explicit-discovery-probe"]
 # Read the SDK's SD card and exFAT bounds diagnostics without enabling writes.
 exfat-sd-geometry-trace = ["ogc-blockfs/sd-geometry-trace"]
 # Dolphin disposable images only. Supply the verified 512-byte sector count.
 exfat-sd-write-fixture = []
-joycon-reconnect-probe = ["ogc-bt-sync/joycon-reconnect-probe"]
-native-radio-diagnostics = ["ogc-bt-sync/native-radio-diagnostics"]
+joycon-reconnect-probe = ["ogc-home-overlay/joycon-reconnect-probe"]
+native-radio-diagnostics = ["ogc-home-overlay/native-radio-diagnostics"]
 emulator-acceptance = ["ogc-controller/usb-hotplug-probe"]
 startup-diagnostics = ["dep:ogc-report-protocol"]
 startup-conf-first = ["startup-diagnostics"]
@@ -66,6 +69,7 @@ libm = { version = "0.2", default-features = false }
 ogc-alloc = { path = "../libogc-rs/crates/core/ogc-alloc" }
 ogc-controller = { path = "../libogc-rs/crates/services/ogc-controller" }
 ogc-ui = { path = "../libogc-rs/crates/services/ogc-ui" }
+ogc-home-overlay = { path = "../libogc-rs/crates/services/ogc-home-overlay" }
 
 [dev-dependencies]
 gdb-transport = { path = "../libogc-rs/crates/compatibility/gdb-transport" }

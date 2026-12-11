@@ -400,7 +400,7 @@ pub struct InputFrame {
     pub pointer_held: bool,
     /// Signed HBC-style vertical stick scroll in logical pixels for this frame.
     pub stick_scroll_pixels: i16,
-    /// Directions pressed by a Right Joy-Con stick. Runtime suppresses only a
+    /// Directions pressed by a single Joy-Con stick. Runtime suppresses only a
     /// matching direction when memo scrolling consumes that same movement.
     pub stick_navigation: Vec<Input>,
     /// Capture the rendered frame when the HBC network/screenshot chord is pressed.
@@ -645,34 +645,43 @@ fn map_input_masks(
     mapped
 }
 
+fn map_normalized_directions(mask: u32, out: &mut Buttons) {
+    map_directions(
+        mask as u16,
+        ControllerButtons::UP.bits() as u16,
+        ControllerButtons::DOWN.bits() as u16,
+        ControllerButtons::LEFT.bits() as u16,
+        ControllerButtons::RIGHT.bits() as u16,
+        out,
+    );
+}
+
 fn map_normalized_controller_buttons(kind: ControllerKind, mask: u32, out: &mut Buttons) {
     // These are HBC application defaults for normalized USB and Bluetooth
     // controllers. The C HBC mappings above remain authoritative for PAD and
     // WPAD sources.
-    let [up, down, left, right] = if kind == ControllerKind::JoyConLeft {
-        // A left Joy-Con's physical directions turn counterclockwise with the rail up.
-        [
-            ControllerButtons::RIGHT,
-            ControllerButtons::LEFT,
-            ControllerButtons::UP,
-            ControllerButtons::DOWN,
-        ]
+    use ogc_home_overlay::{Key, joycon_menu::JoyConMenuProfile};
+
+    if let Some(profile) = JoyConMenuProfile::for_kind(kind) {
+        let buttons = ControllerButtons::from_bits(mask);
+        let (previous, next) = profile.shoulders(buttons);
+        if previous {
+            out.0 |= Buttons::PREVIOUS;
+        }
+        if next {
+            out.0 |= Buttons::NEXT;
+        }
+        for key in profile.keys(buttons) {
+            out.0 |= match key {
+                Key::Confirm => Buttons::CONFIRM,
+                Key::Back => Buttons::BACK,
+                Key::Home => Buttons::HOME,
+                _ => unreachable!("the Joy-Con face map returns action keys only"),
+            };
+        }
     } else {
-        [
-            ControllerButtons::UP,
-            ControllerButtons::DOWN,
-            ControllerButtons::LEFT,
-            ControllerButtons::RIGHT,
-        ]
-    };
-    map_directions(
-        mask as u16,
-        up.bits() as u16,
-        down.bits() as u16,
-        left.bits() as u16,
-        right.bits() as u16,
-        out,
-    );
+        map_normalized_directions(mask, out);
+    }
     let bindings: &[(ControllerButtons, u16)] = match kind {
         ControllerKind::GameCube => &[
             (ControllerButtons::A, Buttons::CONFIRM),
@@ -682,23 +691,11 @@ fn map_normalized_controller_buttons(kind: ControllerKind, mask: u32, out: &mut 
             (ControllerButtons::L, Buttons::PREVIOUS),
             (ControllerButtons::R, Buttons::NEXT),
         ],
-        ControllerKind::JoyConLeft => &[
-            (ControllerButtons::SR, Buttons::CONFIRM),
-            (ControllerButtons::SL, Buttons::BACK),
-            (ControllerButtons::SELECT, Buttons::HOME),
-            (ControllerButtons::L, Buttons::PREVIOUS),
-            (ControllerButtons::ZL, Buttons::NEXT),
-            (ControllerButtons::L_STICK, Buttons::OPTIONS),
-            (ControllerButtons::CAPTURE, Buttons::BROWSE_MODE),
-        ],
+        ControllerKind::JoyConLeft => &[(ControllerButtons::L_STICK, Buttons::OPTIONS)],
         ControllerKind::JoyConRight => &[
-            (ControllerButtons::A, Buttons::CONFIRM),
-            (ControllerButtons::B, Buttons::BACK),
-            (ControllerButtons::X, Buttons::OPTIONS),
+            (ControllerButtons::B, Buttons::OPTIONS),
             (ControllerButtons::Y, Buttons::BROWSE_MODE),
             (ControllerButtons::START, Buttons::NEXT),
-            (ControllerButtons::R, Buttons::PREVIOUS),
-            (ControllerButtons::HOME, Buttons::HOME),
         ],
         ControllerKind::JoyConPair | ControllerKind::SwitchPro => &[
             (ControllerButtons::A, Buttons::CONFIRM),
@@ -730,10 +727,7 @@ fn map_normalized_controller_buttons(kind: ControllerKind, mask: u32, out: &mut 
     }
     if matches!(
         kind,
-        ControllerKind::JoyConLeft
-            | ControllerKind::JoyConRight
-            | ControllerKind::JoyConPair
-            | ControllerKind::SwitchPro
+        ControllerKind::JoyConPair | ControllerKind::SwitchPro
     ) && mask & ControllerButtons::HOME.bits() != 0
     {
         out.0 |= Buttons::HOME;
@@ -751,13 +745,8 @@ fn is_additional_source(source: ControllerSource) -> bool {
     )
 }
 
-// Standalone Joy-Cons are held with SL/SR up and the stick on the left.
 fn single_joycon_stick(kind: ControllerKind, axes: ogc_controller::Axes) -> Option<(i16, i16)> {
-    match kind {
-        ControllerKind::JoyConLeft => Some((axes.left_y.saturating_neg(), axes.left_x)),
-        ControllerKind::JoyConRight => Some((axes.right_y, axes.right_x.saturating_neg())),
-        _ => None,
-    }
+    ogc_home_overlay::joycon_menu::JoyConMenuProfile::for_kind(kind).map(|profile| profile.stick(axes))
 }
 
 fn normalized_stick_scroll(kind: ControllerKind, axes: ogc_controller::Axes) -> i32 {
@@ -824,27 +813,19 @@ fn map_stick_direction_frame<const N: usize>(
     let mut navigation = Buttons::default();
     for state in frame.states() {
         let previous_down = mapped.down;
-        map_normalized_controller_buttons(
-            ControllerKind::JoyConRight,
-            state.action_down.to_buttons().bits(),
+        map_normalized_directions(state.action_down.to_buttons().bits(),
             &mut mapped.down,
         );
         navigation.0 |= mapped.down.0 & !previous_down.0;
-        map_normalized_controller_buttons(
-            ControllerKind::JoyConRight,
-            state.action_held.to_buttons().bits(),
+        map_normalized_directions(state.action_held.to_buttons().bits(),
             &mut mapped.held,
         );
-        map_normalized_controller_buttons(
-            ControllerKind::JoyConRight,
-            state.action_up.to_buttons().bits(),
+        map_normalized_directions(state.action_up.to_buttons().bits(),
             &mut mapped.up,
         );
     }
     for reset in frame.resets() {
-        map_normalized_controller_buttons(
-            ControllerKind::JoyConRight,
-            reset.action_released.to_buttons().bits(),
+        map_normalized_directions(reset.action_released.to_buttons().bits(),
             &mut mapped.up,
         );
     }
@@ -1254,6 +1235,9 @@ pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputSca
         owner,
         pad_sample_valid,
     );
+    // Only the PAD and WPAD input path can click an active Wii Remote pointer.
+    // A Joy-Con or other HID confirms the focused item, not the IR position.
+    let (pointer_down, pointer_held_buttons) = (mapped.down, mapped.held);
     // SAFETY: HBC scans on one main thread and owns this mapper for its life.
     let (additional_scroll, stick_navigation) =
         map_additional_controllers(&raw.snapshot, &mut mapped, unsafe {
@@ -1267,9 +1251,9 @@ pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputSca
             .filter(|state| state.err == wpad::WPAD_ERR_NONE && state.data_present != 0)
     {
         pointer = logical_pointer_position(state.ir.x, state.ir.y);
-        pointer_pressed = pointer_confirm_pressed(true, mapped.down);
+        pointer_pressed = pointer_confirm_pressed(true, pointer_down);
     }
-    let pointer_held = pointer_confirm_held(owner.is_some(), mapped.held);
+    let pointer_held = pointer_confirm_held(owner.is_some(), pointer_held_buttons);
     // Keyboard confirmation goes through local key navigation, never a
     // synthetic click from whatever Wii Remote happens to own the pointer.
     let keyboard =
@@ -1650,6 +1634,8 @@ mod tests {
                 | ControllerButtons::B.bits()
                 | ControllerButtons::SR.bits()
                 | ControllerButtons::SL.bits()
+                | ControllerButtons::DOWN.bits()
+                | ControllerButtons::LEFT.bits()
                 | ControllerButtons::SELECT.bits()
                 | ControllerButtons::L.bits()
                 | ControllerButtons::ZL.bits()
@@ -1663,9 +1649,7 @@ mod tests {
                 | Buttons::BACK
                 | Buttons::HOME
                 | Buttons::PREVIOUS
-                | Buttons::NEXT
                 | Buttons::OPTIONS
-                | Buttons::BROWSE_MODE
         );
 
         let mut joycon_right = Buttons::default();
@@ -1673,6 +1657,7 @@ mod tests {
             ControllerKind::JoyConRight,
             ControllerButtons::A.bits()
                 | ControllerButtons::B.bits()
+                | ControllerButtons::X.bits()
                 | ControllerButtons::START.bits()
                 | ControllerButtons::R.bits()
                 | ControllerButtons::HOME.bits(),
@@ -1680,7 +1665,7 @@ mod tests {
         );
         assert_eq!(
             joycon_right.0,
-            Buttons::CONFIRM | Buttons::BACK | Buttons::NEXT | Buttons::PREVIOUS | Buttons::HOME
+            Buttons::CONFIRM | Buttons::BACK | Buttons::OPTIONS | Buttons::NEXT | Buttons::HOME
         );
 
         let mut pro = Buttons::default();
@@ -2130,9 +2115,7 @@ pub fn remote_frame(command: &crate::remote_input::Command) -> InputFrame {
     if let Some((x, y)) = single_joycon_stick(kind, axes) {
         let directions = project_stick_directions(x, y, RIGHT_STICK_THRESHOLD)
             .expect("valid standalone Joy-Con threshold");
-        map_normalized_controller_buttons(
-            ControllerKind::JoyConRight,
-            directions.to_buttons().bits(),
+        map_normalized_directions(directions.to_buttons().bits(),
             &mut stick_navigation,
         );
         buttons.0 |= stick_navigation.0;
@@ -2186,20 +2169,59 @@ mod remote_scroll_tests {
             assert_eq!(single_joycon_stick(ControllerKind::JoyConPair, axes), None);
             assert_eq!(single_joycon_stick(ControllerKind::SwitchPro, axes), None);
         }
-        for (physical, logical) in [
-            (ControllerButtons::RIGHT, Buttons::UP),
-            (ControllerButtons::LEFT, Buttons::DOWN),
-            (ControllerButtons::UP, Buttons::LEFT),
-            (ControllerButtons::DOWN, Buttons::RIGHT),
-        ] {
+        for kind in [ControllerKind::JoyConLeft, ControllerKind::JoyConRight] {
             let mut out = Buttons::default();
             map_normalized_controller_buttons(
-                ControllerKind::JoyConLeft,
-                physical.bits(),
+                kind,
+                (ControllerButtons::SL | ControllerButtons::SR).bits(),
                 &mut out,
             );
-            assert_eq!(out.0, logical);
+            assert_eq!(out.0, 0, "{kind:?} rails must not apply or cancel order");
         }
+    }
+
+    #[test]
+    fn sideways_joycon_menu_actions_match_for_runtime_and_remote_input() {
+        for (kind, wire_kind, confirm, back, home) in [
+            (ControllerKind::JoyConLeft, 7, ControllerButtons::DOWN, ControllerButtons::LEFT, ControllerButtons::CAPTURE),
+            (ControllerKind::JoyConRight, 8, ControllerButtons::X, ControllerButtons::A, ControllerButtons::HOME),
+        ] {
+            for (button, expected) in [
+                (confirm, Some(Input::Confirm)), (back, Some(Input::Back)), (home, Some(Input::Home)),
+                (ControllerButtons::SL | ControllerButtons::SR, None),
+            ] {
+                let mut mapped = MappedInput::default();
+                map_controller_edges(&ogc_controller::ControllerState {
+                    kind, buttons: button, buttons_down: button, buttons_up: button,
+                    ..ogc_controller::ControllerState::empty()
+                }, &mut mapped);
+                let expected: Vec<_> = expected.into_iter().collect();
+                assert_eq!(inputs(mapped.down), expected);
+                assert_eq!(inputs(mapped.up), expected);
+                let remote = remote_frame(&crate::remote_input::Command {
+                    kind: wire_kind, buttons: button.bits(), duration_ms: 120, pointer: None,
+                    scroll: 0, sticks: [0; 4], triggers: [0; 2], screenshot: false,
+                });
+                assert_eq!(remote.held, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn single_joycon_z_shoulders_match_l_and_r() {
+        for (kind, shoulder, trigger, expected) in [
+            (ControllerKind::JoyConLeft, ControllerButtons::L, ControllerButtons::ZL, Input::PreviousPage),
+            (ControllerKind::JoyConRight, ControllerButtons::R, ControllerButtons::ZR, Input::NextPage),
+        ] {
+            for buttons in [shoulder, trigger, shoulder | trigger] {
+                let mut mapped = Buttons::default();
+                map_normalized_controller_buttons(kind, buttons.bits(), &mut mapped);
+                assert_eq!(inputs(mapped), [expected]);
+            }
+        }
+        let mut mapped = Buttons::default();
+        map_normalized_controller_buttons(ControllerKind::JoyConLeft, ControllerButtons::SELECT.bits(), &mut mapped);
+        assert_eq!(mapped.0, 0);
     }
 
     #[test]

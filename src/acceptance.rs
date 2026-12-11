@@ -4341,10 +4341,10 @@ fn home_overlay_app_api() -> i32 {
         return -5;
     }
 
-    let action = overlay.tick_input_frame(&InputFrame {
+    let action = overlay.tick_input_frame(&crate::home_overlay_app::overlay_input(&InputFrame {
         pressed: alloc::vec![Input::Right],
         ..InputFrame::default()
-    });
+    }));
     if action != Ok(FrameAction::None)
         || overlay.selected() != 3
         || overlay.tick(Some(Key::Right), false) != Ok(FrameAction::None)

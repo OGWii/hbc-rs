@@ -432,7 +432,7 @@ fn run_hbc(
     let mut reported_receiver_status = None;
     let mut remote_input = hbc_rs::remote_input::RemoteState::default();
     let mut reborn_keys = hbc_rs::reborn_keys::KeyPacer::default();
-    let mut remote_operation: Option<(u32, u64, hbc_rs::platform::control::Operation)> = None;
+    let mut remote_operation: Option<hbc_rs::platform::control::ActiveOperation> = None;
     let mut remote_result: Option<(u32, Result<String, String>)> = None;
     let mut devfile_transfer_identity: Option<(u8, String)> = None;
     let mut devfile_transfer_started_at = 0;
@@ -1182,6 +1182,7 @@ fn run_hbc(
                 &mut reborn_keys,
                 &mut deferred_exit,
                 &mut remote_result,
+                &mut remote_operation,
                 &mut dev_clock,
                 &mut automatic_receiver_retry,
                 network_owner.busy(restart_check.is_some() || scan_job.is_some() || network_save.is_some())
@@ -1588,18 +1589,8 @@ fn run_hbc(
         // Hardware commands run on this thread, after input polling services BT
         // completions. The socket worker only queues commands and returns status.
         let control_now = ogc_lwp::sys::now_ticks() / (ogc_lwp::sys::TICKS_PER_SECOND / 1000);
-        if let Some((id, started, operation)) = remote_operation.as_mut() {
-            let result = operation.poll().or_else(|| {
-                (control_now.saturating_sub(*started) >= 60_000).then(|| {
-                    Err(String::from(
-                        "Hardware operation did not complete within 60 seconds",
-                    ))
-                })
-            });
-            if let Some(result) = result {
-                remote_result = Some((*id, result));
-                remote_operation = None;
-            }
+        if let Some(result) = hbc_rs::platform::control::poll_active(&mut remote_operation, control_now) {
+            remote_result = Some(result);
         }
         if let Some((id, result)) = remote_result.as_ref()
             && hbc_rs::platform::wiiload::REMOTE_CONTROL.finish(*id, result)
@@ -1626,7 +1617,7 @@ fn run_hbc(
                 hbc_rs::wiiload::ReceiverStatus::Receiving
                     | hbc_rs::wiiload::ReceiverStatus::PayloadReady
             )
-            && let Some((id, command)) = hbc_rs::platform::wiiload::REMOTE_CONTROL.take(control_now)
+            && let Some((id, command, argument)) = hbc_rs::platform::wiiload::REMOTE_CONTROL.take(control_now)
         {
             use hbc_rs::remote_control::Command;
             ogc_system::report(format_args!(
@@ -1663,7 +1654,7 @@ fn run_hbc(
                     remote_result = Some((id, Err(message)));
                 }
             } else {
-                match hbc_rs::platform::control::Operation::begin(command, &mut startup, &video) {
+                match hbc_rs::platform::control::Operation::begin(command, argument, &mut startup, &video) {
                     Ok(operation) => remote_operation = Some((id, control_now, operation)),
                     Err(error) => remote_result = Some((id, Err(error))),
                 }
@@ -2968,15 +2959,7 @@ fn update_controller_dashboard_with_request(
         can_open,
         home_find_request.is_none(),
     );
-    hbc_rs::platform::input::sync_switch_player_lights(controller_dashboard.slots());
-    for state in snapshot.controllers().iter().filter(|state| state.connected) {
-        if let ogc_controller::ControllerSource::WiiBluetooth(channel @ 0..=3) = state.source
-            && matches!(state.kind, ogc_controller::ControllerKind::WiiRemote | ogc_controller::ControllerKind::WiiClassic)
-        {
-            // WPAD keeps its registered channel; only the HBC player light follows the roster.
-            let _ = wpad_sys::set_remote_player_led(i32::from(channel), controller_dashboard.wii_player(channel));
-        }
-    }
+    sync_controller_player_lights(controller_dashboard, snapshot);
     let open = controller_dashboard.is_open();
     if was_open != open
         || open
@@ -3006,10 +2989,38 @@ fn update_controller_dashboard_with_request(
             u8::from(open),
         ));
     }
-    if sync_pressed || search {
+    if !controller_dashboard.is_ordering() && (sync_pressed || search) {
         let _ = start_controller_discovery(controller_dashboard, sync_pressed);
     }
     consumed
+}
+
+#[cfg(target_arch = "powerpc")]
+fn sync_controller_player_lights(
+    controller_dashboard: &hbc_rs::controller_dashboard::ControllerDashboard,
+    snapshot: &ogc_controller::ControllerSnapshot,
+) {
+    hbc_rs::platform::input::sync_switch_player_lights(controller_dashboard.slots());
+    for state in snapshot.controllers().iter().filter(|state| state.connected) {
+        if let ogc_controller::ControllerSource::WiiBluetooth(channel @ 0..=3) = state.source
+            && matches!(state.kind, ogc_controller::ControllerKind::WiiRemote | ogc_controller::ControllerKind::WiiClassic)
+        {
+            // WPAD keeps its registered channel; only the HBC player light follows the roster.
+            let _ = wpad_sys::set_remote_player_led(i32::from(channel), controller_dashboard.wii_player(channel));
+        }
+    }
+}
+
+#[cfg(all(target_arch = "powerpc", not(feature = "legacy-main-menu")))]
+fn report_controller_order_slots(
+    phase: &str,
+    slots: &[Option<ogc_controller::RosterPlayer>; 4],
+) {
+    let sources = slots.map(|slot| slot.map(|player| player.id.source));
+    ogc_system::report(format_args!(
+        "HBC_UI_EVENT v=1 name=controller_order_slots phase={phase} p1={:?} p2={:?} p3={:?} p4={:?}\n",
+        sources[0], sources[1], sources[2], sources[3],
+    ));
 }
 
 #[cfg(target_arch = "powerpc")]
@@ -3231,6 +3242,7 @@ fn run_home_overlay(
     keys: &mut hbc_rs::reborn_keys::KeyPacer,
     deferred_exit: &mut Option<hbc_rs::platform::lifecycle::ExitRequest>,
     remote_result: &mut Option<(u32, Result<String, String>)>,
+    remote_operation: &mut Option<hbc_rs::platform::control::ActiveOperation>,
     dev_clock: &mut hbc_rs::platform::home_dev::Clock,
     automatic_receiver_retry: &mut hbc_rs::wiiload::AutomaticReceiverRetry,
     network_transition: bool,
@@ -3294,9 +3306,10 @@ fn run_home_overlay(
     let mut network = wiiload::ui_network_status();
     let mut action = Action::None;
     use hbc_rs::controller_dashboard::{
-        HomeRosterAction, HomeRosterFocus, LiveControllerTest, LiveTestAction, RemoteDetailsAction,
-        WiiRemoteDetailsTarget,
+        HomeRosterAction, HomeRosterFocus, LiveControllerTest, LiveTestAction, PlayerOrderAction,
+        RemoteDetailsAction, WiiRemoteDetailsTarget,
     };
+    let mut joycon_disconnect: Option<(u64, hbc_rs::platform::control::Operation)> = None;
     let mut wireless_menu = None::<hbc_rs::wireless_settings::Menu>;
     let mut wireless_notice = None::<&'static str>;
     let mut wireless_reconnecting = false;
@@ -3425,6 +3438,9 @@ fn run_home_overlay(
             overlay.set_remotes(remotes);
             let now = ogc_lwp::sys::now_ticks();
             let now_ms = now / (ogc_lwp::sys::TICKS_PER_SECOND / 1000);
+            if let Some(result) = hbc_rs::platform::control::poll_active(remote_operation, now_ms) {
+                *remote_result = Some(result);
+            }
             if let Some((id, result)) = remote_result.as_ref()
                 && wiiload::REMOTE_CONTROL.finish(*id, result)
             {
@@ -3433,6 +3449,7 @@ fn run_home_overlay(
             if closing.is_none()
                 && face_save.is_none()
                 && remote_result.is_none()
+                && remote_operation.is_none()
                 && !startup.storage_scan_pending()
                 && !startup.device_probe_pending()
                 && !startup.executable_load_pending()
@@ -3442,13 +3459,20 @@ fn run_home_overlay(
                     hbc_rs::wiiload::ReceiverStatus::Receiving
                         | hbc_rs::wiiload::ReceiverStatus::PayloadReady
                 )
-                && let Some((id, _)) = wiiload::REMOTE_CONTROL.take_if(now_ms, |command| {
+                && let Some((id, command, argument)) = wiiload::REMOTE_CONTROL.take_if(now_ms, |command| {
                     command == hbc_rs::remote_control::Command::Screenshot
+                        || hbc_rs::platform::control::Operation::controller_command(command)
                 })
             {
-                let result =
-                    save_browser_frame(startup).map(|path| format!("Screenshot saved: {path}"));
-                *remote_result = Some((id, result));
+                if command == hbc_rs::remote_control::Command::Screenshot {
+                    let result = save_browser_frame(startup).map(|path| format!("Screenshot saved: {path}"));
+                    *remote_result = Some((id, result));
+                } else {
+                    match hbc_rs::platform::control::Operation::begin_controller(command, argument) {
+                        Ok(operation) => *remote_operation = Some((id, now_ms, operation)),
+                        Err(error) => *remote_result = Some((id, Err(error))),
+                    }
+                }
             }
             if overlay.speaker_channel().is_some()
                 && live_test
@@ -3506,10 +3530,10 @@ fn run_home_overlay(
                         ));
                     }
                 }
-                for key in &frame.pressed {
+                for key in hbc_rs::home_overlay_app::menu_keys(&frame.pressed) {
                     let old_focus = remote_details_focus;
                     for _ in RemoteDetailsAction::ORDER {
-                        remote_details_focus = remote_details_focus.move_focus(*key);
+                        remote_details_focus = remote_details_focus.move_focus(key);
                         if remote_details_focus == old_focus
                             || remote_details_focus.enabled(channel.is_some(), controls)
                         {
@@ -3635,6 +3659,20 @@ fn run_home_overlay(
                     }
                 }
             }
+            if let Some((started, operation)) = joycon_disconnect.as_mut()
+                && let Some(result) = operation.poll().or_else(|| {
+                    (now_ms.saturating_sub(*started) >= 8_000)
+                        .then(|| Err(String::from("Joy-Con disconnect was not confirmed.")))
+                })
+            {
+                wireless_notice = Some(if result.is_ok() {
+                    "Joy-Con disconnected. Press a normal button to reconnect."
+                } else {
+                    "Joy-Con disconnect was not confirmed."
+                });
+                ogc_system::report(format_args!("HBC: Joy-Con probe disconnect: {result:?}\n"));
+                joycon_disconnect = None;
+            }
             let viewing_wireless = closing.is_none() && wireless_menu.is_some();
             let leaving_wireless_home =
                 viewing_wireless && frame.pressed.contains(&hbc_rs::app::Input::Home);
@@ -3651,9 +3689,24 @@ fn run_home_overlay(
                     HOME_WIDTH, menu.rows().len(), f32::from(point.x), f32::from(point.y)
                 ));
                 let before = menu.family;
-                let event = menu.update(&frame.pressed, pointer, frame.pointer_pressed);
+                let event = menu.update(hbc_rs::home_overlay_app::menu_keys(&frame.pressed), pointer, frame.pointer_pressed);
                 if let Event::Use(item, forward) = event {
                     wireless_notice = Some(match item {
+                        Row::Idle if menu.family == Some(Family::JoyCon) => {
+                            if let Ok(previous) = hbc_rs::platform::control::Operation::switch_idle() {
+                                let seconds = step_idle(previous, forward);
+                                if hbc_rs::platform::control::Operation::set_switch_idle(seconds).is_ok() {
+                                    ogc_system::report(format_args!(
+                                        "HBC_UI_EVENT v=1 name=wireless_switch_idle seconds={seconds}\n"
+                                    ));
+                                    "Auto-disconnect updated for this session."
+                                } else {
+                                    "Could not update auto-disconnect."
+                                }
+                            } else {
+                                "Bluetooth is not ready."
+                            }
+                        }
                         Row::Idle => {
                             input::set_remote_idle_seconds(step_idle(input::remote_idle_seconds(), forward));
                             ogc_system::report(format_args!(
@@ -3703,6 +3756,22 @@ fn run_home_overlay(
                         Row::Split => {
                             input::set_joycon_pair_mode(false);
                             "Single Joy-Cons use sideways controls."
+                        }
+                        Row::DisconnectJoyCon { right } => {
+                            if joycon_disconnect.is_some() || remote_operation.is_some() {
+                                "A Joy-Con disconnect is already pending."
+                            } else {
+                                match hbc_rs::platform::control::Operation::disconnect_joycon(right) {
+                                    Ok(operation) => {
+                                        joycon_disconnect = Some((now_ms, operation));
+                                        "Waiting for Joy-Con to disconnect."
+                                    }
+                                    Err(error) => {
+                                        ogc_system::report(format_args!("HBC: {error}\n"));
+                                        "No disconnect. Check the Joy-Con and its session key."
+                                    }
+                                }
+                            }
                         }
                         Row::Test => {
                             let selected = menu.family.and_then(|family| dashboard.slots().iter()
@@ -3798,7 +3867,7 @@ fn run_home_overlay(
                 }
             }
             let roster_action =
-                if closing.is_none() && dashboard_was_open && !testing_input && !viewing_details && !viewing_wireless {
+                if closing.is_none() && dashboard_was_open && !dashboard.is_ordering() && !testing_input && !viewing_details && !viewing_wireless {
                     let confirm = if frame.pointer_pressed {
                         frame.pointer.and_then(|point| {
                             hbc_rs::render::home_roster_button_at(
@@ -3812,7 +3881,7 @@ fn run_home_overlay(
                     } else {
                         None
                     };
-                    roster_focus.update(&frame.pressed, confirm)
+                    roster_focus.update(hbc_rs::home_overlay_app::menu_keys(&frame.pressed), confirm)
                 } else {
                     HomeRosterAction::Pass
                 };
@@ -3822,6 +3891,48 @@ fn run_home_overlay(
             }
             let dashboard_consumed = if viewing_wireless {
                 !leaving_wireless_home
+            } else if closing.is_none() && dashboard.is_ordering() {
+                let previous = *dashboard.display_slots();
+                update_controller_dashboard_with_request(dashboard, &snapshot, false, Some(false));
+                for (index, slot) in dashboard.display_slots().iter().enumerate() {
+                    if *slot != previous[index] && let Some(player) = slot {
+                        ogc_system::report(format_args!(
+                            "HBC_UI_EVENT v=1 name=controller_order_player player={} source={:?}\n",
+                            index + 1, player.id.source,
+                        ));
+                    }
+                }
+                let pointer_apply = frame.pointer_pressed && frame.pointer.is_some_and(|point| {
+                    ogc_home_overlay::controller_render::player_order_apply_at(
+                        HOME_WIDTH, f32::from(point.x), f32::from(point.y),
+                    )
+                });
+                match PlayerOrderAction::from_keys(
+                    hbc_rs::home_overlay_app::menu_keys(&frame.pressed), pointer_apply,
+                ) {
+                    PlayerOrderAction::CloseHome => {
+                        dashboard.close_panel();
+                        report_controller_order_slots("home_cancel", dashboard.slots());
+                        false
+                    }
+                    action @ (PlayerOrderAction::Apply | PlayerOrderAction::Cancel) => {
+                        let apply = action == PlayerOrderAction::Apply;
+                        dashboard.finish_player_order(apply, &snapshot);
+                        if apply {
+                            sync_controller_player_lights(dashboard, &snapshot);
+                        }
+                        report_controller_order_slots(
+                            if apply { "apply" } else { "cancel" },
+                            dashboard.slots(),
+                        );
+                        ogc_system::report(format_args!(
+                            "HBC_UI_EVENT v=1 name=controller_order open=0 confirmed={}\n",
+                            u8::from(apply),
+                        ));
+                        true
+                    }
+                    PlayerOrderAction::Stay => true,
+                }
             } else { match roster_action {
                 HomeRosterAction::Close => {
                     dashboard.close_panel();
@@ -3871,6 +3982,16 @@ fn run_home_overlay(
                     wireless_notice = None;
                     dashboard.close_panel();
                     ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=wireless_settings family=None\n"));
+                    true
+                }
+                HomeRosterAction::Activate(HomeRosterFocus::ChangeOrder) => {
+                    drop(locator.take());
+                    locate_status = None;
+                    dashboard.start_player_order();
+                    report_controller_order_slots("begin", dashboard.slots());
+                    ogc_system::report(format_args!(
+                        "HBC_UI_EVENT v=1 name=controller_order open=1\n"
+                    ));
                     true
                 }
                 HomeRosterAction::Activate(HomeRosterFocus::Scan) => {
@@ -4012,7 +4133,10 @@ fn run_home_overlay(
                         }
                     }
                 } else if !overlay.dev_paused() {
-                    overlay.update_hbc_pointer(HOME_WIDTH, hbc_rs::render::LOGICAL_HEIGHT, &frame);
+                    overlay.update_hbc_pointer(
+                        HOME_WIDTH, hbc_rs::render::LOGICAL_HEIGHT,
+                        &hbc_rs::home_overlay_app::overlay_input(&frame),
+                    );
                 }
                 let before = overlay.clone();
                 let request = if let Some(sound) = sound
@@ -4023,7 +4147,7 @@ fn run_home_overlay(
                 {
                     overlay.test_sound(sound)
                 } else {
-                    overlay.tick_input_frame(&frame)
+                    overlay.tick_input_frame(&hbc_rs::home_overlay_app::overlay_input(&frame))
                 }
                 .map_err(|error| format!("HOME input failed: {error:?}."))?;
                 if page_before == Page::Strip && overlay.page() != Page::Strip {
@@ -4396,7 +4520,13 @@ fn run_home_overlay(
                 );
                 if closing.is_none() && let Some(menu) = wireless_menu {
                     hbc_rs::render::draw_wireless_settings(
-                        &mut scene, menu, input::remote_idle_seconds(), dashboard.remote_rumble_default(),
+                        &mut scene, menu,
+                        if menu.family == Some(hbc_rs::wireless_settings::Family::JoyCon) {
+                            wpad_sys::bluetooth_switch_idle_seconds().unwrap_or_default()
+                        } else {
+                            input::remote_idle_seconds()
+                        },
+                        dashboard.remote_rumble_default(),
                         wireless_reconnecting, wireless_notice,
                     );
                 } else if dashboard.is_open() {
@@ -4617,5 +4747,14 @@ fn bluetooth_scan(d: ogc_bt_sync::HostDiagnostics) -> hbc_rs::controller_dashboa
         connection_attempts: d.connection_attempts,
         ready_connections: d.ready_connections,
         joycon_session_bonds: d.joycon_session_bonds,
+        joycon_provisional_keys: d.joycon_provisional_keys,
+        #[cfg(feature = "native-radio-diagnostics")]
+        input_channel_failure: d.input_channel_failure,
+        #[cfg(feature = "native-radio-diagnostics")]
+        link_key_matches: d.link_key_matches,
+        #[cfg(feature = "native-radio-diagnostics")]
+        link_key_misses: d.link_key_misses,
+        #[cfg(feature = "native-radio-diagnostics")]
+        last_authentication_status: d.last_authentication_status,
     }
 }

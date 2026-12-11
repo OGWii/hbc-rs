@@ -369,8 +369,8 @@ mod tests {
             (4, 8, Input::Confirm),
             (5, 8, Input::Confirm),
             (6, 1, Input::Confirm),
-            (7, 1 << 18, Input::Confirm),
-            (8, 1, Input::Confirm),
+            (7, 1 << 5, Input::Confirm),
+            (8, 1 << 2, Input::Confirm),
             (9, 1 << 10, Input::Home),
             (10, 1 << 10, Input::Home),
             (11, 1 << 8, Input::Home),
@@ -392,13 +392,12 @@ mod tests {
         let mut bytes = packet();
         bytes[5] = 8;
         bytes[7] = 3;
-        bytes[8..12].copy_from_slice(&((1 | (1 << 8) | (1 << 12)) as u32).to_be_bytes());
+        bytes[8..12].copy_from_slice(&((1 << 2) as u32).to_be_bytes());
         bytes[14..18].copy_from_slice(&[1, 0x40, 0, 0xf0]); // 320,240
         bytes[18..20].copy_from_slice(&(-5i16).to_be_bytes());
         bytes[20..22].copy_from_slice(&20000i16.to_be_bytes());
         bytes[24..26].copy_from_slice(&(-20000i16).to_be_bytes());
         bytes[26..28].copy_from_slice(&16384i16.to_be_bytes());
-        bytes[28] = 255;
         bytes[29] = 128;
         let mailbox = Mailbox::new();
         let mut state = RemoteState::default();
@@ -413,7 +412,6 @@ mod tests {
             Input::Confirm,
             Input::Right,
             Input::Up,
-            Input::PreviousPage,
             Input::NextPage,
         ] {
             assert!(first.pressed.contains(&input));

@@ -23,6 +23,14 @@ pub enum Command {
     RestartNetwork = 11,
     RestartApp = 12,
     ReturnToHbc = 13,
+    GetSwitchIdle = 14,
+    SetSwitchIdle = 15,
+    DisconnectJoyCon = 16,
+    BluetoothStatus = 17,
+    ScanBluetooth = 18,
+    JoyConTrace = 19,
+    JoyConRole = 20,
+    JoyConAuth = 21,
 }
 impl TryFrom<u8> for Command {
     type Error = ();
@@ -41,6 +49,14 @@ impl TryFrom<u8> for Command {
             11 => Self::RestartNetwork,
             12 => Self::RestartApp,
             13 => Self::ReturnToHbc,
+            14 => Self::GetSwitchIdle,
+            15 => Self::SetSwitchIdle,
+            16 => Self::DisconnectJoyCon,
+            17 => Self::BluetoothStatus,
+            18 => Self::ScanBluetooth,
+            19 => Self::JoyConTrace,
+            20 => Self::JoyConRole,
+            21 => Self::JoyConAuth,
             _ => return Err(()),
         })
     }
@@ -60,6 +76,7 @@ pub enum State {
 pub struct Request {
     pub id: u32,
     pub command: Option<Command>,
+    pub argument: u32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -79,7 +96,6 @@ impl Request {
         if bytes.len() != HEADER_LEN
             || bytes[4] != 1
             || bytes[6..8] != [0; 2]
-            || bytes[12..16] != [0; 4]
         {
             return Err(DecodeError::InvalidHeader);
         }
@@ -96,7 +112,16 @@ impl Request {
         if id == 0 && command.is_some() {
             return Err(DecodeError::MissingRequestId);
         }
-        Ok(Self { id, command })
+        let argument = u32::from_be_bytes(bytes[12..16].try_into().map_err(|_| DecodeError::InvalidHeader)?);
+        let valid = match command {
+            Some(Command::SetSwitchIdle) => crate::wireless_settings::IDLE_SECONDS.contains(&argument),
+            Some(Command::DisconnectJoyCon | Command::JoyConRole | Command::JoyConAuth) => argument <= 1,
+            _ => argument == 0,
+        };
+        if !valid {
+            return Err(DecodeError::InvalidHeader);
+        }
+        Ok(Self { id, command, argument })
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -148,6 +173,7 @@ pub fn observe_disconnect(targets: u32, connected: u32) -> Option<Result<String,
 struct Job {
     reply: Reply,
     queued_ms: u64,
+    argument: u32,
 }
 pub struct Mailbox {
     locked: AtomicBool,
@@ -187,7 +213,9 @@ impl Mailbox {
                     job.reply.message = String::from("Command expired before execution");
                 }
                 if request.id == job.reply.id || (request.id == 0 && request.command.is_none()) {
-                    if request.command.is_some() && request.command != job.reply.command {
+                    if request.command.is_some()
+                        && (request.command != job.reply.command || request.argument != job.argument)
+                    {
                         return Reply::new(
                             request.id,
                             request.command,
@@ -225,6 +253,7 @@ impl Mailbox {
                     *slot = Some(Job {
                         reply: reply.clone(),
                         queued_ms: now_ms,
+                        argument: request.argument,
                     });
                     reply
                 }
@@ -239,7 +268,7 @@ impl Mailbox {
             )
         })
     }
-    pub fn take(&self, now_ms: u64) -> Option<(u32, Command)> {
+    pub fn take(&self, now_ms: u64) -> Option<(u32, Command, u32)> {
         self.take_if(now_ms, |_| true)
     }
 
@@ -248,7 +277,7 @@ impl Mailbox {
         &self,
         now_ms: u64,
         accepts: impl FnOnce(Command) -> bool,
-    ) -> Option<(u32, Command)> {
+    ) -> Option<(u32, Command, u32)> {
         self.access(|slot| {
             let job = slot.as_mut()?;
             if job.reply.state != State::Queued {
@@ -268,7 +297,7 @@ impl Mailbox {
             }
             job.reply.state = State::Running;
             job.reply.message = String::from("Running; operation has not completed");
-            Some((job.reply.id, command))
+            Some((job.reply.id, command, job.argument))
         })
         .flatten()
     }
@@ -343,12 +372,27 @@ mod tests {
         );
     }
     #[test]
+    fn switch_idle_argument_is_validated_and_cannot_change_on_retry() {
+        let command = *b"HBCC\x01\x0f\0\0\0\0\0\x07\0\0\x01\x2c";
+        let mut changed = command;
+        changed[14..].copy_from_slice(&600u16.to_be_bytes());
+        let mut invalid = command;
+        invalid[15] = 0x2d;
+        let mail = Mailbox::new();
+        assert_eq!(mail.request(&invalid, 0).state, State::Invalid);
+        assert_eq!(mail.request(&command, 0).state, State::Queued);
+        assert_eq!(mail.request(&changed, 0).state, State::Invalid);
+        let (id, _, argument) = mail.take(1).expect("timeout setting queued");
+        assert_eq!((id, argument), (7, 300));
+    }
+    #[test]
     fn validates_fixed_wire_values_and_reserved_fields() {
         assert_eq!(
             Request::decode(&RESTART),
             Ok(Request {
                 id: 7,
-                command: Some(Command::Restart)
+                command: Some(Command::Restart),
+                argument: 0,
             })
         );
         for (offset, value) in [(4, 2), (5, 255), (6, 1), (12, 1)] {
@@ -377,7 +421,8 @@ mod tests {
             Request::decode(b"HBCQ\x01\0\0\0\0\0\0\0\0\0\0\0"),
             Ok(Request {
                 id: 0,
-                command: None
+                command: None,
+                argument: 0,
             }),
         );
     }
@@ -394,7 +439,7 @@ mod tests {
     fn submission_is_not_completion_and_duplicate_does_not_run_twice() {
         let mailbox = Mailbox::new();
         assert_eq!(mailbox.request(&RESTART, 0).state, State::Queued);
-        assert_eq!(mailbox.take(1), Some((7, Command::Restart)));
+        assert_eq!(mailbox.take(1), Some((7, Command::Restart, 0)));
         assert_eq!(mailbox.request(&RESTART, 2).state, State::Running);
         assert_eq!(mailbox.take(3), None);
         assert!(mailbox.finish(7, &Err(String::from("settings write failed -102"))));
@@ -419,7 +464,7 @@ mod tests {
         mailbox.request(&other, QUEUE_LIFETIME_MS + 1);
         assert_eq!(
             mailbox.take(QUEUE_LIFETIME_MS + 2),
-            Some((8, Command::Restart))
+            Some((8, Command::Restart, 0))
         );
         assert!(!mailbox.finish(7, &Ok(String::from("wrong"))));
         assert!(mailbox.finish(8, &Ok(String::from("real operation result"))));
@@ -447,7 +492,7 @@ mod tests {
             State::Queued
         );
         assert_eq!(mailbox.take_if(1, home_command), None);
-        assert_eq!(mailbox.take(2), Some((1, Command::Save)));
+        assert_eq!(mailbox.take(2), Some((1, Command::Save, 0)));
 
         let mailbox = Mailbox::new();
         assert_eq!(
@@ -456,7 +501,7 @@ mod tests {
         );
         assert_eq!(
             mailbox.take_if(1, home_command),
-            Some((1, Command::Screenshot))
+            Some((1, Command::Screenshot, 0))
         );
         assert!(mailbox.finish(1, &Ok(String::from("saved"))));
     }

@@ -50,67 +50,7 @@ impl BlackFade {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Color {
-    pub red: u8,
-    pub green: u8,
-    pub blue: u8,
-    pub alpha: u8,
-}
-
-impl Color {
-    pub const fn rgb(red: u8, green: u8, blue: u8) -> Self {
-        Self {
-            red,
-            green,
-            blue,
-            alpha: 255,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Rect {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-}
-
-impl Rect {
-    /// Valid drawing inputs have finite coordinates and positive finite size.
-    pub fn is_valid(self) -> bool {
-        [self.x, self.y, self.width, self.height]
-            .iter()
-            .all(|value| value.is_finite())
-            && self.width > 0.0
-            && self.height > 0.0
-    }
-
-    pub fn right(self) -> f32 {
-        self.x + self.width
-    }
-    pub fn bottom(self) -> f32 {
-        self.y + self.height
-    }
-
-    /// Return the visible intersection. Empty or non-finite rectangles vanish.
-    pub fn intersect(self, other: Self) -> Option<Self> {
-        if !self.is_valid() || !other.is_valid() {
-            return None;
-        }
-        let x = self.x.max(other.x);
-        let y = self.y.max(other.y);
-        let right = self.right().min(other.right());
-        let bottom = self.bottom().min(other.bottom());
-        (right > x && bottom > y).then_some(Self {
-            x,
-            y,
-            width: right - x,
-            height: bottom - y,
-        })
-    }
-}
+pub use ogc_home_overlay::menu_canvas::{Color, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FillRect {
@@ -512,12 +452,46 @@ pub struct HitTarget {
     pub bounds: Rect,
 }
 
-mod controller_dashboard;
-pub use controller_dashboard::{
-    controller_dashboard_frame, draw_controller_roster_panel, draw_live_controller_test, draw_wireless_settings,
+pub use ogc_home_overlay::controller_render::{
+    draw_controller_roster_panel, draw_live_controller_test, draw_wireless_settings,
     draw_wii_remote_details, home_roster_button_at, live_test_button_at, remote_details_back_at,
     remote_details_button_at, wireless_settings_row_at,
 };
+
+use ogc_home_overlay::menu_canvas::MenuCanvas;
+
+impl MenuCanvas for Frame {
+    fn logical_width(&self) -> u16 {
+        self.logical_width
+    }
+
+    fn fill(&mut self, bounds: Rect, color: Color) {
+        Frame::fill(self, bounds, color);
+    }
+
+    fn draw_text(&mut self, x: f32, y: f32, value: &str, scale: f32, color: Color, centered: bool) {
+        let len = value.chars().count();
+        if centered && self.text_file.is_some() {
+            let index = self.text_runs.len();
+            self.text(x, y, value, scale, color, len);
+            if let Some(run) = self.text_runs.get_mut(index) {
+                run.center_align = true;
+            }
+        } else {
+            let x = if centered { x - (len as f32 * 6.0 - 1.0) * scale / 2.0 } else { x };
+            self.text(x, y, value, scale, color, len);
+        }
+    }
+}
+
+pub fn controller_dashboard_frame(
+    width: u16,
+    dashboard: &crate::controller_dashboard::ControllerDashboard,
+) -> Frame {
+    let mut frame = Frame { logical_width: width, ..Frame::default() };
+    ogc_home_overlay::controller_render::draw_controller_dashboard(&mut frame, dashboard);
+    frame
+}
 
 pub struct HomeOverlayStatus<'a> {
     pub ios: &'a str,
@@ -843,50 +817,36 @@ pub fn home_overlay_animated_frame(
     frame
 }
 
-fn draw_home_focus_glow(frame: &mut Frame, bounds: Rect) {
-    const SIZE: i32 = 8;
-    let height = bounds.height as i32;
-    let radius = 6.min(height / 2);
-    let color_at = |dx: i32, dy: i32| {
-        let distance = libm::sqrtf((dx * dx + dy * dy) as f32) - radius as f32;
-        let t = 1.0 - distance / SIZE as f32;
-        (distance > 0.0 && t > 0.0).then(|| Color {
-            alpha: (130.0 * t * t * (3.0 - 2.0 * t)) as u8,
-            ..Color::rgb(79, 184, 255)
-        })
+use ogc_home_overlay::menu_canvas::draw_home_focus_glow;
+
+#[cfg(test)]
+#[test]
+fn sdk_controller_panel_uses_hbc_font_runs_and_pointer_geometry() {
+    use ogc_home_overlay::{
+        controller_dashboard::{ControllerDashboard, HomeRosterFocus},
+        controller_render::home_roster_button_bounds,
     };
-    let r = radius as f32;
-    let middle = height - 2 * radius;
-    if middle > 0 {
-        for dx in radius + 1..radius + SIZE {
-            if let Some(color) = color_at(dx, 0) {
-                let x = r - dx as f32;
-                frame.fill(rect(bounds.x + x, bounds.y + r, 1.0, middle as f32), color);
-                frame.fill(
-                    rect(
-                        bounds.x + bounds.width - x - 1.0,
-                        bounds.y + r,
-                        1.0,
-                        middle as f32,
-                    ),
-                    color,
-                );
-            }
-        }
-    }
-    for row in (-SIZE..radius).chain(height - radius..height + SIZE) {
-        let dy = (radius - row).max(row - (height - 1 - radius)).max(0);
-        let y = bounds.y + row as f32;
-        if let Some(color) = color_at(0, dy) {
-            frame.fill(rect(bounds.x + r, y, bounds.width - 2.0 * r, 1.0), color);
-        }
-        for dx in 1..radius + SIZE {
-            if let Some(color) = color_at(dx, dy) {
-                let x = r - dx as f32;
-                frame.fill(rect(bounds.x + x, y, 1.0, 1.0), color);
-                frame.fill(rect(bounds.x + bounds.width - x - 1.0, y, 1.0, 1.0), color);
-            }
-        }
+
+    for logical_width in [640, 852] {
+        let mut frame = Frame {
+            logical_width,
+            text_file: Some("droidbold.ttf".into()),
+            ..Frame::default()
+        };
+        draw_controller_roster_panel(
+            &mut frame,
+            &ControllerDashboard::default(),
+            HomeRosterFocus::Scan,
+            None,
+        );
+        let bounds = home_roster_button_bounds(logical_width, HomeRosterFocus::Scan);
+        let caption = frame.text_runs.iter().find(|run| run.value == "Scan Bluetooth").unwrap();
+        assert!(caption.center_align);
+        assert_eq!(caption.x, bounds.x + bounds.width / 2.0);
+        assert_eq!(
+            home_roster_button_at(logical_width, caption.x, caption.y),
+            Some(HomeRosterFocus::Scan),
+        );
     }
 }
 
@@ -912,29 +872,7 @@ fn home_focus_glow_rounds_and_fades_at_the_corners() {
 }
 
 fn draw_home_gradient(frame: &mut Frame, bounds: Rect, stops: [Rgba; 4]) {
-    let height = bounds.height as usize;
-    let radius = 6usize.min(height / 2);
-    let mut row = 0;
-    while row < height {
-        let edge = row.min(height - 1 - row);
-        let (inset, rows) = if edge < radius {
-            let dy = (radius - edge) as f32 - 0.5;
-            let r = radius as f32;
-            (r - libm::sqrtf(r * r - dy * dy), 1)
-        } else {
-            (0.0, 4.min(height - radius - row))
-        };
-        frame.fill(
-            rect(
-                bounds.x + inset,
-                bounds.y + row as f32,
-                bounds.width - inset * 2.0,
-                rows as f32,
-            ),
-            gradient_color(stops, (row as f32 + rows as f32 / 2.0) / bounds.height),
-        );
-        row += rows;
-    }
+    ogc_home_overlay::menu_canvas::draw_home_gradient(frame, bounds, stops.map(color_from_rgba));
 }
 
 impl Frame {
@@ -2996,24 +2934,7 @@ fn draw_memo_scroll_arrows(
 }
 
 fn gradient_color(stops: [Rgba; 4], position: f32) -> Color {
-    // Convert the bounded position to 8-bit fixed point. Avoid float floor and
-    // round, which are unavailable in the Wii no_std target.
-    let scaled = (position * 768.0) as u16;
-    let index = ((scaled / 256) as usize).min(2);
-    let amount = scaled - index as u16 * 256;
-    let a = stops[index];
-    let b = stops[index + 1];
-    let mix = |left: u8, right: u8| {
-        let left = u16::from(left);
-        let right = u16::from(right);
-        ((left * (256 - amount) + right * amount + 128) / 256) as u8
-    };
-    Color {
-        red: mix(a.0, b.0),
-        green: mix(a.1, b.1),
-        blue: mix(a.2, b.2),
-        alpha: mix(a.3, b.3),
-    }
+    ogc_home_overlay::menu_canvas::gradient_color(stops.map(color_from_rgba), position)
 }
 
 fn color_from_rgba(Rgba(red, green, blue, alpha): Rgba) -> Color {

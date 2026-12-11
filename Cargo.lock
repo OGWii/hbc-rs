@@ -100,6 +100,7 @@ dependencies = [
  "ogc-fat",
  "ogc-filesystem",
  "ogc-gx",
+ "ogc-home-overlay",
  "ogc-input",
  "ogc-ios",
  "ogc-ipc",
@@ -417,6 +418,15 @@ dependencies = [
 [[package]]
 name = "ogc-gx-sys"
 version = "0.1.0"
+
+[[package]]
+name = "ogc-home-overlay"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "ogc-bt-sync",
+ "ogc-controller",
+]
 
 [[package]]
 name = "ogc-input"
