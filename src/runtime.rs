@@ -381,6 +381,13 @@ impl AppRuntime {
         if !self.settings_persistence_enabled && self.settings.is_dirty() {
             return Err(SettingsSaveError::PreviousLoadFailed);
         }
+        // Options can save a verified device switch before the next input frame.
+        // Never take its selection from a missing or fallback volume.
+        if self.settings_persistence_enabled
+            && self.controller.active_device() == Some(self.settings.current().device)
+        {
+            self.sync_selected_app();
+        }
         self.settings
             .save_if_dirty(save)
             .map_err(SettingsSaveError::Backend)
@@ -739,17 +746,22 @@ impl AppRuntime {
         }) {
             self.deferred_selection = None;
         }
+        current.browse_mode = if self.controller.browser_layout().columns > 1 {
+            1
+        } else {
+            0
+        };
+        self.sync_selected_app();
+    }
+
+    fn sync_selected_app(&mut self) {
+        let current = self.settings.current_mut();
         let selection = self.deferred_selection.as_ref()
             .map(|saved| &saved.directory)
             .or(self.controller.selected_app.as_ref());
         if current.selected_app.as_ref() != selection {
             current.selected_app = selection.cloned();
         }
-        current.browse_mode = if self.controller.browser_layout().columns > 1 {
-            1
-        } else {
-            0
-        };
     }
 }
 
@@ -1434,6 +1446,75 @@ mod tests {
             crate::catalog::SortOrder::Custom
         );
         assert_eq!(restored.controller().filter, crate::catalog::Filter::All);
+    }
+
+    #[test]
+    fn options_save_pairs_verified_device_with_reconciled_selection_before_input() {
+        use crate::app::OPTION_OK;
+        use crate::settings::{decode_settings_xml, encode_settings_xml};
+
+        let original = UserSettings {
+            device: 0,
+            selected_app: Some("b".into()),
+            edge_paging: true,
+            ..Default::default()
+        };
+        let mut pending = AppRuntime::new(vec![app("a"), app("b")]);
+        pending.set_active_device(Some(0));
+        pending.load_settings(original.clone());
+        pending.set_device_availability([true, true, false, false, false]);
+        pending.update(&InputFrame {
+            pressed: vec![Input::OpenOptions],
+            ..Default::default()
+        });
+        pending.update_pointer(Some(PointerTarget::Option(1)), true);
+        assert_eq!(
+            pending.update_pointer(Some(PointerTarget::Option(OPTION_OK)), true),
+            vec![Action::ApplyOptions { reselect_device: true }]
+        );
+        assert_eq!(pending.settings().current(), &original);
+
+        // A failed switch that returns to SD must not cause a settings write.
+        let mut failed = pending.clone();
+        failed.resolve_options_device(Volume::Usb, Some(Volume::Sd));
+        failed.set_active_device(Some(0));
+        failed.apply_catalog_scan(CatalogScan {
+            entries: vec![app("a")],
+            complete: false,
+        });
+        assert_eq!(failed.controller().selected_app.as_deref(), Some("a"));
+        assert_eq!(failed.settings().current(), &original);
+        assert_eq!(
+            failed.save_settings_if_dirty::<()>(|_| panic!("unchanged SD settings")),
+            Ok(false)
+        );
+
+        for (entries, selected) in [(vec![app("a"), app("b")], Some("a")), (vec![], None)] {
+            // poll_storage_scan installs the catalog; main saves before the next input frame.
+            let mut runtime = pending.clone();
+            runtime.resolve_options_device(Volume::Usb, Some(Volume::Usb));
+            runtime.set_active_device(Some(1));
+            runtime.replace_catalog(entries);
+            assert_eq!(runtime.controller().selected_app.as_deref(), selected);
+
+            let mut xml = String::new();
+            let saved = runtime.save_settings_if_dirty(|settings| {
+                xml = encode_settings_xml(settings)?;
+                Ok::<_, crate::settings::SettingsCodecError>(())
+            });
+            assert_eq!(saved, Ok(true));
+            let reloaded = decode_settings_xml(xml.as_bytes()).unwrap();
+            assert_eq!(
+                reloaded,
+                UserSettings {
+                    device: 1,
+                    selected_app: selected.map(String::from),
+                    ..original.clone()
+                }
+            );
+            runtime.update(&InputFrame::default());
+            assert!(!runtime.settings().is_dirty());
+        }
     }
 
     #[test]
