@@ -412,7 +412,7 @@ pub fn save(settings: &UserSettings) -> Result<(), SettingsIoError> {
         ));
         return Err(error);
     }
-    match super::nand::save_wii(&path, xml.as_bytes()) {
+    match super::nand::save_settings_wii(&path, xml.as_bytes()) {
         Ok(()) => Ok(()),
         Err(error) => {
             report_settings_event(&alloc::format!("settings XML save failed: {error:?}"));

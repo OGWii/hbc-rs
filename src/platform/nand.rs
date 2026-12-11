@@ -344,6 +344,33 @@ pub(crate) fn write_new_verified_file(
     }
 }
 
+/// A valid settings file can load without recovery even when the last save
+/// committed but could not remove its backup. Before the next save, confirm
+/// that primary is readable and valid. Never create defaults over a missing
+/// primary with an unresolved backup, or discard a backup on a read failure.
+#[cfg(any(target_arch = "powerpc", test))]
+fn save_settings_file(
+    backend: &mut impl ReplaceBackend,
+    path: &str,
+    bytes: &[u8],
+) -> Result<(), ReplaceError> {
+    use crate::settings::{MAX_SETTINGS_XML_SIZE, decode_settings_xml};
+
+    let backup = staging_path(path, "_bak")?;
+    if backend
+        .read_bounded(&backup, MAX_SETTINGS_XML_SIZE)?
+        .is_none()
+    {
+        return save_file(backend, path, bytes);
+    }
+    let primary = backend
+        .read_bounded(path, MAX_SETTINGS_XML_SIZE)?
+        .filter(|xml| decode_settings_xml(xml).is_ok())
+        .ok_or(ReplaceError::BackupNeedsValidation)?;
+    check(backend.delete(&backup))?;
+    replace_file_with_attributes(backend, path, bytes, None, Some(&primary))
+}
+
 /// Save a new file directly in its existing parent directory. Use the staged
 /// replacement path only when the primary already exists. Some title data
 /// directories allow file creation but deny creation of `_tmp` and `_bak` dirs.
@@ -772,6 +799,12 @@ mod wii {
         save_file(&mut IsfsBackend, path, bytes).map_err(SettingsIoError::from_replace)
     }
 
+    pub(crate) fn save_settings(path: &CString, bytes: &[u8]) -> Result<(), SettingsIoError> {
+        let path = path.to_str().map_err(|_| SettingsIoError::InvalidPath)?;
+        super::save_settings_file(&mut IsfsBackend, path, bytes)
+            .map_err(SettingsIoError::from_replace)
+    }
+
     pub(crate) fn write_new_verified(path: &CString, bytes: &[u8]) -> Result<(), SettingsIoError> {
         let path = path.to_str().map_err(|_| SettingsIoError::InvalidPath)?;
         write_new_verified_file(&mut IsfsBackend, path, bytes)
@@ -799,6 +832,8 @@ pub(crate) use wii::read_file as read_file_wii;
 pub(crate) use wii::recover as recover_wii;
 #[cfg(target_arch = "powerpc")]
 pub(crate) use wii::save as save_wii;
+#[cfg(target_arch = "powerpc")]
+pub(crate) use wii::save_settings as save_settings_wii;
 #[cfg(target_arch = "powerpc")]
 pub(crate) use wii::write_new_verified as write_new_verified_wii;
 #[cfg(test)]
@@ -1484,6 +1519,87 @@ mod tests {
         assert_eq!(backend.files.get("settings.xml"), Some(&vec![1]));
         assert!(!backend.files.contains_key("_bak/settings.xml"));
         assert!(!backend.files.contains_key("_tmp/settings.xml"));
+    }
+
+    #[test]
+    fn settings_retry_validates_the_committed_primary_after_cleanup_failure() {
+        use crate::settings::{SETTINGS_PATH, decode_settings_xml};
+        let mut backend = MemoryBackend::default();
+        let old = b"<hbc><device>1</device></hbc>";
+        let committed = b"<hbc><device>2</device></hbc>";
+        let next = b"<hbc><device>3</device></hbc>";
+        let backup = "_bak/settings.xml";
+        backend.files.insert(SETTINGS_PATH.into(), old.to_vec());
+        backend.fail_delete_path = Some(backup.into());
+        assert_eq!(
+            save_settings_file(&mut backend, SETTINGS_PATH, committed),
+            Err(ReplaceError::CommittedCleanup(-10))
+        );
+        let loaded = decode_settings_xml(&backend.files[SETTINGS_PATH]).unwrap();
+        assert_eq!(loaded.device, 2);
+        assert_eq!(backend.files[backup], old);
+
+        assert_eq!(
+            save_settings_file(&mut backend, SETTINGS_PATH, next),
+            Err(ReplaceError::Backend(-10))
+        );
+        assert_eq!(backend.files[SETTINGS_PATH], committed);
+        assert_eq!(backend.files[backup], old);
+        backend.fail_delete_path = None;
+        assert_eq!(
+            save_settings_file(&mut backend, SETTINGS_PATH, next),
+            Ok(())
+        );
+        assert_eq!(backend.files[SETTINGS_PATH], next);
+        assert!(!backend.files.contains_key(backup));
+    }
+
+    #[test]
+    fn settings_retry_never_overwrites_an_unresolved_backup() {
+        use crate::settings::SETTINGS_PATH;
+        let backup = "_bak/settings.xml";
+        for (primary, expected) in [
+            (None, ReplaceError::BackupNeedsValidation),
+            (
+                Some(b"not xml".to_vec()),
+                ReplaceError::BackupNeedsValidation,
+            ),
+            (
+                Some(vec![0; crate::settings::MAX_SETTINGS_XML_SIZE + 1]),
+                ReplaceError::Read((-7).into()),
+            ),
+        ] {
+            let mut backend = MemoryBackend::default();
+            backend.files.insert(backup.into(), b"<hbc/>".to_vec());
+            if let Some(bytes) = primary {
+                backend.files.insert(SETTINGS_PATH.into(), bytes);
+            }
+            let before = backend.files.clone();
+            assert_eq!(
+                save_settings_file(&mut backend, SETTINGS_PATH, b"<hbc/>"),
+                Err(expected)
+            );
+            assert_eq!(backend.files, before);
+        }
+    }
+
+    #[test]
+    fn settings_retry_retains_an_unreadable_backup() {
+        use crate::settings::{MAX_SETTINGS_XML_SIZE, SETTINGS_PATH};
+        let mut backend = MemoryBackend::default();
+        backend
+            .files
+            .insert(SETTINGS_PATH.into(), b"<hbc/>".to_vec());
+        backend.files.insert(
+            "_bak/settings.xml".into(),
+            vec![0; MAX_SETTINGS_XML_SIZE + 1],
+        );
+        let before = backend.files.clone();
+        assert_eq!(
+            save_settings_file(&mut backend, SETTINGS_PATH, b"<hbc/>"),
+            Err(ReplaceError::Read((-7).into()))
+        );
+        assert_eq!(backend.files, before);
     }
 
     #[test]
