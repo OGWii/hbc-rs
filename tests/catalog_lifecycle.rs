@@ -161,3 +161,30 @@ fn directly_reconciled_controller_does_not_retarget_armed_delete() {
     assert_eq!(actions, Action::None);
     assert!(!controller.delete_confirmation_yes());
 }
+
+#[test]
+fn late_probe_cancels_only_the_queued_launch_on_missing_media() {
+    let mut rt = AppRuntime::new(vec![app("alpha")]);
+    rt.set_active_device(Some(4)); // USB 2
+    rt.set_device_availability([true, false, false, false, true]);
+    press(&mut rt, Input::Confirm);
+    assert_eq!(press(&mut rt, Input::Confirm), [Action::LaunchSelected]);
+    rt.show_executable_loading();
+
+    // Losing SD alone must not interrupt a queued USB 2 load.
+    rt.set_device_availability([false, false, false, false, true]);
+    assert_eq!(rt.controller().screen, Screen::ExecutableLoading);
+    // The probe can finish before a catalog refresh changes the mount or path.
+    rt.set_device_availability([false; 5]);
+    rt.set_device_availability([false, false, false, false, true]);
+    assert_eq!(rt.controller().screen, Screen::Browser);
+    assert_eq!(rt.controller().selected_app.as_deref(), Some("alpha"));
+}
+
+#[test]
+fn late_probe_revokes_armed_confirmation_on_missing_media() {
+    let mut rt = armed();
+    rt.set_device_availability([false, true, false, false, false]);
+    assert!(!rt.controller().delete_confirmation_yes());
+    assert_eq!(rt.controller().screen, Screen::Browser);
+}

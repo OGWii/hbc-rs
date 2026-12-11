@@ -496,7 +496,7 @@ impl AppController {
     }
 
     pub fn update_wiiload_confirmation_timer(&mut self, now_ms: u64, pressed: bool) -> Action {
-        if self.screen != Screen::WiiloadConfirm
+        if *self.screen_under_notice() != Screen::WiiloadConfirm
             || self.confirmation_action != Some(ConfirmationAction::AcceptReceivedZip)
         {
             self.wiiload_confirmation_timer = None;
@@ -506,12 +506,23 @@ impl AppController {
             return Action::None;
         };
         if now_ms >= deadline {
-            self.wiiload_confirmation_timer = None;
-            return self.handle(Input::Back, &[]);
+            return self.cancel_confirmation(self.confirmation_return_screen);
         }
+        // A covering notice owns its own input, not the ZIP decision.
+        let answered = pressed && self.screen == Screen::WiiloadConfirm;
         self.wiiload_confirmation_timer =
-            (!pressed).then_some((deadline, (deadline - now_ms).div_ceil(1000)));
+            (!answered).then_some((deadline, (deadline - now_ms).div_ceil(1000)));
         Action::None
+    }
+
+    fn cancel_confirmation(&mut self, target: Screen) -> Action {
+        self.wiiload_confirmation_timer = None;
+        *self.screen_under_notice() = target;
+        if self.confirmation_action.take() == Some(ConfirmationAction::AcceptReceivedZip) {
+            Action::RejectWiiloadZip
+        } else {
+            Action::None
+        }
     }
 
     fn request_unbacked_network_save_confirmation(&mut self) {
@@ -831,6 +842,7 @@ impl AppController {
         if self.screen != Screen::Notice {
             // An interruption must not restore a previously armed Yes.
             self.delete_confirmation_yes = false;
+            self.wiiload_confirmation_yes = false;
             self.notice_return_screen = self.screen;
         }
         self.notice_scroll = 0;
@@ -1070,6 +1082,14 @@ impl AppController {
         availability: [bool; crate::platform::storage::DEVICE_COUNT],
     ) {
         self.device_available = availability.map(Some);
+        // A probe may finish while launch admission is waiting. The mount
+        // and directory can still look unchanged after media removal.
+        if self
+            .active_device
+            .is_some_and(|device| self.device_available(device as usize) == Some(false))
+        {
+            self.invalidate_app_target();
+        }
         // A later insertion must require a fresh choice, even at the same port.
         if self
             .pending_device
@@ -1270,25 +1290,10 @@ impl AppController {
                         .min(self.wiiload_confirmation_max_scroll);
                     Action::None
                 }
-                Input::Back => {
-                    let action = self.confirmation_action.take();
-                    self.screen = self.confirmation_return_screen;
-                    if action == Some(ConfirmationAction::AcceptReceivedZip) {
-                        Action::RejectWiiloadZip
-                    } else {
-                        Action::None
-                    }
-                }
+                Input::Back => self.cancel_confirmation(self.confirmation_return_screen),
                 Input::Home => {
-                    self.screen = Screen::MainMenu;
                     self.menu_focus = 0;
-                    if self.confirmation_action.take()
-                        == Some(ConfirmationAction::AcceptReceivedZip)
-                    {
-                        Action::RejectWiiloadZip
-                    } else {
-                        Action::None
-                    }
+                    self.cancel_confirmation(Screen::MainMenu)
                 }
                 Input::Confirm => {
                     let accepted = self.wiiload_confirmation_yes;
@@ -2891,6 +2896,83 @@ mod tests {
             controller.handle(Input::Back, &[]),
             Action::RejectWiiloadZip
         );
+    }
+
+    #[test]
+    fn interrupted_confirmation_expires_once_under_the_notice() {
+        let mut controller = AppController::new();
+        controller.request_timed_wiiload_zip_confirmation(100);
+        controller.show_notice("Controller status".into());
+        // That button belongs to the notice, not to the unanswered ZIP.
+        assert_eq!(
+            controller.update_wiiload_confirmation_timer(9_999, true),
+            Action::None
+        );
+        assert_eq!(
+            controller.update_wiiload_confirmation_timer(10_100, false),
+            Action::RejectWiiloadZip
+        );
+        assert_eq!(controller.notice(), Some("Controller status"));
+        assert_eq!(
+            controller.update_wiiload_confirmation_timer(10_101, false),
+            Action::None
+        );
+        controller.handle(Input::Back, &[]);
+        assert_eq!(controller.screen, Screen::Browser);
+    }
+
+    #[test]
+    fn interrupted_confirmation_resumes_the_original_deadline() {
+        let mut controller = AppController::new();
+        controller.request_timed_wiiload_zip_confirmation(100);
+        controller.show_notice_with_kind("Controller paused".into(), NoticeKind::Warning);
+        controller.update_wiiload_confirmation_timer(9_100, true);
+        controller.handle(Input::Confirm, &[]);
+        assert_eq!(controller.screen, Screen::WiiloadConfirm);
+        assert_eq!(controller.wiiload_confirmation_seconds(), Some(1));
+        assert_eq!(
+            controller.update_wiiload_confirmation_timer(10_100, false),
+            Action::RejectWiiloadZip
+        );
+    }
+
+    #[test]
+    fn interrupted_confirmation_requires_a_fresh_yes() {
+        for zip in [true, false] {
+            let mut controller = AppController::new();
+            if zip {
+                controller.request_wiiload_zip_confirmation();
+            } else {
+                controller.request_unbacked_network_save_confirmation();
+            }
+            controller.handle(Input::Right, &[]);
+            assert!(controller.wiiload_confirmation_yes());
+            controller.show_notice("Controller status".into());
+            controller.handle(Input::Confirm, &[]);
+            assert_eq!(controller.screen, Screen::WiiloadConfirm);
+            assert!(!controller.wiiload_confirmation_yes());
+            let expected = if zip {
+                Action::RejectWiiloadZip
+            } else {
+                Action::None
+            };
+            assert_eq!(controller.handle(Input::Confirm, &[]), expected);
+        }
+    }
+
+    #[test]
+    fn zip_timeout_keeps_the_selected_browser_app() {
+        let catalog = [app("one", "One", true), app("two", "Two", true)];
+        let mut controller = AppController::new();
+        controller.handle(Input::Down, &catalog);
+        assert_eq!(controller.selected_app.as_deref(), Some("two"));
+        controller.request_timed_wiiload_zip_confirmation(0);
+        assert_eq!(
+            controller.update_wiiload_confirmation_timer(10_000, false),
+            Action::RejectWiiloadZip
+        );
+        controller.reconcile_catalog(&catalog);
+        assert_eq!(controller.selected_app.as_deref(), Some("two"));
     }
 
     #[test]
