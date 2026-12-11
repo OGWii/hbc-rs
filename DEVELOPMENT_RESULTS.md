@@ -855,3 +855,19 @@ passed full Wiiload receipt and a manual network restart in Dolphin.
 The six focused SDK flag tests and 716 HBC host tests passed; the
 454-area parity ledger was current. On physical Wii, C HBC accepted
 the transfer of this build. Rust Wiiload receipt remains unverified.
+
+## 2026-12-11: Publish the channel return target before USB startup
+
+Rust HBC now resolves and publishes the return target before the USB startup
+check. If USB does not drain, startup still skips ISFS and other gated calls.
+Nine focused host tests and a PowerPC check passed on the source-only patch
+with SDK commit `207d42f`. Earlier Dolphin runs on the integration checkout
+observed stub publication before a forced USB timeout and first scanout.
+The normal Dolphin run reached scanout with SD disabled; an earlier run
+with single-core CPU and default SD settings did not reach scanout.
+
+The Wii operator reported `-1022` when installing the Return-Stub-Fix WAD.
+An independent AES and SHA-1 check of the byte-identical reconstructed WAD
+matched both TMD hashes using the installer's content offsets and lengths.
+This does not establish what bytes the Wii imported. Physical install,
+Priiloader cold boot and return after launching an app remain unverified.
