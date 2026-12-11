@@ -617,7 +617,10 @@ fn run_hbc(
                     if startup.storage_scan_pending() || startup.device_probe_pending() {
                         return Ok(false);
                     }
-                    if startup.mounted_volume() != launch.volume
+                    // A rescan cancels the pending load even if the same directory
+                    // reappears at the same mount point before this gate opens.
+                    if startup.runtime().controller().screen != hbc_rs::app::Screen::ExecutableLoading
+                        || startup.mounted_volume() != launch.volume
                         || startup.runtime().controller().selected_app.as_deref() != Some(launch.directory.as_str())
                     {
                         return Err(StartupError::NoSelection);

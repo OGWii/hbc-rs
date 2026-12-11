@@ -7,7 +7,7 @@ use crate::{
     browser_navigation::{BrowserRepeat, direction_mask},
     catalog::{AppEntry, BrowserCatalog, CatalogView},
     metadata::{ThemeMetadata, UserSettings},
-    platform::input::InputFrame,
+    platform::input::{InputFrame, PointerPosition},
     settings::SettingsState,
 };
 use ogc_ui::KeyRepeat;
@@ -24,6 +24,7 @@ pub struct AppRuntime {
     theme: Option<ThemeMetadata>,
     page_repeat: KeyRepeat<Input>,
     browser_repeat: BrowserRepeat,
+    hover_anchor: Option<PointerPosition>,
 }
 
 impl Default for AppRuntime {
@@ -65,6 +66,7 @@ impl AppRuntime {
             // C HBC applies held page buttons once per frame.
             page_repeat: KeyRepeat::new(0, 1),
             browser_repeat: BrowserRepeat::default(),
+            hover_anchor: None,
         }
     }
 
@@ -422,6 +424,7 @@ impl AppRuntime {
 
     /// Replace a device-scan snapshot and keep selection inside the new list.
     pub fn replace_catalog(&mut self, catalog: Vec<AppEntry>) {
+        self.controller.invalidate_app_target();
         self.catalog = BrowserCatalog::new(catalog);
         // An empty scan (no device, an empty volume, or a failed scan) cannot
         // resolve the saved app. Do not clear it or roll back any user edits.
@@ -596,6 +599,27 @@ impl AppRuntime {
         pointer_pressed: bool,
         pointer_held: bool,
     ) -> Vec<Action> {
+        // Match HOME: controller navigation owns focus until a click or
+        // movement beyond six pixels. Measure from the navigation point so
+        // small steps can add up. Keep passing drag and release state below.
+        if pointer_pressed {
+            self.hover_anchor = None;
+        } else if let Some(point) = frame.pointer {
+            if frame
+                .pressed
+                .iter()
+                .any(|&key| direction_mask(key) != 0 || is_repeatable(key))
+            {
+                self.hover_anchor = Some(point);
+            } else if let Some(anchor) = self.hover_anchor {
+                let dx = i64::from(point.x) - i64::from(anchor.x);
+                let dy = i64::from(point.y) - i64::from(anchor.y);
+                if dx * dx + dy * dy > 36 {
+                    self.hover_anchor = None;
+                }
+            }
+        }
+        let target = target.filter(|_| self.hover_anchor.is_none());
         if pointer_pressed && target.is_some() {
             frame.pressed.retain(|input| {
                 !matches!(
@@ -675,6 +699,72 @@ mod tests {
             has_icon: false,
             metadata: None,
         }
+    }
+
+    fn hover_frame(
+        runtime: &mut AppRuntime,
+        x: i16,
+        y: i16,
+        key: Option<Input>,
+        click: bool,
+    ) -> Vec<Action> {
+        let target = crate::render::browser_frame_with_language(
+            runtime.controller(),
+            runtime.catalog_view(),
+            runtime.theme(),
+            640,
+            crate::localization::Language::English,
+        )
+        .hit_test(f32::from(x), f32::from(y));
+        let mut frame = InputFrame {
+            pointer: Some(PointerPosition { x, y }),
+            pressed: key.into_iter().collect(),
+            stick_navigation: key
+                .filter(|&k| direction_mask(k) != 0)
+                .into_iter()
+                .collect(),
+            pointer_pressed: click,
+            pointer_held: click,
+            ..InputFrame::default()
+        };
+        runtime.update_frame_with_pointer(&mut frame, target, Some(y), click, click)
+    }
+
+    #[test]
+    fn stationary_pointer_cannot_restore_yes_after_selecting_no() {
+        let mut runtime = AppRuntime::new(vec![app("one")]);
+        for input in [Input::Confirm, Input::Left, Input::Confirm] {
+            runtime.update(&InputFrame {
+                pressed: vec![input],
+                ..InputFrame::default()
+            });
+        }
+        assert_eq!(runtime.controller().screen, Screen::DeleteConfirm);
+        hover_frame(&mut runtime, 150, 340, None, false);
+        assert!(runtime.controller().delete_confirmation_yes());
+        hover_frame(&mut runtime, 150, 340, Some(Input::Right), false);
+        hover_frame(&mut runtime, 150, 340, None, false);
+        hover_frame(&mut runtime, 156, 340, None, false);
+        let actions = hover_frame(&mut runtime, 156, 340, Some(Input::Confirm), false);
+        assert!(actions.is_empty(), "unexpected action: {actions:?}");
+        assert_eq!(runtime.controller().screen, Screen::AppDetails);
+    }
+
+    #[test]
+    fn stationary_pointer_yields_to_navigation_until_motion_or_click() {
+        let mut runtime = AppRuntime::new(vec![app("one"), app("two")]);
+        hover_frame(&mut runtime, 200, 95, None, false);
+        hover_frame(&mut runtime, 200, 95, Some(Input::Down), false);
+        assert_eq!(runtime.controller().selected_index(), 1);
+        hover_frame(&mut runtime, 206, 95, None, false);
+        assert_eq!(runtime.controller().selected_index(), 1);
+        hover_frame(&mut runtime, 207, 95, None, false);
+        assert_eq!(runtime.controller().selected_index(), 0);
+        hover_frame(&mut runtime, 207, 95, Some(Input::Down), false);
+        assert_eq!(runtime.controller().selected_index(), 1);
+        hover_frame(&mut runtime, 207, 95, Some(Input::Confirm), true);
+        assert_eq!(runtime.controller().selected_index(), 0);
+        assert_eq!(runtime.controller().screen, Screen::AppDetails);
     }
 
     #[test]

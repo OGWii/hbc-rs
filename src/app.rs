@@ -599,13 +599,19 @@ impl AppController {
         self.operation_progress
     }
 
+    // Keep a visible notice, but never let it restore a canceled operation.
+    fn screen_under_notice(&mut self) -> &mut Screen {
+        if self.screen == Screen::Notice {
+            &mut self.notice_return_screen
+        } else {
+            &mut self.screen
+        }
+    }
+
     pub fn finish_executable_loading(&mut self) {
-        if self.screen == Screen::ExecutableLoading {
-            self.screen = Screen::Browser;
-        } else if self.screen == Screen::Notice && self.notice_return_screen == Screen::ExecutableLoading {
-            // A notice shown by another worker must not dismiss back to a
-            // loading screen after the queued request has already ended.
-            self.notice_return_screen = Screen::Browser;
+        let screen = self.screen_under_notice();
+        if *screen == Screen::ExecutableLoading {
+            *screen = Screen::Browser;
         }
     }
 
@@ -819,6 +825,8 @@ impl AppController {
 
     pub fn show_notice_with_kind(&mut self, message: String, kind: NoticeKind) {
         if self.screen != Screen::Notice {
+            // An interruption must not restore a previously armed Yes.
+            self.delete_confirmation_yes = false;
             self.notice_return_screen = self.screen;
         }
         self.notice_scroll = 0;
@@ -1030,7 +1038,10 @@ impl AppController {
     }
 
     pub fn set_active_device(&mut self, device: Option<i32>) {
-        self.active_device = device;
+        if self.active_device != device {
+            self.invalidate_app_target();
+            self.active_device = device;
+        }
     }
 
     pub fn device_available(&self, device: usize) -> Option<bool> {
@@ -1056,6 +1067,19 @@ impl AppController {
 
     pub fn menu_item_count(&self) -> usize {
         self.menu_items().count()
+    }
+
+    /// A rescan can replace even a same-named app on the same device.
+    /// Keep browser focus, never the decision made against the old snapshot.
+    pub(crate) fn invalidate_app_target(&mut self) {
+        self.delete_confirmation_yes = false;
+        let screen = self.screen_under_notice();
+        if matches!(
+            *screen,
+            Screen::AppDetails | Screen::DeleteConfirm | Screen::ExecutableLoading
+        ) {
+            *screen = Screen::Browser;
+        }
     }
 
     /// Keep the selected app identity valid after a catalog refresh.
@@ -2089,11 +2113,6 @@ impl AppController {
 
     fn reconcile_selection(&mut self, catalog: CatalogView<'_>) {
         let visible = self.ordered_apps(catalog);
-        if visible.is_empty() {
-            self.selected_index = 0;
-            self.selected_app = None;
-            return;
-        }
         if visible
             .get(self.selected_index)
             .is_some_and(|entry| self.selected_app.as_deref() == Some(entry.directory.as_str()))
@@ -2107,10 +2126,13 @@ impl AppController {
         {
             self.selected_index = index;
         } else {
+            if self.selected_app.is_some() {
+                self.invalidate_app_target();
+            }
             // HBC focuses the first entry when the selected app is not in the
             // current filtered view or has disappeared from the catalog.
             self.selected_index = 0;
-            self.selected_app = Some(visible.get(self.selected_index).unwrap().directory.clone());
+            self.selected_app = visible.get(0).map(|entry| entry.directory.clone());
         }
     }
 }
