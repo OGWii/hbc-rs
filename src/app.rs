@@ -1037,6 +1037,10 @@ impl AppController {
         self.preferred_device = device;
     }
 
+    pub(crate) fn active_device(&self) -> Option<i32> {
+        self.active_device
+    }
+
     pub fn set_active_device(&mut self, device: Option<i32>) {
         if self.active_device != device {
             self.invalidate_app_target();

@@ -5,12 +5,20 @@ use alloc::{string::String, vec::Vec};
 use crate::{
     app::{Action, AppController, Input, NoticeKind, PointerTarget, Screen},
     browser_navigation::{BrowserRepeat, direction_mask},
-    catalog::{AppEntry, BrowserCatalog, CatalogView},
+    catalog::{AppEntry, BrowserCatalog, CatalogScan, CatalogView},
     metadata::{ThemeMetadata, UserSettings},
     platform::input::{InputFrame, PointerPosition},
     settings::SettingsState,
 };
 use ogc_ui::KeyRepeat;
+
+/// A missing row in a bounded scan isn't evidence that the app was removed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DeferredSelection {
+    directory: String,
+    device: Option<i32>,
+    fallback: Option<String>,
+}
 
 /// Owns the current catalog and applies platform input to the app controller.
 /// Storage, drawing, and service actions remain at the platform edge.
@@ -20,7 +28,7 @@ pub struct AppRuntime {
     catalog: BrowserCatalog,
     settings: SettingsState,
     settings_persistence_enabled: bool,
-    saved_selection_without_catalog: Option<String>,
+    deferred_selection: Option<DeferredSelection>,
     theme: Option<ThemeMetadata>,
     page_repeat: KeyRepeat<Input>,
     browser_repeat: BrowserRepeat,
@@ -61,7 +69,7 @@ impl AppRuntime {
             catalog: BrowserCatalog::new(catalog),
             settings: SettingsState::default(),
             settings_persistence_enabled: true,
-            saved_selection_without_catalog: None,
+            deferred_selection: None,
             theme: None,
             // C HBC applies held page buttons once per frame.
             page_repeat: KeyRepeat::new(0, 1),
@@ -303,6 +311,18 @@ impl AppRuntime {
     }
 
     pub fn set_active_device(&mut self, device: Option<i32>) {
+        let previous = self.controller.active_device();
+        if device.is_none() && previous.is_some() {
+            self.defer_selection();
+        } else if let Some(next) = device {
+            let origin = self.deferred_selection.as_ref()
+                .and_then(|saved| saved.device)
+                .or(previous);
+            if origin.is_some_and(|old| old != next) {
+                self.deferred_selection = None;
+                self.controller.selected_app = None;
+            }
+        }
         self.controller.set_active_device(device);
     }
 
@@ -384,18 +404,17 @@ impl AppRuntime {
     /// Only its saved app identity needs an authoritative catalog to resolve.
     #[cfg(any(target_arch = "powerpc", test))]
     pub(crate) fn load_startup_settings(&mut self, settings: UserSettings) {
-        let saved_selection = if self.catalog.entries().is_empty() {
-            settings.selected_app.clone()
-        } else {
-            None
-        };
         self.load_settings(settings);
-        self.saved_selection_without_catalog = saved_selection;
+        if self.catalog.entries().is_empty() {
+            self.deferred_selection = self.settings.current().selected_app.clone().map(|directory| {
+                DeferredSelection { directory, device: None, fallback: None }
+            });
+        }
     }
 
     /// Apply settings loaded from NAND to the current catalog.
     pub fn load_settings(&mut self, settings: UserSettings) {
-        self.saved_selection_without_catalog = None;
+        self.deferred_selection = None;
         self.controller.set_preferred_device(settings.device);
         self.controller.set_app_badges_enabled(settings.new_badges);
         self.controller.set_edge_paging(settings.edge_paging);
@@ -422,18 +441,50 @@ impl AppRuntime {
         self.settings.load(settings);
     }
 
+    fn defer_selection(&mut self) {
+        if self.deferred_selection.is_none()
+            && let Some(directory) = self.controller.selected_app.take()
+        {
+            self.deferred_selection = Some(DeferredSelection {
+                directory,
+                device: self.controller.active_device(),
+                fallback: None,
+            });
+        }
+    }
+
     /// Replace a device-scan snapshot and keep selection inside the new list.
     pub fn replace_catalog(&mut self, catalog: Vec<AppEntry>) {
+        self.apply_catalog_scan(CatalogScan { entries: catalog, complete: true });
+    }
+
+    #[cfg(any(test, target_arch = "powerpc"))]
+    pub(crate) fn replace_after_delete(&mut self, catalog: Vec<AppEntry>) {
+        // Confirmed deletion is authoritative even when the final app is gone.
+        self.deferred_selection = None;
+        self.controller.selected_app = None;
+        self.replace_catalog(catalog);
+    }
+
+    pub(crate) fn apply_catalog_scan(&mut self, scan: CatalogScan) {
         self.controller.invalidate_app_target();
-        self.catalog = BrowserCatalog::new(catalog);
-        // An empty scan (no device, an empty volume, or a failed scan) cannot
-        // resolve the saved app. Do not clear it or roll back any user edits.
-        if !self.catalog.entries().is_empty()
-            && let Some(saved) = self.saved_selection_without_catalog.take()
-        {
-            self.controller.selected_app = Some(saved);
+        self.catalog = BrowserCatalog::new(scan.entries);
+        let complete = scan.complete && !self.catalog.entries().is_empty();
+        if !complete {
+            self.defer_selection();
+        }
+        if let Some(saved) = self.deferred_selection.take() {
+            if complete || self.catalog.entries().iter().any(|app| app.directory == saved.directory) {
+                self.controller.selected_app = Some(saved.directory);
+            } else {
+                self.deferred_selection = Some(saved);
+            }
         }
         self.controller.reconcile_catalog(self.catalog.view());
+        if let Some(saved) = &mut self.deferred_selection {
+            saved.device = saved.device.or(self.controller.active_device());
+            saved.fallback = self.controller.selected_app.clone();
+        }
     }
 
     /// Apply one input frame and return actions for storage or platform code.
@@ -659,11 +710,15 @@ impl AppRuntime {
         current.new_badges = self.controller.app_badges_enabled();
         current.edge_paging = self.controller.edge_paging();
         current.avatar_mii = self.controller.avatar_mii;
-        let selection = self
-            .controller
-            .selected_app
-            .as_ref()
-            .or(self.saved_selection_without_catalog.as_ref());
+        // Never persist a provisional first-row fallback as a deliberate choice.
+        if self.deferred_selection.as_ref().is_some_and(|saved| {
+            saved.fallback != self.controller.selected_app || self.controller.screen == Screen::AppDetails
+        }) {
+            self.deferred_selection = None;
+        }
+        let selection = self.deferred_selection.as_ref()
+            .map(|saved| &saved.directory)
+            .or(self.controller.selected_app.as_ref());
         if current.selected_app.as_ref() != selection {
             current.selected_app = selection.cloned();
         }
@@ -1433,6 +1488,49 @@ mod tests {
             })
             .collect();
         assert_eq!(icon_indices, [1, 0]);
+    }
+
+    #[test]
+    fn empty_then_partial_scans_preserve_a_resolved_selection_until_it_returns() {
+        let mut runtime = AppRuntime::new(vec![app("a"), app("b")]);
+        runtime.set_active_device(Some(0));
+        runtime.load_settings(UserSettings {
+            selected_app: Some("b".into()),
+            ..Default::default()
+        });
+        let idle = InputFrame::default();
+        runtime.replace_catalog(Vec::new());
+        runtime.update(&idle);
+        assert_eq!(runtime.controller().selected_app, None);
+        assert_eq!(runtime.settings().current().selected_app.as_deref(), Some("b"));
+        assert!(!runtime.settings().is_dirty());
+
+        runtime.apply_catalog_scan(CatalogScan {
+            entries: vec![app("a"), app("c")],
+            complete: false,
+        });
+        runtime.update(&idle);
+        assert_eq!(runtime.controller().selected_app.as_deref(), Some("a"));
+        assert!(!runtime.settings().is_dirty());
+
+        let mut moved = runtime.clone();
+        moved.update(&InputFrame { pressed: vec![Input::Down], ..Default::default() });
+        moved.replace_catalog(vec![app("a"), app("b"), app("c")]);
+        assert_eq!(moved.controller().selected_app.as_deref(), Some("c"));
+
+        runtime.set_active_device(None);
+        runtime.replace_catalog(vec![]);
+        let mut switched = runtime.clone();
+        switched.set_active_device(Some(1));
+        switched.replace_catalog(vec![app("a"), app("b")]);
+        assert_eq!(switched.controller().selected_app.as_deref(), Some("a"));
+
+        runtime.set_active_device(Some(0));
+        runtime.replace_catalog(vec![app("a"), app("b")]);
+        assert_eq!(runtime.controller().selected_app.as_deref(), Some("b"));
+        runtime.replace_after_delete(vec![]);
+        runtime.update(&idle);
+        assert_eq!(runtime.settings().current().selected_app, None);
     }
 
     #[test]

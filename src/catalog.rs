@@ -97,6 +97,13 @@ pub enum ScanError<E> {
     Storage { path: String, source: E },
 }
 
+/// A bounded prefix is useful for browsing, but cannot prove absence.
+#[derive(Default)]
+pub(crate) struct CatalogScan {
+    pub(crate) entries: Vec<AppEntry>,
+    pub(crate) complete: bool,
+}
+
 /// Read app folders below `apps_root` and create catalog entries.
 ///
 /// Missing or invalid optional metadata and icons do not hide a valid app.
@@ -109,6 +116,7 @@ pub fn scan_apps<S: CatalogStorage>(
     max_theme_size: u64,
 ) -> Result<Vec<AppEntry>, ScanError<S::Error>> {
     scan_apps_with_icon_policy(storage, apps_root, max_executable_size, max_theme_size, false)
+        .map(|scan| scan.entries)
 }
 
 pub(crate) fn scan_apps_with_icon_policy<S: CatalogStorage>(
@@ -117,7 +125,7 @@ pub(crate) fn scan_apps_with_icon_policy<S: CatalogStorage>(
     max_executable_size: u64,
     max_theme_size: u64,
     defer_icons: bool,
-) -> Result<Vec<AppEntry>, ScanError<S::Error>> {
+) -> Result<CatalogScan, ScanError<S::Error>> {
     scan_apps_with_limits(
         storage,
         apps_root,
@@ -138,14 +146,16 @@ fn scan_apps_with_limits<S: CatalogStorage>(
     max_executable_size: u64,
     max_theme_size: u64,
     mut limits: ScanLimits,
-) -> Result<Vec<AppEntry>, ScanError<S::Error>> {
+) -> Result<CatalogScan, ScanError<S::Error>> {
     storage
         .open_dir(apps_root)
         .map_err(ScanError::AppDirectory)?;
     let result = (|| {
         let mut apps = Vec::new();
+        let mut complete = false;
         for _ in 0..limits.directory_entries {
             let Some(folder) = storage.next_dir_entry().map_err(ScanError::AppDirectory)? else {
+                complete = true;
                 break;
             };
             if !folder.is_directory || !valid_folder_name(&folder.name) {
@@ -208,7 +218,7 @@ fn scan_apps_with_limits<S: CatalogStorage>(
                 break;
             }
         }
-        Ok(apps)
+        Ok(CatalogScan { entries: apps, complete })
     })();
     storage.close_dir();
     result
@@ -629,6 +639,8 @@ mod tests {
         // None of these has a payload: the eager public path must reject all,
         // but the Wii scan can queue the bounded candidate for real decoding.
         let deferred = scan_apps_with_icon_policy(&mut fs, root, 100, 50, true).unwrap();
+        assert!(deferred.complete);
+        let deferred = deferred.entries;
         assert_eq!(deferred.iter().filter(|entry| entry.has_icon).count(), 1);
         assert!(deferred[0].has_icon);
         assert!(scan_apps(&mut fs, root, 100, 50).unwrap().iter().all(|entry| !entry.has_icon));
@@ -953,7 +965,8 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(apps.is_empty());
+        assert!(!apps.complete);
+        assert!(apps.entries.is_empty());
         assert!(fs.active_dir.is_none());
     }
 
@@ -1001,6 +1014,8 @@ mod tests {
                 },
             )
             .unwrap();
+            assert!(!apps.complete);
+            let apps = apps.entries;
             assert_eq!(apps.len(), 1);
             assert_eq!(apps[0].directory, "first");
             let meta = apps[0].metadata.as_ref().unwrap();
@@ -1027,7 +1042,9 @@ mod tests {
             fs.sizes.insert(format!("{root}/app-{index}/boot.dol"), 10);
         }
 
-        let apps = scan_apps(&mut fs, root, 100, 50).unwrap();
+        let scan = scan_apps_with_icon_policy(&mut fs, root, 100, 50, true).unwrap();
+        assert!(!scan.complete);
+        let apps = scan.entries;
         assert_eq!(apps.len(), MAX_APP_ENTRIES);
         assert_eq!(apps[0].directory, "app-0");
     }

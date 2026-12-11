@@ -12,7 +12,7 @@ use core::{
 };
 
 use crate::{
-    catalog::{AppEntry, AppKind, CatalogStorage, scan_apps_with_icon_policy},
+    catalog::{AppKind, CatalogScan, CatalogStorage, scan_apps_with_icon_policy},
     loader::{
         LaunchSource, LoadPlan, ParseError, build_launch_arguments, parse_dol, parse_elf32_ppc,
     },
@@ -73,7 +73,7 @@ struct StorageScanResult {
     native_mii: Option<crate::mii_native::Resource>,
     volume: Option<Volume>,
     storage: Option<FatStorage>,
-    catalog: Vec<AppEntry>,
+    catalog: CatalogScan,
     app_badges: Badges,
     scan_error: Option<crate::catalog::ScanError<StorageError>>,
     mount_errors: [(Volume, Option<StorageError>); super::storage::DEVICE_COUNT],
@@ -120,7 +120,7 @@ impl MiiLoadStatus {
 struct MountScanResult {
     volume: Option<Volume>,
     storage: Option<FatStorage>,
-    catalog: Vec<AppEntry>,
+    catalog: CatalogScan,
     app_badges: Badges,
     scan_error: Option<crate::catalog::ScanError<StorageError>>,
     mount_errors: [(Volume, Option<StorageError>); super::storage::DEVICE_COUNT],
@@ -252,7 +252,7 @@ fn scan_apps_and_record_duration(
     root: &str,
     max_executable_size: u64,
     max_theme_size: u64,
-) -> Result<Vec<AppEntry>, crate::catalog::ScanError<StorageError>> {
+) -> Result<CatalogScan, crate::catalog::ScanError<StorageError>> {
     let started_at = ogc_lwp::sys::now_ticks();
     let result = scan_apps_with_icon_policy(storage, root, max_executable_size, max_theme_size, true);
     let duration = crate::wiiload::elapsed_ticks_to_milliseconds(
@@ -297,7 +297,7 @@ struct ZipInstallRequest {
 
 struct ZipInstallResult {
     storage: FatStorage,
-    catalog: Result<Vec<AppEntry>, ZipInstallError>,
+    catalog: Result<CatalogScan, ZipInstallError>,
     app_badges: Badges,
     cleanup_error: Option<StorageError>,
 }
@@ -374,7 +374,7 @@ pub struct ZipInstallCompletion {
 }
 
 struct InstalledApp {
-    catalog: Vec<AppEntry>,
+    catalog: CatalogScan,
     cleanup_error: Option<StorageError>,
 }
 
@@ -733,7 +733,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
         );
         let (catalog, scan_error) = match scan {
             Ok(catalog) => (catalog, None),
-            Err(error) => (Vec::new(), Some(error)),
+            Err(error) => (CatalogScan::default(), Some(error)),
         };
         let result = StorageScanResult {
             catalog_only: true,
@@ -766,7 +766,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
                 native_mii: None,
                 volume: None,
                 storage: None,
-                catalog: Vec::new(),
+                catalog: CatalogScan::default(),
                 app_badges: Badges::new(),
                 scan_error: None,
                 mount_errors: device_scan_order(0).map(|volume| (volume, None)),
@@ -1250,7 +1250,7 @@ impl WiiStartup {
         let result = unsafe { addr_of_mut!(ZIP_INSTALL_RESULT).read().assume_init_read() };
         self.storage = Some(result.storage);
         let operation = result.catalog.map(|catalog| {
-            self.runtime.replace_catalog(catalog);
+            self.runtime.apply_catalog_scan(catalog);
             self.runtime.replace_app_badges(result.app_badges);
             self.invalidate_icons();
         });
@@ -1736,7 +1736,7 @@ impl WiiStartup {
                     "Could not refresh the app list ({error:?})."
                 ));
             } else {
-                self.runtime.replace_catalog(result.catalog);
+                self.runtime.apply_catalog_scan(result.catalog);
                 self.runtime.replace_app_badges(result.app_badges);
                 self.invalidate_icons();
                 ogc_system::report(format_args!(
@@ -1749,7 +1749,9 @@ impl WiiStartup {
         }
         self.volume = result.volume;
         self.storage = result.storage;
-        self.runtime.replace_catalog(result.catalog);
+        self.runtime
+            .set_active_device(self.volume.map(Volume::settings_index));
+        self.runtime.apply_catalog_scan(result.catalog);
         self.native_mii = result.native_mii;
         self.runtime.replace_app_badges(result.app_badges);
         if let Some((status, entries)) = result.miis {
@@ -1761,8 +1763,6 @@ impl WiiStartup {
             self.mii_load_status = MiiLoadStatus::Unavailable;
         }
         self.runtime.set_widescreen(self.widescreen);
-        self.runtime
-            .set_active_device(self.volume.map(Volume::settings_index));
         ogc_system::report(format_args!(
             "HBC: storage scan applied: volume={:?}, apps={}\n",
             self.volume,
@@ -2097,7 +2097,7 @@ impl WiiStartup {
             &catalog,
             self.runtime.controller().app_badges_enabled(),
         );
-        self.runtime.replace_catalog(catalog);
+        self.runtime.apply_catalog_scan(catalog);
         self.runtime.replace_app_badges(badges);
         self.invalidate_icons();
         Ok(())
@@ -2132,7 +2132,7 @@ impl WiiStartup {
             .filter(|entry| entry.directory != directory)
             .cloned()
             .collect();
-        self.runtime.replace_catalog(catalog);
+        self.runtime.replace_after_delete(catalog);
         self.invalidate_icons();
         Ok(())
     }
@@ -2477,7 +2477,7 @@ impl WiiStartup {
         self.storage = scan.storage;
         self.runtime
             .set_active_device(scan.volume.map(Volume::settings_index));
-        self.runtime.replace_catalog(scan.catalog);
+        self.runtime.apply_catalog_scan(scan.catalog);
         self.runtime.replace_app_badges(scan.app_badges);
         self.invalidate_icons();
         let selected = scan.volume == Some(wanted);
@@ -2624,7 +2624,7 @@ fn mount_preferred_volume(preference: i32, badges_enabled: bool) -> MountScanRes
             return MountScanResult {
                 volume: Some(volume),
                 storage: Some(storage),
-                catalog: Vec::new(),
+                catalog: CatalogScan::default(),
                 app_badges: Badges::new(),
                 scan_error: None,
                 mount_errors,
@@ -2634,7 +2634,7 @@ fn mount_preferred_volume(preference: i32, badges_enabled: bool) -> MountScanRes
         STORAGE_SCAN_STAGE.store(STORAGE_STAGE_SCAN_APPS, Ordering::Release);
         let (catalog, scan_error) = match scan_mounted_apps(&mut storage) {
             Ok(catalog) => (catalog, None),
-            Err(error) => (Vec::new(), Some(error)),
+            Err(error) => (CatalogScan::default(), Some(error)),
         };
         let app_badges = if scan_error.is_none() {
             app_badges::scan(&mut storage, &catalog, badges_enabled)
@@ -2655,7 +2655,7 @@ fn mount_preferred_volume(preference: i32, badges_enabled: bool) -> MountScanRes
     MountScanResult {
         volume: None,
         storage: None,
-        catalog: Vec::new(),
+        catalog: CatalogScan::default(),
         app_badges: Badges::new(),
         scan_error: None,
         mount_errors,
@@ -2665,10 +2665,10 @@ fn mount_preferred_volume(preference: i32, badges_enabled: bool) -> MountScanRes
 
 fn scan_mounted_apps(
     storage: &mut FatStorage,
-) -> Result<Vec<AppEntry>, crate::catalog::ScanError<StorageError>> {
+) -> Result<CatalogScan, crate::catalog::ScanError<StorageError>> {
     match scan_apps_and_record_duration(storage, "apps", EXECUTABLE_SIZE_LIMIT, THEME_SIZE_LIMIT) {
         // A mounted volume without an apps directory has an empty catalog.
-        Err(crate::catalog::ScanError::AppDirectory(error)) if error.is_not_found() => Ok(Vec::new()),
+        Err(crate::catalog::ScanError::AppDirectory(error)) if error.is_not_found() => Ok(CatalogScan::default()),
         result => result,
     }
 }

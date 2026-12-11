@@ -3,7 +3,7 @@
 use super::storage::{FatStorage, StorageError};
 use crate::{
     app_badges::{self, AppStamp, Badge, FileStamp, History},
-    catalog::{AppEntry, AppKind, CatalogStorage, MAX_APP_ENTRIES},
+    catalog::{AppKind, CatalogScan, CatalogStorage},
 };
 use alloc::{collections::BTreeMap, string::String};
 
@@ -97,7 +97,7 @@ fn snapshot(storage: &mut FatStorage, name: &str) -> Result<Option<AppStamp>, St
     Ok((stamp[0] != FileStamp::Missing || stamp[1] != FileStamp::Missing).then_some(stamp))
 }
 
-pub(super) fn scan(storage: &mut FatStorage, apps: &[AppEntry], enabled: bool) -> Badges {
+pub(super) fn scan(storage: &mut FatStorage, apps: &CatalogScan, enabled: bool) -> Badges {
     if storage.is_read_only() { return Badges::new(); }
     if !enabled {
         return Badges::new();
@@ -109,9 +109,8 @@ pub(super) fn scan(storage: &mut FatStorage, apps: &[AppEntry], enabled: bool) -
         Err(_) => (History::default(), None),
     };
     let mut badges = Badges::new();
-    let mut complete =
-        apps.len() < MAX_APP_ENTRIES && storage.path_is_directory("apps") == Ok(true);
-    for entry in apps {
+    let mut complete = apps.complete && storage.path_is_directory("apps") == Ok(true);
+    for entry in &apps.entries {
         let name = &entry.directory;
         if !app_badges::valid_name(name) {
             continue;
