@@ -1,5 +1,43 @@
 # Development results
 
+## Wii Bluetooth controller and saved pairing follow-up (2026-12-11 UTC)
+
+These were local diagnostic builds based on HBC `1e9d5a5` and libogc-rs
+`c804df25`, with unpublished changes. The results below do not describe
+new behavior in main.
+
+| Scope and run | Observed result |
+| --- | --- |
+| Physical Wii Remote, `1796965273-704907000` | One press of **A**, with no scan or **1 + 2**, brought the saved remote into P2. The wired GameCube controller stayed in P1. |
+| Physical Joy-Con, `1796963254-720049000` and `1796965273-704907000` | Manual pairing and input worked. The operator confirmed two steady lights in P2 and three in P3 on the respective runs. |
+| Physical Joy-Con-only wake, `1796965983-508072000` | A face button caused a wake attempt without scanning. Key readback matched and the adapter accepted the reply. HCI Authentication Complete was `0x05`; P2 stayed empty. |
+| Physical first-handshake trace, `1796966757-868281000` | After a SYNC disconnect, the Wii became Bluetooth central, requested authentication, and supplied the matching saved key. The matched reply acknowledgement preceded Authentication Complete `0x05`. The report matched the on-screen trace. This was not a natural-idle test. |
+| Physical HBC adapter audit, `1796968933-116586000` | Read 10 valid existing records out of 16 slots. The synthetic test address was absent. No key was written or removed. The watchdog returned to C HBC `1.16.1+3.gb6d3535`, protocol 9, and Wiiload was ready. |
+
+Exact test builds:
+
+- Wii Remote wake and three-light check:
+  `41151293cf056ac14a18ac415f09c7407b7b263e875a402317b0a05d15f75268`.
+- Joy-Con-only key acknowledgement:
+  `17e4cf927d96b48202df6f9ce9e912af965cb19cec89a7a21f1de26a3f7af008`.
+- First-handshake trace:
+  `c489b270a8f0800d723e6a9d823a3f2966f89d0b24c6c1cb3ff7b5ce64a85c3c`.
+- Read-only HBC audit:
+  `2b1dcc0d5c4135bc404abcbe6ab6cd84ed0cc55203c8f88ac9db374af4188123`.
+
+Host and emulator results are separate. The audit build had 727 passing
+HBC unit tests and one ignored test (the local Wii RFL resource was not
+supplied). Dolphin 2609b displayed the diagnostics and the exact audit
+DOL returned to C HBC after its armed deadline in a private profile.
+The experimental Change Order workflow was checked in Dolphin at 4:3 and
+16:9; this does not verify physical ordering for every Bluetooth family.
+
+No install, cold boot, authenticated Joy-Con wake, or shared pairing
+between independent apps was verified. The SDK should own a future
+shared pairing store. Do not copy Joy-Con data into Nintendo's Wii Remote
+list. See [Joy-Con controls](docs/joycon-controllers.md) and the
+[SDK pairing notes](https://github.com/WeeToolz/libogc-rs/blob/main/docs/joycon-classic-pairing.md).
+
 ## Wii: FAT32 Shot and Mii selection (2026-12-10 UTC)
 
 - Shot: Wiiload run `1796881606-226846000`, DOL

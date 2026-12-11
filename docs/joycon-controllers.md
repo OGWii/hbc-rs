@@ -33,6 +33,18 @@ before you select a grip. If a key was not negotiated, the probe falls
 back to the established manual setup. Restarting HBC clears session keys.
 No NAND persistence or app-to-app reconnection is implemented.
 
+### December 2026 reconnect status
+
+[Physical results](../DEVELOPMENT_RESULTS.md#wii-bluetooth-controller-and-saved-pairing-follow-up-2026-12-11-utc)
+confirm one-button wake for a saved Wii Remote and steady slot lights
+after manual Joy-Con pairing in diagnostic builds. A Joy-Con woke on a
+face button but did not become a ready controller: the adapter accepted
+the saved-key reply, then Bluetooth authentication failed.
+
+A future pairing must work from a separate SDK app, not only from HBC.
+HBC is the UI for pairing, not the owner of a console-wide key store.
+Do not read this test as proof that Joy-Con keys survive a restart.
+
 ## SDK ownership
 
 HBC calls WPAD and controller-manager APIs to request scans, sample input,
