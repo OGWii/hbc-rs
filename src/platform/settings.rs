@@ -131,19 +131,20 @@ impl SettingsIoError {
 }
 
 fn resolve_title_data_directory() -> Result<TitleDataDirectory, TitlePathError> {
-    resolve_title_data_directory_with(|_| {})
+    resolve_title_data_directory_for_id(read_title_id()?)
 }
 
-fn resolve_title_data_directory_with(
-    on_title: impl FnOnce(Option<u64>),
-) -> Result<TitleDataDirectory, TitlePathError> {
+// Distinguish an ES initialization failure from a negative title query.
+// Only the title query can select the direct-DOL fallback.
+type TitleLookup = Result<Result<u64, i32>, TitlePathError>;
+
+fn read_title_id() -> TitleLookup {
     #[cfg(feature = "startup-diagnostics")]
     super::diagnostics::mark("ES INIT REQUEST");
     let rc = retry_ipc_queue_full(es::init);
     if rc < 0 {
         #[cfg(feature = "startup-diagnostics")]
         super::diagnostics::mark("ES INIT FAILED");
-        on_title(None);
         return Err(TitlePathError::Es(rc));
     }
     #[cfg(feature = "startup-diagnostics")]
@@ -161,11 +162,13 @@ fn resolve_title_data_directory_with(
             ));
         }
     }
-    let title_id = (rc >= 0).then_some(title_id.0);
-    // Reborn configures the return target from ES_GetTitleID, not the
-    // settings directory. A later data-directory failure must not erase it.
-    on_title(title_id);
-    TitleDataDirectory::for_title_id_result(title_id.ok_or(rc), |title_id| {
+    Ok((rc >= 0).then_some(title_id.0).ok_or(rc))
+}
+
+fn resolve_title_data_directory_for_id(
+    title_id: Result<u64, i32>,
+) -> Result<TitleDataDirectory, TitlePathError> {
+    TitleDataDirectory::for_title_id_result(title_id, |title_id| {
         let mut data_dir = AlignedDataDir([0; TITLE_DATA_DIR_BUFFER_LEN]);
         #[cfg(feature = "startup-diagnostics")]
         super::diagnostics::mark("ES DATA DIR REQUEST");
@@ -206,14 +209,25 @@ pub fn persistence_available() -> Result<bool, SettingsIoError> {
     title_data_directory().map(TitleDataDirectory::persistence_available)
 }
 
-/// Prime just the ES title directory cache and the ISFS service. File reads,
-/// recovery and writes remain in their existing settings/theme paths.
-pub(super) fn prepare_startup_nand() {
+/// Resolve the return target before USB can leave work pending in IOS.
+/// If ES has no title, preserve a valid caller stub rather than guessing.
+pub(super) fn prepare_return_target() -> TitleLookup {
+    let _lease = super::startup_ipc::EARLY_NAND
+        .enter()
+        .ok_or(TitlePathError::Busy)?;
+    let title = read_title_id();
+    super::return_stub::initialize(title.ok().and_then(Result::ok));
+    title
+}
+
+/// Prime the ES title directory cache and ISFS only after the USB check.
+/// Reuse the title query; a later data-directory failure cannot erase the stub.
+pub(super) fn prepare_startup_nand(title: TitleLookup) {
     let Some(_lease) = super::startup_ipc::EARLY_NAND.enter() else {
         return;
     };
     let title = TITLE_DIR_CACHE
-        .warm_up(|| resolve_title_data_directory_with(super::return_stub::initialize))
+        .warm_up(|| resolve_title_data_directory_for_id(title?))
         .map(TitleDataDirectory::persistence_available);
     match title {
         Ok(persistent) => {

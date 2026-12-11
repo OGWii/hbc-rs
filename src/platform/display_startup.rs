@@ -1,5 +1,18 @@
 //! Order the operations between the two Wii display startup phases.
 
+/// Resolve and publish the return target before a USB request can remain
+/// pending in IOS. Do not start NAND data access if USB did not drain.
+pub(super) fn prepare_services<Title>(
+    prepare_return_target: impl FnOnce() -> Title,
+    usb_ready: impl FnOnce() -> bool,
+    prepare_nand: impl FnOnce(Title),
+) {
+    let title = prepare_return_target();
+    if usb_ready() {
+        prepare_nand(title);
+    }
+}
+
 pub(super) fn initialize<Vi, Display, VideoError, DiscError>(
     prepare_vi: impl FnOnce() -> Result<Vi, VideoError>,
     initialize_pad: impl FnOnce(),
@@ -46,6 +59,43 @@ mod tests {
             },
         );
         (result, calls.into_inner())
+    }
+
+    #[test]
+    fn blocked_usb_keeps_return_target_and_skips_nand() {
+        let calls = RefCell::new(alloc::vec::Vec::new());
+        super::prepare_services(
+            || {
+                calls.borrow_mut().push("return target");
+                0x0001_0001_4f48_4243u64
+            },
+            || {
+                calls.borrow_mut().push("usb");
+                false
+            },
+            |_| panic!("NAND must remain disabled"),
+        );
+        assert_eq!(calls.into_inner(), ["return target", "usb"]);
+    }
+
+    #[test]
+    fn healthy_usb_reuses_the_title_for_nand() {
+        let calls = RefCell::new(alloc::vec::Vec::new());
+        super::prepare_services(
+            || {
+                calls.borrow_mut().push("return target");
+                0x0001_0001_4f48_4243u64
+            },
+            || {
+                calls.borrow_mut().push("usb");
+                true
+            },
+            |title| {
+                assert_eq!(title, 0x0001_0001_4f48_4243);
+                calls.borrow_mut().push("nand");
+            },
+        );
+        assert_eq!(calls.into_inner(), ["return target", "usb", "nand"]);
     }
 
     #[test]

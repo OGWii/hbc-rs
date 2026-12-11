@@ -47,6 +47,9 @@ pub(super) fn initialize(title: Option<u64>) {
         ogc_cache::dc_flush_range(ADDRESS as *const _, CODE.len() as u32);
         ogc_cache::ic_invalidate_range(ADDRESS as *const _, CODE.len() as u32);
     }
+    ogc_system::report(format_args!(
+        "HBC: return stub installed for title {title:016x}\n"
+    ));
 }
 
 #[cfg(test)]
