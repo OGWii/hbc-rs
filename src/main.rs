@@ -1078,17 +1078,6 @@ fn run_hbc(
             && queued_executable.is_none()
         {
             frames_since_storage_scan = 0;
-            if startup.runtime().controller().screen == hbc_rs::app::Screen::Options
-                && let Err(error) = startup.refresh_device_availability()
-            {
-                ogc_system::report(format_args!(
-                    "HBC: could not start storage availability probe: {error:?}\n"
-                ));
-                startup.runtime_mut().show_notice_with_kind(
-                    "Could not refresh storage devices.",
-                    hbc_rs::app::NoticeKind::Error,
-                );
-            }
             if let Err(error) = startup.refresh_storage() {
                 ogc_system::report(format_args!("HBC: storage refresh failed: {error:?}\n"));
                 startup.runtime_mut().show_notice_with_kind(

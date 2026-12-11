@@ -2050,30 +2050,29 @@ impl WiiStartup {
     /// Retry device selection and catalog scanning after media removal or
     /// insertion. Call this every 30 frames, as HBC does.
     pub fn refresh_storage(&mut self) -> Result<bool, StartupError> {
-        if self.icon_load_pending()
+        use super::storage::{StorageTick, plan_storage_tick};
+
+        let busy = self.icon_load_pending()
             || self.storage_scan_pending()
             || self.received_zip_install_pending()
             || self.device_probe_pending()
             || self.executable_load_pending()
-            || super::wiiload::devfile_request_active()
-        {
-            return Ok(false);
+            || super::wiiload::devfile_request_active();
+        match plan_storage_tick(
+            self.volume,
+            self.runtime.controller().screen == crate::app::Screen::Options,
+            busy,
+            super::wiiload::has_inactive_devfile_mount_to_reap,
+            FatStorage::is_mounted,
+        ) {
+            StorageTick::Idle => Ok(false),
+            StorageTick::Probe => self.refresh_device_availability(),
+            StorageTick::Scan { shutdown_previous_mount } => {
+                let preference = self.runtime.settings().current().device;
+                self.start_storage_scan(preference, shutdown_previous_mount, None)?;
+                Ok(true)
+            }
         }
-        if super::wiiload::has_inactive_devfile_mount_to_reap(self.volume) {
-            // A close may make an IOS call: retire the mount off the render loop.
-            return self.refresh_device_availability();
-        }
-        if self
-            .volume
-            .is_some_and(FatStorage::is_mounted)
-        {
-            return Ok(false);
-        }
-
-        let previous_volume = self.volume;
-        let preference = self.runtime.settings().current().device;
-        self.start_storage_scan(preference, previous_volume.is_some(), None)?;
-        Ok(true)
     }
 
     /// Rescan the active app catalog after a quiet HBCF app-file change.

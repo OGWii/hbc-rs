@@ -87,6 +87,40 @@ pub(crate) fn classify_device_presence<E: PartialEq>(
 
 #[cfg(any(test, target_arch = "powerpc"))]
 #[derive(Debug, Eq, PartialEq)]
+pub(crate) enum StorageTick {
+    Idle,
+    Probe,
+    Scan { shutdown_previous_mount: bool },
+}
+
+/// Choose at most one worker per tick. Do not inspect mount locks while busy.
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) fn plan_storage_tick(
+    active: Option<Volume>,
+    options: bool,
+    busy: bool,
+    cleanup_pending: impl FnOnce(Option<Volume>) -> bool,
+    online: impl FnOnce(Volume) -> bool,
+) -> StorageTick {
+    if busy {
+        return StorageTick::Idle;
+    }
+    if cleanup_pending(active) {
+        // Closing an auxiliary mount may call IOS. Keep it on the probe worker.
+        return StorageTick::Probe;
+    }
+    match active.map(online) {
+        // An offline exFAT mount stays offline until a worker retires it.
+        // Starting an Options probe first would block every remount attempt.
+        Some(false) => StorageTick::Scan { shutdown_previous_mount: true },
+        _ if options => StorageTick::Probe,
+        Some(true) => StorageTick::Idle,
+        None => StorageTick::Scan { shutdown_previous_mount: false },
+    }
+}
+
+#[cfg(any(test, target_arch = "powerpc"))]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) enum OptionsStoragePlan {
     KeepMounted,
     Busy,
@@ -284,6 +318,40 @@ mod device_selection_tests {
         OptionsStoragePlan, StorageFailureNotice, StoragePresence, VOLUMES, Volume,
         classify_device_presence, device_scan_order, plan_options_storage, unmount_name,
     };
+
+    #[test]
+    fn options_yields_to_an_offline_mount_before_probing_again() {
+        use super::{StorageTick::*, plan_storage_tick};
+        let sd = Some(Volume::Sd);
+        let tick = |online| plan_storage_tick(sd, true, false, |_| false, |_| online);
+        // A healthy mount (including a transient status error) stays online.
+        assert_eq!(tick(true), Probe);
+        // A slow probe still owns the transport when the next period expires.
+        assert_eq!(
+            plan_storage_tick(sd, true, true, |_| panic!("busy"), |_| panic!("busy")),
+            Idle
+        );
+        // After the probe reports removal, reinsertion alone cannot revive
+        // an offline exFAT handle. Only the scan worker can retire it.
+        assert_eq!(tick(false), Scan { shutdown_previous_mount: true });
+        assert_eq!(tick(true), Probe);
+    }
+
+    #[test]
+    fn storage_tick_preserves_empty_options_and_background_cleanup() {
+        use super::{StorageTick::*, plan_storage_tick};
+        let empty = |options| {
+            plan_storage_tick(None, options, false, |_| false, |_| panic!("no mount"))
+        };
+        assert_eq!(empty(true), Probe);
+        assert_eq!(empty(false), Scan { shutdown_previous_mount: false });
+        let sd = Some(Volume::Sd);
+        assert_eq!(plan_storage_tick(sd, false, false, |_| false, |_| true), Idle);
+        assert_eq!(
+            plan_storage_tick(sd, false, false, |_| true, |_| panic!("cleanup first")),
+            Probe
+        );
+    }
 
     #[test]
     fn only_confirmed_offline_auxiliary_mounts_are_reaped() {
