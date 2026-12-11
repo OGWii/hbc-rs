@@ -59,7 +59,9 @@ fn merge_keyboard_input(
 ) {
     let held = keyboard_buttons(keyboard.held);
     mapped.held.0 |= held.0;
-    mapped.down.0 |= keyboard_buttons(keyboard.pressed).0;
+    // Enter and Space, for example, share a single logical Confirm edge.
+    // Use the press latch, not held alone, so short taps still register.
+    mapped.down.0 |= keyboard_buttons(keyboard.pressed).0 & !previous.0;
     if keyboard.pressed.contains(0x46) {
         // Like Reborn, Print Screen supplies the screenshot button; the
         // existing network-init/Z modifier is still required.
@@ -545,6 +547,8 @@ pub fn map_extension_buttons(mask: u32, extension: Extension) -> u32 {
     result
 }
 
+const PAD_HOME_CHORD: u16 = 0x1010;
+
 fn map_pad(mask: u16, out: &mut Buttons) {
     // Values match the public PAD masks in ogc-input-sys.
     map_directions(mask, 0x0008, 0x0004, 0x0001, 0x0002, out);
@@ -560,7 +564,7 @@ fn map_pad(mask: u16, out: &mut Buttons) {
     if mask & 0x0800 != 0 {
         out.0 |= Buttons::BROWSE_MODE;
     }
-    if mask & 0x1010 == 0x1010 {
+    if mask & PAD_HOME_CHORD == PAD_HOME_CHORD {
         out.0 |= Buttons::HOME;
     }
     if mask & 0x0040 != 0 {
@@ -618,22 +622,30 @@ fn map_directions(mask: u16, up: u16, down: u16, left: u16, right: u16, out: &mu
 
 #[cfg(any(target_arch = "powerpc", test))]
 fn map_input_masks(
-    pad_down: u16,
-    pad_held: u16,
-    pad_up: u16,
+    pad_down: [u16; MAX_GAMECUBE_CONTROLLERS],
+    pad_held: [u16; MAX_GAMECUBE_CONTROLLERS],
+    pad_up: [u16; MAX_GAMECUBE_CONTROLLERS],
     wpad: [RawWpadTransitions; 4],
     pointer_owner: Option<usize>,
-    pad_sample_valid: bool,
+    pad_valid: [bool; MAX_GAMECUBE_CONTROLLERS],
 ) -> MappedInput {
     let mut mapped = MappedInput::default();
-    if pad_sample_valid {
-        map_pad(pad_down, &mut mapped.down);
-        map_pad(pad_held, &mut mapped.held);
-        if pad_down & 0x1010 != 0 && (pad_down | pad_held) & 0x1010 == 0x1010 {
-            mapped.down.0 |= Buttons::HOME;
+    // Evaluate Z + Start on a single pad before merging logical actions.
+    for port in 0..MAX_GAMECUBE_CONTROLLERS {
+        if pad_valid[port] {
+            let down = pad_down[port];
+            let held = pad_held[port];
+            map_pad(down, &mut mapped.down);
+            map_pad(held, &mut mapped.held);
+            if down & PAD_HOME_CHORD != 0 && (down | held) & PAD_HOME_CHORD == PAD_HOME_CHORD {
+                mapped.down.0 |= Buttons::HOME;
+            }
+        }
+        // Disconnected ports can still report button releases.
+        if pad_up[port] != 0 {
+            map_pad(pad_up[port], &mut mapped.up);
         }
     }
-    map_pad(pad_up, &mut mapped.up);
     for (channel, transitions) in wpad.into_iter().enumerate() {
         if pointer_owner.is_some_and(|owner| owner != channel) {
             continue;
@@ -1200,7 +1212,6 @@ pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputSca
     let pad_valid = core::array::from_fn(|channel| {
         raw.pad_status[channel].err == ogc_input::PAD_ERR_NONE as i8
     });
-    let pad_sample_valid = gamecube_sample_valid(pad_valid);
     let mut stick_scroll = gamecube_stick_scroll(
         core::array::from_fn(|channel| raw.pad_status[channel].stick_y),
         pad_valid,
@@ -1221,19 +1232,13 @@ pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputSca
         transitions.held = raw.wpad_buttons_held[channel];
         transitions.up = raw.wpad_buttons_up[channel];
     }
-    let (pad_down, pad_held, pad_up) = gamecube_pad_input(
+    let mut mapped = map_input_masks(
         raw.pad_buttons_down,
         raw.pad_buttons_held,
         raw.pad_buttons_up,
-        pad_valid,
-    );
-    let mut mapped = map_input_masks(
-        pad_down,
-        pad_held,
-        pad_up,
         wpad_transitions,
         owner,
-        pad_sample_valid,
+        pad_valid,
     );
     // Only the PAD and WPAD input path can click an active Wii Remote pointer.
     // A Joy-Con or other HID confirms the focused item, not the IR position.
@@ -1303,24 +1308,6 @@ fn deadzone(value: i32) -> i32 {
 }
 
 #[cfg(any(target_arch = "powerpc", test))]
-fn gamecube_pad_input(
-    down: [u16; MAX_GAMECUBE_CONTROLLERS],
-    held: [u16; MAX_GAMECUBE_CONTROLLERS],
-    up: [u16; MAX_GAMECUBE_CONTROLLERS],
-    valid: [bool; MAX_GAMECUBE_CONTROLLERS],
-) -> (u16, u16, u16) {
-    (
-        down.into_iter()
-            .zip(valid)
-            .fold(0, |all, (value, valid)| all | if valid { value } else { 0 }),
-        held.into_iter()
-            .zip(valid)
-            .fold(0, |all, (value, valid)| all | if valid { value } else { 0 }),
-        up.into_iter().fold(0, |all, value| all | value),
-    )
-}
-
-#[cfg(any(target_arch = "powerpc", test))]
 fn gamecube_stick_scroll(
     stick_y: [i8; MAX_GAMECUBE_CONTROLLERS],
     valid: [bool; MAX_GAMECUBE_CONTROLLERS],
@@ -1331,11 +1318,6 @@ fn gamecube_stick_scroll(
         .filter(|(_, valid)| *valid)
         .map(|(stick, _)| deadzone(i32::from(stick)))
         .sum()
-}
-
-#[cfg(any(target_arch = "powerpc", test))]
-fn gamecube_sample_valid(valid: [bool; MAX_GAMECUBE_CONTROLLERS]) -> bool {
-    valid.into_iter().any(|present| present)
 }
 
 /// In the open HOME overlay, GameCube Start acts as HOME on its own.
@@ -1445,6 +1427,46 @@ mod tests {
         map_controller_edges(&state, &mut mapped);
         assert_ne!(mapped.down.0 & Buttons::HOME, 0);
     }
+
+    #[test]
+    fn gamecube_home_does_not_combine_ports() {
+        for (first, second) in [(0x1000, 0x0010), (0x0010, 0x1000)] {
+            let mapped = map_input_masks(
+                [first, 0, 0, 0],
+                [first, second, 0, 0],
+                [0; 4],
+                [RawWpadTransitions::default(); 4],
+                None,
+                [true, true, false, false],
+            );
+            assert_eq!(mapped.down.0 & Buttons::HOME, 0);
+            assert_eq!(mapped.held.0 & Buttons::HOME, 0);
+            assert_ne!(mapped.held.0 & Buttons::NETWORK_INIT, 0);
+        }
+    }
+
+    #[test]
+    fn keyboard_aliases_share_one_edge_until_release() {
+        let keys = |a, b| KeyboardUsages::from_boot_report(&[0, 0, a, b, 0, 0, 0, 0]).unwrap();
+        let mut previous = Buttons::default();
+        let mut sample = |held, pressed| {
+            let mut out = MappedInput::default();
+            merge_keyboard_input(&mut out, &mut previous, KeyboardSnapshot { held, pressed });
+            (out.down.0, out.held.0, out.up.0)
+        };
+        let enter = keys(0x28, 0);
+        let space = keys(0x2c, 0);
+        let none = KeyboardUsages::default();
+        let confirm = Buttons::CONFIRM;
+        assert_eq!(sample(enter, enter), (confirm, confirm, 0));
+        assert_eq!(sample(enter.or(space), space), (0, confirm, 0));
+        assert_eq!(sample(space, none), (0, confirm, 0));
+        assert_eq!(sample(none, none), (0, 0, confirm));
+        // A quick tap between samples can have a press but no held key.
+        assert_eq!(sample(none, enter), (confirm, 0, 0));
+        assert_eq!(sample(space, space), (confirm, confirm, 0));
+    }
+
     #[test]
     fn gamecube_home_requires_z_and_start_in_either_order() {
         let no_wpad = [RawWpadTransitions::default(); 4];
@@ -1456,7 +1478,14 @@ mod tests {
             (0x1010, 0x1010, true),
             (0, 0x1010, false),
         ] {
-            let mapped = map_input_masks(down, held, 0, no_wpad, None, true);
+            let mapped = map_input_masks(
+                [down, 0, 0, 0],
+                [held, 0, 0, 0],
+                [0; 4],
+                no_wpad,
+                None,
+                [true; 4],
+            );
             assert_eq!(
                 mapped.down.0 & Buttons::HOME != 0,
                 expected,
@@ -1544,12 +1573,12 @@ mod tests {
         // Model frame polling after the error. GameCube's B is independent
         // of whether any valid WPAD report could have arrived.
         let pad = map_input_masks(
-            0x0200,
-            0x0200,
-            0,
+            [0x0200, 0, 0, 0],
+            [0x0200, 0, 0, 0],
+            [0; 4],
             [RawWpadTransitions::default(); 4],
             None,
-            true,
+            [true; 4],
         );
         assert!(wpad.due(0));
         assert_eq!(
@@ -1829,7 +1858,14 @@ mod tests {
 
     #[test]
     fn production_mapper_keeps_pad_actions_when_wpad_is_neutral() {
-        let mapped = map_input_masks(0x0100, 0, 0, [RawWpadTransitions::default(); 4], None, true);
+        let mapped = map_input_masks(
+            [0x0100, 0, 0, 0],
+            [0; 4],
+            [0; 4],
+            [RawWpadTransitions::default(); 4],
+            None,
+            [true; 4],
+        );
         assert!(mapped.down.0 & Buttons::CONFIRM != 0);
         assert_eq!(mapped.held, Buttons::default());
     }
@@ -1839,32 +1875,26 @@ mod tests {
         let down = [0x0100, 0x0200, 0x0800, 0x0001];
         let held = [0x0100, 0x0200, 0x0800, 0x0001];
         let up = [0x0100, 0x0200, 0x0800, 0x0001];
-        let (down, held, up) = gamecube_pad_input(down, held, up, [true; 4]);
-        let mapped = map_input_masks(
-            down,
-            held,
-            up,
-            [RawWpadTransitions::default(); 4],
-            None,
-            true,
-        );
-
-        assert_eq!(down, 0x0b01);
+        let no_wpad = [RawWpadTransitions::default(); 4];
+        let mapped = map_input_masks(down, held, up, no_wpad, None, [true; 4]);
         assert_eq!(
             mapped.down.0,
             Buttons::CONFIRM | Buttons::BACK | Buttons::BROWSE_MODE | Buttons::LEFT
         );
         assert_eq!(mapped.held, mapped.down);
         assert_eq!(mapped.up, mapped.down);
-        assert_eq!(
-            gamecube_pad_input(
-                [0x100, 0x200, 0, 0],
-                [0x100, 0x200, 0, 0],
-                [0x100, 0x200, 0, 0],
-                [false, true, false, false]
-            ),
-            (0x200, 0x200, 0x300)
+        let partial = [0x100, 0x200, 0, 0];
+        let mapped = map_input_masks(
+            partial,
+            partial,
+            partial,
+            no_wpad,
+            None,
+            [false, true, false, false],
         );
+        assert_eq!(mapped.down.0, Buttons::BACK);
+        assert_eq!(mapped.held.0, Buttons::BACK);
+        assert_eq!(mapped.up.0, Buttons::CONFIRM | Buttons::BACK);
     }
 
     #[test]
@@ -1878,9 +1908,21 @@ mod tests {
 
     #[test]
     fn gamecube_sample_validity_accepts_any_port() {
-        assert!(gamecube_sample_valid([true, false, false, false]));
-        assert!(gamecube_sample_valid([false, true, true, true]));
-        assert!(!gamecube_sample_valid([false; 4]));
+        for (valid, expected) in [
+            ([true, false, false, false], Buttons::CONFIRM),
+            ([false, true, true, true], Buttons::CONFIRM),
+            ([false; 4], 0),
+        ] {
+            let mapped = map_input_masks(
+                [0x100; 4],
+                [0; 4],
+                [0; 4],
+                [RawWpadTransitions::default(); 4],
+                None,
+                valid,
+            );
+            assert_eq!(mapped.down.0, expected);
+        }
     }
 
     #[test]
@@ -1892,14 +1934,14 @@ mod tests {
         };
         let mut wpad = [RawWpadTransitions::default(); 4];
         wpad[0] = classic;
-        let mapped = map_input_masks(0, 0, 0, wpad, None, true);
+        let mapped = map_input_masks([0; 4], [0; 4], [0; 4], wpad, None, [false; 4]);
         assert!(mapped.down.0 & Buttons::OPTIONS != 0);
         assert!(mapped.down.0 & Buttons::BROWSE_MODE != 0);
 
         classic.extension = None;
         classic.down = 0x0010;
         wpad[0] = classic;
-        let mapped = map_input_masks(0, 0, 0, wpad, None, true);
+        let mapped = map_input_masks([0; 4], [0; 4], [0; 4], wpad, None, [false; 4]);
         assert!(mapped.down.0 & Buttons::PREVIOUS != 0);
         assert_eq!(mapped.down.0 & Buttons::OPTIONS, 0);
     }
@@ -1911,12 +1953,12 @@ mod tests {
         wpad[0].up = 0x0008;
         wpad[1].down = 0x0004;
         wpad[1].up = 0x0001;
-        let mapped = map_input_masks(0, 0, 0, wpad, None, true);
+        let mapped = map_input_masks([0; 4], [0; 4], [0; 4], wpad, None, [false; 4]);
         assert!(mapped.down.0 & Buttons::CONFIRM != 0);
         assert!(mapped.down.0 & Buttons::BACK != 0);
         assert!(mapped.up.0 & Buttons::BROWSE_MODE != 0);
 
-        let owner = map_input_masks(0, 0, 0, wpad, Some(0), true);
+        let owner = map_input_masks([0; 4], [0; 4], [0; 4], wpad, Some(0), [false; 4]);
         assert!(owner.down.0 & Buttons::CONFIRM != 0);
         assert_eq!(owner.down.0 & Buttons::BACK, 0);
         assert!(owner.up.0 & Buttons::CONFIRM != 0);
@@ -1932,7 +1974,7 @@ mod tests {
             held: 0x0004 << 16,
             up: 0,
         };
-        let mapped = map_input_masks(0, 0, 0, wpad, None, true);
+        let mapped = map_input_masks([0; 4], [0; 4], [0; 4], wpad, None, [false; 4]);
         assert!(screenshot_chord(mapped.down, mapped.held));
     }
 
