@@ -1770,6 +1770,11 @@ impl WiiStartup {
         ));
         self.invalidate_icons();
 
+        #[cfg(feature = "exfat-sd-geometry-trace")]
+        if let Some(notice) = self.storage.as_ref().and_then(FatStorage::geometry_notice) {
+            self.runtime.show_notice(notice);
+        }
+
         for (volume, error) in result.mount_errors {
             if let Some(error) = error
                 .filter(|error| *error != StorageError::Fat(ogc_fat::FatError::DeviceUnavailable))

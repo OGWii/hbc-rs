@@ -513,6 +513,8 @@ pub enum StorageError {
     WriteZero,
     ScreenshotLimit,
     ScreenshotDimensions,
+    ExfatScreenshotDirectoryMissing,
+    ExfatScreenshotIncomplete(ogc_blockfs::Error),
     ScreenshotCleanup {
         operation: ogc_fat::FatError,
         cleanup: ogc_fat::FatError,
@@ -589,6 +591,30 @@ impl StorageFile {
         }
     }
 
+    fn write_all(&mut self, mut bytes: &[u8]) -> Result<(), StorageError> {
+        while !bytes.is_empty() {
+            let count = match self {
+                Self::Fat(file) => file.write_checked(bytes).map_err(StorageError::Fat)?,
+                Self::Exfat(file) => file.write(bytes).map_err(StorageError::ExfatScreenshotIncomplete)?,
+            };
+            if count == 0 {
+                return Err(match self {
+                    Self::Fat(_) => StorageError::Fat(ogc_fat::FatError::Io),
+                    Self::Exfat(_) => StorageError::ExfatScreenshotIncomplete(ogc_blockfs::Error::Io),
+                });
+            }
+            bytes = &bytes[count..];
+        }
+        Ok(())
+    }
+
+    fn finish_screenshot(self) -> Result<(), StorageError> {
+        match self {
+            Self::Fat(file) => file.close().map_err(StorageError::Fat),
+            Self::Exfat(mut file) => file.flush().map_err(StorageError::ExfatScreenshotIncomplete),
+        }
+    }
+
     pub fn close(self) -> Result<(), StorageError> {
         match self {
             Self::Fat(file) => file.close().map_err(StorageError::Fat),
@@ -627,7 +653,12 @@ pub struct FatStorage {
     prefix: &'static str,
     catalog_directory: Option<StorageDirectory>,
     exfat: bool,
+    #[cfg(feature = "exfat-sd-geometry-trace")]
+    geometry_notice: Option<String>,
 }
+
+#[cfg(all(feature = "exfat-sd-geometry-trace", feature = "exfat-sd-write-fixture"))]
+compile_error!("The exFAT geometry trace must be read-only.");
 
 #[cfg(target_arch = "powerpc")]
 impl FatStorage {
@@ -647,9 +678,74 @@ impl FatStorage {
     }
 
     fn mount_exfat_sd() -> Result<Self, StorageError> {
-        ogc_blockfs::mount_sd_exfat_read_only().map_err(StorageError::Exfat)?;
-        ogc_system::report(format_args!("HBC: mounted SD as exFAT (read-only)\n"));
-        Ok(Self { prefix: "sd:", catalog_directory: None, exfat: true })
+        #[cfg(not(feature = "exfat-sd-geometry-trace"))]
+        use ogc_blockfs::Error;
+        if !ogc_blockfs::exfat_is_mounted() {
+            #[cfg(not(feature = "exfat-sd-geometry-trace"))]
+            match Self::try_mount_exfat_writer() {
+                Ok(_) => {}
+                Err(error @ (Error::InvalidGeometry
+                    | Error::Exfat(ogc_exfat::Error::Dirty | ogc_exfat::Error::ReadOnly
+                        | ogc_exfat::Error::Unsupported))) =>
+                {
+                    ogc_system::report(format_args!("HBC: exFAT SD writer unavailable: {error:?}\n"));
+                    ogc_blockfs::mount_sd_exfat_read_only().map_err(StorageError::Exfat)?;
+                }
+                Err(error) => return Err(StorageError::Exfat(error)),
+            }
+            #[cfg(feature = "exfat-sd-geometry-trace")]
+            ogc_blockfs::mount_sd_exfat_read_only().map_err(StorageError::Exfat)?;
+        }
+        #[cfg(feature = "exfat-sd-geometry-trace")]
+        let geometry_notice = {
+            use core::fmt::Write;
+            let result = ogc_blockfs::trace_exfat_sd_geometry();
+            ogc_system::report(format_args!("HBC: exFAT SD geometry trace {result:?}\n"));
+            let mut notice = String::from("CSD ");
+            match result {
+                Ok(trace) => {
+                    if let Some(csd) = trace.csd {
+                        for byte in csd {
+                            write!(&mut notice, "{byte:02X}").expect("String formatting");
+                        }
+                    } else {
+                        notice.push_str("unavailable");
+                    }
+                    write!(
+                        &mut notice,
+                        "\nCard sectors: {:?}\nexFAT end: {:?}",
+                        trace.capacity_sectors, trace.extent_end
+                    ).expect("String formatting");
+                }
+                Err(error) => write!(&mut notice, "unavailable: {error:?}").expect("String formatting"),
+            }
+            Some(notice)
+        };
+        let writable = ogc_blockfs::exfat_is_writable().map_err(StorageError::Exfat)?;
+        ogc_system::report(format_args!(
+            "HBC: mounted SD as exFAT ({})\n", if writable { "screenshot writes only" } else { "read-only" }
+        ));
+        Ok(Self {
+            prefix: "sd:",
+            catalog_directory: None,
+            exfat: true,
+            #[cfg(feature = "exfat-sd-geometry-trace")]
+            geometry_notice,
+        })
+    }
+
+    #[cfg(not(any(feature = "exfat-sd-geometry-trace", feature = "exfat-sd-write-fixture")))]
+    fn try_mount_exfat_writer() -> Result<ogc_blockfs::Format, ogc_blockfs::Error> {
+        ogc_blockfs::mount_sd_exfat_writable()
+    }
+
+    #[cfg(feature = "exfat-sd-write-fixture")]
+    fn try_mount_exfat_writer() -> Result<ogc_blockfs::Format, ogc_blockfs::Error> {
+        let sectors = env!("HBC_DOLPHIN_EXFAT_FIXTURE_SECTORS")
+            .parse().map_err(|_| ogc_blockfs::Error::InvalidGeometry)?;
+        // SAFETY: Only a private Dolphin fixture with this exact checked size
+        // may run the fixture build. Do not run it on a Wii or another image.
+        unsafe { ogc_blockfs::mount_sd_exfat_writable_fixture(sectors) }
     }
 
     /// FAT-only callers (e.g. remote file management) must not own the exFAT mount.
@@ -697,7 +793,14 @@ impl FatStorage {
             prefix,
             catalog_directory: None,
             exfat: false,
+            #[cfg(feature = "exfat-sd-geometry-trace")]
+            geometry_notice: None,
         })
+    }
+
+    #[cfg(feature = "exfat-sd-geometry-trace")]
+    pub(super) fn geometry_notice(&self) -> Option<&str> {
+        self.geometry_notice.as_deref()
     }
 
     pub fn prefix(&self) -> &'static str {
@@ -798,7 +901,7 @@ impl FatStorage {
 
     /// Save a screenshot to the active volume without replacing an existing capture.
     pub fn save_screenshot_png(&self, bytes: &[u8]) -> Result<String, StorageError> {
-        self.require_writable()?;
+        self.require_screenshot_writable()?;
         match crate::screenshot::save_png_with(
             bytes,
             |path| self.path_exists(path),
@@ -837,11 +940,18 @@ impl FatStorage {
             .try_reserve_exact(SCREENSHOT_WRITE_CHUNK_BYTES)
             .map_err(|_| StorageError::Allocation)?;
         buffer.resize(SCREENSHOT_WRITE_CHUNK_BYTES, 0);
-        self.ensure_directory(SHOT_DIRECTORY)?;
+        self.require_screenshot_writable()?;
+        if self.exfat {
+            if !self.path_is_directory(SHOT_DIRECTORY)? {
+                return Err(StorageError::ExfatScreenshotDirectoryMissing);
+            }
+        } else {
+            self.ensure_directory(SHOT_DIRECTORY)?;
+        }
         match crate::screenshot::save_home_shot_with(|path| {
             self.write_screenshot_with(path, |file| {
                 shot.write_buffered(&mut buffer, |chunk| {
-                    write_screenshot_chunk(file, chunk)?;
+                    file.write_all(chunk)?;
                     if chunk.len() == SCREENSHOT_WRITE_CHUNK_BYTES {
                         yield_screenshot_writer();
                     }
@@ -860,7 +970,7 @@ impl FatStorage {
         self.write_screenshot_with(path, |file| {
             let mut chunks = bytes.chunks(SCREENSHOT_WRITE_CHUNK_BYTES).peekable();
             while let Some(chunk) = chunks.next() {
-                write_screenshot_chunk(file, chunk)?;
+                file.write_all(chunk)?;
                 if chunks.peek().is_some() {
                     yield_screenshot_writer();
                 }
@@ -869,25 +979,47 @@ impl FatStorage {
         })
     }
 
+    fn require_screenshot_writable(&self) -> Result<(), StorageError> {
+        #[cfg(not(feature = "exfat-sd-geometry-trace"))]
+        if self.exfat && ogc_blockfs::exfat_is_writable().map_err(StorageError::Exfat)? {
+            return Ok(());
+        }
+        self.require_writable()
+    }
+
     fn write_screenshot_with(
         &self,
         path: &str,
-        write: impl FnOnce(&mut ogc_fat::FatFile) -> Result<(), ogc_fat::FatError>,
+        write: impl FnOnce(&mut StorageFile) -> Result<(), StorageError>,
     ) -> Result<bool, StorageError> {
-        self.require_writable()?;
+        self.require_screenshot_writable()?;
         let full = self.full_path(path)?;
+        #[cfg(not(feature = "exfat-sd-geometry-trace"))]
+        if self.exfat {
+            let mut file = match ogc_blockfs::create_file(path) {
+                Ok(file) => StorageFile::Exfat(file),
+                Err(ogc_blockfs::Error::Exfat(ogc_exfat::Error::AlreadyExists)) => return Ok(false),
+                Err(error) => return Err(StorageError::Exfat(error)),
+            };
+            // The SDK cannot unlink yet. Surface a partial capture rather than
+            // retrying a dirty filesystem or implying that cleanup succeeded.
+            return write(&mut file).and_then(|()| file.finish_screenshot()).map(|()| true);
+        }
         let mut file = match ogc_fat::FatFile::create_new(&full) {
-            Ok(file) => file,
+            Ok(file) => StorageFile::Fat(file),
             Err(ogc_fat::FatError::AlreadyExists) => return Ok(false),
             Err(error) => return Err(StorageError::Fat(error)),
         };
         let operation = write(&mut file);
-        let close = file.close();
+        let close = file.finish_screenshot();
         if let Err(operation) = operation.and(close) {
             if let Err(cleanup) = ogc_fat::remove_file(&full) {
-                return Err(StorageError::ScreenshotCleanup { operation, cleanup });
+                ogc_system::report(format_args!("HBC: screenshot cleanup failed: {cleanup:?}\n"));
+                if let StorageError::Fat(operation) = operation {
+                    return Err(StorageError::ScreenshotCleanup { operation, cleanup });
+                }
             }
-            return Err(StorageError::Fat(operation));
+            return Err(operation);
         }
         Ok(true)
     }
@@ -914,6 +1046,7 @@ impl FatStorage {
     }
 
     pub(super) fn write_badge_file(&self, path: &str, bytes: &[u8]) -> Result<bool, StorageError> {
+        self.require_writable()?;
         self.write_screenshot_file(path, bytes)
     }
 
@@ -1134,21 +1267,6 @@ impl FatStorage {
 #[cfg(target_arch = "powerpc")]
 const SCREENSHOT_WRITE_CHUNK_BYTES: usize = 8 * 1024;
 
-#[cfg(target_arch = "powerpc")]
-fn write_screenshot_chunk(
-    file: &mut ogc_fat::FatFile,
-    mut bytes: &[u8],
-) -> Result<(), ogc_fat::FatError> {
-    while !bytes.is_empty() {
-        let written = file.write_checked(bytes)?;
-        if written == 0 {
-            return Err(ogc_fat::FatError::Io);
-        }
-        bytes = &bytes[written..];
-    }
-    Ok(())
-}
-
 /// Let the IOS socket worker service outstanding command status requests.
 #[cfg(target_arch = "powerpc")]
 fn yield_screenshot_writer() {
@@ -1234,6 +1352,7 @@ impl crate::mii_face_install::Storage for FatStorage {
         self.ensure_directory(path)
     }
     fn write_new(&mut self, path: &str, data: &[u8]) -> Result<bool, Self::Error> {
+        self.require_writable()?;
         self.write_screenshot_file(path, data)
     }
     fn rename_new(&mut self, from: &str, to: &str) -> Result<(), Self::Error> {

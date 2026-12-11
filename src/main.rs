@@ -4195,6 +4195,10 @@ fn run_home_overlay(
                                                 operation: FatError::SdWrite(status), ..
                                             },
                                         ) => return format!("SD write failed (code {status}). Screenshot not saved."),
+                                        StartupError::Storage(StorageError::ExfatScreenshotDirectoryMissing) =>
+                                            "Create a screenshots folder on the exFAT SD card first.",
+                                        StartupError::Storage(StorageError::ExfatScreenshotIncomplete(_)) =>
+                                            "exFAT write failed. A partial screenshot may remain.",
                                         StartupError::Storage(StorageError::ScreenshotLimit) =>
                                             "All 999 screenshot names are in use.",
                                         _ => "Could not save screenshot to SD.",

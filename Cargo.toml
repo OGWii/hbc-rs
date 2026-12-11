@@ -11,6 +11,10 @@ path = "src/bin/emulator_acceptance.rs"
 required-features = ["emulator-acceptance"]
 
 [features]
+# Read the SDK's SD card and exFAT bounds diagnostics without enabling writes.
+exfat-sd-geometry-trace = ["ogc-blockfs/sd-geometry-trace"]
+# Dolphin disposable images only. Supply the verified 512-byte sector count.
+exfat-sd-write-fixture = []
 joycon-reconnect-probe = ["ogc-bt-sync/joycon-reconnect-probe"]
 native-radio-diagnostics = ["ogc-bt-sync/native-radio-diagnostics"]
 emulator-acceptance = ["ogc-controller/usb-hotplug-probe"]
