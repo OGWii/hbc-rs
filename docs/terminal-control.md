@@ -52,6 +52,14 @@ for this Rust command service; it does not submit hardware work.
 | `find-remotes` | Start Wii Remote discovery and wait for search completion and a new connection. |
 | `stop-sync` | Returns an unsupported error: the SDK does not expose hardware completion of inquiry cancellation. No cancellation is submitted. |
 | `disconnect-remotes` | Request disconnection of connected Bluetooth controllers and wait for their actual disconnect events. |
+| `switch-idle` | Read the current session timeout for Bluetooth Switch controllers. |
+| `set-switch-idle 300` | Set the timeout in seconds: 0 (Never), 300, 600, 900, or 1800. The Wii Remote setting is separate. |
+| `bluetooth-status` | Read ready connections, verified session bonds, provisional keys, authentication status, and active input report counts. No addresses or keys are printed. |
+| `joycon-auth peer-first` | Allow the bonded inbound Joy-Con one second to initiate authentication. Use `immediate` to restore the default. Both require successful authentication and encryption before input. Requires both radio diagnostics and the reconnect probe. |
+| `joycon-role peripheral` | Compare requested roles on the next bonded inbound Joy-Con link. Use `central` to restore the default. Neither setting changes authentication or encryption requirements. Requires both radio diagnostics and the reconnect probe. |
+| `joycon-trace` | Read the completed bonded connection trace. Shows direction when available, scan state, role, HCI status, key reply acknowledgement, authentication, encryption, and the terminal result, without addresses or keys. Requires `native-radio-diagnostics`. |
+| `scan-bluetooth` | Start general Bluetooth discovery and wait for a new connection. |
+| `joycon-disconnect left` | Disconnect a unique left or right Joy-Con with a session key and wait for the radio to confirm. Requires `joycon-reconnect-probe`. |
 | `save`, `save-settings` | Run the real dirty-settings writer. Report write errors. Clean settings report that no write was needed. |
 | `screenshot` | Capture the real framebuffer, encode PNG, and save through the normal storage backend. Return the saved path or the actual error. |
 | `restart-network` | Stop and start the production receiver. Wait for Listening state and an assigned IP address. |
