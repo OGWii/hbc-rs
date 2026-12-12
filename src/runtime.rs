@@ -35,6 +35,7 @@ pub struct AppRuntime {
     page_repeat: KeyRepeat<Input>,
     browser_repeat: BrowserRepeat,
     hover_anchor: Option<PointerPosition>,
+    delete_pointer_absent: bool,
 }
 
 impl Default for AppRuntime {
@@ -77,6 +78,7 @@ impl AppRuntime {
             page_repeat: KeyRepeat::new(0, 1),
             browser_repeat: BrowserRepeat::default(),
             hover_anchor: None,
+            delete_pointer_absent: false,
         }
     }
 
@@ -722,10 +724,11 @@ impl AppRuntime {
         if pointer_pressed {
             self.hover_anchor = None;
         } else if let Some(point) = frame.pointer {
-            if frame
-                .pressed
-                .iter()
-                .any(|&key| direction_mask(key) != 0 || is_repeatable(key))
+            if (self.controller.screen == Screen::DeleteConfirm && self.delete_pointer_absent)
+                || frame
+                    .pressed
+                    .iter()
+                    .any(|&key| direction_mask(key) != 0 || is_repeatable(key))
             {
                 self.hover_anchor = Some(point);
             } else if let Some(anchor) = self.hover_anchor {
@@ -762,9 +765,15 @@ impl AppRuntime {
                 // split-input dismissal guard into the next frame.
                 self.controller.take_pointer_suppression();
             }
-            return actions;
+        } else {
+            actions.extend(self.update_pointer_frame(target, pointer_y, pointer_pressed, pointer_held));
         }
-        actions.extend(self.update_pointer_frame(target, pointer_y, pointer_pressed, pointer_held));
+        // Delete overlaps Yes. Opening or uncovering the confirmation must
+        // not let the old pointer change No until it moves or clicks.
+        if self.controller.screen == Screen::DeleteConfirm && screen_before != Screen::DeleteConfirm {
+            self.hover_anchor = frame.pointer;
+        }
+        self.delete_pointer_absent = self.controller.screen == Screen::DeleteConfirm && frame.pointer.is_none();
         actions
     }
 
@@ -858,6 +867,62 @@ mod tests {
             ..InputFrame::default()
         };
         runtime.update_frame_with_pointer(&mut frame, target, Some(y), click, click)
+    }
+
+    #[test]
+    fn opening_delete_does_not_hover_yes_with_the_same_pointer() {
+        let mut runtime = AppRuntime::new(vec![app("one")]);
+        hover_frame(&mut runtime, 200, 95, Some(Input::Confirm), true);
+        assert_eq!(runtime.controller().screen, Screen::AppDetails);
+        hover_frame(&mut runtime, 150, 350, Some(Input::Confirm), true);
+        assert_eq!(runtime.controller().screen, Screen::DeleteConfirm);
+        assert!(!runtime.controller().delete_confirmation_yes());
+
+        // The Delete button overlaps Yes in the new dialog.
+        hover_frame(&mut runtime, 150, 350, None, false);
+        assert!(!runtime.controller().delete_confirmation_yes());
+        hover_frame(&mut runtime, 156, 350, None, false);
+        assert!(!runtime.controller().delete_confirmation_yes());
+        let actions = hover_frame(&mut runtime, 156, 350, Some(Input::Confirm), false);
+        assert!(actions.is_empty(), "{actions:?}");
+        assert_eq!(runtime.controller().screen, Screen::AppDetails);
+    }
+
+    #[test]
+    fn notice_dismissal_cannot_restore_a_delete_yes_by_hover() {
+        let mut runtime = AppRuntime::new(vec![app("one")]);
+        for input in [Input::Confirm, Input::Left, Input::Confirm] {
+            runtime.update(&InputFrame { pressed: vec![input], ..InputFrame::default() });
+        }
+        hover_frame(&mut runtime, 150, 350, None, false);
+        assert!(runtime.controller().delete_confirmation_yes());
+        runtime.show_notice_with_kind("App error", NoticeKind::Error);
+        hover_frame(&mut runtime, 150, 350, Some(Input::Back), false);
+        assert_eq!(runtime.controller().screen, Screen::DeleteConfirm);
+        assert!(!runtime.controller().delete_confirmation_yes());
+        hover_frame(&mut runtime, 150, 350, None, false);
+        assert!(!runtime.controller().delete_confirmation_yes());
+        hover_frame(&mut runtime, 157, 350, None, false);
+        assert!(runtime.controller().delete_confirmation_yes());
+    }
+
+    #[test]
+    fn delete_waits_for_motion_after_the_pointer_returns() {
+        let mut runtime = AppRuntime::new(vec![app("one")]);
+        hover_frame(&mut runtime, 200, 95, Some(Input::Confirm), true);
+        hover_frame(&mut runtime, 150, 350, Some(Input::Confirm), true);
+        let mut absent = InputFrame::default();
+        runtime.update_frame_with_pointer(&mut absent, None, None, false, false);
+        hover_frame(&mut runtime, 180, 350, None, false);
+        assert!(!runtime.controller().delete_confirmation_yes());
+        hover_frame(&mut runtime, 180, 350, Some(Input::Left), false);
+        assert!(runtime.controller().delete_confirmation_yes());
+        hover_frame(&mut runtime, 180, 350, Some(Input::Right), false);
+        assert!(!runtime.controller().delete_confirmation_yes());
+
+        // A deliberate click is still valid without motion.
+        hover_frame(&mut runtime, 450, 350, Some(Input::Confirm), true);
+        assert_eq!(runtime.controller().screen, Screen::AppDetails);
     }
 
     #[test]
