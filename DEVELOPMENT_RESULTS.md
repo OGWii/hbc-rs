@@ -1,5 +1,22 @@
 # Development results
 
+## Browser and upload checks (2026-12-11)
+
+Each row describes a separate build. These runs did not test a physical Wii.
+
+| HBC revision | Host tests | Private Dolphin |
+| --- | --- | --- |
+| `74fe082` Options | Read back settings XML after a simulated SD-to-USB change. An empty catalog cleared the selection. A failed switch made no write. | Reselected SD. XML changed only after OK and contained the device and app. The watchdog returned to C HBC. No second device. |
+| `c8c604b` Wiiload | A second receive did not replace the first decision or install. The timer rejected the ZIP once. The next upload could proceed after the result closed. | Browser startup only. No overlapping uploads. |
+| `7d6187e` Wi-Fi | Late scan events left other screens intact. A foreground scan retained results under a restart warning. | Browser startup only. No network scan. |
+| `dd6d4db` Options | An offline mount took priority over another availability probe. Busy and unmounted cases used the existing rules. | Probed and reselected a mounted, read-only exFAT fixture. No removal or remount. The direct DOL could not save settings to NAND. |
+| `0c6a191` App badges | Receiver or storage refusal prevented the history update. A later unmount failure did not repeat it. | Browser startup only. No app launch or badge save. |
+
+The host run for `0c6a191` passed 720 tests. One test was skipped because the
+external Wii RFL resource was absent. The
+[earlier badge test](docs/review/evidence/2026-12-06-app-badges/README.md)
+checked an emulated SD launch, not these failure paths.
+
 ## Wii Bluetooth controller and saved pairing follow-up (2026-12-11 UTC)
 
 These were local diagnostic builds based on HBC `1e9d5a5` and libogc-rs

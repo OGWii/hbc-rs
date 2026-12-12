@@ -9,7 +9,9 @@ The machine-checked source map is [the parity ledger](generated/parity-status.md
 backed by `config/parity-ledger.csv`. Run `python3 tools/parity.py check` to
 validate its C and Rust source references and generated status report.
 See the [Reborn parity work list](review/reborn-parity-worklist.md) for the
-order of the remaining changes.
+order of the remaining changes. See the
+[browser and upload test results](../DEVELOPMENT_RESULTS.md#browser-and-upload-checks-2026-12-11)
+for the limits of the host and Dolphin checks.
 
 ## Reborn parity source baseline
 
@@ -46,11 +48,9 @@ separate targets.
   decoder checks exact body length and bounded decompression. It accepts uploads
   over TCP and USB Gecko. USB Gecko reads the HAXX header and then the advertised
   data and argument body through the local `ogc-usbgecko` receive API. The
-  receiver publishes atomic body byte counts, and the main loop shows a live
-  receive dialog. The worker queues
-  one payload for the main thread. The entry point starts the worker and sends
-  validated ELF or DOL uploads through the existing launch path. ZIP uploads
-  use a confirmation dialog, then install an app archive or apply a theme.
+  receiver publishes byte counts and can queue one payload for the main thread.
+  A second upload does not replace a pending confirmation, install progress,
+  or the install result. The result closes on dismissal or after 300 idle ticks.
 - Original Joy-Cons on a native Wii radio: manual discovery and input,
   sideways single grip, and upright paired grip sharing one HBC player slot.
   Physical Wii tests confirmed connection and L + R joining with a wired
@@ -79,13 +79,12 @@ separate targets.
   by the other volume, scans `apps`, and keeps the mounted volume for later
   operations. Wii Remote setup matches the active HBC viewport's padded IR
   range and pointer-owner button priority.
-- Wii Remote 1 opens an Options dialog for SD, USB, and both SD Gecko slots,
-  plus Name or Date sorting. Changes stay pending until OK. Confirmed device
-  changes remount the selected volume and refresh the catalog. HBC also updates
-  device availability while its dialog is open; Rust probes SD, USB, and both
-  SD Gecko slots on a worker while Options is open, then displays the completed
-  availability snapshot without blocking the main loop. The worker
-  leaves existing mounts registered and unmounts only a volume it mounted itself.
+- Press **1** on a Wii Remote to open Options. Select SD card, USB 1, USB 2,
+  SDGecko A or SDGecko B. Select Name or Date sorting. Changes stay pending
+  until OK. HBC changes the device preference only if the requested volume
+  scans successfully.
+  When settings can be saved, HBC saves that device and its selected app
+  together. A fallback volume does not replace the saved preference.
 - Screenshot capture matches the enabled C controller chord: hold Nunchuk Z or
   Classic ZR and press Nunchuk C or Classic ZL. Rust reads the rendered EFB,
   writes an RGBA PNG as the next unused `hbc-000.png` to `hbc-999.png` on the
@@ -140,13 +139,15 @@ separate targets.
   Startup loads and validates that archive again. Theme PNG resources use the bounded pure
   Rust decoder for grayscale, RGB, indexed, gray-alpha, and RGBA images, including
   Adam7 interlacing. The decoder can convert RGBA output to GX RGBA8 tile order.
-- Device discovery mounts and scans one preferred volume on a worker at startup
-  and retries SD/USB selection every 30 frames. The main loop pauses browser
-  input during a scan and displays a loading panel. It unmounts an offline volume,
-  remounts available media, and replaces the catalog while preserving the
-  selected app where possible. Options displays SD and USB availability. A missing
-  `apps` directory is treated as an empty
-  catalog; other top-level scan errors show a notice. SD Gecko adapters in both
+- After startup HBC normally checks for storage work every 30 frames. It waits for
+  active operations and cleanup of unused mounts. If the active volume goes
+  offline, the scan worker closes it and tries to mount available media before
+  the next routine Options probe. With a healthy mount or no active mount,
+  Options still checks device availability on a worker without closing the
+  active volume. During a scan HBC pauses browser input, shows a loading
+  panel and keeps the selected app where possible.
+  A missing `apps` directory means an empty catalog.
+  Other top-level scan errors show a notice. SD Gecko adapters in both
   GameCube ports use the FAT SDGecko backend. USB storage candidates exclude HID
   devices. USB storage now
   starts and stops only the vendor watcher. Its IOS open and ioctl calls remain
@@ -177,11 +178,17 @@ separate targets.
   must set
   the stack and install its own interrupt handlers before enabling interrupts.
   This path is not verified on Rust hardware.
-- Wiiload now accepts ELF and DOL uploads through the launch path. It checks
-  received app and theme ZIPs, asks before applying them, extracts app files
-  below `apps/<folder>`, and saves and applies theme ZIPs through NAND. App
-  extraction runs on a worker and displays per-file progress based on bytes
-  written. Archive, storage, catalog refresh, and worker-join failures reach the
+- With app badges enabled, HBC tries to record a matching app once, after
+  Wiiload stops and storage is ready, just before unmount. A cleared badge
+  does not prove that unmount succeeded or that the app started.
+- Wiiload accepts ELF and DOL uploads through the launch path. An app ZIP
+  normally opens a confirmation with **No** selected. With no input, HBC
+  rejects it after ten seconds, even under a notice. A current Reborn
+  install request can specify installation without a prompt. HBC extracts
+  apps below `apps/<folder>`. Valid theme ZIPs use the separate NAND
+  theme path without the app prompt. App extraction runs on a worker.
+  It shows the bytes written for each file.
+  Archive, storage, catalog refresh, and worker-join failures reach the
   UI with stage-specific error notices. App files are written below a hidden
   staging folder. HBC checks the staged executable, moves the prior app folder
   to a hidden backup, and swaps in the completed folder. If catalog refresh
@@ -191,8 +198,8 @@ separate targets.
   that duplicate entry and keeps the shared data. A backup remains in place if
   cleanup fails, and HBC reports it.
   Directory rename and interrupted-install recovery still need Wii testing.
-  The browser displays the network and USB Gecko status indicators. Settings
-  save when HBC exits, as in the original. Settings and theme replacement now
+  The browser displays the network and USB Gecko status indicators. HBC
+  also checks for unsaved settings on exit. Settings and theme replacement
   write a temporary NAND file, rename with a backup, and recover an interrupted
   replacement at the next load. Hardware behavior of ISFS rename remains
   unverified. Staged settings and theme bytes are read back and compared before
@@ -220,7 +227,10 @@ separate targets.
   wireless driver API. It shows detected SSIDs and security modes, then fills
   the selected SSID and recognized mode in the editor. Hidden SSIDs need
   manual entry. Unknown security modes do not change the selected mode.
-  Scanning stops and restarts the Wiiload receiver and reports restart errors.
+  Leaving Network Settings does not cancel a running scan. Late progress,
+  results and errors do not replace another screen, edit or confirmation.
+  If the scan still has focus, dismissing a restart warning returns to the
+  results. Wiiload cleanup and restart do not depend on screen focus.
   Scan output, router security modes, and receiver recovery need Wii hardware
   validation.
 - System exit and app or BootMii handoff now stop if required save, unmount,
