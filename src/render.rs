@@ -1258,9 +1258,9 @@ impl Frame {
 
     // Fixed-width controls need room for the entire label, including
     // shortcuts and the distinguishing suffix on a device or setting.
-    fn limit_dense_button_fonts(&mut self) {
+    fn limit_button_fonts(&mut self, max_size: u32) {
         for style in [&mut self.focused_button_style, &mut self.unfocused_button_style] {
-            style.size = style.size.map(|size| size.min(20));
+            style.size = style.size.map(|size| size.min(max_size));
         }
     }
 
@@ -1991,7 +1991,7 @@ pub fn browser_frame_with_storage_scan<'a>(
                         browser_avatar_hit_bounds(bounds, navigation.has_previous(), logical_width),
                     );
                 } else if !storage_scan_pending {
-                    frame.limit_dense_button_fonts();
+                    frame.limit_button_fonts(20);
                     let bounds = frame.compact_button(
                         468.0,
                         390.0,
@@ -2209,7 +2209,7 @@ pub fn browser_frame_with_storage_scan<'a>(
             frame.set_text_style(label.clone());
             frame.text(92.0, 76.0, tr("Device:"), 1.0, text_color, 32);
             let button_sizes = (frame.focused_button_style.size, frame.unfocused_button_style.size);
-            frame.limit_dense_button_fonts();
+            frame.limit_button_fonts(20);
             let pending = controller.pending_device();
             for (index, x, y, label) in [
                 (0, 112.0, 96.0, tr("SD card")),
@@ -2330,6 +2330,9 @@ pub fn browser_frame_with_storage_scan<'a>(
                 bounds,
             );
             (frame.focused_button_style.size, frame.unfocused_button_style.size) = button_sizes;
+            // The 48px action row can use larger fonts, but still needs
+            // room for translated labels and their descenders.
+            frame.limit_button_fonts(36);
             let bounds = frame.button(
                 92.0,
                 340.0,
@@ -4803,6 +4806,32 @@ mod tests {
                         for y in [bounds.y, bounds.bottom()] {
                             assert_eq!(frame.hit_test(x, y), Some(hit.target));
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn options_footer_keeps_translated_actions_complete_in_large_themes() {
+        use crate::app::{OPTION_BACK, OPTION_OK};
+        use crate::localization::Language::{English, Italian, Spanish};
+
+        let mut c = AppController::new();
+        c.handle(crate::app::Input::OpenOptions, &[]);
+        for size in [13, 32, 48, 128] {
+            let theme = crate::metadata::parse_theme_xml(&format!(
+                r#"<theme><font target="button,button_desel"><size>{size}</size></font></theme>"#
+            ))
+            .unwrap();
+            for focus in [OPTION_OK, OPTION_BACK] {
+                c.handle_pointer(Some(PointerTarget::Option(focus)), false, &[]);
+                for lang in [English, Italian, Spanish] {
+                    let frame = browser_frame_with_language(&c, &[], Some(&theme), LOGICAL_WIDTH, lang);
+                    for action in ["Ok", "Back"] {
+                        let text = lang.text(action);
+                        let run = frame.text_runs.iter().find(|r| r.value == text).expect(text);
+                        assert_eq!(run.size, size.min(36));
                     }
                 }
             }
