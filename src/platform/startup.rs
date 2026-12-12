@@ -2297,6 +2297,10 @@ impl WiiStartup {
         Ok(())
     }
 
+    pub fn executable_join_failure(&self) -> Option<i32> {
+        self.pending_executable.as_ref()?.progress.join_failure()
+    }
+
     /// Poll without touching FAT. After a timeout the worker still owns the
     /// storage operation until any outstanding IOS call returns and closes.
     pub fn advance_selected_executable_load(
@@ -2309,12 +2313,14 @@ impl WiiStartup {
         };
         let ready = EXECUTABLE_READY.load(Ordering::Acquire);
         let bytes = EXECUTABLE_BYTES.load(Ordering::Relaxed);
-        match pending.progress.poll(
+        let poll = pending.progress.poll_joined(
             ogc_lwp::sys::now_ticks(),
             bytes,
             ready,
             EXECUTABLE_STALL_TICKS,
-        ) {
+            || pending.thread.join().map(|_| ()),
+        ).map_err(StartupError::ExecutableJoinFailed)?;
+        match poll {
             LoadPoll::Pending => {
                 self.runtime.set_operation_progress(
                     crate::wiiload::progress_percent(bytes, pending.total as u32).min(99),
@@ -2327,13 +2333,10 @@ impl WiiStartup {
             }
             LoadPoll::Draining => Ok(None),
             poll @ (LoadPoll::Complete | LoadPoll::Discard) => {
-                // READY is published after all work; joining only reaps the
-                // returning LWP and protects reuse of the static stack.
-                let joined = pending.thread.join();
+                // Only a joined reader releases its result, gate and stack.
                 let result = unsafe { addr_of_mut!(EXECUTABLE_RESULT).read().assume_init_read() };
                 self.pending_executable = None;
                 EXECUTABLE_BUSY.store(false, Ordering::Release);
-                joined.map_err(StartupError::ScanWorker)?;
                 if poll == LoadPoll::Discard {
                     Ok(None)
                 } else {
@@ -2645,6 +2648,7 @@ pub enum StartupError {
     StorageScanPending,
     ExecutableLoadPending,
     ExecutableLoadTimedOut,
+    ExecutableJoinFailed(i32),
     Loader(ParseError),
     ExecutableParse {
         error: ParseError,

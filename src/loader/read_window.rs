@@ -48,6 +48,7 @@ pub(crate) struct LoadProgress {
     last_progress: u64,
     bytes: u32,
     timed_out: bool,
+    join_failure: Option<i32>,
 }
 
 impl LoadProgress {
@@ -56,10 +57,35 @@ impl LoadProgress {
             last_progress: now,
             bytes: 0,
             timed_out: false,
+            join_failure: None,
         }
     }
 
-    pub(crate) fn poll(&mut self, now: u64, bytes: u32, ready: bool, stall_ticks: u64) -> LoadPoll {
+    pub(crate) fn join_failure(&self) -> Option<i32> {
+        self.join_failure
+    }
+
+    pub(crate) fn poll_joined(
+        &mut self,
+        now: u64,
+        bytes: u32,
+        ready: bool,
+        stall_ticks: u64,
+        join: impl FnOnce() -> Result<(), i32>,
+    ) -> Result<LoadPoll, i32> {
+        // An LWP error can mean either an incomplete join or a consumed
+        // handle. Keep ownership pinned and never join the same handle again.
+        if self.join_failure.is_some() {
+            return Ok(LoadPoll::Draining);
+        }
+        let poll = self.poll(now, bytes, ready, stall_ticks);
+        if matches!(poll, LoadPoll::Complete | LoadPoll::Discard) {
+            join().inspect_err(|&code| self.join_failure = Some(code))?;
+        }
+        Ok(poll)
+    }
+
+    fn poll(&mut self, now: u64, bytes: u32, ready: bool, stall_ticks: u64) -> LoadPoll {
         if self.timed_out {
             return if ready {
                 LoadPoll::Discard
@@ -182,6 +208,53 @@ mod tests {
         assert_eq!(check_done.recv().unwrap(), Ok(()));
         worker.join().unwrap();
         assert_eq!(progress.poll(17, 8, true, 5), LoadPoll::Discard);
+    }
+
+    #[test]
+    fn join_failure_pins_ready_or_late_read_without_retry() {
+        for timed_out in [false, true] {
+            let mut progress = LoadProgress::new(0);
+            if timed_out {
+                assert_eq!(
+                    progress.poll_joined(10, 0, false, 10, || panic!("still reading")),
+                    Ok(LoadPoll::TimedOut)
+                );
+            }
+            assert_eq!(progress.poll_joined(11, 8, true, 10, || Err(-37)), Err(-37));
+            assert_eq!(progress.join_failure(), Some(-37));
+            for ready in [true, false, true] {
+                assert_eq!(
+                    progress.poll_joined(30, 8, ready, 10, || panic!("second join")),
+                    Ok(LoadPoll::Draining)
+                );
+                assert_eq!(progress.join_failure(), Some(-37));
+            }
+        }
+    }
+
+    #[test]
+    fn only_successful_join_can_publish_or_discard_a_read() {
+        for timed_out in [false, true] {
+            let mut progress = LoadProgress::new(0);
+            assert_eq!(
+                progress.poll_joined(1, 0, false, 10, || panic!("still reading")),
+                Ok(LoadPoll::Pending)
+            );
+            if timed_out {
+                assert_eq!(
+                    progress.poll_joined(10, 0, false, 10, || panic!("not ready")),
+                    Ok(LoadPoll::TimedOut)
+                );
+            }
+            let mut joined = false;
+            let result = progress.poll_joined(11, 8, true, 10, || {
+                joined = true;
+                Ok(())
+            });
+            assert!(joined);
+            assert_eq!(progress.join_failure(), None);
+            assert_eq!(result, Ok(if timed_out { LoadPoll::Discard } else { LoadPoll::Complete }));
+        }
     }
 
     #[test]

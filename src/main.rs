@@ -91,6 +91,22 @@ fn options_may_reselect_storage(launch_queued: bool, executable_pending: bool, e
     !launch_queued && !executable_pending && !exit_waiting
 }
 
+// Cancel requests, not the reader. Its ownership is no longer known.
+#[cfg(any(target_arch = "powerpc", test))]
+fn refuse_unjoined_reader<T>(
+    code: i32,
+    runtime: &mut hbc_rs::runtime::AppRuntime,
+    queued: &mut Option<T>,
+    exit: &mut Option<hbc_rs::platform::lifecycle::ExitRequest>,
+) {
+    *queued = None;
+    *exit = None;
+    runtime.finish_executable_loading();
+    runtime.show_notice(&alloc::format!(
+        "Could not release the app reader (LWP {code}). Launch and exit stopped. Restart the Wii manually."
+    ));
+}
+
 #[cfg(target_arch = "powerpc")]
 struct QueuedLocalLaunch {
     started_at: u64,
@@ -123,6 +139,27 @@ fn cleanup_with_receiver_resume<E, R>(
 #[cfg(test)]
 mod local_launch_tests {
     use super::*;
+
+    #[test]
+    fn failed_reader_cancels_queued_actions_and_leaves_a_dismissible_notice() {
+        use hbc_rs::app::{Input, Screen};
+        use hbc_rs::platform::{input::InputFrame, lifecycle::ExitRequest};
+        let mut runtime = hbc_rs::runtime::AppRuntime::default();
+        runtime.show_executable_loading();
+        let mut queued = Some("app");
+        let mut exit = Some(ExitRequest::ReturnToMenu);
+        refuse_unjoined_reader(-37, &mut runtime, &mut queued, &mut exit);
+        assert!(queued.is_none() && exit.is_none());
+        assert_eq!(runtime.controller().screen, Screen::Notice);
+        let message = runtime.controller().notice().unwrap();
+        assert!(message.contains("LWP -37") && message.contains("Restart the Wii manually"));
+        let actions = runtime.update(&InputFrame {
+            pressed: vec![Input::Back],
+            ..InputFrame::default()
+        });
+        assert!(actions.is_empty());
+        assert_eq!(runtime.controller().screen, Screen::Browser);
+    }
 
     #[test]
     fn a_busy_storage_gate_keeps_one_request_waiting_until_it_can_start() {
@@ -607,7 +644,15 @@ fn run_hbc(
             save_options_after_scan = false;
         }
         if startup.executable_load_pending() {
-            match startup.advance_selected_executable_load() {
+            use hbc_rs::platform::startup::StartupError;
+            let load = match startup.executable_join_failure() {
+                Some(code) if queued_executable.is_some() || deferred_exit.is_some() => {
+                    Err(StartupError::ExecutableJoinFailed(code))
+                }
+                Some(_) => Ok(None),
+                None => startup.advance_selected_executable_load(),
+            };
+            match load {
                 Ok(Some(_)) if deferred_exit.is_some() => {
                     startup.runtime_mut().finish_executable_loading();
                     ogc_system::report(format_args!("HBC: local launch canceled for system exit\n"));
@@ -638,12 +683,18 @@ fn run_hbc(
                     ogc_system::report(format_args!(
                         "HBC: selected executable load failed: {error:?}\n"
                     ));
-                    startup.runtime_mut().finish_executable_loading();
-                    if deferred_exit.is_none() {
-                        startup.runtime_mut().show_notice_with_kind(
-                            &executable_load_notice(&error),
-                            hbc_rs::app::NoticeKind::Error,
+                    if let StartupError::ExecutableJoinFailed(code) = error {
+                        refuse_unjoined_reader(
+                            code, startup.runtime_mut(), &mut queued_executable, &mut deferred_exit,
                         );
+                    } else {
+                        startup.runtime_mut().finish_executable_loading();
+                        if deferred_exit.is_none() {
+                            startup.runtime_mut().show_notice_with_kind(
+                                &executable_load_notice(&error),
+                                hbc_rs::app::NoticeKind::Error,
+                            );
+                        }
                     }
                 }
             }
