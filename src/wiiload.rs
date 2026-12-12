@@ -936,6 +936,36 @@ pub(crate) fn remember_cleanup_error(slot: &AtomicI32, error: i32) {
 }
 
 #[cfg_attr(not(any(target_arch = "powerpc", test)), allow(dead_code))]
+pub(crate) fn reaped_cleanup_error(error: &AtomicI32, released: bool) -> Option<i32> {
+    // Return the original failure on this stop. Do not poison future stops
+    // once the worker was joined and deinit independently proved release.
+    let value = if released {
+        error.swap(0, Ordering::AcqRel)
+    } else {
+        error.load(Ordering::Acquire)
+    };
+    (value < 0).then_some(value)
+}
+
+#[cfg_attr(not(any(target_arch = "powerpc", test)), allow(dead_code))]
+pub(crate) fn worker_cleanup_status(
+    status: ReceiverStatus,
+    prior: i32,
+    deinit: i32,
+    stopping: bool,
+) -> ReceiverStatus {
+    // soc_exit retries retained descriptor slots. Only a successful full
+    // deinit proves both the socket table and the IOS service were released.
+    if deinit < 0 || (prior < 0 && stopping) {
+        ReceiverStatus::CleanupError
+    } else if prior < 0 {
+        ReceiverStatus::ListenerError
+    } else {
+        status
+    }
+}
+
+#[cfg(any(test, all(target_arch = "powerpc", feature = "debugger-network")))]
 pub(crate) fn first_cleanup_failure(results: &[i32]) -> Option<i32> {
     results.iter().copied().find(|result| *result < 0)
 }
@@ -1016,6 +1046,11 @@ pub fn offline_network_reason(step: u8, code: i32) -> Option<alloc::string::Stri
         28 => "No IP after polling",
         29 => "IOS IP error",
         30 => "IPC IP error",
+        31 => "Client close",
+        32 => "Listener close",
+        33 => "Discovery close",
+        34 => "Debugger close",
+        35 => "Stack release",
         _ => "IOS network",
     };
     Some(if code == 0 {
@@ -2207,6 +2242,35 @@ mod tests {
         let started = AtomicBool::new(true);
         assert_eq!(complete_worker_join(&started, Ok(())), Ok(()));
         assert!(!started.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn restart_and_exit_require_confirmed_release_after_cleanup_failure() {
+        let error = core::sync::atomic::AtomicI32::new(-1);
+        for _ in 0..2 {
+            assert_eq!(super::reaped_cleanup_error(&error, false), Some(-1));
+        }
+        assert_eq!(super::reaped_cleanup_error(&error, true), Some(-1));
+        assert_eq!(super::reaped_cleanup_error(&error, true), None);
+        for (stage, name) in [(31, "Client close"), (32, "Listener close"), (35, "Stack release")] {
+            assert_eq!(super::offline_network_reason(stage, -37).unwrap(),
+                       alloc::format!("Wiiload offline: {name} (-37)"));
+        }
+    }
+
+    #[test]
+    fn released_socket_failure_allows_only_a_reaped_bounded_listener_retry() {
+        use super::{AutomaticReceiverRetry, ReceiverStatus::*};
+        let mut retry = AutomaticReceiverRetry::default();
+        let result = super::worker_cleanup_status(CleanupError, -37, 0, false);
+        assert_eq!(result, ListenerError);
+        assert!(!retry.poll(result, 0, false));
+        assert!(!retry.poll(result, 3000, false));
+        assert!(retry.poll(result, 3001, true));
+        assert_eq!(super::worker_cleanup_status(CleanupError, -37, -15, false), CleanupError);
+        assert_eq!(super::worker_cleanup_status(Stopped, 0, -15, true), CleanupError);
+        assert_eq!(super::worker_cleanup_status(Stopped, -37, 0, true), CleanupError);
+        assert_eq!(super::worker_cleanup_status(Stopped, 0, 0, true), Stopped);
     }
 
     #[test]

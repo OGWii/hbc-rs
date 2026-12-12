@@ -1048,7 +1048,7 @@ fn run_hbc(
             && let Some(error) = hbc_rs::platform::wiiload::cleanup_error()
         {
             startup.runtime_mut().show_notice_with_kind(
-                &format!("Wiiload cleanup failed ({error})."),
+                &format!("Wiiload cleanup failed ({error}). {}", hbc_rs::platform::wiiload::ui_network_status()),
                 hbc_rs::app::NoticeKind::Error,
             );
             wiiload_cleanup_notice_shown = true;
@@ -4754,7 +4754,7 @@ fn run_home_overlay(
                     roster_strip.focus_controllers();
                     update_dashboard_discovery(dashboard);
                 }
-                let mut scene = hbc_rs::render::home_overlay_animated_frame(
+                let mut scene = hbc_rs::render::home_overlay_frame_measured(
                     if dashboard.is_open() {
                         &roster_strip
                     } else {
@@ -4777,6 +4777,7 @@ fn run_home_overlay(
                         _ => -panel_remaining,
                     }) * 440
                         / 256) as i16,
+                    &|run| hbc_rs::platform::renderer::measure_text(startup.theme_textures(), run),
                 );
                 if closing.is_none() && let Some(menu) = wireless_menu {
                     hbc_rs::render::draw_wireless_settings(

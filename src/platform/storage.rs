@@ -100,7 +100,7 @@ pub(crate) fn plan_storage_tick(
     options: bool,
     busy: bool,
     cleanup_pending: impl FnOnce(Option<Volume>) -> bool,
-    online: impl FnOnce(Volume) -> bool,
+    online: impl FnOnce(Volume) -> Option<bool>,
 ) -> StorageTick {
     if busy {
         return StorageTick::Idle;
@@ -110,11 +110,12 @@ pub(crate) fn plan_storage_tick(
         return StorageTick::Probe;
     }
     match active.map(online) {
+        Some(None) => StorageTick::Idle,
         // An offline exFAT mount stays offline until a worker retires it.
         // Starting an Options probe first would block every remount attempt.
-        Some(false) => StorageTick::Scan { shutdown_previous_mount: true },
+        Some(Some(false)) => StorageTick::Scan { shutdown_previous_mount: true },
         _ if options => StorageTick::Probe,
-        Some(true) => StorageTick::Idle,
+        Some(Some(true)) => StorageTick::Idle,
         None => StorageTick::Scan { shutdown_previous_mount: false },
     }
 }
@@ -320,10 +321,26 @@ mod device_selection_tests {
     };
 
     #[test]
+    fn busy_mount_snapshot_defers_both_removal_and_options_until_monitor_releases() {
+        use super::{StorageTick::*, plan_storage_tick};
+        let tick = |options, snapshot| {
+            plan_storage_tick(Some(Volume::Sd), options, false, |_| false, |_| snapshot)
+        };
+        for options in [false, true] {
+            for _ in 0..120 {
+                assert_eq!(tick(options, None), Idle);
+            }
+            assert_eq!(tick(options, Some(false)), Scan { shutdown_previous_mount: true });
+        }
+        assert_eq!(tick(false, Some(true)), Idle);
+        assert_eq!(tick(true, Some(true)), Probe);
+    }
+
+    #[test]
     fn options_yields_to_an_offline_mount_before_probing_again() {
         use super::{StorageTick::*, plan_storage_tick};
         let sd = Some(Volume::Sd);
-        let tick = |online| plan_storage_tick(sd, true, false, |_| false, |_| online);
+        let tick = |online| plan_storage_tick(sd, true, false, |_| false, |_| Some(online));
         // A healthy mount (including a transient status error) stays online.
         assert_eq!(tick(true), Probe);
         // A slow probe still owns the transport when the next period expires.
@@ -346,7 +363,7 @@ mod device_selection_tests {
         assert_eq!(empty(true), Probe);
         assert_eq!(empty(false), Scan { shutdown_previous_mount: false });
         let sd = Some(Volume::Sd);
-        assert_eq!(plan_storage_tick(sd, false, false, |_| false, |_| true), Idle);
+        assert_eq!(plan_storage_tick(sd, false, false, |_| false, |_| Some(true)), Idle);
         assert_eq!(
             plan_storage_tick(sd, false, false, |_| true, |_| panic!("cleanup first")),
             Probe
@@ -913,6 +930,13 @@ impl FatStorage {
 
     pub fn is_read_only(&self) -> bool {
         self.exfat
+    }
+
+    pub fn try_is_mounted(volume: Volume) -> Option<bool> {
+        if volume == Volume::Sd && ogc_blockfs::try_exfat_is_online()? {
+            return Some(true);
+        }
+        ogc_fat::try_is_mounted(volume.mount_name())
     }
 
     pub fn is_mounted(volume: Volume) -> bool {

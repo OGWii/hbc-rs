@@ -75,6 +75,7 @@ struct Shared {
     receive_completed: AtomicU32,
     receive_total: AtomicU32,
     cleanup_error: AtomicI32,
+    stack_released: AtomicBool,
     payload_lock: AtomicBool,
     payload: UnsafeCell<Option<ReceivedUpload>>,
     // The network worker owns pending metadata. The main thread only sees it
@@ -97,6 +98,7 @@ impl Shared {
             receive_completed: AtomicU32::new(0),
             receive_total: AtomicU32::new(0),
             cleanup_error: AtomicI32::new(0),
+            stack_released: AtomicBool::new(false),
             payload_lock: AtomicBool::new(false),
             payload: UnsafeCell::new(None),
             pending_upload_metadata: UnsafeCell::new(None),
@@ -630,6 +632,7 @@ pub fn start() -> Result<(), ReceiverError> {
     SHARED.set_status(ReceiverStatus::Starting);
     SHARED.gecko_ready.store(false, Ordering::Release);
     SHARED.cleanup_error.store(0, Ordering::Release);
+    SHARED.stack_released.store(false, Ordering::Release);
     // The previous worker is joined before STARTED is cleared. Reset its
     // high-water area before giving the stack to a new worker.
     unsafe {
@@ -766,7 +769,7 @@ pub(super) fn has_inactive_devfile_mount_to_reap(active: Option<super::storage::
     super::storage::VOLUMES.into_iter().any(|volume| {
         tracked & (1 << volume.settings_index()) != 0
             && active != Some(volume)
-            && !ogc_fat::is_mounted(volume.mount_name())
+            && ogc_fat::try_is_mounted(volume.mount_name()) == Some(false)
     })
 }
 
@@ -867,11 +870,7 @@ pub fn assigned_ip() -> Option<[u8; 4]> {
 
 pub fn ui_network_status() -> String {
     let state = status();
-    if state == ReceiverStatus::CleanupError {
-        if let Some(reason) = crate::wiiload::offline_network_reason(26, cleanup_error().unwrap_or(-1)) {
-            return reason;
-        }
-    } else if matches!(state, ReceiverStatus::NetworkUnavailable | ReceiverStatus::ListenerError) {
+    if matches!(state, ReceiverStatus::CleanupError | ReceiverStatus::NetworkUnavailable | ReceiverStatus::ListenerError) {
         let step = OFFLINE_STEP.load(Ordering::Acquire);
         let code = OFFLINE_CODE.load(Ordering::Relaxed);
         if let Some(reason) = crate::wiiload::offline_network_reason(step, code) {
@@ -924,7 +923,8 @@ fn settle_aborted_start(stop_stack: bool) -> Result<(), ReceiverError> {
     if stop_stack && network::get_status() >= 0 {
         let result = network::deinit();
         if result < 0 {
-            record_cleanup_error(&SHARED, result);
+            SHARED.stack_released.store(false, Ordering::Release);
+            record_cleanup_error(&SHARED, 35, result);
             SHARED.set_status(ReceiverStatus::CleanupError);
             return Err(ReceiverError::Cleanup(result));
         }
@@ -977,7 +977,9 @@ fn reap_finished_worker() -> Result<bool, ReceiverError> {
 
 fn finish_reaped_stop() -> Result<bool, ReceiverError> {
     RESTART_STOP_PENDING.store(false, Ordering::Release);
-    if let Some(error) = cleanup_error() {
+    let released = SHARED.stack_released.load(Ordering::Acquire);
+    if let Some(error) = crate::wiiload::reaped_cleanup_error(&SHARED.cleanup_error, released) {
+        SHARED.set_status(if released { ReceiverStatus::Stopped } else { ReceiverStatus::CleanupError });
         return Err(ReceiverError::Cleanup(error));
     }
     SHARED.set_status(ReceiverStatus::Stopped);
@@ -1085,12 +1087,7 @@ pub fn stop() -> Result<(), ReceiverError> {
     crate::wiiload::complete_worker_join(&STARTED, joined).map_err(ReceiverError::WorkerJoin)?;
     SHARED.gecko_ready.store(false, Ordering::Release);
     settle_aborted_start(true)?;
-    if let Some(error) = cleanup_error() {
-        SHARED.set_status(ReceiverStatus::CleanupError);
-        return Err(ReceiverError::Cleanup(error));
-    }
-    SHARED.set_status(ReceiverStatus::Stopped);
-    Ok(())
+    finish_reaped_stop().map(|_| ())
 }
 
 unsafe extern "C" fn worker(arg: *mut c_void) -> *mut c_void {
@@ -1164,7 +1161,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
             ));
             remember_network_failure(24, error.code);
             if let Some(cleanup) = error.cleanup {
-                record_cleanup_error(shared, cleanup);
+                record_cleanup_error(shared, 32, cleanup);
             }
             return finish_worker(shared, None, ReceiverStatus::ListenerError);
         }
@@ -1180,7 +1177,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
                 error.stage, error.code
             ));
             if let Some(cleanup) = error.cleanup {
-                record_cleanup_error(shared, cleanup);
+                record_cleanup_error(shared, 33, cleanup);
             }
             None
         }
@@ -1221,7 +1218,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
             if let Err(error) = poll_discovery(socket, local_ip) {
                 ogc_system::report(format_args!("HBC: discovery failed: {}\n", error));
                 if let Err(cleanup) = close_socket(socket) {
-                    record_cleanup_error(shared, cleanup);
+                    record_cleanup_error(shared, 33, cleanup);
                 }
                 discovery = None;
             }
@@ -1279,7 +1276,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
         }
         if !same_local_subnet_16(peer.sin_addr.s_addr, local_ip) {
             if let Err(error) = close_socket(client) {
-                record_cleanup_error(shared, error);
+                record_cleanup_error(shared, 31, error);
                 terminal_status = ReceiverStatus::CleanupError;
                 break;
             }
@@ -1289,7 +1286,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
         let flags = network::fcntl(client, F_GETFL, 0);
         if flags < 0 || network::fcntl(client, F_SETFL, (flags as u32) | O_NONBLOCK) < 0 {
             if let Err(error) = close_socket(client) {
-                record_cleanup_error(shared, error);
+                record_cleanup_error(shared, 31, error);
                 terminal_status = ReceiverStatus::CleanupError;
                 break;
             }
@@ -1305,7 +1302,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
         shared.receive_completed.store(0, Ordering::Release);
         shared.receive_total.store(0, Ordering::Release);
         if let Err(error) = close_client(shared, client) {
-            record_cleanup_error(shared, error);
+            record_cleanup_error(shared, 31, error);
             terminal_status = ReceiverStatus::CleanupError;
             break;
         }
@@ -1340,7 +1337,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
     }
     if let Some(socket) = discovery {
         if let Err(error) = close_socket(socket) {
-            record_cleanup_error(shared, error);
+            record_cleanup_error(shared, 33, error);
         }
     }
     finish_worker(shared, Some(listener), terminal_status)
@@ -1364,7 +1361,7 @@ fn close_debugger_transport(
                     failure.code,
                     failure.cleanup.unwrap_or(0),
                 ]) {
-                    record_cleanup_error(shared, code);
+                    record_cleanup_error(shared, 34, code);
                 }
             }
         }
@@ -1532,7 +1529,7 @@ fn create_listener(local_ip: u32) -> Result<i32, ListenerCreateError> {
 }
 
 fn close_socket(socket: i32) -> Result<(), i32> {
-    let result = network::close(socket);
+    let result = network::close_status(socket);
     if result < 0 { Err(result) } else { Ok(()) }
 }
 
@@ -1553,7 +1550,7 @@ fn close_client(shared: &Shared, socket: i32) -> Result<(), i32> {
             }
             stopping
         },
-        || network::close(socket),
+        || network::close_status(socket),
     )?;
     if let Some((stage, code)) = peer_error {
         ogc_system::report(format_args!(
@@ -1574,19 +1571,33 @@ fn finish_worker(shared: &Shared, listener: Option<i32>, status: ReceiverStatus)
             "HBC_UI_EVENT v=1 name=app_handoff_network_probe worker=released\n"
         ));
     }
-    let close_result = listener.map_or(0, network::close);
-    let deinit_result = network::deinit();
-    if let Some(error) = crate::wiiload::first_cleanup_failure(&[close_result, deinit_result]) {
-        record_cleanup_error(shared, error);
+    let close_result = listener.map_or(0, network::close_status);
+    if close_result < 0 {
+        record_cleanup_error(shared, 32, close_result);
     }
-    if shared.cleanup_error.load(Ordering::Acquire) < 0 {
-        ReceiverStatus::CleanupError
-    } else {
-        status
+    let prior = shared.cleanup_error.load(Ordering::Acquire);
+    let deinit = network::deinit();
+    if deinit < 0 {
+        record_cleanup_error(shared, 35, deinit);
     }
+    shared.stack_released.store(deinit >= 0, Ordering::Release);
+    let result = crate::wiiload::worker_cleanup_status(status, prior, deinit, shared.is_stopped());
+    if prior < 0 && result == ReceiverStatus::ListenerError {
+        // Keep the offline stage and status visible. The control thread
+        // still has to join this worker before it may start another one.
+        shared.cleanup_error.store(0, Ordering::Release);
+        ogc_system::report(format_args!(
+            "HBC: Wiiload socket failure {prior}; stack released, listener stopped\n"
+        ));
+    }
+    result
 }
 
-fn record_cleanup_error(shared: &Shared, error: i32) {
+fn record_cleanup_error(shared: &Shared, step: u8, error: i32) {
+    ogc_system::report(format_args!(
+        "HBC: Wiiload cleanup stage={step} error={error} stopping={}\n", shared.is_stopped()
+    ));
+    remember_network_failure(step, error);
     crate::wiiload::remember_cleanup_error(&shared.cleanup_error, error);
 }
 

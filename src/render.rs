@@ -518,9 +518,23 @@ pub fn home_overlay_animated_frame(
     strip_offset: i16,
     panel_offset: i16,
 ) -> Frame {
+    home_overlay_frame_measured(overlay, logical_width, theme, status, strip_offset, panel_offset,
+        &|run| run.value.chars().count() as f32 * 6.0 * run.scale)
+}
+
+/// Use the same glyph metrics as the GX renderer for bounded drawer cells.
+pub fn home_overlay_frame_measured(
+    overlay: &crate::home_overlay_app::AppHomeOverlay,
+    logical_width: u16,
+    theme: Option<&ThemeMetadata>,
+    status: &HomeOverlayStatus<'_>,
+    strip_offset: i16,
+    panel_offset: i16,
+    measure: &dyn Fn(&TextRun) -> f32,
+) -> Frame {
     use crate::home_overlay_app::{ChromeKind, OverlayText};
 
-    struct Labels<'a>(&'a mut Frame, usize, i16);
+    struct Labels<'a>(&'a mut Frame, usize, i16, &'a dyn Fn(&TextRun) -> f32);
     impl OverlayText for Labels<'_> {
         fn draw_text(&mut self, label: &str, x: usize, y: usize, selected: bool) {
             self.0.text(
@@ -535,6 +549,40 @@ pub fn home_overlay_animated_frame(
                 },
                 52,
             );
+        }
+        fn draw_cell(&mut self, value: &str, (x, y): (usize, usize), width: usize, rows: usize, selected: bool) -> usize {
+            let start = self.0.text_runs.len();
+            self.0.text(
+                x as f32 + f32::from(self.2), y as f32, value, 1.0,
+                if selected { Color::rgb(255, 255, 255) } else { MUTED }, usize::MAX,
+            );
+            let Some(run) = self.0.text_runs.get_mut(start) else { return 1 };
+            let width = width as f32 - 2.0;
+            run.scale = (16.0 / f32::from(run.size)).min(1.0);
+            let measured = (self.3)(run);
+            if measured <= width {
+                return 1;
+            }
+            if rows > 1 {
+                let spec = crate::text_layout::MemoSpec { width, height: 20.0 * rows as f32, scroll: 0 };
+                let mut probe = run.clone();
+                if let Ok(layout) = crate::text_layout::layout_memo(value, spec, 20.0, |line| {
+                    probe.value.clear();
+                    probe.value.push_str(line);
+                    (self.3)(&probe)
+                }) && layout.max_scroll == 0 && layout.lines.len() == 2 {
+                    let mut parts = layout.lines.into_iter();
+                    run.value = parts.next().unwrap();
+                    let mut second = run.clone();
+                    second.value = parts.next().unwrap();
+                    second.y += 20.0;
+                    self.0.text_runs.push(second);
+                    return 2;
+                }
+            }
+            // One row left, or an unusually wide theme. Preserve every digit.
+            run.scale *= width / measured;
+            1
         }
         fn draw_centered_text(&mut self, label: &str, center: usize, y: usize, selected: bool) {
             let offset = f32::from(if y < self.1 { self.2 } else { 0 });
@@ -710,7 +758,7 @@ pub fn home_overlay_animated_frame(
     overlay.draw_labels(
         width,
         height,
-        &mut Labels(&mut frame, height - 96, panel_offset),
+        &mut Labels(&mut frame, height - 96, panel_offset, measure),
     );
     if overlay.page() == crate::home_overlay_app::Page::Hbc
         && let Some((x, y)) = hbc_panel
@@ -732,14 +780,8 @@ pub fn home_overlay_animated_frame(
                 MUTED,
                 12,
             );
-            frame.text(
-                (x + 160) as f32 + f32::from(panel_offset),
-                row,
-                value,
-                1.0,
-                Color::rgb(255, 255, 255),
-                42,
-            );
+            Labels(&mut frame, height - 96, panel_offset, measure)
+                .draw_cell(value, (x + 160, row as usize), 228, 1, true);
         }
     }
     if let Some((x, y)) = hbc_strip
@@ -2955,6 +2997,46 @@ fn rect(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dev_info_diagnostics_fit_the_panel_and_retain_the_status_code() {
+        use super::*;
+        use crate::home_overlay_app::{AppHomeOverlay, Key};
+        let face = crate::font::ThemeFontFace::parse(
+            String::from("droid.ttf"),
+            include_bytes!("../assets/droid.ttf").to_vec(),
+        ).unwrap();
+        let mut overlay = AppHomeOverlay::default();
+        overlay.configure_hbc(false);
+        overlay.open_programmatically().unwrap();
+        for key in [Key::Left, Key::Left, Key::Left, Key::Confirm, Key::Right, Key::Confirm] {
+            overlay.tick(Some(key), false).unwrap();
+        }
+        assert_eq!(overlay.dev_view(), Some(crate::home_dev::View::Info));
+        let status = HomeOverlayStatus {
+            ios: "IOS58", network: "Connected", clock: "12:00", players: Default::default(),
+        };
+        for value in ["Listening", "Wiiload offline: Network cleanup (-1)",
+                      "Wiiload offline: No IP after polling (-2147483648)"] {
+            overlay.set_dev_lines(alloc::vec![
+                ("Time", "12:00".into()), ("Playing for", "31 min 31 s".into()),
+                ("Network", value.into()), ("SD card", "Not selected".into()),
+                ("App", "HBC Rust 0.1.0".into()), ("KiB", "Free / Used / Total".into()),
+                ("MEM1", "20000 / 4576 / 24576".into()), ("MEM2", "0 / 65536 / 65536".into()),
+            ]);
+            let frame = home_overlay_frame_measured(&overlay, 640, None, &status, 0, 0,
+                &|run| face.measure_width(&run.value, run.size) * run.scale);
+            let y = |label: &str| frame.text_runs.iter().find(|r| r.x == 32.0 && r.value == label).unwrap().y;
+            let mut parts = Vec::new();
+            for run in frame.text_runs.iter().filter(|r| r.y >= y("Network") && r.x > 145.0 && r.y < y("SD card")) {
+                let right = run.x + face.measure_width(&run.value, run.size) * run.scale;
+                assert!(right <= 408.0, "{} ends at {right}", run.value);
+                parts.push(run.value.trim());
+            }
+            assert_eq!(parts.join(" "), value);
+            assert!(y("MEM2") + 20.0 <= 334.0);
+        }
+    }
+
     #[test]
     fn home_drawer_exit_moves_panel_without_moving_strip() {
         use super::*;

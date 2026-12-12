@@ -2076,7 +2076,7 @@ impl WiiStartup {
             self.runtime.controller().screen == crate::app::Screen::Options,
             busy,
             super::wiiload::has_inactive_devfile_mount_to_reap,
-            FatStorage::is_mounted,
+            FatStorage::try_is_mounted,
         ) {
             StorageTick::Idle => Ok(false),
             StorageTick::Probe => self.refresh_device_availability(),
