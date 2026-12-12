@@ -18,13 +18,8 @@ pub(crate) enum StreamDecodeError<E> {
 pub(crate) fn decode_zlib_stream<E>(
     output_len: usize,
     input_len: usize,
-    mut read_chunk: impl FnMut(&mut [u8]) -> Result<(), E>,
+    read_chunk: impl FnMut(&mut [u8]) -> Result<(), E>,
 ) -> Result<Vec<u8>, StreamDecodeError<E>> {
-    use miniz_oxide::inflate::{
-        TINFLStatus,
-        core::{DecompressorOxide, decompress, inflate_flags},
-    };
-
     let output_capacity = output_len
         .checked_add(1)
         .ok_or(StreamDecodeError::Allocation)?;
@@ -33,6 +28,22 @@ pub(crate) fn decode_zlib_stream<E>(
         .try_reserve_exact(output_capacity)
         .map_err(|_| StreamDecodeError::Allocation)?;
     output.resize(output_capacity, 0);
+    decode_zlib_stream_into(&mut output, input_len, read_chunk)?;
+    output.truncate(output_len);
+    Ok(output)
+}
+
+/// Decode into caller-owned storage, with one extra byte to detect overflow.
+pub(crate) fn decode_zlib_stream_into<E>(
+    output: &mut [u8],
+    input_len: usize,
+    mut read_chunk: impl FnMut(&mut [u8]) -> Result<(), E>,
+) -> Result<(), StreamDecodeError<E>> {
+    use miniz_oxide::inflate::{
+        TINFLStatus,
+        core::{DecompressorOxide, decompress, inflate_flags},
+    };
+    let output_len = output.len().checked_sub(1).ok_or(StreamDecodeError::Allocation)?;
     let mut decompressor = Vec::new();
     decompressor
         .try_reserve_exact(1)
@@ -59,7 +70,7 @@ pub(crate) fn decode_zlib_stream<E>(
         let (status, consumed, written) = decompress(
             &mut decompressor[0],
             &input[..chunk_len],
-            &mut output,
+            output,
             output_written,
             flags,
         );
@@ -82,8 +93,7 @@ pub(crate) fn decode_zlib_stream<E>(
     if output_written != output_len {
         return Err(StreamDecodeError::SizeMismatch);
     }
-    output.truncate(output_len);
-    Ok(output)
+    Ok(())
 }
 
 pub const WIILOAD_HEADER_LEN: usize = 16;
@@ -343,10 +353,10 @@ pub(crate) fn finish_tcp_connection(
     mut now_ms: impl FnMut() -> u64,
     mut stopping: impl FnMut() -> bool,
     mut close: impl FnMut() -> i32,
-) -> Result<(), i32> {
+) -> Result<Option<(&'static str, i32)>, i32> {
     let shutdown_result = shutdown();
-    let mut error = (shutdown_result < 0).then_some(shutdown_result);
-    if error.is_none() {
+    let mut peer_error = (shutdown_result < 0).then_some(("shutdown", shutdown_result));
+    if peer_error.is_none() {
         let start = now_ms();
         // The grace period is for a normal reply. During teardown the worker
         // still closes the socket, but a peer must not hold up IOS handoff.
@@ -356,16 +366,20 @@ pub(crate) fn finish_tcp_connection(
                 wait();
             } else if result <= 0 {
                 if result < 0 {
-                    error = Some(result);
+                    peer_error = Some(("drain", result));
                 }
                 break;
             }
         }
     }
     let close_result = close();
-    error
-        .or((close_result < 0).then_some(close_result))
-        .map_or(Ok(()), Err)
+    // Shutdown and drain only help deliver a reply to this peer. Once
+    // close succeeds there is no client resource left to stop the listener for.
+    if close_result < 0 {
+        Err(close_result)
+    } else {
+        Ok(peer_error)
+    }
 }
 
 #[cfg_attr(not(any(target_arch = "powerpc", test)), allow(dead_code))]
@@ -1404,13 +1418,13 @@ mod tests {
                 0
             },
         );
-        assert_eq!(result, Ok(()));
+        assert_eq!(result, Ok(None));
         assert_eq!(time.get(), 20);
         assert_eq!(closes.get(), 1);
     }
 
     #[test]
-    fn graceful_close_reports_shutdown_failure_and_still_closes() {
+    fn graceful_close_keeps_listener_when_shutdown_fails_but_close_succeeds() {
         let closed = core::cell::Cell::new(false);
         let result = super::finish_tcp_connection(
             || -5,
@@ -1423,8 +1437,20 @@ mod tests {
                 0
             },
         );
-        assert_eq!(result, Err(-5));
+        assert_eq!(result, Ok(Some(("shutdown", -5))));
         assert!(closed.get());
+    }
+
+    #[test]
+    fn graceful_close_keeps_listener_when_peer_drain_fails() {
+        let result = super::finish_tcp_connection(|| 0, || -1, || {}, || 0, || false, || 0);
+        assert_eq!(result, Ok(Some(("drain", -1))));
+    }
+
+    #[test]
+    fn graceful_close_still_reports_the_close_failure_after_failed_shutdown() {
+        let result = super::finish_tcp_connection(|| -1, || 0, || {}, || 0, || false, || -9);
+        assert_eq!(result, Err(-9));
     }
 
     #[test]

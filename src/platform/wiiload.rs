@@ -189,9 +189,19 @@ pub fn record_upload_launch_failure(sequence: u32, text: &str) {
     ogc_irq::irq_restore(irq);
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IncomingPayload {
+    pub data: crate::loader::LaunchSource,
+    pub args: Vec<u8>,
+}
+
+impl From<WiiloadPayload> for IncomingPayload {
+    fn from(payload: WiiloadPayload) -> Self {
+        Self { data: crate::loader::LaunchSource::from_vec(payload.data), args: payload.args }
+    }
+}
+
 pub struct ReceivedUpload {
-    pub payload: WiiloadPayload,
+    pub payload: IncomingPayload,
     pub metadata: Option<RebornUploadMetadata>,
 }
 static MENU_APP_COUNT: AtomicU32 = AtomicU32::new(0);
@@ -1240,7 +1250,7 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
                 let slot = unsafe { &mut *shared.payload.get() };
                 if slot.is_none() {
                     *slot = Some(ReceivedUpload {
-                        payload,
+                        payload: payload.into(),
                         metadata: None,
                     });
                     shared.set_status(ReceiverStatus::PayloadReady);
@@ -1528,7 +1538,7 @@ fn close_socket(socket: i32) -> Result<(), i32> {
 
 fn close_client(shared: &Shared, socket: i32) -> Result<(), i32> {
     let mut drain = [0u8; 64];
-    crate::wiiload::finish_tcp_connection(
+    let peer_error = crate::wiiload::finish_tcp_connection(
         || network::shutdown(socket, 1),
         || network::recv_slice(socket, &mut drain, 0),
         || lwp_sys::sleep_ticks((lwp_sys::TICKS_PER_SECOND / 100).max(1)),
@@ -1544,7 +1554,13 @@ fn close_client(shared: &Shared, socket: i32) -> Result<(), i32> {
             stopping
         },
         || network::close(socket),
-    )
+    )?;
+    if let Some((stage, code)) = peer_error {
+        ogc_system::report(format_args!(
+            "HBC: Wiiload client {stage} ended with {code}; socket closed\n"
+        ));
+    }
+    Ok(())
 }
 
 fn finish_worker(shared: &Shared, listener: Option<i32>, status: ReceiverStatus) -> ReceiverStatus {
@@ -1878,7 +1894,7 @@ fn receive_client(
     peer_ip: u32,
     #[cfg(feature = "debugger-network")]
     debugger_diagnostics: &libdb_sys::wii_network::ListenerDiagnostics,
-) -> Result<Option<WiiloadPayload>, ReceiveError> {
+) -> Result<Option<IncomingPayload>, ReceiveError> {
     let started_at = ogc_core::powerpc::read_timebase();
     let mut header_bytes = [0; WIILOAD_HEADER_LEN];
     read_exact(shared, client, &mut header_bytes, false, started_at)?;
@@ -2074,7 +2090,7 @@ fn receive_upload(
     client: i32,
     header: WiiloadHeader,
     started_at: u64,
-) -> Result<WiiloadPayload, ReceiveError> {
+) -> Result<IncomingPayload, ReceiveError> {
     shared.set_status(ReceiverStatus::Receiving);
     let body_len = header.body_len().map_err(|_| ReceiveError::Invalid)?;
     shared.receive_completed.store(0, Ordering::Release);
@@ -2085,8 +2101,11 @@ fn receive_upload(
         use crate::wiiload::StreamDecodeError;
 
         let mut compressed_read = 0usize;
-        match crate::wiiload::decode_zlib_stream(
-            header.data_len_uncompressed as usize,
+        let output_len = header.data_len_uncompressed as usize;
+        let capacity = output_len.checked_add(1).ok_or(ReceiveError::Memory)?;
+        let mut data = reserve_upload_source(capacity)?;
+        match crate::wiiload::decode_zlib_stream_into(
+            data.as_mut_slice(),
             header.data_len as usize,
             |chunk| {
                 read_exact(shared, client, chunk, false, started_at)?;
@@ -2097,7 +2116,10 @@ fn receive_upload(
                 Ok::<_, ReceiveError>(())
             },
         ) {
-            Ok(data) => Some(data),
+            Ok(()) => {
+                data.truncate(output_len);
+                Some(data)
+            }
             // Reborn checks the length of a finished stream after reading its arguments.
             Err(StreamDecodeError::SizeMismatch) => None,
             Err(StreamDecodeError::Source(error)) => return Err(error),
@@ -2106,11 +2128,8 @@ fn receive_upload(
         }
     } else {
         let data_len = header.data_len as usize;
-        let mut data = Vec::new();
-        data.try_reserve_exact(data_len)
-            .map_err(|_| ReceiveError::Memory)?;
-        data.resize(data_len, 0);
-        read_exact(shared, client, &mut data, true, started_at)?;
+        let mut data = reserve_upload_source(data_len)?;
+        read_exact(shared, client, data.as_mut_slice(), true, started_at)?;
         Some(data)
     };
     let mut args = Vec::new();
@@ -2124,10 +2143,22 @@ fn receive_upload(
         .store(body_len as u32, Ordering::Release);
     ogc_system::report(format_args!(
         "HBC: Wiiload payload received; data={} args={} bytes\n",
-        data.len(),
+        data.as_slice().len(),
         args.len()
     ));
-    Ok(WiiloadPayload { data, args })
+    Ok(IncomingPayload { data, args })
+}
+
+fn reserve_upload_source(length: usize) -> Result<crate::loader::LaunchSource, ReceiveError> {
+    if let Some(source) = crate::loader::LaunchSource::try_allocate(length) {
+        return Ok(source);
+    }
+    // Preserve the old receive path when a local launch already owns the
+    // reservation or the unmanaged arena cannot fit the request.
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(length).map_err(|_| ReceiveError::Memory)?;
+    bytes.resize(length, 0);
+    Ok(crate::loader::LaunchSource::from_vec(bytes))
 }
 
 fn send_screenshot(shared: &Shared, client: i32, started_at: u64) -> Result<(), ReceiveError> {

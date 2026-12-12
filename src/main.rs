@@ -1160,10 +1160,11 @@ fn run_hbc(
             let hbc_rs::platform::wiiload::ReceivedUpload { payload, metadata } = upload;
             ogc_system::report(format_args!(
                 "HBC: received payload ready: {} bytes\n",
-                payload.data.len()
+                payload.data.as_slice().len()
             ));
-            if payload.data.starts_with(b"PK\x03\x04") {
-                match hbc_rs::wiiload_zip::classify_received_zip(&payload.data) {
+            if payload.data.as_slice().starts_with(b"PK\x03\x04") {
+                match payload.data.try_into_vec() {
+                    Ok(bytes) => match hbc_rs::wiiload_zip::classify_received_zip(&bytes) {
                     Ok(hbc_rs::wiiload_zip::WiiloadZipClassification::App {
                         directory,
                         extraction,
@@ -1174,7 +1175,7 @@ fn run_hbc(
                                 && metadata.install_without_asking()
                         }) {
                             installing_upload =
-                                start_wiiload_install(&mut startup, payload.data, directory);
+                                start_wiiload_install(&mut startup, bytes, directory);
                         } else {
                             match startup.received_zip_destination_exists(&directory) {
                                 Ok(overwrite) => {
@@ -1187,7 +1188,7 @@ fn run_hbc(
                                         extraction.total_bytes(),
                                         overwrite,
                                     );
-                                    pending_zip = Some((payload.data, directory));
+                                    pending_zip = Some((bytes, directory));
                                     startup
                                         .runtime_mut()
                                         .request_timed_wiiload_zip_confirmation(
@@ -1210,7 +1211,7 @@ fn run_hbc(
                         }
                     }
                     Ok(hbc_rs::wiiload_zip::WiiloadZipClassification::Theme { .. }) => {
-                        match startup.start_received_zip(payload.data) {
+                        match startup.start_received_zip(bytes) {
                             Ok(()) => {
                                 if display_ready && !cfg!(feature = "startup-diagnostics") {
                                     // The previous theme still occupies the displayed XFB.
@@ -1246,16 +1247,22 @@ fn run_hbc(
                             .runtime_mut()
                             .show_notice("Received ZIP is not a valid app or theme.");
                     }
+                    },
+                    Err(_) => {
+                        let message = "Not enough memory to prepare the received ZIP.";
+                        hbc_rs::platform::wiiload::record_upload_result("error", Some("out_of_memory"), message);
+                        startup.runtime_mut().show_notice_with_kind(message, hbc_rs::app::NoticeKind::Error);
+                    }
                 }
             } else {
-                let plan = if payload.data.starts_with(b"\x7fELF") {
+                let plan = if payload.data.as_slice().starts_with(b"\x7fELF") {
                     hbc_rs::loader::parse_elf32_ppc(
-                        &payload.data,
+                        payload.data.as_slice(),
                         Some(hbc_rs::platform::startup::EXECUTABLE_MEMORY.clone()),
                     )
                 } else {
                     hbc_rs::loader::parse_dol(
-                        &payload.data,
+                        payload.data.as_slice(),
                         Some(hbc_rs::platform::startup::EXECUTABLE_MEMORY.clone()),
                     )
                 };
@@ -1264,7 +1271,7 @@ fn run_hbc(
                         if let Err(notice) = transfer_executable(
                             display_ready.then_some(&video),
                             &mut startup,
-                            hbc_rs::loader::LaunchSource::from_vec(payload.data),
+                            payload.data,
                             plan,
                             payload.args,
                             hbc_rs::loader::ios_launch_policy(false),

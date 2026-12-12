@@ -3,13 +3,19 @@
 use alloc::vec::Vec;
 #[cfg(any(target_arch = "powerpc", test))]
 use core::ops::Range;
+#[cfg(target_arch = "powerpc")]
+use core::sync::atomic::{AtomicBool, Ordering};
+
+// Only one HBC source may own the top-down reservation at a time.
+#[cfg(target_arch = "powerpc")]
+static ARENA_SOURCE_LIVE: AtomicBool = AtomicBool::new(false);
 
 #[cfg(any(target_arch = "powerpc", test))]
 const ARENA2_MIN_SLACK: usize = 512 * 1024;
 #[cfg(any(target_arch = "powerpc", test))]
 const BLOB_ALIGNMENT: usize = 32;
 
-/// Buffer for an executable read from storage.
+/// Buffer for an executable from storage or the Wiiload receiver.
 ///
 /// On Wii, this uses the same top-down Arena2 allocation pattern as C HBC.
 /// This keeps a large executable independent from fragmentation in HBC's
@@ -37,6 +43,10 @@ impl LaunchSource {
         #[cfg(target_arch = "powerpc")]
         {
             let irq_state = ogc_irq::irq_disable();
+            if ARENA_SOURCE_LIVE.load(Ordering::Relaxed) {
+                ogc_irq::irq_restore(irq_state);
+                return None;
+            }
             let arena_low = ogc_system::get_arena2_lo() as usize;
             let previous_arena_hi = ogc_system::get_arena2_hi();
             let pointer = launch_blob_bounds(arena_low, previous_arena_hi as usize, length)
@@ -46,10 +56,14 @@ impl LaunchSource {
                 return None;
             };
             // SAFETY: The checked bounds reserve this range between Arena2Lo
-            // and the old Arena2Hi. This function runs on the HBC app thread;
-            // changing Arena2Hi makes the region unavailable to other users.
+            // and the old Arena2Hi. The shared guard excludes another HBC
+            // source, and Arena2Hi makes it unavailable to other allocators.
             unsafe { ogc_system::set_arena2_hi(pointer.as_ptr().cast()) };
+            ARENA_SOURCE_LIVE.store(true, Ordering::Relaxed);
             ogc_irq::irq_restore(irq_state);
+            // SAFETY: This reservation is owned exclusively by the source.
+            // Initialize the bytes before exposing any Rust slice.
+            unsafe { pointer.as_ptr().write_bytes(0, length) };
             Some(Self {
                 pointer: Some(pointer),
                 length,
@@ -76,6 +90,26 @@ impl LaunchSource {
             previous_arena_hi: None,
             bytes: Some(bytes),
         }
+    }
+
+    #[cfg(target_arch = "powerpc")]
+    pub(crate) fn truncate(&mut self, length: usize) {
+        self.length = self.length.min(length);
+        if let Some(bytes) = self.bytes.as_mut() {
+            bytes.truncate(length);
+        }
+    }
+
+    /// ZIP consumers still own a Vec. Do not make this copy for executables.
+    #[cfg(target_arch = "powerpc")]
+    pub fn try_into_vec(mut self) -> Result<Vec<u8>, alloc::collections::TryReserveError> {
+        if let Some(bytes) = self.bytes.take() {
+            return Ok(bytes);
+        }
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(self.length)?;
+        bytes.extend_from_slice(self.as_slice());
+        Ok(bytes)
     }
 
     pub fn as_slice(&self) -> &[u8] {
@@ -127,6 +161,7 @@ impl Drop for LaunchSource {
             // reservation as the most recent top-down allocation.
             unsafe { ogc_system::set_arena2_hi(previous_arena_hi) };
         }
+        ARENA_SOURCE_LIVE.store(false, Ordering::Relaxed);
         ogc_irq::irq_restore(irq_state);
     }
 }
