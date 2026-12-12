@@ -123,22 +123,34 @@ struct QueuedLocalLaunch {
     _priority: hbc_rs::platform::wiiload::LocalLaunchPriority,
 }
 
-// A later refusal leaves the browser running. Do not turn an intentional
-// stop, a failed join or a terminal system exit into a listener restart.
+// A later refusal can return control to the browser for either cleanup
+// order. Headless shutdown runs do not need their listener back.
+#[cfg(any(target_arch = "powerpc", test))]
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum OnRefusal {
+    ResumeBrowser,
+    #[cfg(any(feature = "startup-diagnostics", test))]
+    StayStopped,
+}
+
 #[cfg(any(target_arch = "powerpc", test))]
 fn cleanup_with_receiver_resume<E, R>(
     handoff: hbc_rs::platform::lifecycle::Handoff,
-    receiver_active: bool,
+    on_refusal: OnRefusal,
+    receiver_active: impl Fn() -> bool,
     mut cleanup: impl FnMut(hbc_rs::platform::lifecycle::ExitCleanupStep) -> Result<(), E>,
     resume: impl FnOnce() -> Result<(), R>,
 ) -> Result<(), (E, Option<R>)> {
-    use hbc_rs::platform::lifecycle::{ExitCleanupStep, Handoff, run_handoff_cleanup};
+    use hbc_rs::platform::lifecycle::{ExitCleanupStep, run_handoff_cleanup};
     let mut stopped = false;
     run_handoff_cleanup(handoff, |step| {
+        // System exit stops disc services first. Check ownership only at
+        // the receiver step, and claim the stop only after a clean reap.
+        let active = step == ExitCleanupStep::NetworkReceiver
+            && on_refusal == OnRefusal::ResumeBrowser
+            && receiver_active();
         cleanup(step)?;
-        if step == ExitCleanupStep::NetworkReceiver {
-            stopped = receiver_active && handoff == Handoff::Application;
-        }
+        stopped |= active;
         Ok(())
     })
     .map_err(|(_, error)| (error, if stopped { resume().err() } else { None }))
@@ -205,21 +217,29 @@ mod local_launch_tests {
     }
 
     #[test]
-    fn refused_launch_restarts_only_the_receiver_it_stopped() {
+    fn refused_handoff_restarts_only_the_receiver_it_stopped() {
         use hbc_rs::platform::lifecycle::{ExitCleanupStep::*, Handoff::*};
-        for (route, active, refusal, restore) in [
-            (Application, true, Some(Storage), true),
-            (Application, true, Some(Disc), true),
-            (Application, true, Some(Controllers), true),
-            (Application, false, Some(Disc), false),
-            (Application, true, Some(NetworkReceiver), false),
-            (Application, true, None, false),
-            (SystemExit, true, Some(Storage), false),
+        use OnRefusal::*;
+        for (route, policy, active, refusal, restore) in [
+            (Application, ResumeBrowser, true, Some(Storage), true),
+            (Application, ResumeBrowser, true, Some(Disc), true),
+            (Application, ResumeBrowser, true, Some(Controllers), true),
+            (Application, ResumeBrowser, false, Some(Disc), false),
+            (Application, ResumeBrowser, true, Some(NetworkReceiver), false),
+            (Application, ResumeBrowser, true, None, false),
+            (SystemExit, StayStopped, true, Some(Storage), false),
+            (SystemExit, ResumeBrowser, true, Some(Disc), false),
+            (SystemExit, ResumeBrowser, true, Some(NetworkReceiver), false),
+            (SystemExit, ResumeBrowser, false, Some(Storage), false),
+            (SystemExit, ResumeBrowser, true, Some(Storage), true),
+            (SystemExit, ResumeBrowser, true, Some(Controllers), true),
+            (SystemExit, ResumeBrowser, true, None, false),
         ] {
             let mut restarted = false;
             let result = cleanup_with_receiver_resume(
                 route,
-                active,
+                policy,
+                || active,
                 |step| if Some(step) == refusal { Err(-110) } else { Ok(()) },
                 || {
                     restarted = true;
@@ -232,11 +252,33 @@ mod local_launch_tests {
     }
 
     #[test]
+    fn exit_checks_listener_after_disc_shutdown_and_keeps_both_errors() {
+        use hbc_rs::platform::lifecycle::{ExitCleanupStep, Handoff};
+        let disc_done = core::cell::Cell::new(false);
+        let result = cleanup_with_receiver_resume(
+            Handoff::SystemExit,
+            OnRefusal::ResumeBrowser,
+            || disc_done.get(),
+            |step| match step {
+                ExitCleanupStep::Disc => {
+                    disc_done.set(true);
+                    Ok(())
+                }
+                ExitCleanupStep::Storage => Err(-110),
+                _ => Ok(()),
+            },
+            || Err(-16),
+        );
+        assert_eq!(result, Err((-110, Some(-16))));
+    }
+
+    #[test]
     fn refused_launch_keeps_both_cleanup_and_restart_errors() {
         use hbc_rs::platform::lifecycle::{ExitCleanupStep, Handoff};
         let result = cleanup_with_receiver_resume(
             Handoff::Application,
-            true,
+            OnRefusal::ResumeBrowser,
+            || true,
             |step| if step == ExitCleanupStep::Disc { Err(-110) } else { Ok(()) },
             || Err(-16),
         );
@@ -1072,7 +1114,7 @@ fn run_hbc(
                 hbc_rs::platform::lifecycle::ExitRequest::Restart => ogc_system::SYS_RESTART,
             };
             if let Err(message) =
-                exit_to_system(display_ready.then_some(&video), &mut startup, reset)
+                exit_from_browser(display_ready.then_some(&video), &mut startup, reset)
             {
                 startup
                     .runtime_mut()
@@ -1770,22 +1812,9 @@ fn run_hbc(
             if let Some(reset) = reset {
                 // A successful reset never returns. Never publish completed
                 // before the hardware has actually changed execution state.
-                if let Err(mut message) =
-                    exit_to_system(display_ready.then_some(&video), &mut startup, reset)
+                if let Err(message) =
+                    exit_from_browser(display_ready.then_some(&video), &mut startup, reset)
                 {
-                    if hbc_rs::platform::wiiload::status()
-                        == hbc_rs::wiiload::ReceiverStatus::Stopped
-                    {
-                        if let Err(error) = hbc_rs::platform::input::initialize(
-                            startup.logical_width(),
-                            hbc_rs::render::LOGICAL_HEIGHT,
-                        ) {
-                            message.push_str(&format!(" Controller recovery failed: {error}."));
-                        }
-                        if let Err(error) = hbc_rs::platform::wiiload::start() {
-                            message.push_str(&format!(" Receiver recovery failed: {error:?}."));
-                        }
-                    }
                     startup
                         .runtime_mut()
                         .show_notice_with_kind(&message, hbc_rs::app::NoticeKind::Error);
@@ -2336,6 +2365,7 @@ fn run_hbc(
                     if let Err(error) = prepare_services_for_handoff(
                         &mut startup,
                         hbc_rs::platform::lifecycle::Handoff::Application,
+                        OnRefusal::ResumeBrowser,
                         None,
                     ) {
                         startup.runtime_mut().show_notice_with_kind(
@@ -2355,7 +2385,7 @@ fn run_hbc(
                     reset_system(reset);
                 }
                 if let Err(message) =
-                    exit_to_system(display_ready.then_some(&video), &mut startup, reset)
+                    exit_from_browser(display_ready.then_some(&video), &mut startup, reset)
                 {
                     startup
                         .runtime_mut()
@@ -2865,6 +2895,7 @@ impl core::fmt::Display for HandoffCleanupError {
 fn prepare_services_for_handoff(
     startup: &mut hbc_rs::platform::startup::WiiStartup,
     handoff: hbc_rs::platform::lifecycle::Handoff,
+    on_refusal: OnRefusal,
     launch_badge: Option<&str>,
 ) -> Result<(), HandoffCleanupError> {
     use hbc_rs::platform::lifecycle::ExitCleanupStep;
@@ -2884,7 +2915,7 @@ fn prepare_services_for_handoff(
         input::stop_usb_keyboard_for_handoff().map_err(HandoffCleanupError::Keyboard)?;
     }
     let receiver_active =
-        wiiload::indicator_state().network_active && wiiload::assigned_ip().is_some();
+        || wiiload::indicator_state().network_active && wiiload::assigned_ip().is_some();
     let cleanup = |step| {
         ogc_system::report(format_args!("HBC: {handoff:?} cleanup: {step:?}\n"));
         match step {
@@ -2910,7 +2941,7 @@ fn prepare_services_for_handoff(
             }),
         }
     };
-    let result = cleanup_with_receiver_resume(handoff, receiver_active, cleanup, || {
+    let resume = || {
         if wiiload::status() != hbc_rs::wiiload::ReceiverStatus::Stopped {
             return Err(wiiload::ReceiverError::AlreadyStarted);
         }
@@ -2918,11 +2949,12 @@ fn prepare_services_for_handoff(
             return Err(wiiload::ReceiverError::RestartCleanupPending);
         }
         wiiload::start()
-    })
-    .map_err(|(error, restart)| match restart {
-        Some(restart) => HandoffCleanupError::ReceiverRecovery(format!("{error}"), restart),
-        None => error,
-    });
+    };
+    let result = cleanup_with_receiver_resume(handoff, on_refusal, receiver_active, cleanup, resume)
+        .map_err(|(error, restart)| match restart {
+            Some(restart) => HandoffCleanupError::ReceiverRecovery(format!("{error}"), restart),
+            None => error,
+        });
     if result.is_err() && usb_startup::usb_allowed() {
         input::resume_usb_keyboard_after_handoff_failure();
     }
@@ -3009,6 +3041,7 @@ fn transfer_executable(
     if let Err(error) = prepare_services_for_handoff(
         startup,
         hbc_rs::platform::lifecycle::Handoff::Application,
+        OnRefusal::ResumeBrowser,
         badge_launch.as_deref(),
     ) {
         let message = format!("{error}. Application launch stopped.");
@@ -3033,16 +3066,40 @@ fn report_front_button(request: hbc_rs::platform::lifecycle::ExitRequest) {
     ));
 }
 
-#[cfg(target_arch = "powerpc")]
+#[cfg(all(target_arch = "powerpc", feature = "startup-diagnostics"))]
 fn exit_to_system(
     video: Option<&hbc_rs::platform::video::VideoSystem>,
     startup: &mut hbc_rs::platform::startup::WiiStartup,
     reset: u32,
 ) -> Result<(), String> {
+    try_system_exit(video, startup, reset, OnRefusal::StayStopped)
+}
+
+#[cfg(target_arch = "powerpc")]
+fn exit_from_browser(
+    video: Option<&hbc_rs::platform::video::VideoSystem>,
+    startup: &mut hbc_rs::platform::startup::WiiStartup,
+    reset: u32,
+) -> Result<(), String> {
+    try_system_exit(video, startup, reset, OnRefusal::ResumeBrowser)
+}
+
+#[cfg(target_arch = "powerpc")]
+fn try_system_exit(
+    video: Option<&hbc_rs::platform::video::VideoSystem>,
+    startup: &mut hbc_rs::platform::startup::WiiStartup,
+    reset: u32,
+    on_refusal: OnRefusal,
+) -> Result<(), String> {
     prepare_settings_for_exit(startup)
         .map_err(|error| format!("Could not save settings. System exit stopped: {error:?}."))?;
-    prepare_services_for_handoff(startup, hbc_rs::platform::lifecycle::Handoff::SystemExit, None)
-        .map_err(|error| format!("{error}. System exit stopped."))?;
+    prepare_services_for_handoff(
+        startup,
+        hbc_rs::platform::lifecycle::Handoff::SystemExit,
+        on_refusal,
+        None,
+    )
+    .map_err(|error| format!("{error}. System exit stopped."))?;
     fade_out_if_visible(video, "exit");
     hbc_rs::platform::video::shutdown();
     // A reset that returns did not complete. Report it to the terminal caller.
