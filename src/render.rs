@@ -95,7 +95,6 @@ pub enum StatusIndicator {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Frame {
     pub fills: Vec<FillRect>,
-    pub(crate) mii_preview: Vec<crate::mii_preview::Vertex>,
     pub(crate) native_mii: Option<crate::mii_native::Draw>,
     pub(crate) native_mii_thumbnails: Vec<crate::mii_native::Draw>,
     pub(crate) hide_logo: bool,
@@ -995,9 +994,6 @@ impl Frame {
                 fill.bounds.x += offset;
             }
         }
-        for vertex in &mut self.mii_preview {
-            vertex.position[0] += offset;
-        }
         if let Some(native) = &mut self.native_mii {
             native.bounds.x += offset;
         }
@@ -1057,7 +1053,6 @@ pub enum FrameCommand {
     MiiPreview,
     MiiThumbnail {
         index: usize,
-        fallback_commands: usize,
     },
     Bubble {
         texture: u8,
@@ -1582,89 +1577,6 @@ fn progress_label(percent: u8) -> ([u8; 4], usize) {
     (label, length)
 }
 
-/// Small, original 2D artwork based on the Mii's decoded appearance.
-fn draw_mii_portrait(frame: &mut Frame, x: f32, y: f32, mii: crate::mii_picker::Appearance) {
-    let [skin, hair, shirt, eye] = crate::mii_preview::colors(mii);
-    let ink = Color::rgb(54, 40, 39);
-    let lip = Color::rgb(142, 69, 72);
-    let face_width = [9.0, 10.2, 9.4, 10.8, 8.8, 8.2, 9.7, 9.4][mii.face as usize % 8];
-
-    // Quantized scanlines keep each ellipse to a small, bounded number of quads.
-    let mut oval = |px: f32, py: f32, rx: f32, ry: f32, color| {
-        let bands = (libm::ceilf(ry) as usize).clamp(2, 12);
-        let height = (2.0 * ry) / bands as f32;
-        for band in 0..bands {
-            let dy = ((band as f32 + 0.5) * height - ry) / ry;
-            let width = rx * libm::sqrtf(1.0 - dy * dy);
-            frame.fill(
-                rect(
-                    x + px - width,
-                    y + py - ry + band as f32 * height,
-                    2.0 * width,
-                    height,
-                ),
-                color,
-            );
-        }
-    };
-
-    oval(0.0, 27.5, 10.8, 5.0, shirt);
-    if mii.hair_style >= 28 && mii.hair_style % 4 != 0 {
-        oval(0.0, 15.0, face_width + 1.3, 12.5, hair);
-    }
-    oval(-face_width + 0.3, 14.5, 2.2, 3.4, skin);
-    oval(face_width - 0.3, 14.5, 2.2, 3.4, skin);
-    oval(0.0, 15.0, face_width, 11.8, skin);
-    if mii.beard != 0 {
-        oval(0.0, 22.1, 6.2, 3.7, hair);
-    }
-    let part = if mii.hair_flip { -1.0 } else { 1.0 };
-    if mii.hair_style != 33 {
-        oval(
-            part * (mii.hair_style % 3) as f32,
-            6.1,
-            face_width + 0.6,
-            4.2 + (mii.hair_style % 4) as f32 * 0.6,
-            hair,
-        );
-        if mii.hair_style % 3 == 0 {
-            oval(-3.6 * part, 8.4, 4.8, 2.4, hair);
-        }
-    }
-    for px in [-4.1, 4.1] {
-        if mii.glasses != 0 {
-            oval(px, 14.3, 3.8, 3.1, ink);
-            oval(px, 14.3, 3.0, 2.3, skin);
-        }
-        let aperture = 1.15 + (mii.eye_style % 4) as f32 * 0.24;
-        oval(px, 13.9, 2.1, aperture, Color::rgb(255, 251, 240));
-        oval(px, 13.9, 1.12, aperture, eye);
-        oval(px, 10.8, 2.25, 0.67, hair);
-    }
-    oval(
-        0.0,
-        17.1,
-        1.35,
-        1.3,
-        Color::rgb(
-            skin.red.saturating_sub(24),
-            skin.green.saturating_sub(24),
-            skin.blue.saturating_sub(19),
-        ),
-    );
-    if mii.mustache != 0 {
-        oval(-1.5, 19.5, 2.0, 1.2, hair);
-        oval(1.5, 19.5, 2.0, 1.2, hair);
-    }
-    oval(
-        0.0,
-        21.3,
-        2.6,
-        0.75 + (mii.mouth_style % 3) as f32 * 0.26,
-        lip,
-    );
-}
-
 pub fn browser_frame(controller: &AppController, catalog: &[AppEntry]) -> Frame {
     browser_frame_with_theme(controller, catalog, None)
 }
@@ -1801,7 +1713,6 @@ fn draw_browser_avatar(frame: &mut Frame, entry: &crate::mii_picker::MiiEntry, b
         yaw: BROWSER_AVATAR_YAW,
         ..Default::default()
     };
-    frame.mii_preview = crate::mii_preview::build_styled(entry.appearance, 0.0, style);
     frame.native_mii = Some(crate::mii_native::Draw {
         raw: entry.raw,
         style,
@@ -1810,32 +1721,6 @@ fn draw_browser_avatar(frame: &mut Frame, entry: &crate::mii_picker::MiiEntry, b
         browser_avatar: true,
         browser_pointer: None,
     });
-    fit_mii_mesh(frame, bounds);
-}
-
-fn fit_mii_mesh(frame: &mut Frame, bounds: Rect) {
-    let [min_x, min_y, max_x, max_y] = frame.mii_preview.iter().fold(
-        [
-            f32::INFINITY,
-            f32::INFINITY,
-            f32::NEG_INFINITY,
-            f32::NEG_INFINITY,
-        ],
-        |[min_x, min_y, max_x, max_y], vertex| {
-            let [x, y, _] = vertex.position;
-            [min_x.min(x), min_y.min(y), max_x.max(x), max_y.max(y)]
-        },
-    );
-    let scale =
-        ((bounds.width - 8.0) / (max_x - min_x)).min((bounds.height - 8.0) / (max_y - min_y));
-    let center_x = (min_x + max_x) / 2.0;
-    let center_y = (min_y + max_y) / 2.0;
-    for vertex in &mut frame.mii_preview {
-        vertex.position[0] =
-            bounds.x + bounds.width / 2.0 + (vertex.position[0] - center_x) * scale;
-        vertex.position[1] =
-            bounds.y + bounds.height / 2.0 + (vertex.position[1] - center_y) * scale;
-    }
     frame.commands.push(FrameCommand::MiiPreview);
 }
 
@@ -1845,6 +1730,7 @@ fn draw_mii_playground(
     language: crate::localization::Language,
     theme: Option<&ThemeMetadata>,
     text_color: Color,
+    native_mii_available: bool,
 ) {
     frame.hide_logo = true;
     use crate::mii_playground::{Tab, Target};
@@ -1858,7 +1744,8 @@ fn draw_mii_playground(
         text_color,
         64,
     );
-    if let Some(entry) = controller.mii_picker.avatar(controller.avatar_mii) {
+    if native_mii_available && let Some(entry) = controller.mii_picker.avatar(controller.avatar_mii)
+    {
         let (style, lift) = state.style();
         let width = frame.logical_width();
         let [x, y, w, h] = state.bounds(width, lift);
@@ -1866,16 +1753,6 @@ fn draw_mii_playground(
         // canvas will get its widescreen inset once at the end of layout.
         let x = x - f32::from(width.saturating_sub(LOGICAL_WIDTH)) / 2.;
         let origin = rect(x, y, w, h);
-        frame.mii_preview = crate::mii_preview::build_styled(entry.appearance, 0.0, style);
-        if !style.icon {
-            frame.fill(
-                rect(x + (w - 90.) / 2., 379.0, 90.0, 3.0),
-                Color {
-                    alpha: 90,
-                    ..Color::rgb(3, 11, 20)
-                },
-            );
-        }
         frame.native_mii = Some(crate::mii_native::Draw {
             raw: entry.raw,
             style,
@@ -1884,7 +1761,7 @@ fn draw_mii_playground(
             browser_avatar: false,
             browser_pointer: None,
         });
-        fit_mii_mesh(frame, origin);
+        frame.commands.push(FrameCommand::MiiPreview);
         if !style.icon {
             frame.hit_target(PointerTarget::MiiPlay(Target::Figure), origin);
         }
@@ -1946,7 +1823,15 @@ pub fn browser_frame_with_language<'a>(
     logical_width: u16,
     language: crate::localization::Language,
 ) -> Frame {
-    browser_frame_with_storage_scan(controller, catalog, theme, logical_width, language, false)
+    browser_frame_with_storage_scan(
+        controller,
+        catalog,
+        theme,
+        logical_width,
+        language,
+        false,
+        true,
+    )
 }
 
 /// Build the same scene for drawing and hit testing while the browser scans storage.
@@ -1957,6 +1842,7 @@ pub fn browser_frame_with_storage_scan<'a>(
     logical_width: u16,
     language: crate::localization::Language,
     storage_scan_pending: bool,
+    native_mii_available: bool,
 ) -> Frame {
     let tr = |source| language.text(source);
     let logical_width = if logical_width > LOGICAL_WIDTH {
@@ -2085,10 +1971,12 @@ pub fn browser_frame_with_storage_scan<'a>(
             if controller.screen == Screen::Browser {
                 let target = PointerTarget::OpenMiiPicker;
                 let avatar_bounds = browser_avatar_bounds(start_x, logical_width);
-                if let (Some(avatar), Some(bounds)) = (
-                    controller.mii_picker.avatar(controller.avatar_mii),
-                    avatar_bounds,
-                ) {
+                if native_mii_available
+                    && let (Some(avatar), Some(bounds)) = (
+                        controller.mii_picker.avatar(controller.avatar_mii),
+                        avatar_bounds,
+                    )
+                {
                     draw_browser_avatar(&mut frame, avatar, bounds);
                     frame.hit_target(
                         target,
@@ -2107,9 +1995,14 @@ pub fn browser_frame_with_storage_scan<'a>(
                 }
             }
         }
-        Screen::MiiPlayground => {
-            draw_mii_playground(&mut frame, controller, language, theme, text_color)
-        }
+        Screen::MiiPlayground => draw_mii_playground(
+            &mut frame,
+            controller,
+            language,
+            theme,
+            text_color,
+            native_mii_available,
+        ),
         Screen::MiiPicker => {
             frame.theme_art(rect(40, 46, 560, 356), ThemeArt::Dialog, false);
             frame.set_text_style(theme_text_style(theme, "label", text_color));
@@ -2144,40 +2037,25 @@ pub fn browser_frame_with_storage_scan<'a>(
                     &entry.name,
                     text_color,
                 );
-                let marker = frame.commands.len();
-                let index = frame.native_mii_thumbnails.len();
-                frame.commands.push(FrameCommand::MiiThumbnail {
-                    index,
-                    fallback_commands: 0,
-                });
-                frame.native_mii_thumbnails.push(crate::mii_native::Draw {
-                    raw: entry.raw,
-                    style: crate::mii_playground::Style::default(),
-                    bounds: rect(x + 30.0, y, 40.0, 32.0),
-                    head_only: true,
-                    browser_avatar: false,
-                    browser_pointer: None,
-                });
-                draw_mii_portrait(&mut frame, x + 50.0, y, entry.appearance);
-                frame.commands[marker] = FrameCommand::MiiThumbnail {
-                    index,
-                    fallback_commands: frame.commands.len() - marker - 1,
-                };
+                if native_mii_available {
+                    let index = frame.native_mii_thumbnails.len();
+                    frame.commands.push(FrameCommand::MiiThumbnail { index });
+                    frame.native_mii_thumbnails.push(crate::mii_native::Draw {
+                        raw: entry.raw,
+                        style: crate::mii_playground::Style::default(),
+                        bounds: rect(x + 30.0, y, 40.0, 32.0),
+                        head_only: true,
+                        browser_avatar: false,
+                        browser_pointer: None,
+                    });
+                }
                 frame.hit_target(
                     PointerTarget::MiiCell(cell),
                     rect(x, y, bounds.width, bounds.bottom() - y),
                 );
             }
-            if let Some(entry) = picker.entries().get(picker.focused_cell()) {
-                // A small contact shadow anchors the figure in the panel.
-                let shadow = Color {
-                    alpha: 78,
-                    ..Color::rgb(3, 11, 20)
-                };
-                for (y, width) in [(382.0, 32.0), (384.0, 42.0), (386.0, 32.0)] {
-                    frame.fill(rect(preview_x - width / 2.0, y, width, 2.0), shadow);
-                }
-                frame.mii_preview = crate::mii_preview::build(entry.appearance, preview_x);
+            if native_mii_available && let Some(entry) = picker.entries().get(picker.focused_cell())
+            {
                 frame.native_mii = Some(crate::mii_native::Draw {
                     raw: entry.raw,
                     style: crate::mii_playground::Style::default(),
@@ -3674,6 +3552,7 @@ mod tests {
                     width,
                     crate::localization::Language::English,
                     pending,
+                    true,
                 );
                 assert_eq!(
                     frame.text_runs.iter().any(|run| run.value == "Miis (B)"),
@@ -3688,8 +3567,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn browser_avatar_uses_reborn_anchor_and_turns_toward_the_list() {
+    fn controller_with_mii() -> AppController {
         // One original synthetic database slot (the CRC is a fixed test vector).
         let mut data = vec![0; crate::mii_picker::DATABASE_BYTES];
         data[0..4].copy_from_slice(b"RNOD");
@@ -3700,6 +3578,60 @@ mod tests {
         let miis = crate::mii_picker::read_slots(&data).unwrap();
         let mut controller = AppController::new();
         controller.mii_picker = crate::mii_picker::Picker::new(miis, None);
+        controller
+    }
+
+    #[test]
+    fn missing_mii_assets_leave_the_browser_avatar_area_blank() {
+        let controller = controller_with_mii();
+        let catalog = [app("one")];
+        let frame = browser_frame_with_storage_scan(
+            &controller,
+            &catalog,
+            None,
+            LOGICAL_WIDTH,
+            crate::localization::Language::English,
+            false,
+            false,
+        );
+        assert!(frame.native_mii.is_none());
+        assert!(!frame.commands.contains(&FrameCommand::MiiPreview));
+        assert_eq!(frame.hit_test(68.0, 300.0), None);
+        assert_eq!(
+            frame.hit_test(524.0, 404.0),
+            Some(PointerTarget::OpenMiiPicker)
+        );
+    }
+
+    #[test]
+    fn missing_mii_assets_keep_picker_names_but_emit_no_mii_draw_commands() {
+        let mut controller = controller_with_mii();
+        controller.screen = Screen::MiiPicker;
+        let frame = browser_frame_with_storage_scan(
+            &controller,
+            &[],
+            None,
+            LOGICAL_WIDTH,
+            crate::localization::Language::English,
+            false,
+            false,
+        );
+        assert!(frame.native_mii.is_none());
+        assert!(frame.native_mii_thumbnails.is_empty());
+        assert!(!frame.commands.iter().any(|c| matches!(
+            c,
+            FrameCommand::MiiPreview | FrameCommand::MiiThumbnail { .. }
+        )));
+        assert!(frame.text_runs.iter().any(|run| run.value == "Mii A"));
+        assert_eq!(
+            frame.hit_test(110.0, 130.0),
+            Some(PointerTarget::MiiCell(0))
+        );
+    }
+
+    #[test]
+    fn browser_avatar_uses_reborn_anchor_and_turns_toward_the_list() {
+        let mut controller = controller_with_mii();
         let catalog = [app("one")];
 
         for (width, columns, center) in [
@@ -3716,6 +3648,7 @@ mod tests {
                 width,
                 crate::localization::Language::English,
                 true,
+                true,
             );
             let native = frame.native_mii.unwrap();
             assert_eq!(during_scan.native_mii.unwrap().bounds, native.bounds);
@@ -3730,13 +3663,6 @@ mod tests {
                 frame.hit_test(center, 300.0),
                 Some(PointerTarget::OpenMiiPicker)
             );
-            let (left, right) = frame
-                .mii_preview
-                .iter()
-                .fold((f32::INFINITY, f32::NEG_INFINITY), |(left, right), v| {
-                    (left.min(v.position[0]), right.max(v.position[0]))
-                });
-            assert!(((left + right) * 0.5 - center).abs() < 0.001);
         }
     }
 

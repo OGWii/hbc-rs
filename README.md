@@ -75,7 +75,10 @@ Joy-Con, Xbox, and Generic wireless.
 - **DEV → Actions** is a tab. Selecting it when it is active does not
   perform an operation. **Save** writes settings only when running with
   an installed HBC title's NAND context; Wiiload DOLs explain the limitation.
-- **Mii picker** (B in the browser) switches the avatar before any settings
+- **Mii picker** (B in the browser) uses native Mii assets from
+  `sd:/mii/RFL_Res.dat` when SD is the selected device. If the assets are not
+  usable, the avatar and previews stay blank. Picker names and settings still
+  work. The picker switches the avatar before any settings
   write. Startup loads an existing Mii preference when it can read the
   settings file. A Wiiload DOL keeps changes for that session only; an
   installed title can save them through **DEV → Save** or a normal exit.

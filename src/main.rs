@@ -1382,6 +1382,7 @@ fn run_hbc(
                 startup.logical_width(),
                 language,
                 storage_scan_pending,
+                video.native_mii_available(),
             )
             .hit_test(f32::from(position.x), f32::from(position.y))
         });
@@ -1496,6 +1497,7 @@ fn run_hbc(
             startup.logical_width(),
             language,
             storage_scan_pending || warming_icons,
+            video.native_mii_available(),
         );
         if display_ready
             && deferred_exit.is_none()

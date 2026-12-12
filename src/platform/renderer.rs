@@ -269,12 +269,7 @@ unsafe fn draw_contents<'a>(
     background_fill_drawn: bool,
 ) -> Result<(), VideoError> {
     let info = video.info();
-    let mut skip_portrait = 0;
     for command in &frame.commands {
-        if skip_portrait != 0 {
-            skip_portrait -= 1;
-            continue;
-        }
         match *command {
             FrameCommand::ThemeArt {
                 art,
@@ -367,35 +362,22 @@ unsafe fn draw_contents<'a>(
                 };
                 unsafe { draw_texture_or_fill(video, texture, bounds, fallback)? };
             }
-            FrameCommand::MiiThumbnail {
-                index,
-                fallback_commands,
-            } => unsafe {
-                let scale = [
-                    f32::from(info.width) / f32::from(frame.logical_width()),
-                    f32::from(info.height) / f32::from(LOGICAL_HEIGHT),
-                ];
-                if frame
-                    .native_mii_thumbnails
-                    .get(index)
-                    .is_some_and(|request| video.draw_native_mii(request, scale))
-                {
-                    skip_portrait = fallback_commands;
+            FrameCommand::MiiThumbnail { .. } | FrameCommand::MiiPreview => {
+                let request = match *command {
+                    FrameCommand::MiiThumbnail { index } => frame.native_mii_thumbnails.get(index),
+                    _ => frame.native_mii.as_ref(),
+                };
+                if let Some(request) = request {
+                    let scale = [
+                        f32::from(info.width) / f32::from(frame.logical_width()),
+                        f32::from(info.height) / f32::from(LOGICAL_HEIGHT),
+                    ];
+                    // Pending thumbnails and unusable models leave the area blank.
+                    if !unsafe { video.draw_native_mii(request, scale) } {
+                        continue;
+                    }
                 }
-            },
-            FrameCommand::MiiPreview => unsafe {
-                let scale = [
-                    f32::from(info.width) / f32::from(frame.logical_width()),
-                    f32::from(info.height) / f32::from(LOGICAL_HEIGHT),
-                ];
-                if !frame
-                    .native_mii
-                    .as_ref()
-                    .is_some_and(|request| video.draw_native_mii(request, scale))
-                {
-                    video.draw_mii_mesh(&frame.mii_preview, scale);
-                }
-            },
+            }
             FrameCommand::Fill(index) => {
                 if index == 0 && background_fill_drawn {
                     continue;

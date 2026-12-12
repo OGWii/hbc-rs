@@ -48,56 +48,12 @@ impl fmt::Display for MiiId {
     }
 }
 
-/// Appearance shared by the picker thumbnails and its generated 3D preview.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Appearance {
-    pub face: u8,
-    pub skin: u8,
-    pub hair: u8,
-    pub hair_style: u8,
-    pub hair_flip: bool,
-    pub eye_style: u8,
-    pub eyes: u8,
-    pub mouth_style: u8,
-    pub glasses: u8,
-    pub beard: u8,
-    pub mustache: u8,
-    pub shirt: u8,
-    pub height: u8,
-    pub build: u8,
-}
-
-impl Appearance {
-    fn from_slot(slot: &[u8]) -> Self {
-        let word = |offset: usize| u16::from_be_bytes([slot[offset], slot[offset + 1]]);
-        let face = word(0x20);
-        let hair = word(0x22);
-        let facial_hair = word(0x32);
-        Self {
-            face: (face >> 13) as u8,
-            skin: ((face >> 10) & 7) as u8,
-            hair: ((hair >> 6) & 7) as u8,
-            hair_style: (hair >> 9) as u8,
-            hair_flip: hair & 0x20 != 0,
-            eye_style: (word(0x28) >> 10) as u8,
-            eyes: (word(0x2a) >> 13) as u8,
-            mouth_style: (word(0x2e) >> 11) as u8,
-            glasses: (word(0x30) >> 12) as u8,
-            beard: ((facial_hair >> 12) & 3) as u8,
-            mustache: (facial_hair >> 14) as u8,
-            shirt: ((word(0) >> 1) & 15) as u8,
-            height: slot[0x16].min(128),
-            build: slot[0x17].min(128),
-        }
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MiiEntry {
     pub(crate) id: MiiId,
     pub(crate) raw: crate::mii_native::RawMii,
     pub(crate) name: String,
-    pub(crate) appearance: Appearance,
+
     favorite: bool,
 }
 
@@ -153,7 +109,7 @@ pub(crate) fn read_slots(bytes: &[u8]) -> Result<Vec<MiiEntry>, DatabaseError> {
             } else {
                 name.into()
             },
-            appearance: Appearance::from_slot(slot),
+
             favorite: slot[1] & 1 != 0,
         });
     }
@@ -199,7 +155,7 @@ impl PickerMetrics {
         };
         let load = event(self.load);
         let save = event(self.save);
-        // Heads and tip are Reborn's native 3D preview and tooltip, not our 2D portraits.
+        // Keep the protocol field names. Portraits counts visible picker slots, not completed draws.
         alloc::format!(
             r#"{{"open":{open},"miis":{miis},"page":{page},"pages":{pages},"heads":0,"portraits":{portraits},"focus":{focus},"tip":-1,"load":{load},"save":{save}}}"#
         )
@@ -338,7 +294,7 @@ mod tests {
                     id: MiiId::from_bytes(id).unwrap(),
                     raw: [0; 74],
                     name: alloc::format!("Mii {i}"),
-                    appearance: Appearance::default(),
+
                     favorite: false,
                 }
             })
@@ -386,7 +342,6 @@ mod tests {
                 id: MiiId([0x80, 0, 1, i, 0xc0, 0xff, 0xee, 0]),
                 name: format!("Mii {:02}", i + 1),
                 favorite: false,
-                appearance: Appearance::default(),
             })
             .collect();
         let mut runtime = AppRuntime::new(Vec::new());
@@ -435,7 +390,6 @@ mod tests {
             id: selected,
             name: "Test Mii".into(),
             favorite: false,
-            appearance: Appearance::default(),
         }]);
 
         assert_eq!(press(&mut runtime, Input::Confirm), [Action::SaveMiiChoice]);
@@ -468,7 +422,6 @@ mod tests {
                 id: MiiId([0x80, 0, 1, i, 0xc0, 0xff, 0xee, 0]),
                 name: format!("Mii {i}"),
                 favorite: i == 1,
-                appearance: Appearance::default(),
             })
             .collect();
         runtime.seed_mii_avatar(rows);
@@ -508,7 +461,6 @@ mod tests {
             raw: [0; 74],
             name: "Mii 01".into(),
             favorite: false,
-            appearance: Appearance::default(),
         }]);
         runtime.update_pointer(None, false);
         let picker = crate::render::browser_frame(runtime.controller(), &[]);
@@ -535,7 +487,6 @@ mod tests {
                 raw: [0; 74],
                 name: "Fixture".into(),
                 favorite: false,
-                appearance: Appearance::default(),
             }]);
             assert!(runtime.show_mii_playground());
             let draw = |runtime: &AppRuntime| {
@@ -580,29 +531,28 @@ mod tests {
         runtime.show_mii_picker(
             (0..20)
                 .map(|i| MiiEntry {
-                    raw: [0; 74],
+                    raw: [i; 74],
                     id: MiiId([0x80, 0, 1, i, 0xc0, 0xff, 0xee, 0]),
                     name: format!("Mii {}", i + 1),
                     favorite: false,
-                    appearance: Appearance {
-                        shirt: i % 12,
-                        ..Appearance::default()
-                    },
                 })
                 .collect(),
         );
         let narrow = browser_frame_with_viewport(runtime.controller(), &[], None, LOGICAL_WIDTH);
         let wide = browser_frame_with_viewport(runtime.controller(), &[], None, WIDE_LOGICAL_WIDTH);
-        assert!(!narrow.mii_preview.is_empty());
+        assert_eq!(narrow.native_mii.unwrap().raw, [0; 74]);
         let last_row = narrow
             .hit_targets
             .iter()
             .find(|h| h.target == PointerTarget::MiiCell(14))
             .unwrap();
-        assert!(narrow.mii_preview.iter().all(|v| {
-            v.position[1] >= last_row.bounds.bottom()
-                && narrow.hit_test(v.position[0], v.position[1]).is_none()
-        }));
+        let preview = narrow.native_mii.unwrap().bounds;
+        assert!(preview.y >= last_row.bounds.bottom());
+        assert!(
+            narrow
+                .hit_test(preview.x + preview.width / 2.0, preview.y)
+                .is_none()
+        );
         let assert_centered = |frame: &crate::render::Frame| {
             let next = frame
                 .hit_targets
@@ -615,40 +565,24 @@ mod tests {
                 .find(|h| h.target == PointerTarget::MiiCancel)
                 .unwrap();
             let center = (next.bounds.right() + back.bounds.x) / 2.0;
-            let (left, right) = frame
-                .mii_preview
-                .iter()
-                .fold((f32::INFINITY, f32::NEG_INFINITY), |(left, right), v| {
-                    (left.min(v.position[0]), right.max(v.position[0]))
-                });
+            let preview = frame.native_mii.unwrap().bounds;
+            let (left, right) = (preview.x, preview.right());
             assert!(left > next.bounds.right() && right < back.bounds.x);
             assert!(((left + right) / 2.0 - center).abs() < 4.0);
         };
         assert_centered(&narrow);
         assert_centered(&wide);
-        assert_eq!(wide.mii_preview.len(), narrow.mii_preview.len());
-        for (v, w) in narrow.mii_preview.iter().zip(&wide.mii_preview) {
-            assert!((w.position[0] - v.position[0] - 106.0).abs() < 0.0001);
-            assert_eq!(
-                (v.position[1], v.position[2], v.color),
-                (w.position[1], w.position[2], w.color)
-            );
-        }
+        let (narrow_preview, wide_preview) = (narrow.native_mii.unwrap(), wide.native_mii.unwrap());
+        assert_eq!(wide_preview.bounds.x - narrow_preview.bounds.x, 106.0);
+        assert_eq!(wide_preview.raw, narrow_preview.raw);
         press(&mut runtime, Input::Right);
         let next = browser_frame_with_viewport(runtime.controller(), &[], None, LOGICAL_WIDTH);
-        assert_ne!(narrow.mii_preview, next.mii_preview);
-        assert_eq!(
-            next.mii_preview,
-            crate::mii_preview::build(
-                runtime.controller().mii_picker.entries()[1].appearance,
-                376.0
-            )
-        );
+        assert_eq!(next.native_mii.unwrap().raw, [1; 74]);
         press(&mut runtime, Input::Back);
         let closed = browser_frame_with_viewport(runtime.controller(), &[], None, LOGICAL_WIDTH);
         // Closing the picker returns to the uncommitted first Mii, not the
         // last focused tile; changing the preview did not change the avatar.
-        assert_ne!(closed.mii_preview, next.mii_preview);
+        assert_eq!(closed.native_mii.unwrap().raw, [0; 74]);
         assert_eq!(
             runtime.controller().mii_picker.avatar(None).unwrap().name,
             "Mii 1"
@@ -669,10 +603,6 @@ mod tests {
                 id: id(i),
                 name: format!("Mii {i}"),
                 favorite: i == 2,
-                appearance: Appearance {
-                    shirt: i,
-                    ..Appearance::default()
-                },
             })
             .collect();
         let picker = Picker::new(entries.clone(), None);
@@ -754,14 +684,7 @@ mod tests {
                 .iter()
                 .find(|h| h.target == PointerTarget::OpenMiiPicker)
                 .unwrap();
-            assert!(
-                frame
-                    .mii_preview
-                    .iter()
-                    .all(|v| frame.hit_test(v.position[0], v.position[1])
-                        == Some(PointerTarget::OpenMiiPicker))
-            );
-            assert!(!frame.mii_preview.is_empty());
+            assert!(frame.native_mii.unwrap().browser_avatar);
             assert!(
                 frame
                     .hit_targets
@@ -781,35 +704,6 @@ mod tests {
     }
 
     #[test]
-    fn decodes_appearance_from_the_wii_face_words() {
-        let mut slot = [0; SLOT_BYTES];
-        slot[1] = 0x16;
-        slot[0x16..0x18].copy_from_slice(&[84, 255]);
-        slot[0x20..0x24].copy_from_slice(&[0xb0, 0, 0x4a, 0xe0]);
-        slot[0x28..0x2c].copy_from_slice(&[0x30, 0, 0x60, 0]);
-        slot[0x2e..0x34].copy_from_slice(&[0x38, 0, 0x20, 0, 0x90, 0]);
-        assert_eq!(
-            Appearance::from_slot(&slot),
-            Appearance {
-                face: 5,
-                skin: 4,
-                hair: 3,
-                hair_style: 37,
-                hair_flip: true,
-                eye_style: 12,
-                eyes: 3,
-                mouth_style: 7,
-                glasses: 2,
-                beard: 1,
-                mustache: 2,
-                shirt: 11,
-                height: 84,
-                build: 128,
-            }
-        );
-    }
-
-    #[test]
     fn reports_live_picker_counts_and_outcomes_without_mii_details() {
         let picker = Picker::new(
             (0..20)
@@ -818,7 +712,6 @@ mod tests {
                     id: MiiId([0x80, 0, 1, i, 0xc0, 0xff, 0xee, 0]),
                     name: "private name".into(),
                     favorite: false,
-                    appearance: Appearance::default(),
                 })
                 .collect(),
             MiiId::parse("80000110c0ffee00"),
