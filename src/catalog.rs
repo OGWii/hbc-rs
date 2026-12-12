@@ -249,7 +249,7 @@ pub(crate) fn probe_app_binary<S: CatalogStorage>(
     Ok(None)
 }
 
-fn valid_folder_name(name: &str) -> bool {
+pub(crate) fn valid_folder_name(name: &str) -> bool {
     !name.is_empty()
         && name != "."
         && name != ".."

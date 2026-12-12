@@ -2,7 +2,7 @@
 
 use alloc::{format, string::String};
 
-use crate::metadata::{UserSettings, parse_settings_xml, truncate_utf8_bytes};
+use crate::metadata::{LEGACY_APP_SELECTION_BYTES, MAX_APP_SELECTION_BYTES, UserSettings, parse_settings_xml};
 
 pub const SETTINGS_PATH: &str = "settings.xml";
 pub const MAX_SETTINGS_XML_SIZE: usize = 16 * 1024;
@@ -64,10 +64,16 @@ pub fn encode_settings_xml(settings: &UserSettings) -> Result<String, SettingsCo
     if let Some(selected_app) = settings
         .selected_app
         .as_deref()
-        .filter(|v| !v.is_empty())
-        .map(|value| truncate_utf8_bytes(value, 63))
+        .filter(|name| name.len() <= MAX_APP_SELECTION_BYTES
+            && crate::catalog::valid_folder_name(name))
     {
-        xml.push_str("<app_sel>");
+        // C HBC ignores the extension. Never give it an alias for a long name.
+        let (open, close) = if selected_app.len() <= LEGACY_APP_SELECTION_BYTES {
+            ("<app_sel>", "</app_sel>")
+        } else {
+            ("<app_sel_full>", "</app_sel_full>")
+        };
+        xml.push_str(open);
         for character in selected_app.chars() {
             match character {
                 '&' => xml.push_str("&amp;"),
@@ -78,7 +84,7 @@ pub fn encode_settings_xml(settings: &UserSettings) -> Result<String, SettingsCo
                 c => xml.push(c),
             }
         }
-        xml.push_str("</app_sel>");
+        xml.push_str(close);
     }
     if let Some(id) = settings.avatar_mii {
         use core::fmt::Write as _;
@@ -99,11 +105,7 @@ pub fn decode_settings_xml(bytes: &[u8]) -> Result<UserSettings, SettingsCodecEr
     }
     let xml = core::str::from_utf8(bytes)
         .map_err(|_| SettingsCodecError::InvalidXml("settings are not UTF-8".into()))?;
-    let mut settings = parse_settings_xml(xml).map_err(SettingsCodecError::InvalidXml)?;
-    settings.selected_app = settings
-        .selected_app
-        .map(|name| name.chars().take(63).collect());
-    Ok(settings)
+    parse_settings_xml(xml).map_err(SettingsCodecError::InvalidXml)
 }
 
 /// In-memory settings state. Saving is needed only when the value changes.
@@ -262,14 +264,19 @@ mod tests {
     }
 
     #[test]
-    fn settings_encoder_matches_the_fixed_c_buffer_byte_limit() {
-        let settings = UserSettings {
-            selected_app: Some("é".repeat(40)),
-            ..UserSettings::default()
-        };
-        let decoded =
-            decode_settings_xml(encode_settings_xml(&settings).unwrap().as_bytes()).unwrap();
-        assert_eq!(decoded.selected_app.as_deref().unwrap().len(), 62);
+    fn settings_keeps_full_app_identity_without_writing_a_legacy_alias() {
+        let short = "a".repeat(LEGACY_APP_SELECTION_BYTES);
+        let long = format!("{short}-é&second");
+        for (name, tag) in [(&short, "app_sel"), (&long, "app_sel_full")] {
+            let settings = UserSettings {
+                selected_app: Some(name.clone()),
+                ..UserSettings::default()
+            };
+            let xml = encode_settings_xml(&settings).unwrap();
+            assert!(xml.contains(&format!("<{tag}>")));
+            assert_eq!(xml.contains("<app_sel>"), tag == "app_sel");
+            assert_eq!(decode_settings_xml(xml.as_bytes()).unwrap(), settings);
+        }
     }
 
     #[test]

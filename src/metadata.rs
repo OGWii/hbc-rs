@@ -187,6 +187,11 @@ fn scan_unsigned_decimal(value: &str) -> Option<u64> {
     })
 }
 
+pub(crate) const LEGACY_APP_SELECTION_BYTES: usize = 63;
+// A FAT/exFAT name has at most 255 UTF-16 code units, each at most three
+// UTF-8 bytes per unit (a supplementary character uses two UTF-16 units).
+pub(crate) const MAX_APP_SELECTION_BYTES: usize = 255 * 3;
+
 pub fn parse_settings_xml(xml: &str) -> Result<UserSettings, String> {
     let root = parse_xml(xml)?;
     let node = root.find("hbc").ok_or("missing hbc element")?;
@@ -201,8 +206,11 @@ pub fn parse_settings_xml(xml: &str) -> Result<UserSettings, String> {
             .as_deref()
             .and_then(MiiId::parse),
         selected_app: node
-            .raw_text("app_sel")
-            .map(|s| truncate_utf8_bytes(&s, 63)),
+            .raw_text("app_sel_full")
+            .filter(|name| name.len() <= MAX_APP_SELECTION_BYTES
+                && crate::catalog::valid_folder_name(name))
+            .or_else(|| node.raw_text("app_sel")
+                .filter(|name| name.len() <= LEGACY_APP_SELECTION_BYTES)),
     })
 }
 
@@ -1000,10 +1008,10 @@ mod tests {
     }
 
     #[test]
-    fn settings_selection_limit_matches_the_c_byte_buffer() {
+    fn settings_rejects_overlong_legacy_identity_instead_of_saving_its_prefix() {
         let selected = "é".repeat(40);
         let xml = format!("<hbc><app_sel>{selected}</app_sel></hbc>");
         let settings = parse_settings_xml(&xml).unwrap();
-        assert_eq!(settings.selected_app.as_deref().unwrap().len(), 62);
+        assert_eq!(settings.selected_app, None);
     }
 }
