@@ -611,11 +611,16 @@ impl AppRuntime {
         let mut actions = Vec::new();
         let mut screen_changed = false;
         for &input in &frame.pressed {
-            // A controller scan can deliver Confirm before Back. Let Back
-            // close the dialog without also launching or deleting the app.
+            // The scan can deliver Confirm before a cancel button. Never
+            // dispatch the focused action while closing the same dialog.
             if input == Input::Confirm
-                && matches!(self.controller.screen, Screen::AppDetails | Screen::DeleteConfirm)
-                && frame.pressed.contains(&Input::Back)
+                && match self.controller.screen {
+                    Screen::AppDetails | Screen::DeleteConfirm => frame.pressed.contains(&Input::Back),
+                    Screen::Options => frame.pressed.iter().any(|key| {
+                        matches!(key, Input::Back | Input::OpenOptions)
+                    }),
+                    _ => false,
+                }
             {
                 continue;
             }
@@ -1414,6 +1419,43 @@ mod tests {
             ..InputFrame::default()
         });
         assert_eq!(actions, vec![accepted]);
+    }
+
+    #[test]
+    fn options_cancel_precedes_confirm_with_or_without_a_pointer() {
+        use crate::app::{OPTION_NETWORK_SETUP, OPTION_OK, OPTION_SORT_DATE};
+        use crate::catalog::SortOrder;
+
+        for (option, accepted) in [
+            (OPTION_OK, Action::ApplyOptions { reselect_device: false }),
+            (OPTION_NETWORK_SETUP, Action::LoadNetworkConfig),
+        ] {
+            let mut runtime = five_app_list();
+            hover_frame(&mut runtime, 200, 95, Some(Input::OpenOptions), false);
+            runtime.update_pointer(Some(PointerTarget::Option(OPTION_SORT_DATE)), true);
+            let target = Some(PointerTarget::Option(option));
+            runtime.update_pointer(target, false);
+            assert_eq!(runtime.controller().pending_sort(), SortOrder::ReleaseDate);
+
+            for click in [false, true] {
+                let run = |pressed| {
+                    let mut app = runtime.clone();
+                    let mut frame = InputFrame { pressed, ..InputFrame::default() };
+                    let actions = app.update_frame_with_pointer(&mut frame, target, None, click, click);
+                    (app, actions)
+                };
+                for cancel in [Input::Back, Input::OpenOptions] {
+                    for keys in [vec![cancel, Input::Confirm], vec![Input::Confirm, cancel]] {
+                        let (app, actions) = run(keys);
+                        assert!(actions.is_empty(), "{actions:?}");
+                        assert_eq!(app.controller().screen, Screen::Browser);
+                        assert_eq!(app.controller().sort, SortOrder::Name);
+                    }
+                }
+                // A standalone click or button press still emits exactly one request.
+                assert_eq!(run(vec![Input::Confirm]).1, vec![accepted.clone()]);
+            }
+        }
     }
 
     #[test]
