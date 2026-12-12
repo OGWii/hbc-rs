@@ -1247,6 +1247,20 @@ impl Frame {
         self.button_with_geometry(rect(x, y, width, 48.0), size, focused, label, color)
     }
 
+    // A long bar marks the selection and a short tick marks another
+    // available device. Disabled devices have neither, regardless of theme.
+    fn option_mark(&mut self, button: Rect, selected: bool) {
+        let (width, color) = if selected {
+            (48.0, ACCENT)
+        } else {
+            (8.0, Color::rgb(213, 224, 233))
+        };
+        let x = button.x + (button.width - width) / 2.0;
+        let y = button.bottom() + 2.0;
+        self.fill(rect(x - 2.0, y - 1.0, width + 4.0, 6), PANEL);
+        self.fill(rect(x, y, width, 4), color);
+    }
+
     fn compact_button(
         &mut self,
         x: f32,
@@ -2342,6 +2356,7 @@ pub fn browser_frame_with_storage_scan<'a>(
                     run.color = color;
                 }
                 if available {
+                    frame.option_mark(bounds, pending == index as i32);
                     frame.hit_target(PointerTarget::Option(index), bounds);
                 }
             }
@@ -2372,10 +2387,7 @@ pub fn browser_frame_with_storage_scan<'a>(
                 frame.hit_target(PointerTarget::Option(index), bounds);
                 // Keep selection separate from focus and theme font colors.
                 if controller.pending_sort() == order {
-                    let center = bounds.x + bounds.width / 2.0;
-                    let bottom = bounds.y + bounds.height;
-                    frame.fill(rect(center - 26.0, bottom + 1.0, 52, 8), PANEL);
-                    frame.fill(rect(center - 24.0, bottom + 3.0, 48, 4), ACCENT);
+                    frame.option_mark(bounds, true);
                 }
             }
             let bounds = frame.compact_button(
@@ -4734,6 +4746,35 @@ mod tests {
                 assert!(bar.y >= button.y + button.height && bar.y + bar.height < 306.0);
                 assert_eq!(frame.hit_test(bar.x, bar.y), None);
             }
+        }
+    }
+
+    #[test]
+    fn options_device_state_survives_matching_theme_colors() {
+        let mut controller = AppController::new();
+        controller.set_device_availability([true, true, false, false, false]);
+        controller.handle(crate::app::Input::OpenOptions, &[]);
+        let choose = |controller: &mut AppController, index| {
+            let back = PointerTarget::Option(crate::app::OPTION_BACK);
+            controller.handle_pointer(Some(PointerTarget::Option(index)), true, &[]);
+            controller.handle_pointer(Some(back), false, &[]);
+        };
+        for (color, available) in [(ACCENT, true), (MUTED, false)] {
+            let mut theme = ThemeMetadata::default();
+            theme.default_font.color = Some(Rgba(color.red, color.green, color.blue, color.alpha));
+            let draw = |controller: &AppController| {
+                browser_frame_with_theme(controller, &[], Some(&theme))
+            };
+            choose(&mut controller, 0);
+            let sd = draw(&controller);
+            if available {
+                choose(&mut controller, 1);
+            } else {
+                controller.set_device_availability([true, false, false, false, false]);
+            }
+            let other = draw(&controller);
+            assert_eq!(sd.text_runs, other.text_runs);
+            assert_ne!(sd.fills, other.fills);
         }
     }
 
