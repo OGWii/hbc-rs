@@ -333,6 +333,10 @@ impl Clock {
         self.sync.is_some()
     }
 
+    pub fn held_worker(&self) -> Option<(&'static str, Option<i32>)> {
+        self.sync.as_ref()?.held_worker()
+    }
+
     pub fn start_sync(&mut self, now_ms: u64) -> Result<(), &'static str> {
         self.sync = Some(super::dev_clock_sync::ClockSync::start(
             now_ms,

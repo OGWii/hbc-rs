@@ -773,6 +773,9 @@ fn run_hbc(
             }
         }
         let held_worker = startup.held_storage_worker();
+        let storage_held = held_worker.is_some();
+        #[cfg(not(feature = "legacy-main-menu"))]
+        let held_worker = held_worker.or_else(|| dev_clock.held_worker());
         if let Some((name, code)) = held_worker
             && (!held_worker_notice_shown || queued_executable.is_some() || deferred_exit.is_some())
         {
@@ -1644,7 +1647,7 @@ fn run_hbc(
         if let Some(pointer) = pointer {
             scene.pointer_cursor(f32::from(pointer.x), f32::from(pointer.y), pointer_held);
         }
-        if storage_scan_pending && held_worker.is_none() {
+        if storage_scan_pending && !storage_held {
             scene.storage_loading();
         }
         if controller_dashboard.is_open() {

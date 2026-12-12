@@ -1,4 +1,5 @@
 //! DEV clock sync. All DNS and socket calls, including close, run off the UI thread.
+use super::worker_slot::{JoinFailure, WorkerSlot};
 use crate::sntp_clock;
 use alloc::{format, string::String};
 use core::{
@@ -40,7 +41,7 @@ pub fn cancel_active() {
 }
 
 pub struct ClockSync {
-    thread: Option<ThreadHandle>,
+    thread: WorkerSlot<ThreadHandle>,
     started_at: u64,
     reported_timeout: bool,
 }
@@ -70,33 +71,37 @@ impl ClockSync {
             failed
         })?;
         Ok(Self {
-            thread: Some(thread),
+            thread: WorkerSlot::new(Some(thread)),
             started_at: now,
             reported_timeout: false,
         })
     }
 
     pub fn poll(&mut self, now: u64) -> Option<Result<u32, String>> {
-        if READY.load(Ordering::Acquire)
-            && let Some(thread) = self.thread.take()
-        {
-            // The worker has completed every IOS operation and will only return.
-            // Never join an in-flight DNS, socket operation, or cleanup.
-            let joined = thread.join().is_ok();
-            let result = unsafe { addr_of_mut!(RESULT).read().assume_init() };
-            if joined {
-                BUSY.store(false, Ordering::Release);
-            }
-            return if self.reported_timeout {
-                None
-            } else if joined {
-                Some(result)
-            } else {
-                Some(Err("Couldn't finish the clock sync".into()))
-            };
+        if self.finished() {
+            return None;
         }
-        if self.thread.is_some()
-            && !self.reported_timeout
+        if READY.load(Ordering::Acquire) {
+            // A timeout discards a late sample, not a failure to reap its owner.
+            match self.thread.join_ready(|thread| thread.join().map(|_| ())) {
+                Ok(true) => {}
+                Ok(false) => return None,
+                Err(failure) => {
+                    let reason = match failure {
+                        JoinFailure::Failed(code) => format!("LWP {code}"),
+                        JoinFailure::MissingWorker => String::from("missing worker handle"),
+                    };
+                    return Some(Err(format!(
+                        "Clock sync could not stop ({reason}). Restart the Wii manually."
+                    )));
+                }
+            }
+            // SAFETY: The worker published RESULT and was successfully joined.
+            let result = unsafe { addr_of_mut!(RESULT).read().assume_init() };
+            BUSY.store(false, Ordering::Release);
+            return (!self.reported_timeout).then_some(result);
+        }
+        if !self.reported_timeout
             && now.saturating_sub(self.started_at) >= JOB_MS
         {
             self.reported_timeout = true;
@@ -108,7 +113,11 @@ impl ClockSync {
     }
 
     pub fn finished(&self) -> bool {
-        self.thread.is_none()
+        !self.thread.pending()
+    }
+
+    pub(super) fn held_worker(&self) -> Option<(&'static str, Option<i32>)> {
+        self.thread.held("clock sync worker")
     }
 }
 
