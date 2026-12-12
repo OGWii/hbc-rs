@@ -761,6 +761,10 @@ impl AppRuntime {
                 )
             });
             frame.held.retain(|input| !is_repeatable(*input));
+        } else if pointer_pressed && self.controller.screen == Screen::Options {
+            // A click on a disabled device or empty space also carries
+            // Confirm. Don't send that press to the previously focused item.
+            frame.pressed.retain(|input| *input != Input::Confirm);
         }
         let screen_before = self.controller.screen;
         let layout_before = self.controller.browser_layout();
@@ -1419,6 +1423,44 @@ mod tests {
             ..InputFrame::default()
         });
         assert_eq!(actions, vec![accepted]);
+    }
+
+    #[test]
+    fn options_pointer_miss_does_not_activate_the_previous_focus() {
+        use crate::app::{OPTION_BACK, OPTION_NETWORK_SETUP, OPTION_OK, OPTION_SORT_NAME};
+        use crate::catalog::SortOrder;
+
+        for focus in [OPTION_OK, OPTION_NETWORK_SETUP, OPTION_BACK, OPTION_SORT_NAME] {
+            let mut app = five_app_list();
+            app.set_device_availability([true, false, false, false, false]);
+            hover_frame(&mut app, 200, 95, Some(Input::OpenOptions), false);
+            hover_frame(&mut app, 320, 268, Some(Input::Confirm), true);
+            app.update_pointer(Some(PointerTarget::Option(focus)), false);
+            for (x, y) in [(322, 120), (28, 205)] { // disabled USB 1 and dialog exterior
+                let actions = hover_frame(&mut app, x, y, Some(Input::Confirm), true);
+                assert!(actions.is_empty(), "{actions:?}");
+                assert_eq!(app.controller().screen, Screen::Options);
+                assert_eq!(app.controller().options_focus(), focus);
+                assert_eq!(app.controller().pending_sort(), SortOrder::ReleaseDate);
+                assert_eq!(app.controller().sort, SortOrder::Name);
+            }
+        }
+    }
+
+    #[test]
+    fn options_pointer_miss_still_allows_independent_buttons() {
+        let mut app = five_app_list();
+        hover_frame(&mut app, 200, 95, Some(Input::OpenOptions), false);
+        let mut frame = InputFrame {
+            pointer: Some(PointerPosition { x: 28, y: 205 }),
+            pressed: vec![Input::Left, Input::Confirm],
+            ..InputFrame::default()
+        };
+        assert!(app.update_frame_with_pointer(&mut frame, None, Some(205), true, true).is_empty());
+        assert_eq!(app.controller().options_focus(), crate::app::OPTION_OK);
+        // The pointer is still outside, but Confirm is now button-only.
+        let actions = hover_frame(&mut app, 28, 205, Some(Input::Confirm), false);
+        assert_eq!(actions, vec![Action::ApplyOptions { reselect_device: false }]);
     }
 
     #[test]
