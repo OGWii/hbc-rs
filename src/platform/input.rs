@@ -313,6 +313,12 @@ fn usb_keyboard_maps_reborn_press_hold_release_and_screenshot() {
     assert_eq!(usb_keyboard_mapping_probe(), 0);
 }
 
+#[cfg(target_arch = "powerpc")]
+pub fn joycon_handoff() -> Option<ogc_controller::JoyConHandoff> {
+    // SAFETY: launch staging and input scanning share the main thread.
+    unsafe { (&*core::ptr::addr_of!(CONTROLLER_MANAGER)).joycon_handoff() }
+}
+
 /// Stop the pointer owner's rumble before the HOME menu takes over.
 #[cfg(target_arch = "powerpc")]
 pub fn controller_is_current(id: ogc_controller::ControllerId) -> bool {

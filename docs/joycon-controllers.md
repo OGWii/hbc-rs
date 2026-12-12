@@ -54,11 +54,18 @@ L2CAP, HID setup, key handling, authenticated reconnect, grip grouping,
 and output reports. HBC does not store Bluetooth keys or carry a second
 pairing or reconnect implementation.
 
-HBC closes Bluetooth before handing control to an executable. The planned
-cross-app design is to keep that cleanup and have compatible apps reconnect
-through shared SDK APIs using a future access-controlled saved pairing
-store. Never put keys in launch arguments, logs, or screen output. Apps
-without SDK support should behave as before.
+HBC captures the joined pair before it closes Bluetooth. It asks the SDK
+to append an optional address hint when the application has the receiver
+marker and its launch arguments have room. HBC keeps the original arguments
+if this fails. The receiving SDK checks both controllers again before it
+joins them. An older application, an unjoined pair or an independent
+launch has no such handoff. No key is transferred. The original Wii radio
+can still require SYNC on each half.
+
+The loader host test checks the argument round trip and compatibility
+with older apps and full argument blocks. Dolphin verified the Tetris
+entry bytes from the HBC browser with an emulated Wii Remote. This run
+did not exercise a physical Joy-Con pair.
 
 ## What was tested
 

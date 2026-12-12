@@ -2972,6 +2972,11 @@ fn transfer_executable(
     let remote = matches!(origin, ExecutableOrigin::Wiiload);
     let badge_launch = startup.badge_launch_name(&arguments, caption, bytes.as_slice(), remote);
     ogc_system::report(format_args!("HBC: staging executable in MEM2\n"));
+    let mut arguments = arguments;
+    if let Some(pair) = hbc_rs::platform::input::joycon_handoff() {
+        let sent = hbc_rs::loader::append_joycon_handoff(bytes.as_slice(), &mut arguments, pair);
+        ogc_system::report(format_args!("HBC: Joy-Con launch hint appended={sent}\n"));
+    }
     let launch = hbc_rs::loader::stage_launch(
         bytes,
         &plan,

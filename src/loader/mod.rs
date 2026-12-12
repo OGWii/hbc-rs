@@ -192,6 +192,28 @@ pub fn build_launch_arguments(
     Ok(bytes)
 }
 
+/// Preserve the entire original argv if the optional pair hint does not fit.
+pub fn append_joycon_handoff(
+    image: &[u8],
+    args: &mut Vec<u8>,
+    pair: ogc_controller::JoyConHandoff,
+) -> bool {
+    let mut block = [0; MAX_LAUNCH_ARGUMENT_BYTES];
+    let Some(original) = block.get_mut(..args.len()) else {
+        return false;
+    };
+    original.copy_from_slice(args);
+    let Some(end) = pair.append(image, &mut block, args.len()) else {
+        return false;
+    };
+    if args.try_reserve_exact(end - args.len()).is_err() {
+        return false;
+    }
+    args.clear();
+    args.extend_from_slice(&block[..end]);
+    true
+}
+
 /// Check every source and destination range before a platform writes a plan.
 ///
 /// A parsed plan can still be created by callers, so platform code must not
@@ -495,6 +517,23 @@ fn be32(bytes: &[u8], offset: usize) -> Result<u32, ParseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn joycon_launch_hint_requires_receiver_and_preserves_existing_arguments() {
+        let image = b"dol OGC:joycon-handoff:receiver:v1\0data";
+        let pair = ogc_controller::JoyConHandoff::new([1; 6], [2; 6]).unwrap();
+        let mut args = build_launch_arguments("sd:/app", &[String::from("test")]).unwrap();
+        let original = args.clone();
+        assert!(!append_joycon_handoff(b"legacy", &mut args, pair));
+        assert_eq!(args, original);
+        assert!(append_joycon_handoff(image, &mut args, pair));
+        assert!(args.starts_with(b"sd:/app\0test\0"));
+        assert_eq!(ogc_controller::JoyConHandoff::receive(&args), Some(pair));
+        let mut full = build_launch_arguments(&"x".repeat(1022), &[]).unwrap();
+        let before = full.clone();
+        assert!(!append_joycon_handoff(image, &mut full, pair));
+        assert_eq!(full, before);
+    }
 
     #[test]
     fn header_check_reports_missing_samples_and_compares_raw_bytes() {
