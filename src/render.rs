@@ -2347,48 +2347,30 @@ pub fn browser_frame_with_storage_scan<'a>(
                 text_color,
                 32,
             );
-            let bounds = frame.button(
-                112.0,
-                248.0,
-                ButtonSize::Tiny,
-                controller.options_focus() == crate::app::OPTION_SORT_NAME,
-                tr("Name"),
-                if controller.pending_sort() == crate::catalog::SortOrder::Name {
-                    ACCENT
-                } else {
-                    text_color
-                },
-            );
-            frame.hit_target(PointerTarget::Option(crate::app::OPTION_SORT_NAME), bounds);
-            let bounds = frame.button(
-                256.0,
-                248.0,
-                ButtonSize::Tiny,
-                controller.options_focus() == crate::app::OPTION_SORT_DATE,
-                tr("Date"),
-                if controller.pending_sort() == crate::catalog::SortOrder::ReleaseDate {
-                    ACCENT
-                } else {
-                    text_color
-                },
-            );
-            frame.hit_target(PointerTarget::Option(crate::app::OPTION_SORT_DATE), bounds);
-            let bounds = frame.button(
-                400.0,
-                248.0,
-                ButtonSize::Tiny,
-                controller.options_focus() == crate::app::OPTION_SORT_CUSTOM,
-                tr("Custom"),
-                if controller.pending_sort() == crate::catalog::SortOrder::Custom {
-                    ACCENT
-                } else {
-                    text_color
-                },
-            );
-            frame.hit_target(
-                PointerTarget::Option(crate::app::OPTION_SORT_CUSTOM),
-                bounds,
-            );
+            use crate::app::{OPTION_SORT_CUSTOM, OPTION_SORT_DATE, OPTION_SORT_NAME};
+            use crate::catalog::SortOrder;
+            for (index, order, x, label) in [
+                (OPTION_SORT_NAME, SortOrder::Name, 112.0, tr("Name")),
+                (OPTION_SORT_DATE, SortOrder::ReleaseDate, 256.0, tr("Date")),
+                (OPTION_SORT_CUSTOM, SortOrder::Custom, 400.0, tr("Custom")),
+            ] {
+                let bounds = frame.button(
+                    x,
+                    248.0,
+                    ButtonSize::Tiny,
+                    controller.options_focus() == index,
+                    label,
+                    text_color,
+                );
+                frame.hit_target(PointerTarget::Option(index), bounds);
+                // Keep selection separate from focus and theme font colors.
+                if controller.pending_sort() == order {
+                    let center = bounds.x + bounds.width / 2.0;
+                    let bottom = bounds.y + bounds.height;
+                    frame.fill(rect(center - 26.0, bottom + 1.0, 52, 8), PANEL);
+                    frame.fill(rect(center - 24.0, bottom + 3.0, 48, 4), ACCENT);
+                }
+            }
             let bounds = frame.compact_button(
                 76.0,
                 306.0,
@@ -4707,6 +4689,44 @@ mod tests {
         assert!(line_ys.contains(&20.0));
         assert!(line_ys.contains(&29.0));
         assert!(line_ys.iter().all(|y| *y < 36.0));
+    }
+
+    #[test]
+    fn options_sort_marker_follows_the_choice_not_focus_or_theme() {
+        use crate::app::{Input, OPTION_BACK, OPTION_SORT_CUSTOM, OPTION_SORT_DATE, OPTION_SORT_NAME};
+
+        let theme = ThemeMetadata {
+            default_font: crate::metadata::ThemeFont {
+                color: Some(Rgba(213, 90, 30, 255)),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut controller = AppController::new();
+        controller.handle(Input::OpenOptions, &[]);
+        for choice in [OPTION_SORT_DATE, OPTION_SORT_CUSTOM, OPTION_SORT_NAME] {
+            controller.handle_pointer(Some(PointerTarget::Option(choice)), true, &[]);
+            controller.handle_pointer(Some(PointerTarget::Option(OPTION_BACK)), false, &[]);
+            assert_eq!(controller.options_focus(), OPTION_BACK);
+            for (width, skin) in [(LOGICAL_WIDTH, None), (WIDE_LOGICAL_WIDTH, Some(&theme))] {
+                let frame = browser_frame_with_viewport(&controller, &[], skin, width);
+                let button = frame
+                    .hit_targets
+                    .iter()
+                    .find(|hit| hit.target == PointerTarget::Option(choice))
+                    .unwrap()
+                    .bounds;
+                let mut marks = frame
+                    .fills
+                    .iter()
+                    .filter(|fill| fill.color == ACCENT && (296.0..306.0).contains(&fill.bounds.y));
+                let bar = marks.next().expect("selected sort underline").bounds;
+                assert!(marks.next().is_none());
+                assert_eq!(bar.x + bar.width / 2.0, button.x + button.width / 2.0);
+                assert!(bar.y >= button.y + button.height && bar.y + bar.height < 306.0);
+                assert_eq!(frame.hit_test(bar.x, bar.y), None);
+            }
+        }
     }
 
     #[test]
