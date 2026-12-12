@@ -611,6 +611,14 @@ impl AppRuntime {
         let mut actions = Vec::new();
         let mut screen_changed = false;
         for &input in &frame.pressed {
+            // A controller scan can deliver Confirm before Back. Let Back
+            // close the dialog without also launching or deleting the app.
+            if input == Input::Confirm
+                && matches!(self.controller.screen, Screen::AppDetails | Screen::DeleteConfirm)
+                && frame.pressed.contains(&Input::Back)
+            {
+                continue;
+            }
             if browser_timing.is_some() && direction_mask(input) != 0 {
                 if browser_move != Some(input) {
                     continue;
@@ -1343,6 +1351,48 @@ mod tests {
 
         assert_eq!(runtime.controller().screen, crate::app::Screen::MainMenu);
         assert_eq!(runtime.controller().pointer_target(), None);
+    }
+
+    fn check_detail_back(mut runtime: AppRuntime, canceled: Screen, accepted: Action) {
+        for pressed in [
+            vec![Input::Back],
+            vec![Input::Back, Input::Confirm],
+            vec![Input::Confirm, Input::Back],
+        ] {
+            let mut cancel = runtime.clone();
+            let actions = cancel.update(&InputFrame { pressed, ..InputFrame::default() });
+            assert!(actions.is_empty(), "{actions:?}");
+            assert_eq!(cancel.controller().screen, canceled);
+            assert_eq!(cancel.controller().selected_app.as_deref(), Some("one"));
+        }
+        // A separate Confirm is still one UI request. No backend is involved.
+        let actions = runtime.update(&InputFrame {
+            pressed: vec![Input::Confirm],
+            ..InputFrame::default()
+        });
+        assert_eq!(actions, vec![accepted]);
+    }
+
+    #[test]
+    fn back_cancels_simultaneous_detail_confirmation() {
+        let mut runtime = AppRuntime::new(vec![app("one")]);
+        assert!(runtime.update_pointer(Some(PointerTarget::App(0)), true).is_empty());
+        assert_eq!(runtime.controller().detail_focus(), 9);
+        check_detail_back(runtime, Screen::Browser, Action::LaunchSelected);
+    }
+
+    #[test]
+    fn back_cancels_simultaneous_yes_on_delete_confirmation() {
+        let mut runtime = AppRuntime::new(vec![app("one")]);
+        for input in [Input::Confirm, Input::Left, Input::Confirm, Input::Left] {
+            let actions = runtime.update(&InputFrame {
+                pressed: vec![input],
+                ..InputFrame::default()
+            });
+            assert!(actions.is_empty());
+        }
+        assert!(runtime.controller().delete_confirmation_yes());
+        check_detail_back(runtime, Screen::AppDetails, Action::DeleteSelected);
     }
 
     #[test]
