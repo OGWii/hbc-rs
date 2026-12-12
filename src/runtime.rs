@@ -780,7 +780,7 @@ impl AppRuntime {
         // new or restored focus until the pointer moves or clicks again.
         if matches!(
             (screen_before, self.controller.screen),
-            (Screen::Browser, Screen::Options)
+            (Screen::Browser | Screen::Notice, Screen::Options)
                 | (Screen::Options, Screen::Browser)
                 | (Screen::Browser | Screen::DeleteConfirm | Screen::Notice, Screen::AppDetails)
                 | (Screen::AppDetails | Screen::Notice, Screen::Browser | Screen::DeleteConfirm)
@@ -955,6 +955,22 @@ mod tests {
         }
         hover_frame(&mut runtime, 207, 350, None, false);
         assert_eq!(runtime.controller().options_focus(), crate::app::OPTION_OK);
+    }
+
+    #[test]
+    fn dismissing_a_notice_over_options_preserves_back_focus() {
+        for (kind, click) in [(NoticeKind::Generic, true), (NoticeKind::Error, false)] {
+            let mut runtime = five_app_list();
+            hover_frame(&mut runtime, 200, 95, Some(Input::OpenOptions), false);
+            runtime.show_notice_with_kind("Device check", kind);
+            // The notice's OK button overlaps the underlying Options OK.
+            hover_frame(&mut runtime, 250, 350, Some(Input::Confirm), click);
+            hover_frame(&mut runtime, 250, 350, None, false);
+            assert_eq!(runtime.controller().options_focus(), crate::app::OPTION_BACK);
+            let actions = hover_frame(&mut runtime, 250, 350, Some(Input::Confirm), false);
+            assert!(actions.is_empty(), "{actions:?}");
+            assert_eq!(runtime.controller().screen, Screen::Browser);
+        }
     }
 
     #[test]
