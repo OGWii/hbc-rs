@@ -776,11 +776,13 @@ impl AppRuntime {
         } else {
             actions.extend(self.update_pointer_frame(target, pointer_y, pointer_pressed, pointer_held));
         }
-        // Detail buttons overlap both the fifth row and Yes/No. Keep the
+        // Dialog controls overlap the app list and each other. Keep the
         // new or restored focus until the pointer moves or clicks again.
         if matches!(
             (screen_before, self.controller.screen),
-            (Screen::Browser | Screen::DeleteConfirm | Screen::Notice, Screen::AppDetails)
+            (Screen::Browser, Screen::Options)
+                | (Screen::Options, Screen::Browser)
+                | (Screen::Browser | Screen::DeleteConfirm | Screen::Notice, Screen::AppDetails)
                 | (Screen::AppDetails | Screen::Notice, Screen::Browser | Screen::DeleteConfirm)
         ) {
             self.hover_anchor = frame.pointer;
@@ -940,6 +942,31 @@ mod tests {
 
     fn five_app_list() -> AppRuntime {
         AppRuntime::new((0..5).map(|i| app(&alloc::format!("app-{i}"))).collect())
+    }
+
+    #[test]
+    fn options_keeps_back_focused_until_pointer_motion_or_click() {
+        let mut runtime = five_app_list();
+        hover_frame(&mut runtime, 200, 350, None, false);
+        hover_frame(&mut runtime, 200, 350, Some(Input::OpenOptions), false);
+        for x in [200, 206] {
+            hover_frame(&mut runtime, x, 350, None, false);
+            assert_eq!(runtime.controller().options_focus(), crate::app::OPTION_BACK);
+        }
+        hover_frame(&mut runtime, 207, 350, None, false);
+        assert_eq!(runtime.controller().options_focus(), crate::app::OPTION_OK);
+    }
+
+    #[test]
+    fn options_back_does_not_select_the_app_underneath() {
+        let mut runtime = five_app_list();
+        hover_frame(&mut runtime, 200, 95, Some(Input::OpenOptions), false);
+        hover_frame(&mut runtime, 450, 350, Some(Input::Confirm), true);
+        assert_eq!(runtime.controller().screen, Screen::Browser);
+        hover_frame(&mut runtime, 450, 350, None, false);
+        assert_eq!(runtime.controller().selected_index(), 0);
+        hover_frame(&mut runtime, 450, 357, None, false);
+        assert_eq!(runtime.controller().selected_index(), 4);
     }
 
     #[test]
