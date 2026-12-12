@@ -426,6 +426,7 @@ dependencies = [
  "libm",
  "ogc-bt-sync",
  "ogc-controller",
+ "ogc-ui",
 ]
 
 [[package]]
