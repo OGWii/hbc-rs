@@ -31,6 +31,7 @@ const BOOTMII_TITLE_ID: u64 = 0x0000_0001_0000_00fe;
 use super::{
     app_badges::{self, Badges},
     icon_cache::IconCache,
+    worker_slot::{JoinFailure, WorkerSlot},
 };
 
 const STORAGE_SCAN_STACK_SIZE: usize = 16 * 1024;
@@ -851,7 +852,7 @@ pub struct WiiStartup {
     volume: Option<Volume>,
     storage: Option<FatStorage>,
     icons: IconCache<crate::png::GxRgba8Texture>,
-    icon_thread: Option<ogc_lwp::ThreadHandle>,
+    icon_thread: WorkerSlot<ogc_lwp::ThreadHandle>,
     icon_generation: u32,
     theme_textures: super::theme::ThemeTextures,
     widescreen: bool,
@@ -864,8 +865,8 @@ pub struct WiiStartup {
     storage_presence: super::storage::StoragePresence,
     storage_failure_notice: super::storage::StorageFailureNotice<(Volume, StorageError)>,
     device_probe_notice: super::storage::StorageFailureNotice<(Volume, StorageError)>,
-    zip_install_thread: Option<ogc_lwp::ThreadHandle>,
-    device_probe_thread: Option<ogc_lwp::ThreadHandle>,
+    zip_install_thread: WorkerSlot<ogc_lwp::ThreadHandle>,
+    device_probe_thread: WorkerSlot<ogc_lwp::ThreadHandle>,
     pending_executable: Option<PendingExecutableLoad>,
 }
 
@@ -1179,6 +1180,7 @@ impl WiiStartup {
                 extraction,
             } => {
                 if self.storage_scan_pending()
+                    || self.icon_thread.failure().is_some()
                     || self.received_zip_install_pending()
                     || self.device_probe_pending()
                 {
@@ -1217,7 +1219,7 @@ impl WiiStartup {
                 };
                 match created {
                     Ok(thread) => {
-                        self.zip_install_thread = Some(thread);
+                        self.zip_install_thread = WorkerSlot::new(Some(thread));
                         self.runtime.show_wiiload_installing();
                     }
                     Err(error) => {
@@ -1238,16 +1240,24 @@ impl WiiStartup {
         if ZIP_INSTALL_STATE.load(Ordering::Acquire) != ZIP_INSTALL_READY {
             return None;
         }
-        let worker_join = self
-            .zip_install_thread
-            .take()
-            .ok_or(ZipInstallJoinError::MissingWorker)
-            .and_then(|thread| {
-                thread
-                    .join()
-                    .map(|_| ())
-                    .map_err(ZipInstallJoinError::Failed)
-            });
+        match self.zip_install_thread.join_ready(|thread| thread.join().map(|_| ())) {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(failure) => {
+                // SAFETY: READY publishes an immutable result before the worker returns.
+                // Report its errors once, without moving storage or the catalog.
+                let result = unsafe { (*core::ptr::addr_of!(ZIP_INSTALL_RESULT)).assume_init_ref() };
+                self.runtime.finish_wiiload_installing();
+                return Some(ZipInstallCompletion {
+                    operation: result.catalog.as_ref().map(|_| ()).map_err(Clone::clone),
+                    cleanup_error: result.cleanup_error,
+                    worker_join: Err(match failure {
+                        JoinFailure::MissingWorker => ZipInstallJoinError::MissingWorker,
+                        JoinFailure::Failed(code) => ZipInstallJoinError::Failed(code),
+                    }),
+                });
+            }
+        }
         let result = unsafe { addr_of_mut!(ZIP_INSTALL_RESULT).read().assume_init_read() };
         self.storage = Some(result.storage);
         let operation = result.catalog.map(|catalog| {
@@ -1260,16 +1270,16 @@ impl WiiStartup {
         Some(ZipInstallCompletion {
             operation,
             cleanup_error: result.cleanup_error,
-            worker_join,
+            worker_join: Ok(()),
         })
     }
 
     pub fn received_zip_install_pending(&self) -> bool {
-        self.zip_install_thread.is_some()
+        self.zip_install_thread.pending()
     }
 
     pub fn received_zip_install_progress(&self) -> Option<u8> {
-        if !self.received_zip_install_pending() {
+        if !self.received_zip_install_pending() || self.zip_install_thread.failure().is_some() {
             return None;
         }
         let total = ZIP_INSTALL_TOTAL_BYTES.load(Ordering::Acquire);
@@ -1345,7 +1355,7 @@ impl WiiStartup {
             volume: None,
             storage: None,
             icons: IconCache::default(),
-            icon_thread: None,
+            icon_thread: WorkerSlot::new(None),
             icon_generation: 0,
             theme_textures,
             widescreen,
@@ -1362,8 +1372,8 @@ impl WiiStartup {
             storage_presence: super::storage::StoragePresence::default(),
             storage_failure_notice: super::storage::StorageFailureNotice::default(),
             device_probe_notice: super::storage::StorageFailureNotice::default(),
-            zip_install_thread: None,
-            device_probe_thread: None,
+            zip_install_thread: WorkerSlot::new(None),
+            device_probe_thread: WorkerSlot::new(None),
             pending_executable: None,
         };
         // Start the first mount/catalog pass on a lower-priority storage worker.
@@ -1648,7 +1658,7 @@ impl WiiStartup {
         requested_volume: Option<Volume>,
         catalog_only: bool,
     ) -> Result<(), StartupError> {
-        if self.storage_scan_pending() || self.device_probe_thread.is_some() {
+        if self.storage_scan_pending() || self.device_probe_thread.pending() {
             return Err(StartupError::StorageScanPending);
         }
         if STORAGE_SCAN_STATE.load(Ordering::Acquire) != STORAGE_SCAN_IDLE {
@@ -1844,7 +1854,7 @@ impl WiiStartup {
     }
 
     pub fn refresh_device_availability(&mut self) -> Result<bool, StartupError> {
-        if self.device_probe_thread.is_some()
+        if self.device_probe_thread.pending()
             || self.icon_load_pending()
             || self.storage_scan_pending()
             || self.received_zip_install_pending()
@@ -1872,7 +1882,7 @@ impl WiiStartup {
         };
         match created {
             Ok(thread) => {
-                self.device_probe_thread = Some(thread);
+                self.device_probe_thread = WorkerSlot::new(Some(thread));
                 Ok(true)
             }
             Err(error) => {
@@ -1886,16 +1896,16 @@ impl WiiStartup {
         if DEVICE_PROBE_STATE.load(Ordering::Acquire) != DEVICE_PROBE_READY {
             return Ok(false);
         }
-        let join_result = self
-            .device_probe_thread
-            .take()
-            .map(|thread| thread.join().map(|_| ()))
-            .transpose();
+        match self.device_probe_thread.join_ready(|thread| thread.join().map(|_| ())) {
+            Ok(true) => {}
+            Ok(false) => return Ok(false),
+            Err(JoinFailure::Failed(code)) => return Err(StartupError::ScanWorker(code)),
+            Err(JoinFailure::MissingWorker) => return Err(StartupError::MissingProbeWorker),
+        }
         let result = unsafe { addr_of_mut!(DEVICE_PROBE_RESULT).read().assume_init_read() };
         super::wiiload::note_devfile_devices_present(result.availability);
         self.runtime.set_device_availability(result.availability);
         DEVICE_PROBE_STATE.store(DEVICE_PROBE_IDLE, Ordering::Release);
-        join_result.map_err(StartupError::ScanWorker)?;
         if let Some((volume, error)) = result.error {
             return Err(StartupError::DeviceProbe { volume, error });
         }
@@ -1925,8 +1935,22 @@ impl WiiStartup {
             .show_notice_with_kind(&message, crate::app::NoticeKind::Error);
     }
 
+    /// A missing code denotes a READY result with no matching owner handle.
+    pub fn held_storage_worker(&self) -> Option<(&'static str, Option<i32>)> {
+        [
+            ("icon reader", &self.icon_thread),
+            ("device probe", &self.device_probe_thread),
+            ("ZIP install worker", &self.zip_install_thread),
+        ].into_iter().find_map(|(name, slot)| {
+            Some((name, match slot.failure()? {
+                JoinFailure::Failed(code) => Some(code),
+                JoinFailure::MissingWorker => None,
+            }))
+        })
+    }
+
     pub fn device_probe_pending(&self) -> bool {
-        self.device_probe_thread.is_some()
+        self.device_probe_thread.pending()
     }
 
     #[cfg(feature = "emulator-acceptance")]
@@ -1948,7 +1972,7 @@ impl WiiStartup {
     }
 
     pub fn icon_load_pending(&self) -> bool {
-        self.icon_thread.is_some()
+        self.icon_thread.pending()
     }
 
     /// Yield optional artwork to a local app or system exit. An active IOS
@@ -1964,13 +1988,12 @@ impl WiiStartup {
         if !ICON_READY.load(Ordering::Acquire) {
             return;
         }
-        let Some(thread) = self.icon_thread.take() else {
+        if self.icon_thread.join_ready(|thread| thread.join().map(|_| ())) != Ok(true) {
             return;
-        };
-        let joined = thread.join().is_ok();
+        }
         let result = unsafe { addr_of_mut!(ICON_RESULT).read().assume_init_read() };
         ICON_READY.store(false, Ordering::Relaxed);
-        if joined && !ICON_CANCEL.load(Ordering::Acquire) && result.generation == self.icon_generation {
+        if !ICON_CANCEL.load(Ordering::Acquire) && result.generation == self.icon_generation {
             #[cfg(feature = "hbck-diagnostics")]
             if result.texture.is_some() {
                 ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=app_icon status=decoded index={}\n", result.index));
@@ -2039,7 +2062,7 @@ impl WiiStartup {
             )
         };
         match created {
-            Ok(thread) => self.icon_thread = Some(thread),
+            Ok(thread) => self.icon_thread = WorkerSlot::new(Some(thread)),
             Err(_) => {
                 drop(unsafe { addr_of_mut!(ICON_REQUEST).read().assume_init_read() });
                 self.icons.insert(index, None);
@@ -2578,7 +2601,9 @@ impl WiiStartup {
     ) -> Result<(), StartupError> {
         let ready = if self.executable_load_pending() {
             Err(StartupError::ExecutableLoadPending)
-        } else if self.storage_scan_pending() || self.device_probe_pending() || self.icon_load_pending() {
+        } else if self.storage_scan_pending() || self.device_probe_pending()
+            || self.icon_load_pending() || self.received_zip_install_pending()
+        {
             Err(StartupError::StorageScanPending)
         } else {
             Ok(())
@@ -2645,6 +2670,7 @@ pub enum StartupError {
     Storage(StorageError),
     DeviceProbe { volume: Volume, error: StorageError },
     ScanWorker(i32),
+    MissingProbeWorker,
     StorageScanPending,
     ExecutableLoadPending,
     ExecutableLoadTimedOut,

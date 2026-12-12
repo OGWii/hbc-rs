@@ -64,6 +64,8 @@ pub mod video;
 mod video_mode;
 #[cfg(target_arch = "powerpc")]
 pub mod wiiload;
+#[cfg(any(target_arch = "powerpc", test))]
+mod worker_slot;
 
 #[cfg(target_arch = "powerpc")]
 pub mod control;

@@ -91,10 +91,11 @@ fn options_may_reselect_storage(launch_queued: bool, executable_pending: bool, e
     !launch_queued && !executable_pending && !exit_waiting
 }
 
-// Cancel requests, not the reader. Its ownership is no longer known.
+// Cancel requests, not the worker. Its ownership is no longer known.
 #[cfg(any(target_arch = "powerpc", test))]
-fn refuse_unjoined_reader<T>(
-    code: i32,
+fn refuse_unjoined_worker<T>(
+    worker: &str,
+    code: Option<i32>,
     runtime: &mut hbc_rs::runtime::AppRuntime,
     queued: &mut Option<T>,
     exit: &mut Option<hbc_rs::platform::lifecycle::ExitRequest>,
@@ -102,9 +103,16 @@ fn refuse_unjoined_reader<T>(
     *queued = None;
     *exit = None;
     runtime.finish_executable_loading();
-    runtime.show_notice(&alloc::format!(
-        "Could not release the app reader (LWP {code}). Launch and exit stopped. Restart the Wii manually."
-    ));
+    let reason = match code {
+        Some(code) => alloc::format!("LWP {code}"),
+        None => alloc::string::String::from("missing worker handle"),
+    };
+    runtime.show_notice_with_kind(
+        &alloc::format!(
+            "Could not release the {worker} ({reason}). Launch and exit stopped. Restart the Wii manually."
+        ),
+        hbc_rs::app::NoticeKind::Error,
+    );
 }
 
 #[cfg(target_arch = "powerpc")]
@@ -148,7 +156,7 @@ mod local_launch_tests {
         runtime.show_executable_loading();
         let mut queued = Some("app");
         let mut exit = Some(ExitRequest::ReturnToMenu);
-        refuse_unjoined_reader(-37, &mut runtime, &mut queued, &mut exit);
+        refuse_unjoined_worker("app reader", Some(-37), &mut runtime, &mut queued, &mut exit);
         assert!(queued.is_none() && exit.is_none());
         assert_eq!(runtime.controller().screen, Screen::Notice);
         let message = runtime.controller().notice().unwrap();
@@ -159,6 +167,19 @@ mod local_launch_tests {
         });
         assert!(actions.is_empty());
         assert_eq!(runtime.controller().screen, Screen::Browser);
+    }
+
+    #[test]
+    fn a_missing_owner_stops_exit_without_inventing_a_status() {
+        use hbc_rs::platform::lifecycle::ExitRequest;
+        let mut runtime = hbc_rs::runtime::AppRuntime::default();
+        let mut queued = None::<()>;
+        let mut exit = Some(ExitRequest::PowerOff);
+        refuse_unjoined_worker("device probe", None, &mut runtime, &mut queued, &mut exit);
+        assert!(exit.is_none());
+        let message = runtime.controller().notice().unwrap();
+        assert!(message.contains("device probe") && message.contains("missing worker handle"));
+        assert!(!message.contains("LWP"));
     }
 
     #[test]
@@ -511,6 +532,7 @@ fn run_hbc(
     let mut network_owner = network_coordinator::NetworkCoordinator::default();
     let mut automatic_receiver_retry = hbc_rs::wiiload::AutomaticReceiverRetry::default();
     let mut wiiload_cleanup_notice_shown = false;
+    let mut held_worker_notice_shown = false;
     let mut network_check: Option<hbc_rs::platform::network_restart::ConnectionCheck> = None;
     let mut restart_check: Option<hbc_rs::platform::network_restart::RestartCheck> = None;
     let mut network_save = None::<PendingNetworkSave>;
@@ -684,8 +706,9 @@ fn run_hbc(
                         "HBC: selected executable load failed: {error:?}\n"
                     ));
                     if let StartupError::ExecutableJoinFailed(code) = error {
-                        refuse_unjoined_reader(
-                            code, startup.runtime_mut(), &mut queued_executable, &mut deferred_exit,
+                        refuse_unjoined_worker(
+                            "app reader", Some(code), startup.runtime_mut(),
+                            &mut queued_executable, &mut deferred_exit,
                         );
                     } else {
                         startup.runtime_mut().finish_executable_loading();
@@ -703,7 +726,18 @@ fn run_hbc(
             ogc_system::report(format_args!(
                 "HBC: storage availability probe failed: {error:?}\n"
             ));
-            startup.show_device_probe_error(error);
+            if startup.held_storage_worker().is_none() {
+                startup.show_device_probe_error(error);
+            }
+        }
+        let held_worker = startup.held_storage_worker();
+        if let Some((name, code)) = held_worker
+            && (!held_worker_notice_shown || queued_executable.is_some() || deferred_exit.is_some())
+        {
+            refuse_unjoined_worker(
+                name, code, startup.runtime_mut(), &mut queued_executable, &mut deferred_exit,
+            );
+            held_worker_notice_shown = true;
         }
         if deferred_exit.is_some() && queued_executable.take().is_some() {
             startup.runtime_mut().finish_executable_loading();
@@ -956,6 +990,7 @@ fn run_hbc(
             wiiload_cleanup_notice_shown = true;
         }
         if receiver_status == hbc_rs::platform::wiiload::ReceiverStatus::Receiving
+            && held_worker.is_none()
             && queued_executable.is_none()
             && !startup.executable_load_pending()
         {
@@ -967,8 +1002,9 @@ fn run_hbc(
             startup.runtime_mut().finish_wiiload_receiving();
         }
         if let Some(completion) = startup.poll_received_zip_install() {
-            let installed = completion.operation.is_ok() && completion.worker_join.is_ok();
-            let (message, kind) = match (
+            let held = completion.worker_join.is_err();
+            let installed = completion.operation.is_ok() && !held;
+            let (mut message, kind) = match (
                 completion.operation,
                 completion.cleanup_error,
                 completion.worker_join,
@@ -988,6 +1024,15 @@ fn run_hbc(
                     hbc_rs::app::NoticeKind::Error,
                 ),
             };
+            if held {
+                if let Some(cleanup) = completion.cleanup_error {
+                    let _ = write!(message, " Cleanup error: {cleanup:?}.");
+                }
+                message.push_str(" Restart the Wii manually.");
+                held_worker_notice_shown = true;
+                queued_executable = None;
+                deferred_exit = None;
+            }
             if let Some(directory) = installing_upload.take() {
                 if installed {
                     hbc_rs::platform::wiiload::record_upload_result("installed", None, &directory);
@@ -1044,6 +1089,7 @@ fn run_hbc(
             && pending_zip.is_none()
             && !startup.executable_load_pending()
             && !startup.received_zip_install_pending()
+            && held_worker.is_none()
             && startup.runtime().controller().can_present_upload()
             && let Some(upload) = hbc_rs::platform::wiiload::take_payload()
         {
