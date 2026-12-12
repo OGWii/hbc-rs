@@ -768,12 +768,17 @@ impl AppRuntime {
         } else {
             actions.extend(self.update_pointer_frame(target, pointer_y, pointer_pressed, pointer_held));
         }
-        // Delete overlaps Yes. Opening or uncovering the confirmation must
-        // not let the old pointer change No until it moves or clicks.
-        if self.controller.screen == Screen::DeleteConfirm && screen_before != Screen::DeleteConfirm {
+        // Detail buttons overlap both the fifth row and Yes/No. Keep the
+        // new or restored focus until the pointer moves or clicks again.
+        if matches!(
+            (screen_before, self.controller.screen),
+            (Screen::Browser | Screen::DeleteConfirm | Screen::Notice, Screen::AppDetails)
+                | (Screen::AppDetails | Screen::Notice, Screen::Browser | Screen::DeleteConfirm)
+        ) {
             self.hover_anchor = frame.pointer;
         }
-        self.delete_pointer_absent = self.controller.screen == Screen::DeleteConfirm && frame.pointer.is_none();
+        self.delete_pointer_absent =
+            self.controller.screen == Screen::DeleteConfirm && frame.pointer.is_none();
         actions
     }
 
@@ -923,6 +928,59 @@ mod tests {
         // A deliberate click is still valid without motion.
         hover_frame(&mut runtime, 450, 350, Some(Input::Confirm), true);
         assert_eq!(runtime.controller().screen, Screen::AppDetails);
+    }
+
+    fn five_app_list() -> AppRuntime {
+        AppRuntime::new((0..5).map(|i| app(&alloc::format!("app-{i}"))).collect())
+    }
+
+    #[test]
+    fn opening_a_fifth_row_app_keeps_load_focused() {
+        let mut runtime = five_app_list();
+        hover_frame(&mut runtime, 150, 350, Some(Input::Confirm), true);
+        assert_eq!(runtime.controller().screen, Screen::AppDetails);
+        assert_eq!(runtime.controller().selected_index(), 4);
+        hover_frame(&mut runtime, 150, 350, None, false);
+        assert_eq!(runtime.controller().detail_focus(), 9);
+        hover_frame(&mut runtime, 157, 350, None, false);
+        assert_eq!(runtime.controller().detail_focus(), 8);
+    }
+
+    #[test]
+    fn closing_app_dialogs_keeps_focus_until_pointer_motion_or_click() {
+        let mut runtime = five_app_list();
+        hover_frame(&mut runtime, 200, 95, Some(Input::Confirm), true);
+        hover_frame(&mut runtime, 150, 350, Some(Input::Confirm), true);
+        assert_eq!(runtime.controller().screen, Screen::DeleteConfirm);
+
+        // No overlaps Back. Keep Delete focused when the decision is canceled.
+        hover_frame(&mut runtime, 450, 350, Some(Input::Confirm), true);
+        assert_eq!(runtime.controller().screen, Screen::AppDetails);
+        hover_frame(&mut runtime, 450, 350, None, false);
+        assert_eq!(runtime.controller().detail_focus(), 8);
+
+        // Click Back at the same coordinates. It overlaps the fifth row.
+        hover_frame(&mut runtime, 450, 350, Some(Input::Confirm), true);
+        assert_eq!(runtime.controller().screen, Screen::Browser);
+        hover_frame(&mut runtime, 450, 350, None, false);
+        assert_eq!(runtime.controller().selected_index(), 0);
+        hover_frame(&mut runtime, 450, 357, None, false);
+        assert_eq!(runtime.controller().selected_index(), 4);
+    }
+
+    #[test]
+    fn failed_local_load_preserves_browser_selection_after_notice() {
+        let mut runtime = five_app_list();
+        hover_frame(&mut runtime, 200, 95, Some(Input::Confirm), true);
+        let actions = hover_frame(&mut runtime, 300, 350, Some(Input::Confirm), true);
+        assert_eq!(actions, vec![Action::LaunchSelected]);
+        runtime.show_executable_loading();
+        runtime.finish_executable_loading();
+        runtime.show_notice_with_kind("App not started", NoticeKind::Error);
+        hover_frame(&mut runtime, 300, 350, Some(Input::Back), false);
+        assert_eq!(runtime.controller().screen, Screen::Browser);
+        hover_frame(&mut runtime, 300, 350, None, false);
+        assert_eq!(runtime.controller().selected_app.as_deref(), Some("app-0"));
     }
 
     #[test]
