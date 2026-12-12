@@ -1139,6 +1139,11 @@ impl AppController {
         {
             self.invalidate_app_target();
         }
+        // A disabled device has no focus artwork. Use the normal safe default,
+        // not a different device or Apply, even if the device later returns.
+        if !self.option_enabled(self.options_focus) {
+            self.options_focus = OPTION_BACK;
+        }
         // A later insertion must require a fresh choice, even at the same port.
         if self
             .pending_device
@@ -1796,32 +1801,26 @@ impl AppController {
             return;
         };
         let direction = if input == Input::Up { -1isize } else { 1isize };
-        let column = OPTION_ROWS[row]
-            .iter()
-            .position(|index| *index == self.options_focus)
-            .unwrap_or(0);
+        // Keep Back/OK aligned with Network setup when returning upward.
+        let column = if self.options_focus == OPTION_BACK {
+            0
+        } else {
+            OPTION_ROWS[row]
+                .iter()
+                .position(|index| *index == self.options_focus)
+                .unwrap_or(0)
+        };
         let mut next_row = row as isize + direction;
         while (0..OPTION_ROWS.len() as isize).contains(&next_row) {
-            let items = OPTION_ROWS[next_row as usize];
-            // Keep Back/OK aligned with Network setup when returning upward.
-            let column = if self.options_focus == OPTION_BACK {
-                0
-            } else {
-                column
-            };
-            if !items.is_empty() {
-                let mut candidate_column = column.min(items.len() - 1);
-                loop {
-                    let candidate = items[candidate_column];
-                    if self.option_enabled(candidate) {
-                        self.options_focus = candidate;
-                        return;
-                    }
-                    if candidate_column == 0 {
-                        break;
-                    }
-                    candidate_column -= 1;
-                }
+            // Consider both sides before skipping a row. Ties still favor left.
+            if let Some((_, &candidate)) = OPTION_ROWS[next_row as usize]
+                .iter()
+                .enumerate()
+                .filter(|&(_, &index)| self.option_enabled(index))
+                .min_by_key(|(index, _)| index.abs_diff(column))
+            {
+                self.options_focus = candidate;
+                return;
             }
             next_row += direction;
         }
@@ -3840,6 +3839,22 @@ mod tests {
     }
 
     #[test]
+    fn options_up_reaches_the_only_enabled_device_from_each_sort_column() {
+        for device in 0..crate::platform::storage::DEVICE_COUNT {
+            let mut availability = [false; crate::platform::storage::DEVICE_COUNT];
+            availability[device] = true;
+            let mut controller = AppController::new();
+            controller.set_device_availability(availability);
+            controller.handle(Input::OpenOptions, &[]);
+            for sort in [OPTION_SORT_NAME, OPTION_SORT_DATE, OPTION_SORT_CUSTOM] {
+                controller.handle_pointer(Some(PointerTarget::Option(sort)), false, &[]);
+                controller.handle(Input::Up, &[]);
+                assert_eq!(controller.options_focus(), device);
+            }
+        }
+    }
+
+    #[test]
     fn options_device_refresh_cancels_stale_selection_without_changing_saved_preference() {
         let mut controller = AppController::new();
         // Auto device preference, with USB 1 actually mounted.
@@ -3849,10 +3864,13 @@ mod tests {
         controller.handle(Input::OpenOptions, &[]);
         controller.handle_pointer(Some(PointerTarget::Option(4)), true, &[]);
         assert_eq!(controller.pending_device(), 4);
+        assert_eq!(controller.options_focus(), 4);
         controller.set_device_availability([true, true, false, false, false]);
         assert_eq!(controller.pending_device(), 1);
-        // Reinsertion must not silently restore a canceled choice.
+        assert_eq!(controller.options_focus(), OPTION_BACK);
+        // Reinsertion must not silently restore a canceled choice or focus.
         controller.set_device_availability([true, true, false, false, true]);
+        assert_eq!(controller.options_focus(), OPTION_BACK);
         controller.handle_pointer(Some(PointerTarget::Option(OPTION_SORT_DATE)), true, &[]);
         assert_eq!(
             controller.handle_pointer(Some(PointerTarget::Option(OPTION_OK)), true, &[]),
