@@ -858,7 +858,7 @@ pub struct WiiStartup {
     widescreen: bool,
     mii_load_status: MiiLoadStatus,
     native_mii: Option<crate::mii_native::Resource>,
-    scan_thread: Option<ogc_lwp::ThreadHandle>,
+    scan_thread: WorkerSlot<ogc_lwp::ThreadHandle>,
     scan_requested_volume: Option<Volume>,
     scan_devfile_gate: Option<super::storage::DevfileMountGuard<'static>>,
     theme_job: Option<super::theme_job::ThemeJob>,
@@ -1365,7 +1365,7 @@ impl WiiStartup {
                 MiiLoadStatus::Unavailable
             },
             native_mii: None,
-            scan_thread: None,
+            scan_thread: WorkerSlot::new(None),
             scan_requested_volume: None,
             scan_devfile_gate: None,
             theme_job: None,
@@ -1618,7 +1618,7 @@ impl WiiStartup {
     }
 
     pub fn storage_scan_pending(&self) -> bool {
-        self.scan_thread.is_some() || self.theme_job.is_some()
+        self.scan_thread.pending() || self.theme_job.is_some()
     }
 
     /// Current storage-worker stage for runtime diagnostics.
@@ -1703,7 +1703,7 @@ impl WiiStartup {
         };
         match created {
             Ok(thread) => {
-                self.scan_thread = Some(thread);
+                self.scan_thread = WorkerSlot::new(Some(thread));
                 self.scan_devfile_gate = Some(gate);
                 // Do not schedule the storage worker before the first GX frame.
                 // The main loop gives this lower-priority worker a bounded time
@@ -1727,15 +1727,10 @@ impl WiiStartup {
         if STORAGE_SCAN_STATE.load(Ordering::Acquire) != STORAGE_SCAN_READY {
             return false;
         }
-        let Some(thread) = self.scan_thread.as_ref() else { return false };
-        if thread.join().is_err() {
-            // Leave the unjoined worker's ownership pinned; do not reuse its
-            // stack or let a handoff proceed based on a failed join.
-            STORAGE_SCAN_STATE.store(STORAGE_SCAN_RUNNING, Ordering::Release);
-            self.runtime.show_notice("Could not release the storage scan worker.");
+        // Failed joins stay pinned and use the same exit refusal as other I/O.
+        if self.scan_thread.join_ready(|thread| thread.join().map(|_| ())) != Ok(true) {
             return false;
         }
-        self.scan_thread = None;
         let result = unsafe { addr_of_mut!(STORAGE_SCAN_RESULT).read().assume_init_read() };
         STORAGE_SCAN_STATE.store(STORAGE_SCAN_IDLE, Ordering::Release);
         self.scan_devfile_gate = None;
@@ -1937,16 +1932,11 @@ impl WiiStartup {
 
     /// A missing code denotes a READY result with no matching owner handle.
     pub fn held_storage_worker(&self) -> Option<(&'static str, Option<i32>)> {
-        [
-            ("icon reader", &self.icon_thread),
-            ("device probe", &self.device_probe_thread),
-            ("ZIP install worker", &self.zip_install_thread),
-        ].into_iter().find_map(|(name, slot)| {
-            Some((name, match slot.failure()? {
-                JoinFailure::Failed(code) => Some(code),
-                JoinFailure::MissingWorker => None,
-            }))
-        })
+        self.scan_thread.held("storage scan")
+            .or_else(|| self.theme_job.as_ref()?.failure())
+            .or_else(|| self.icon_thread.held("icon reader"))
+            .or_else(|| self.device_probe_thread.held("device probe"))
+            .or_else(|| self.zip_install_thread.held("ZIP install worker"))
     }
 
     pub fn device_probe_pending(&self) -> bool {
@@ -2209,7 +2199,7 @@ impl WiiStartup {
 
     /// Explain admission waits without polling hardware or taking a worker's gate.
     pub fn local_launch_wait_reason(&self) -> Option<&'static str> {
-        if self.scan_thread.is_some() {
+        if self.scan_thread.pending() {
             Some("app catalog scan")
         } else if self.theme_job.is_some() {
             Some("theme load")
@@ -2426,7 +2416,7 @@ impl WiiStartup {
     }
 
     pub fn poll_selected_theme(&mut self) -> Option<Result<(), StartupError>> {
-        let job = self.theme_job.as_ref()?;
+        let job = self.theme_job.as_mut()?;
         if job.awaiting_release() {
             // The preceding frame has passed its GX fence. Release the old
             // textures before allocating the new package's decoded assets.
@@ -2671,6 +2661,7 @@ pub enum StartupError {
     DeviceProbe { volume: Volume, error: StorageError },
     ScanWorker(i32),
     MissingProbeWorker,
+    MissingThemeWorker,
     StorageScanPending,
     ExecutableLoadPending,
     ExecutableLoadTimedOut,

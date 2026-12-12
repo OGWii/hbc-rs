@@ -28,6 +28,15 @@ impl<T> WorkerSlot<T> {
         self.failure
     }
 
+    /// Distinguish a permanent hold from work that can still finish.
+    pub(crate) fn held(&self, name: &'static str) -> Option<(&'static str, Option<i32>)> {
+        let code = match self.failure()? {
+            JoinFailure::Failed(code) => Some(code),
+            JoinFailure::MissingWorker => None,
+        };
+        Some((name, code))
+    }
+
     /// Call only after observing READY. An error can mean either a cancelled
     /// wait or a consumed handle. Never retry or release ownership on error.
     pub(crate) fn join_ready(
@@ -72,6 +81,25 @@ mod tests {
             assert_eq!(slot.join_ready(|_| panic!("second join")), Ok(false));
             assert!(slot.pending());
         }
+    }
+
+    #[test]
+    fn only_failed_owners_refuse_exit_with_their_original_status() {
+        for name in ["storage scan", "theme loader"] {
+            let mut slot = WorkerSlot::new(Some(42));
+            assert_eq!(slot.held(name), None);
+            assert_eq!(slot.join_ready(|_| Err(-37)), Err(JoinFailure::Failed(-37)));
+            assert_eq!(slot.held(name), Some((name, Some(-37))));
+            assert_eq!(slot.join_ready(|_| panic!("second join")), Ok(false));
+            assert_eq!(slot.held(name), Some((name, Some(-37))));
+        }
+        let mut missing = WorkerSlot::<u8>::new(None);
+        assert_eq!(missing.held("storage scan"), None);
+        assert_eq!(
+            missing.join_ready(|_| panic!("no owner")),
+            Err(JoinFailure::MissingWorker),
+        );
+        assert_eq!(missing.held("storage scan"), Some(("storage scan", None)));
     }
 
     #[test]

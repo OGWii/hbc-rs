@@ -4,6 +4,7 @@ use super::{
     startup::{PreparedTheme, StartupError},
     storage::{DevfileMountGuard, FatStorage},
     theme,
+    worker_slot::{JoinFailure, WorkerSlot},
 };
 use crate::catalog::CatalogStorage as _;
 use alloc::string::String;
@@ -39,7 +40,7 @@ static mut INPUT: MaybeUninit<Request> = MaybeUninit::uninit();
 static mut OUTPUT: MaybeUninit<Output> = MaybeUninit::uninit();
 
 pub(super) struct ThemeJob {
-    thread: ThreadHandle,
+    thread: WorkerSlot<ThreadHandle>,
     _gate: DevfileMountGuard<'static>,
 }
 
@@ -61,7 +62,7 @@ impl ThemeJob {
             ThreadHandle::create(&mut raw, Some(worker), null_mut(), addr_of_mut!(STACK.0).cast(),
                 STACK_SIZE as u32, 62)
         } {
-            Ok(thread) => Ok(Self { thread, _gate: gate }),
+            Ok(thread) => Ok(Self { thread: WorkerSlot::new(Some(thread)), _gate: gate }),
             Err(error) => {
                 let input = unsafe { addr_of_mut!(INPUT).read().assume_init() };
                 STATE.store(IDLE, Ordering::Release);
@@ -78,14 +79,25 @@ impl ThemeJob {
         STATE.store(DECODING, Ordering::Release);
     }
 
-    pub(super) fn poll(&self) -> Option<Result<Output, StartupError>> {
+    pub(super) fn failure(&self) -> Option<(&'static str, Option<i32>)> {
+        self.thread.held("theme loader")
+    }
+
+    pub(super) fn poll(&mut self) -> Option<Result<Output, StartupError>> {
         if STATE.load(Ordering::Acquire) != READY {
             return None;
         }
-        if let Err(error) = self.thread.join() {
-            // Do not return the adapter or permit a second worker/handoff.
-            STATE.store(JOIN_FAILED, Ordering::Release);
-            return Some(Err(StartupError::ScanWorker(error)));
+        match self.thread.join_ready(|thread| thread.join().map(|_| ())) {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(failure) => {
+                // Do not return the adapter or permit a second worker/handoff.
+                STATE.store(JOIN_FAILED, Ordering::Release);
+                return Some(Err(match failure {
+                    JoinFailure::Failed(code) => StartupError::ScanWorker(code),
+                    JoinFailure::MissingWorker => StartupError::MissingThemeWorker,
+                }));
+            }
         }
         let result = unsafe { addr_of_mut!(OUTPUT).read().assume_init() };
         STATE.store(IDLE, Ordering::Release);

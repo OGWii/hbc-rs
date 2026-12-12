@@ -1602,7 +1602,7 @@ fn run_hbc(
         if let Some(pointer) = pointer {
             scene.pointer_cursor(f32::from(pointer.x), f32::from(pointer.y), pointer_held);
         }
-        if storage_scan_pending {
+        if storage_scan_pending && held_worker.is_none() {
             scene.storage_loading();
         }
         if controller_dashboard.is_open() {
