@@ -2301,13 +2301,20 @@ pub fn browser_frame_with_storage_scan<'a>(
             frame.text(299.0, 60.0, tr("Options"), 1.0, text_color, 24);
             frame.set_text_style(theme_text_style(theme, "label", text_color));
             frame.text(92.0, 80.0, tr("Device:"), 1.0, text_color, 32);
+            // Larger theme button fonts can clip the only distinguishing
+            // part of a device name or setting. Limit the dense Options rows
+            // to the standard button size, retaining smaller fonts and colors.
+            let button_sizes = (frame.focused_button_style.size, frame.unfocused_button_style.size);
+            for style in [&mut frame.focused_button_style, &mut frame.unfocused_button_style] {
+                style.size = style.size.map(|size| size.min(20));
+            }
             let pending = controller.pending_device();
             for (index, x, y, label) in [
                 (0, 112.0, 96.0, tr("SD card")),
                 (1, 256.0, 96.0, tr("USB 1")),
                 (4, 400.0, 96.0, tr("USB 2")),
-                (2, 184.0, 140.0, tr("SDGecko A")),
-                (3, 328.0, 140.0, tr("SDGecko B")),
+                (2, 184.0, 152.0, tr("SDGecko A")),
+                (3, 328.0, 152.0, tr("SDGecko B")),
             ]
             .into_iter()
             {
@@ -2422,6 +2429,7 @@ pub fn browser_frame_with_storage_scan<'a>(
                 PointerTarget::Option(crate::app::OPTION_EDGE_PAGING),
                 bounds,
             );
+            (frame.focused_button_style.size, frame.unfocused_button_style.size) = button_sizes;
             let bounds = frame.button(
                 92.0,
                 340.0,
@@ -4762,6 +4770,50 @@ mod tests {
     }
 
     #[test]
+    fn options_device_rows_do_not_share_pointer_targets() {
+        let mut controller = AppController::new();
+        controller.set_device_availability([true; crate::platform::storage::DEVICE_COUNT]);
+        controller.handle(crate::app::Input::OpenOptions, &[]);
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let frame = browser_frame_with_viewport(&controller, &[], None, width);
+            for hit in &frame.hit_targets {
+                if let PointerTarget::Option(_) = hit.target {
+                    let bounds = hit.bounds;
+                    for x in [bounds.x, bounds.right()] {
+                        for y in [bounds.y, bounds.bottom()] {
+                            assert_eq!(frame.hit_test(x, y), Some(hit.target));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn options_theme_keeps_device_names_and_toggle_values_distinct() {
+        let theme = crate::metadata::parse_theme_xml(
+            r#"<theme><font target="button,button_desel"><size>32</size></font></theme>"#,
+        )
+        .unwrap();
+        let mut controller = AppController::new();
+        controller.set_device_availability([true; crate::platform::storage::DEVICE_COUNT]);
+        controller.handle(crate::app::Input::OpenOptions, &[]);
+        let edges = PointerTarget::Option(crate::app::OPTION_EDGE_PAGING);
+        for (toggle, label) in [(false, "Edges: Off"), (true, "Edges: Page")] {
+            controller.handle_pointer(Some(edges), toggle, &[]);
+            for target in [edges, PointerTarget::Option(crate::app::OPTION_BACK)] {
+                controller.handle_pointer(Some(target), false, &[]);
+                for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+                    let frame = browser_frame_with_viewport(&controller, &[], Some(&theme), width);
+                    for text in [label, "SDGecko A", "SDGecko B", "Network setup"] {
+                        assert!(frame.text_runs.iter().any(|run| run.value == text), "{text}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn options_render_available_devices_as_selectable_buttons() {
         let mut controller = AppController::new();
         controller.set_device_availability([true, false, true, false, false]);
@@ -4807,8 +4859,8 @@ mod tests {
             rect(112, 96, 132, 48),
             rect(256, 96, 132, 48),
             rect(400, 96, 132, 48),
-            rect(184, 140, 132, 48),
-            rect(328, 140, 132, 48),
+            rect(184, 152, 132, 48),
+            rect(328, 152, 132, 48),
         ] {
             assert!(frame.commands.iter().any(|command| matches!(
                 command,
@@ -4820,7 +4872,7 @@ mod tests {
             target.target == PointerTarget::Option(0) && target.bounds == rect(112, 96, 132, 48)
         }));
         assert!(frame.hit_targets.iter().any(|target| {
-            target.target == PointerTarget::Option(2) && target.bounds == rect(184, 140, 132, 48)
+            target.target == PointerTarget::Option(2) && target.bounds == rect(184, 152, 132, 48)
         }));
         assert!([1, 3, 4].iter().all(|index| {
             !frame
