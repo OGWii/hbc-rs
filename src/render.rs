@@ -1256,6 +1256,14 @@ impl Frame {
         self.fill(rect(x, y, width, 4), color);
     }
 
+    // Fixed-width controls need room for the entire label, including
+    // shortcuts and the distinguishing suffix on a device or setting.
+    fn limit_dense_button_fonts(&mut self) {
+        for style in [&mut self.focused_button_style, &mut self.unfocused_button_style] {
+            style.size = style.size.map(|size| size.min(20));
+        }
+    }
+
     fn compact_button(
         &mut self,
         x: f32,
@@ -1983,6 +1991,7 @@ pub fn browser_frame_with_storage_scan<'a>(
                         browser_avatar_hit_bounds(bounds, navigation.has_previous(), logical_width),
                     );
                 } else if !storage_scan_pending {
+                    frame.limit_dense_button_fonts();
                     let bounds = frame.compact_button(
                         468.0,
                         390.0,
@@ -2189,17 +2198,18 @@ pub fn browser_frame_with_storage_scan<'a>(
         };
         frame.theme_art(dialog_bounds, ThemeArt::Dialog, false);
         if controller.screen == Screen::Options {
-            frame.set_text_style(theme_text_style(theme, "dlgtitle", text_color));
+            // Keep translated headings (including descenders) clear of the
+            // fixed device and sort rows. Preserve smaller themed fonts.
+            let mut title = theme_text_style(theme, "dlgtitle", text_color);
+            title.size = title.size.map(|size| size.min(20));
+            frame.set_text_style(title);
             frame.text(299.0, 60.0, tr("Options"), 1.0, text_color, 24);
-            frame.set_text_style(theme_text_style(theme, "label", text_color));
-            frame.text(92.0, 80.0, tr("Device:"), 1.0, text_color, 32);
-            // Larger theme button fonts can clip the only distinguishing
-            // part of a device name or setting. Limit the dense Options rows
-            // to the standard button size, retaining smaller fonts and colors.
+            let mut label = theme_text_style(theme, "label", text_color);
+            label.size = label.size.map(|size| size.min(16));
+            frame.set_text_style(label.clone());
+            frame.text(92.0, 76.0, tr("Device:"), 1.0, text_color, 32);
             let button_sizes = (frame.focused_button_style.size, frame.unfocused_button_style.size);
-            for style in [&mut frame.focused_button_style, &mut frame.unfocused_button_style] {
-                style.size = style.size.map(|size| size.min(20));
-            }
+            frame.limit_dense_button_fonts();
             let pending = controller.pending_device();
             for (index, x, y, label) in [
                 (0, 112.0, 96.0, tr("SD card")),
@@ -2238,7 +2248,7 @@ pub fn browser_frame_with_storage_scan<'a>(
                     frame.hit_target(PointerTarget::Option(index), bounds);
                 }
             }
-            frame.set_text_style(theme_text_style(theme, "label", text_color));
+            frame.set_text_style(label);
             frame.text(
                 92.0,
                 224.0,
@@ -3534,6 +3544,49 @@ mod tests {
                         frame.hit_test(run.x, run.y),
                         Some(PointerTarget::App(_))
                     ));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn browser_mii_hint_keeps_the_button_name_at_large_theme_sizes() {
+        let theme = crate::metadata::parse_theme_xml(
+            r#"<theme><font target="button,button_desel"><size>32</size></font></theme>"#,
+        ).unwrap();
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let mut c = AppController::new();
+            for target in [None, Some(PointerTarget::OpenMiiPicker)] {
+                c.handle_pointer(target, false, &[]);
+                let frame = browser_frame_with_viewport(&c, &[], Some(&theme), width);
+                let hint = frame.text_runs.iter().find(|r| r.value.starts_with("Miis")).unwrap();
+                assert_eq!(hint.value, "Miis (B)");
+                assert_eq!(hint.size, 20);
+                assert_eq!(frame.hit_test(hint.x, hint.y), Some(PointerTarget::OpenMiiPicker));
+            }
+        }
+    }
+
+    #[test]
+    fn options_headings_stay_above_their_controls() {
+        use crate::localization::Language;
+        let theme = crate::metadata::parse_theme_xml(
+            r#"<theme><font target="dlgtitle,label"><size>32</size></font></theme>"#,
+        ).unwrap();
+        let mut c = AppController::new();
+        c.handle(crate::app::Input::OpenOptions, &[]);
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            for skin in [None, Some(&theme)] {
+                let lang = Language::Spanish;
+                let frame = browser_frame_with_language(&c, &[], skin, width, lang);
+                for (label, size, edge) in [
+                    ("Options", 20, 96.0),
+                    ("Device:", 16, 96.0),
+                    ("Sort applications by:", 16, 248.0),
+                ] {
+                    let run = frame.text_runs.iter().find(|r| r.value == lang.text(label)).unwrap();
+                    assert_eq!(run.size, size);
+                    assert!(run.y + f32::from(size) + 4.0 <= edge, "{label}");
                 }
             }
         }
