@@ -99,6 +99,27 @@ struct QueuedLocalLaunch {
     _priority: hbc_rs::platform::wiiload::LocalLaunchPriority,
 }
 
+// A later refusal leaves the browser running. Do not turn an intentional
+// stop, a failed join or a terminal system exit into a listener restart.
+#[cfg(any(target_arch = "powerpc", test))]
+fn cleanup_with_receiver_resume<E, R>(
+    handoff: hbc_rs::platform::lifecycle::Handoff,
+    receiver_active: bool,
+    mut cleanup: impl FnMut(hbc_rs::platform::lifecycle::ExitCleanupStep) -> Result<(), E>,
+    resume: impl FnOnce() -> Result<(), R>,
+) -> Result<(), (E, Option<R>)> {
+    use hbc_rs::platform::lifecycle::{ExitCleanupStep, Handoff, run_handoff_cleanup};
+    let mut stopped = false;
+    run_handoff_cleanup(handoff, |step| {
+        cleanup(step)?;
+        if step == ExitCleanupStep::NetworkReceiver {
+            stopped = receiver_active && handoff == Handoff::Application;
+        }
+        Ok(())
+    })
+    .map_err(|(_, error)| (error, if stopped { resume().err() } else { None }))
+}
+
 #[cfg(test)]
 mod local_launch_tests {
     use super::*;
@@ -123,6 +144,45 @@ mod local_launch_tests {
                                       (false, false, true), (true, true, true)] {
             assert!(!options_may_reselect_storage(queued, reading, exit));
         }
+    }
+
+    #[test]
+    fn refused_launch_restarts_only_the_receiver_it_stopped() {
+        use hbc_rs::platform::lifecycle::{ExitCleanupStep::*, Handoff::*};
+        for (route, active, refusal, restore) in [
+            (Application, true, Some(Storage), true),
+            (Application, true, Some(Disc), true),
+            (Application, true, Some(Controllers), true),
+            (Application, false, Some(Disc), false),
+            (Application, true, Some(NetworkReceiver), false),
+            (Application, true, None, false),
+            (SystemExit, true, Some(Storage), false),
+        ] {
+            let mut restarted = false;
+            let result = cleanup_with_receiver_resume(
+                route,
+                active,
+                |step| if Some(step) == refusal { Err(-110) } else { Ok(()) },
+                || {
+                    restarted = true;
+                    Ok::<_, i32>(())
+                },
+            );
+            assert_eq!(restarted, restore, "{route:?} {active} {refusal:?}");
+            assert_eq!(result, refusal.map_or(Ok(()), |_| Err((-110, None))));
+        }
+    }
+
+    #[test]
+    fn refused_launch_keeps_both_cleanup_and_restart_errors() {
+        use hbc_rs::platform::lifecycle::{ExitCleanupStep, Handoff};
+        let result = cleanup_with_receiver_resume(
+            Handoff::Application,
+            true,
+            |step| if step == ExitCleanupStep::Disc { Err(-110) } else { Ok(()) },
+            || Err(-16),
+        );
+        assert_eq!(result, Err((-110, Some(-16))));
     }
 
     #[test]
@@ -2652,6 +2712,7 @@ enum HandoffCleanupError {
     Disc(i32),
     Network(hbc_rs::platform::wiiload::ReceiverError),
     Controllers(WpadShutdownError),
+    ReceiverRecovery(String, hbc_rs::platform::wiiload::ReceiverError),
     StartupUsbPending,
     NetworkScanPending,
     NetworkClientPending,
@@ -2662,6 +2723,9 @@ impl core::fmt::Display for HandoffCleanupError {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Keyboard(message) => formatter.write_str(message),
+            Self::ReceiverRecovery(reason, error) => {
+                write!(formatter, "{reason}. Wiiload restart also failed: {error:?}")
+            }
             Self::StartupUsbPending => formatter.write_str(
                 "The startup USB request is still pending. Unplug any USB drive, then retry.",
             ),
@@ -2704,8 +2768,8 @@ fn prepare_services_for_handoff(
     handoff: hbc_rs::platform::lifecycle::Handoff,
     launch_badge: Option<&str>,
 ) -> Result<(), HandoffCleanupError> {
-    use hbc_rs::platform::lifecycle::{ExitCleanupStep, run_handoff_cleanup};
-    use hbc_rs::platform::{input, usb_startup};
+    use hbc_rs::platform::lifecycle::ExitCleanupStep;
+    use hbc_rs::platform::{input, usb_startup, wiiload};
     if hbc_rs::platform::network_scan::in_progress() {
         return Err(HandoffCleanupError::NetworkScanPending);
     }
@@ -2720,7 +2784,9 @@ fn prepare_services_for_handoff(
         ogc_system::report(format_args!("HBC: {handoff:?} cleanup: USB input\n"));
         input::stop_usb_keyboard_for_handoff().map_err(HandoffCleanupError::Keyboard)?;
     }
-    let result = run_handoff_cleanup(handoff, |step| {
+    let receiver_active =
+        wiiload::indicator_state().network_active && wiiload::assigned_ip().is_some();
+    let cleanup = |step| {
         ogc_system::report(format_args!("HBC: {handoff:?} cleanup: {step:?}\n"));
         match step {
             ExitCleanupStep::Storage => startup
@@ -2744,8 +2810,20 @@ fn prepare_services_for_handoff(
                 HandoffCleanupError::Controllers(error)
             }),
         }
+    };
+    let result = cleanup_with_receiver_resume(handoff, receiver_active, cleanup, || {
+        if wiiload::status() != hbc_rs::wiiload::ReceiverStatus::Stopped {
+            return Err(wiiload::ReceiverError::AlreadyStarted);
+        }
+        if !wiiload::automatic_restart_ready() {
+            return Err(wiiload::ReceiverError::RestartCleanupPending);
+        }
+        wiiload::start()
     })
-    .map_err(|(_, error)| error);
+    .map_err(|(error, restart)| match restart {
+        Some(restart) => HandoffCleanupError::ReceiverRecovery(format!("{error}"), restart),
+        None => error,
+    });
     if result.is_err() && usb_startup::usb_allowed() {
         input::resume_usb_keyboard_after_handoff_failure();
     }
