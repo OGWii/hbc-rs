@@ -103,16 +103,21 @@ fn refuse_unjoined_worker<T>(
     *queued = None;
     *exit = None;
     runtime.finish_executable_loading();
+    runtime.show_notice_with_kind(
+        &worker_refusal_message(worker, code),
+        hbc_rs::app::NoticeKind::Error,
+    );
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+fn worker_refusal_message(worker: &str, code: Option<i32>) -> alloc::string::String {
     let reason = match code {
         Some(code) => alloc::format!("LWP {code}"),
         None => alloc::string::String::from("missing worker handle"),
     };
-    runtime.show_notice_with_kind(
-        &alloc::format!(
-            "Could not release the {worker} ({reason}). Launch and exit stopped. Restart the Wii manually."
-        ),
-        hbc_rs::app::NoticeKind::Error,
-    );
+    alloc::format!(
+        "Could not release the {worker} ({reason}). Launch and exit stopped. Restart the Wii manually."
+    )
 }
 
 #[cfg(target_arch = "powerpc")]
@@ -949,7 +954,13 @@ fn run_hbc(
             }
         }
         if let Some(result) = scan_job.as_mut().and_then(|(job, _)| job.poll()) {
-            scan_job = None;
+            // Only a clean join releases the network owner. On failure keep
+            // the handle pinned, without a later slow-work notice or retry.
+            if result.is_ok() {
+                scan_job = None;
+            } else if let Some((_, slow_after)) = scan_job.as_mut() {
+                *slow_after = None;
+            }
             network_scan_receiver_recovery_pending =
                 publish_network_scan_result(&mut startup, result);
         } else if let Some((_, slow_after)) = scan_job.as_mut()
@@ -964,6 +975,14 @@ fn run_hbc(
             ogc_system::report(format_args!(
                 "HBC_UI_EVENT v=1 name=network_scan_wait state=worker_pending\n"
             ));
+        }
+        let held_scan = scan_job.as_ref().and_then(|(job, _)| job.held_worker());
+        if let Some((name, code)) = held_scan
+            && (deferred_exit.is_some() || queued_executable.is_some())
+        {
+            refuse_unjoined_worker(
+                name, code, startup.runtime_mut(), &mut queued_executable, &mut deferred_exit,
+            );
         }
         let no_network_work = !network_owner.busy(
             restart_check.is_some() || scan_job.is_some() || network_save.is_some(),
@@ -2004,7 +2023,8 @@ fn run_hbc(
                 "HBC_UI_EVENT v=1 name=browser_page_presented start={page_after_input} columns={columns_after_input}\n"
             ));
         }
-        if scan_job.is_some() && !scan_frame_reported {
+        let scan_running = scan_job.is_some() && held_scan.is_none();
+        if scan_running && !scan_frame_reported {
             scan_frame_reported = true;
             ogc_system::report(format_args!(
                 "HBC_UI_EVENT v=1 name=network_scan_frame state=waiting\n"
@@ -2019,7 +2039,7 @@ fn run_hbc(
             || startup.device_probe_pending()
             || startup.icon_load_pending()
             || startup.executable_load_pending()
-            || scan_job.is_some()
+            || scan_running
             || receiver_status == hbc_rs::platform::wiiload::ReceiverStatus::Starting
         {
             ogc_lwp::sys::sleep_ticks((ogc_lwp::sys::TICKS_PER_SECOND / 1_000).max(1));
@@ -2054,10 +2074,17 @@ fn run_hbc(
                 if action == hbc_rs::app::Action::ScanNetworks {
                     ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=network_scan_busy\n"));
                 }
-                startup.runtime_mut().show_network_wait(
-                    action,
-                    "Wait for the current network scan to finish.",
-                );
+                if let Some((name, code)) = held_scan {
+                    startup.runtime_mut().show_notice_with_kind(
+                        &worker_refusal_message(name, code),
+                        hbc_rs::app::NoticeKind::Error,
+                    );
+                } else {
+                    startup.runtime_mut().show_network_wait(
+                        action,
+                        "Wait for the current network scan to finish.",
+                    );
+                }
                 continue;
             }
 
@@ -2543,9 +2570,7 @@ fn publish_network_scan_result(
             return false;
         }
         Err(error) => {
-            let ui = show_error(
-                "Could not release the network scan worker. Restart the Wii before scanning again.",
-            );
+            let ui = show_error(&worker_refusal_message("network scan worker", Some(error)));
             ogc_system::report(format_args!(
                 "HBC: could not join wireless scan worker: {error} ui={ui}\n"
             ));

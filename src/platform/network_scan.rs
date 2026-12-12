@@ -10,6 +10,7 @@ use core::{
 };
 use ogc_lwp::ThreadHandle;
 
+use super::worker_slot::{JoinFailure, WorkerSlot};
 use super::{network_restart, wiiload};
 
 const SCAN_BUFFER_SIZE: usize = 16 * 1024;
@@ -29,7 +30,7 @@ static STATE: AtomicU8 = AtomicU8::new(IDLE);
 static mut STACK: Stack = Stack([0; STACK_SIZE]);
 static mut RESULT: MaybeUninit<ScanResult> = MaybeUninit::uninit();
 
-pub struct ScanJob(Option<ThreadHandle>);
+pub struct ScanJob(WorkerSlot<ThreadHandle>);
 
 pub fn in_progress() -> bool {
     STATE.load(Ordering::Acquire) != IDLE
@@ -53,7 +54,7 @@ impl ScanJob {
                 45,
             )
         } {
-            Ok(thread) => Ok(Self(Some(thread))),
+            Ok(thread) => Ok(Self(WorkerSlot::new(Some(thread)))),
             Err(_) => {
                 STATE.store(IDLE, Ordering::Release);
                 Err("Could not start the network scan.")
@@ -67,12 +68,20 @@ impl ScanJob {
         if STATE.load(Ordering::Acquire) != READY {
             return None;
         }
-        Some(self.0.take()?.join().map(|_| {
-            // SAFETY: Our worker is the sole producer, joined after publication.
-            let result = unsafe { addr_of_mut!(RESULT).read().assume_init() };
-            STATE.store(IDLE, Ordering::Release);
-            result
-        }))
+        match self.0.join_ready(|thread| thread.join().map(|_| ())) {
+            Ok(true) => {}
+            Err(JoinFailure::Failed(code)) => return Some(Err(code)),
+            // A missing handle has no LWP status. Keep the owner held.
+            Err(JoinFailure::MissingWorker) | Ok(false) => return None,
+        }
+        // SAFETY: Our worker is the sole producer, joined after publication.
+        let result = unsafe { addr_of_mut!(RESULT).read().assume_init() };
+        STATE.store(IDLE, Ordering::Release);
+        Some(Ok(result))
+    }
+
+    pub fn held_worker(&self) -> Option<(&'static str, Option<i32>)> {
+        self.0.held("network scan worker")
     }
 }
 
