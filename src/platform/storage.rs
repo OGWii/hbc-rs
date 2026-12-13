@@ -22,7 +22,20 @@ impl StoragePresence {
     }
 }
 
-/// An empty successful enumeration proves absence. A probe failure does not.
+/// Some IOS hosts report no matching USB interface as raw -6.
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) fn usb_empty_enumeration(enumerate: bool, result: i32, candidates: u32) -> bool {
+    enumerate && candidates == 0 && matches!(result, 0 | -6)
+}
+
+/// An automatic full scan with an old USB volume follows a cached offline
+/// mount. An explicit device switch and a cold scan are not removals.
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) fn usb_removed_during_scan(previous: Option<Volume>, requested: Option<Volume>) -> bool {
+    requested.is_none() && matches!(previous, Some(Volume::Usb | Volume::Usb2))
+}
+
+/// An empty enumeration for an unavailable drive is not a mount failure.
 #[cfg(any(test, target_arch = "powerpc"))]
 fn usb_mount_is_absent<E: PartialEq>(
     error: E,
@@ -412,6 +425,24 @@ mod device_selection_tests {
         );
         assert_eq!(devfile_inserted_mask(sd, usb, 0, active), sd | usb);
         assert_eq!(devfile_inserted_mask(0, 0, sd, active), sd);
+    }
+
+    #[test]
+    fn usb_empty_enumeration_including_no_device_is_not_an_error() {
+        assert!(super::usb_empty_enumeration(true, 0, 0));
+        assert!(super::usb_empty_enumeration(true, -6, 0));
+        assert!(!super::usb_empty_enumeration(true, -5, 0));
+        assert!(!super::usb_empty_enumeration(false, -6, 0));
+        assert!(!super::usb_empty_enumeration(true, -6, 1));
+    }
+
+    #[test]
+    fn usb_removal_notice_requires_an_automatic_scan_of_an_active_usb_mount() {
+        assert!(super::usb_removed_during_scan(Some(Volume::Usb), None));
+        assert!(super::usb_removed_during_scan(Some(Volume::Usb2), None));
+        assert!(!super::usb_removed_during_scan(None, None));
+        assert!(!super::usb_removed_during_scan(Some(Volume::Sd), None));
+        assert!(!super::usb_removed_during_scan(Some(Volume::Usb), Some(Volume::Sd)));
     }
 
     #[test]
@@ -899,7 +930,11 @@ impl FatStorage {
                 if usb_mount_is_absent(
                     error,
                     ogc_fat::FatError::DeviceUnavailable,
-                    probe.stage == ogc_usbstorage_sys::ProbeStage::Enumerate && probe.result == 0,
+                    usb_empty_enumeration(
+                        probe.stage == ogc_usbstorage_sys::ProbeStage::Enumerate,
+                        probe.result,
+                        probe.candidates,
+                    ),
                     probe.candidates,
                 ) {
                     StorageError::Fat(error)
