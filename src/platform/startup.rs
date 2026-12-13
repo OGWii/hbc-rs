@@ -55,6 +55,7 @@ const STORAGE_STAGE_MOUNT_USB: u8 = 3;
 const STORAGE_STAGE_MOUNT_CARDA: u8 = 4;
 const STORAGE_STAGE_MOUNT_CARDB: u8 = 5;
 const STORAGE_STAGE_MOUNT_USB2: u8 = 9;
+const STORAGE_STAGE_LOAD_ICONS: u8 = 10;
 const STORAGE_STAGE_RECOVER: u8 = 6;
 const STORAGE_STAGE_SCAN_APPS: u8 = 7;
 const STORAGE_STAGE_FINISH: u8 = 8;
@@ -75,6 +76,7 @@ struct StorageScanResult {
     volume: Option<Volume>,
     storage: Option<FatStorage>,
     catalog: CatalogScan,
+    icons: IconCache<crate::png::GxRgba8Texture>,
     app_badges: Badges,
     scan_error: Option<crate::catalog::ScanError<StorageError>>,
     mount_errors: [(Volume, Option<StorageError>); super::storage::DEVICE_COUNT],
@@ -274,6 +276,7 @@ struct StorageScanStack<const SIZE: usize = STORAGE_SCAN_STACK_SIZE>([u8; SIZE])
 
 static STORAGE_SCAN_STATE: AtomicU8 = AtomicU8::new(STORAGE_SCAN_IDLE);
 static STORAGE_SCAN_PREFERENCE: AtomicI32 = AtomicI32::new(0);
+static STORAGE_SCAN_SORT: AtomicI32 = AtomicI32::new(0);
 static STORAGE_SCAN_LOAD_MII_AVATAR: AtomicBool = AtomicBool::new(false);
 static STORAGE_SCAN_APP_BADGES: AtomicBool = AtomicBool::new(false);
 static STORAGE_SCAN_SHUTDOWN_OLD: AtomicBool = AtomicBool::new(false);
@@ -686,7 +689,13 @@ fn probe_one_device(volume: Volume) -> Result<bool, StorageError> {
     .map_err(StorageError::Fat)?;
     if matches!(volume, Volume::Usb | Volume::Usb2) && !present {
         let probe = ogc_usbstorage_sys::probe_status();
-        if super::storage::usb_presence_has_failure(present, probe.result) {
+        if super::storage::usb_presence_has_failure(present, probe.result)
+            && !super::storage::usb_empty_enumeration(
+                probe.stage == ogc_usbstorage_sys::ProbeStage::Enumerate,
+                probe.result,
+                probe.candidates,
+            )
+        {
             return Err(StorageError::UsbMount {
                 error: ogc_fat::FatError::DeviceUnavailable,
                 probe,
@@ -736,6 +745,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
             Ok(catalog) => (catalog, None),
             Err(error) => (CatalogScan::default(), Some(error)),
         };
+        let icons = preload_scan_icons(Some(&storage), &catalog);
         let result = StorageScanResult {
             catalog_only: true,
             miis: None,
@@ -743,6 +753,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
             volume: Some(volume),
             storage: Some(storage),
             catalog,
+            icons,
             app_badges: badges,
             scan_error,
             mount_errors: device_scan_order(volume.settings_index()).map(|volume| (volume, None)),
@@ -768,6 +779,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
                 volume: None,
                 storage: None,
                 catalog: CatalogScan::default(),
+                icons: IconCache::default(),
                 app_badges: Badges::new(),
                 scan_error: None,
                 mount_errors: device_scan_order(0).map(|volume| (volume, None)),
@@ -781,6 +793,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
     let preference = STORAGE_SCAN_PREFERENCE.load(Ordering::Acquire);
     let mut scan =
         mount_preferred_volume(preference, STORAGE_SCAN_APP_BADGES.load(Ordering::Acquire));
+    let icons = preload_scan_icons(scan.storage.as_ref(), &scan.catalog);
     let native_mii = if scan.volume == Some(Volume::Sd) {
         read_native_mii(scan.storage.as_mut())
     } else {
@@ -816,6 +829,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
         volume: scan.volume,
         storage: scan.storage,
         catalog: scan.catalog,
+        icons,
         app_badges: scan.app_badges,
         scan_error: scan.scan_error,
         mount_errors: scan.mount_errors,
@@ -827,6 +841,33 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
     }
     STORAGE_SCAN_STATE.store(STORAGE_SCAN_READY, Ordering::Release);
     null_mut()
+}
+
+/// Like C HBC, prepare artwork on the scan worker before publishing the list.
+/// Retain the existing bounded cache for large catalogs; later pages load on demand.
+fn preload_scan_icons(
+    storage: Option<&FatStorage>,
+    catalog: &CatalogScan,
+) -> IconCache<crate::png::GxRgba8Texture> {
+    use crate::catalog::{CatalogView, Filter, SortOrder};
+    let Some(storage) = storage else {
+        return IconCache::default();
+    };
+    STORAGE_SCAN_STAGE.store(STORAGE_STAGE_LOAD_ICONS, Ordering::Release);
+    let sort = match STORAGE_SCAN_SORT.load(Ordering::Acquire) {
+        1 => SortOrder::ReleaseDate,
+        2 => SortOrder::Custom,
+        _ => SortOrder::Name,
+    };
+    let visible = CatalogView::from(&catalog.entries).visible(Filter::All, sort);
+    let indices = visible
+        .page(0, visible.len())
+        .filter_map(|(index, app)| app.has_icon.then_some(index));
+    IconCache::preload(indices, |index| {
+        let directory = &catalog.entries[index].directory;
+        let path = storage.full_path(&format!("apps/{directory}/icon.png")).ok()?;
+        read_icon(&path, || false, false)
+    })
 }
 
 fn read_mii_entries() -> Result<Vec<crate::mii_picker::MiiEntry>, MiiLoadStatus> {
@@ -1099,7 +1140,7 @@ unsafe extern "C" fn icon_load_entry(_argument: *mut c_void) -> *mut c_void {
         index,
         generation,
     } = unsafe { addr_of_mut!(ICON_REQUEST).read().assume_init_read() };
-    let texture = read_icon(&path);
+    let texture = read_icon(&path, || ICON_CANCEL.load(Ordering::Acquire), true);
     unsafe {
         addr_of_mut!(ICON_RESULT).write(MaybeUninit::new(IconResult {
             index,
@@ -1111,9 +1152,12 @@ unsafe extern "C" fn icon_load_entry(_argument: *mut c_void) -> *mut c_void {
     null_mut()
 }
 
-fn read_icon(path: &core::ffi::CStr) -> Option<crate::png::GxRgba8Texture> {
+fn read_icon(
+    path: &core::ffi::CStr,
+    canceled: impl Fn() -> bool + Copy,
+    _validate_cancel: bool,
+) -> Option<crate::png::GxRgba8Texture> {
     use crate::loader::read_window::read_all;
-    let canceled = || ICON_CANCEL.load(Ordering::Acquire);
     if canceled() {
         return None;
     }
@@ -1121,7 +1165,7 @@ fn read_icon(path: &core::ffi::CStr) -> Option<crate::png::GxRgba8Texture> {
     #[cfg(feature = "launch-icon-cancel-validation")]
     {
         static HOLD_ONCE: AtomicBool = AtomicBool::new(false);
-        if !HOLD_ONCE.swap(true, Ordering::AcqRel) {
+        if _validate_cancel && !HOLD_ONCE.swap(true, Ordering::AcqRel) {
             ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=icon_cancel_probe worker=held\n"));
             let start = ogc_lwp::sys::now_ticks();
             while !ICON_CANCEL.load(Ordering::Acquire)
@@ -1451,7 +1495,7 @@ impl WiiStartup {
         self.storage = Some(storage);
         match result {
             Ok((outcome, resource)) => {
-                video.install_native_mii(Some(resource));
+                self.install_mii_faces(video, Some(resource));
                 Ok(match outcome {
                     Outcome::Saved => "Saved and loaded the Mii faces.",
                     Outcome::AlreadyPresent => "Mii faces already saved. Loaded them.",
@@ -1474,7 +1518,8 @@ impl WiiStartup {
     }
 
     pub fn apply_native_mii(&mut self, video: &super::video::VideoSystem) {
-        video.install_native_mii(self.native_mii.take());
+        let resource = self.native_mii.take();
+        self.install_mii_faces(video, resource);
         // Asset-indexed moves are valid only for the bank they came from.
         // Stop a clip and refresh the menu if SD is rescanned mid-session.
         if self.runtime.controller().screen == crate::app::Screen::MiiPlayground {
@@ -1485,6 +1530,15 @@ impl WiiStartup {
                 .map_or_else(alloc::vec::Vec::new, |avatar| video.mii_moves(&avatar.raw));
             self.runtime.replace_mii_moves(clips);
         }
+    }
+
+    fn install_mii_faces(
+        &mut self,
+        video: &super::video::VideoSystem,
+        resource: Option<crate::mii_native::Resource>,
+    ) {
+        video.install_native_mii(resource);
+        self.runtime.set_mii_faces_loaded(video.native_mii_available());
     }
 
     /// Snapshot the selected avatar's SD animation menu at playground entry.
@@ -1634,6 +1688,7 @@ impl WiiStartup {
             STORAGE_STAGE_RECOVER => "Checking app install state...",
             STORAGE_STAGE_SCAN_APPS => "Scanning apps...",
             STORAGE_STAGE_FINISH => "Finishing storage scan...",
+            STORAGE_STAGE_LOAD_ICONS => "Loading app icons...",
             _ => "Scanning storage...",
         }
     }
@@ -1675,6 +1730,7 @@ impl WiiStartup {
         };
         unsafe { addr_of_mut!(STORAGE_SCAN_MOUNTED).write(MaybeUninit::new(mounted)) };
         STORAGE_SCAN_PREFERENCE.store(preference, Ordering::Release);
+        STORAGE_SCAN_SORT.store(self.runtime.settings().current().sort_order, Ordering::Release);
         STORAGE_SCAN_APP_BADGES.store(
             self.runtime.controller().app_badges_enabled(),
             Ordering::Release,
@@ -1754,7 +1810,7 @@ impl WiiStartup {
             } else {
                 self.runtime.apply_catalog_scan(result.catalog);
                 self.runtime.replace_app_badges(result.app_badges);
-                self.invalidate_icons();
+                self.replace_icons(result.icons);
                 ogc_system::report(format_args!(
                     "HBC_UI_EVENT v=1 name=catalog_refresh apps={}\n",
                     self.runtime.catalog().len()
@@ -1763,6 +1819,7 @@ impl WiiStartup {
             // No mount or Mii resource change needs applying to the video.
             return false;
         }
+        let removed_usb = super::storage::usb_removed_during_scan(self.volume, requested_volume);
         self.volume = result.volume;
         self.storage = result.storage;
         self.runtime
@@ -1784,7 +1841,7 @@ impl WiiStartup {
             self.volume,
             self.runtime.catalog().len(),
         ));
-        self.invalidate_icons();
+        self.replace_icons(result.icons);
 
         #[cfg(feature = "exfat-sd-geometry-trace")]
         if let Some(notice) = self.storage.as_ref().and_then(FatStorage::geometry_notice) {
@@ -1798,6 +1855,7 @@ impl WiiStartup {
                 ogc_system::report(format_args!("HBC: {volume:?} mount failed: {error:?}\n"));
             }
         }
+        let storage_was_removed = self.storage_presence.report_missing(self.volume.is_some());
         if let Some(error) = result.shutdown_error {
             self.runtime.show_notice(&alloc::format!(
                 "Could not stop the previous storage mount ({error:?}). No new device was mounted."
@@ -1810,6 +1868,9 @@ impl WiiStartup {
             self.runtime.show_notice(&alloc::format!(
                 "Could not recover app storage state ({error:?})."
             ));
+        } else if removed_usb {
+            self.storage_failure_notice.report(None);
+            self.runtime.show_notice_with_kind("USB removed.", crate::app::NoticeKind::Information);
         } else if self.volume.is_none() {
             if let Some((volume, error)) = result.mount_errors.iter().find_map(|(volume, error)| {
                 error
@@ -1832,7 +1893,7 @@ impl WiiStartup {
                 }
             } else {
                 self.storage_failure_notice.report(None);
-                if self.storage_presence.report_missing(false) {
+                if storage_was_removed {
                     self.runtime
                         .show_notice("Storage was removed. Connect an SD or USB device.");
                 }
@@ -1843,7 +1904,6 @@ impl WiiStartup {
         }
         if self.volume.is_some() {
             self.storage_failure_notice.report(None);
-            self.storage_presence.report_missing(true);
         }
         true
     }
@@ -1909,25 +1969,18 @@ impl WiiStartup {
         Ok(true)
     }
 
-    /// Keep reporting every failure to the caller. Only deduplicate the dialog.
+    /// Leave passive USB failures in the log. Deduplicate other dialogs.
     pub fn show_device_probe_error(&mut self, failure: StartupError) {
-        if let StartupError::DeviceProbe { volume, error } = failure
-            && !self.device_probe_notice.report(Some((volume, error)))
-        {
-            return;
+        if let StartupError::DeviceProbe { volume, error } = failure {
+            if matches!(volume, Volume::Usb | Volume::Usb2)
+                || !self.device_probe_notice.report(Some((volume, error)))
+            {
+                return;
+            }
         }
-        let message = match failure {
-            StartupError::DeviceProbe {
-                error: StorageError::UsbMount { probe, .. },
-                ..
-            } => format!(
-                "USB storage check failed at {:?}. Error: {}. Devices found: {}.",
-                probe.stage, probe.result, probe.candidates
-            ),
-            _ => String::from("Could not refresh storage devices."),
-        };
+        let message = "Could not refresh storage devices.";
         self.runtime
-            .show_notice_with_kind(&message, crate::app::NoticeKind::Error);
+            .show_notice_with_kind(message, crate::app::NoticeKind::Error);
     }
 
     /// A missing code denotes a READY result with no matching owner handle.
@@ -1954,6 +2007,11 @@ impl WiiStartup {
 
     pub fn theme_textures(&self) -> &super::theme::ThemeTextures {
         &self.theme_textures
+    }
+
+    fn replace_icons(&mut self, icons: IconCache<crate::png::GxRgba8Texture>) {
+        self.icons = icons;
+        self.icon_generation = self.icon_generation.wrapping_add(1);
     }
 
     fn invalidate_icons(&mut self) {

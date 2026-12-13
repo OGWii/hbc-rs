@@ -1032,7 +1032,23 @@ pub fn stop_for_handoff() -> Result<(), ReceiverError> {
 }
 
 pub fn stop_for_system_exit() -> Result<(), ReceiverError> {
-    stop_for_bounded_handoff(false)
+    match stop_for_bounded_handoff(false) {
+        // Cleanup here comes only from finish_reaped_stop: the worker joined
+        // and the initializer cannot still own IOS. Only a successful full
+        // deinit proves the stack is released; a negative status alone does
+        // not. Keep the close error visible but allow the terminal exit.
+        // Never relax the corresponding application handoff.
+        Err(ReceiverError::Cleanup(error))
+            if SHARED.stack_released.load(Ordering::Acquire)
+                && !network::init_in_flight() =>
+        {
+            ogc_system::report(format_args!(
+                "HBC_UI_EVENT v=1 name=system_exit_network_cleanup_warning error={error} worker=reaped stack=offline\n"
+            ));
+            Ok(())
+        }
+        result => result,
+    }
 }
 
 fn stop_for_bounded_handoff(application: bool) -> Result<(), ReceiverError> {
@@ -1237,31 +1253,31 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
                 }
             }
         }
-        if has_pending_payload(shared) {
-            sleep_poll();
-            continue;
-        }
-        match gecko.poll(shared) {
-            GeckoPoll::Complete(payload) => {
-                let _guard = shared.lock_payload();
-                let slot = unsafe { &mut *shared.payload.get() };
-                if slot.is_none() {
-                    *slot = Some(ReceivedUpload {
-                        payload: payload.into(),
-                        metadata: None,
-                    });
-                    shared.set_status(ReceiverStatus::PayloadReady);
+        // Keep polling TCP for status and controller input while the browser
+        // owns a queued payload. Do not start a second USB Gecko transfer.
+        if !has_pending_payload(shared) {
+            match gecko.poll(shared) {
+                GeckoPoll::Complete(payload) => {
+                    let _guard = shared.lock_payload();
+                    let slot = unsafe { &mut *shared.payload.get() };
+                    if slot.is_none() {
+                        *slot = Some(ReceivedUpload {
+                            payload: payload.into(),
+                            metadata: None,
+                        });
+                        shared.set_status(ReceiverStatus::PayloadReady);
+                        continue;
+                    }
+                }
+                GeckoPoll::Invalid => shared.set_status(ReceiverStatus::InvalidUpload),
+                GeckoPoll::Memory => shared.set_status(ReceiverStatus::MemoryError),
+                GeckoPoll::Pending => {
+                    shared.set_status(ReceiverStatus::Receiving);
+                    sleep_poll();
                     continue;
                 }
+                GeckoPoll::Idle => {}
             }
-            GeckoPoll::Invalid => shared.set_status(ReceiverStatus::InvalidUpload),
-            GeckoPoll::Memory => shared.set_status(ReceiverStatus::MemoryError),
-            GeckoPoll::Pending => {
-                shared.set_status(ReceiverStatus::Receiving);
-                sleep_poll();
-                continue;
-            }
-            GeckoPoll::Idle => {}
         }
         let mut peer = SockaddrIn::default();
         let client = network::accept_addr(listener, &mut peer);
@@ -1321,10 +1337,14 @@ fn worker_main(shared: &Shared) -> ReceiverStatus {
                     shared.set_status(ReceiverStatus::PayloadReady);
                 }
             }
-            Err(ReceiveError::Memory) => shared.set_status(ReceiverStatus::MemoryError),
-            Err(ReceiveError::Invalid | ReceiveError::Uncompress) => {
+            Err(ReceiveError::Memory) if !has_pending_payload(shared) => {
+                shared.set_status(ReceiverStatus::MemoryError);
+            }
+            Err(ReceiveError::Invalid | ReceiveError::Uncompress) if !has_pending_payload(shared) => {
                 shared.set_status(ReceiverStatus::InvalidUpload);
             }
+            // Reject a second upload without disturbing the first payload.
+            Err(ReceiveError::Busy | ReceiveError::Invalid | ReceiveError::Memory | ReceiveError::Uncompress) => {}
             Err(ReceiveError::Stopped) => break,
         }
         if !shared.is_stopped() && !has_pending_payload(shared) {
@@ -1718,6 +1738,7 @@ fn initialize_network(shared: &Shared) -> StartupNetwork {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ReceiveError {
+    Busy,
     Invalid,
     Uncompress,
     Memory,
@@ -1995,6 +2016,10 @@ fn receive_client(
         return Ok(None);
     }
     if &header_bytes[..4] == b"HBCA" {
+        if has_pending_payload(shared) {
+            return write_response(shared, client, &devnet_status_reply(-16), started_at)
+                .map(|()| None);
+        }
         let name_len = usize::from(u16::from_be_bytes([header_bytes[4], header_bytes[5]]));
         let flags = u16::from_be_bytes([header_bytes[6], header_bytes[7]]);
         if name_len > crate::wiiload::REBORN_UPLOAD_NAME_CAPACITY || (name_len == 0 && flags == 0) {
@@ -2082,13 +2107,17 @@ fn receive_client(
         return Ok(None);
     }
     let header = WiiloadHeader::decode(&header_bytes).map_err(|_| ReceiveError::Invalid)?;
+    if has_pending_payload(shared) {
+        ogc_system::report(format_args!("HBC: Wiiload upload refused: a payload is already queued\n"));
+        return Err(ReceiveError::Busy);
+    }
     let result = receive_upload(shared, client, header, started_at);
     if let Err(error) = result {
         let (code, text) = match error {
             ReceiveError::Invalid => ("receive", "Error while receiving the application"),
             ReceiveError::Uncompress => ("uncompress", "Error uncompressing the received data"),
             ReceiveError::Memory => ("out_of_memory", "Not enough memory"),
-            ReceiveError::Stopped => return Err(error),
+            ReceiveError::Stopped | ReceiveError::Busy => return Err(error),
         };
         shared.take_upload_metadata(remote_now_ms());
         shared.record_upload_result("error", Some(code), text);
@@ -2551,6 +2580,7 @@ fn write_devfile_file(file: &mut ogc_fat::FatFile, mut bytes: &[u8]) -> Result<(
 fn receive_devfile_errno(error: ReceiveError) -> i32 {
     match error {
         ReceiveError::Stopped => -crate::devfile::errno::EINTR,
+        ReceiveError::Busy => -16,
         ReceiveError::Memory => -crate::devfile::errno::ENOMEM,
         ReceiveError::Invalid | ReceiveError::Uncompress => -crate::devfile::errno::EIO,
     }

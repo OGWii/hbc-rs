@@ -227,9 +227,15 @@ impl AppRuntime {
         self.controller.replace_app_badges(badges);
     }
 
+    #[cfg(any(target_arch = "powerpc", test))]
+    pub(crate) fn set_mii_faces_loaded(&mut self, loaded: bool) {
+        self.controller.set_mii_faces_loaded(loaded);
+    }
+
     #[cfg(test)]
     pub(crate) fn show_mii_picker(&mut self, entries: Vec<crate::mii_picker::MiiEntry>) {
         self.seed_mii_avatar(entries);
+        self.set_mii_faces_loaded(true);
         assert!(self.show_cached_mii_picker().is_some());
     }
 

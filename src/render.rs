@@ -1873,25 +1873,23 @@ pub fn browser_frame_with_language<'a>(
     logical_width: u16,
     language: crate::localization::Language,
 ) -> Frame {
-    browser_frame_with_storage_scan(
+    browser_frame_with_mii_resources(
         controller,
         catalog,
         theme,
         logical_width,
         language,
-        false,
         true,
     )
 }
 
-/// Build the same scene for drawing and hit testing while the browser scans storage.
-pub fn browser_frame_with_storage_scan<'a>(
+/// Build one scene for drawing and hit testing with the available native Mii resources.
+pub fn browser_frame_with_mii_resources<'a>(
     controller: &AppController,
     catalog: impl Into<CatalogView<'a>>,
     theme: Option<&ThemeMetadata>,
     logical_width: u16,
     language: crate::localization::Language,
-    storage_scan_pending: bool,
     native_mii_available: bool,
 ) -> Frame {
     let tr = |source| language.text(source);
@@ -2018,7 +2016,7 @@ pub fn browser_frame_with_storage_scan<'a>(
                     );
                 }
             }
-            if controller.screen == Screen::Browser {
+            if controller.screen == Screen::Browser && controller.can_choose_mii() {
                 let target = PointerTarget::OpenMiiPicker;
                 let avatar_bounds = browser_avatar_bounds(start_x, logical_width);
                 if native_mii_available
@@ -2032,18 +2030,18 @@ pub fn browser_frame_with_storage_scan<'a>(
                         target,
                         browser_avatar_hit_bounds(bounds, navigation.has_previous(), logical_width),
                     );
-                } else if !storage_scan_pending {
-                    frame.limit_button_fonts(20);
-                    let bounds = frame.compact_button(
-                        468.0,
-                        390.0,
-                        112.0,
-                        controller.pointer_target() == Some(target),
-                        tr("Miis (B)"),
-                        text_color,
-                    );
-                    frame.hit_target(target, bounds);
                 }
+                const MII_BUTTON_WIDTH: f32 = 280.0;
+                frame.limit_button_fonts(20);
+                let bounds = frame.compact_button(
+                    (f32::from(LOGICAL_WIDTH) - MII_BUTTON_WIDTH) / 2.0,
+                    390.0,
+                    MII_BUTTON_WIDTH,
+                    controller.pointer_target() == Some(target),
+                    tr("Change Displayed Mii (B)"),
+                    text_color,
+                );
+                frame.hit_target(target, bounds);
             }
         }
         Screen::MiiPlayground => draw_mii_playground(
@@ -2769,30 +2767,18 @@ pub fn browser_frame_with_storage_scan<'a>(
     }
     if controller.screen == Screen::Notice {
         frame.fill(rect(0, 0, 640, 480), MODAL_SHADE);
-        let dialog_bounds = if controller.screen == Screen::NetworkSettings {
-            rect(40, 24, 560, 432)
-        } else if controller.screen == Screen::NetworkKeyboard {
-            let extra = f32::from(logical_width - LOGICAL_WIDTH);
-            rect(24.0 - extra / 2.0, 28.0, 592.0 + extra, 388.0)
-        } else {
-            rect(60, 44, 520, 360)
-        };
-        frame.theme_art(dialog_bounds, ThemeArt::Dialog, false);
-        frame.set_text_style(theme_text_style(theme, "dlgtitle", text_color));
+        frame.theme_art(rect(60, 44, 520, 360), ThemeArt::Dialog, false);
+        frame.set_text_style(notice_text_style(theme, "dlgtitle", text_color, 30));
         let (title, icon) = notice_presentation(controller.notice_kind());
-        let title = tr(title);
         frame.theme_art(rect(188, 68, 32, 32), ThemeArt::DialogIcon(icon), false);
-        let title_width = title.chars().count() as f32 * 6.0 * frame.text_scale;
-        frame.text(
-            (320.0 - title_width / 2.0).max(92.0),
-            76.0,
-            title,
-            1.0,
-            text_color,
-            52,
-        );
+        let title_index = frame.text_runs.len();
+        frame.text(352.0, 84.0, tr(title), 1.0, text_color, 28);
+        if let Some(run) = frame.text_runs.get_mut(title_index) {
+            run.center_align = true;
+            run.center_cap_height = true;
+        }
         if let Some(message) = controller.notice() {
-            frame.set_text_style(theme_text_style(theme, "memo", text_color));
+            frame.set_text_style(notice_text_style(theme, "memo", text_color, 26));
             frame.text_wrapped_scrolled(
                 (92.0, 120.0),
                 language.text(message),
@@ -2844,6 +2830,22 @@ fn network_keyboard_value(controller: &AppController) -> String {
             .unwrap_or("(invalid text)")
             .into()
     }
+}
+
+// Use the same faces/colors as the rest of the theme, with a readable
+// size floor for notices. The measured memo keeps the viewport fixed and
+// scrolls long text instead of shrinking it or covering OK.
+fn notice_text_style(
+    theme: Option<&ThemeMetadata>,
+    target: &str,
+    fallback: Color,
+    minimum: u32,
+) -> TextStyle {
+    let mut style = theme_text_style(theme, target, fallback);
+    let size = style.size.unwrap_or(minimum).clamp(minimum, 32);
+    style.size = Some(size);
+    style.scale = size as f32 / 7.0;
+    style
 }
 
 fn notice_presentation(kind: NoticeKind) -> (&'static str, DialogIcon) {
@@ -3640,12 +3642,13 @@ mod tests {
             r#"<theme><font target="button,button_desel"><size>32</size></font></theme>"#,
         ).unwrap();
         for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
-            let mut c = AppController::new();
+            let mut c = controller_with_mii();
             for target in [None, Some(PointerTarget::OpenMiiPicker)] {
                 c.handle_pointer(target, false, &[]);
                 let frame = browser_frame_with_viewport(&c, &[], Some(&theme), width);
-                let hint = frame.text_runs.iter().find(|r| r.value.starts_with("Miis")).unwrap();
-                assert_eq!(hint.value, "Miis (B)");
+                let hint = frame.text_runs.iter().find(|r| r.value == "Change Displayed Mii (B)").unwrap();
+                assert!(hint.center_align);
+                assert_eq!(hint.x, f32::from(width) / 2.0);
                 assert_eq!(hint.size, 20);
                 assert_eq!(frame.hit_test(hint.x, hint.y), Some(PointerTarget::OpenMiiPicker));
             }
@@ -3678,29 +3681,44 @@ mod tests {
     }
 
     #[test]
-    fn browser_mii_fallback_is_visible_and_clickable_only_after_storage_scan() {
-        let controller = AppController::new();
-        let catalog = [app("one")];
+    fn browser_mii_button_and_shortcuts_require_selectable_miis() {
+        let catalog: Vec<_> = (0..20).map(|n| app(&format!("app{n}"))).collect();
         for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
-            for pending in [true, false] {
-                let frame = browser_frame_with_storage_scan(
-                    &controller,
-                    &catalog,
-                    None,
-                    width,
-                    crate::localization::Language::English,
-                    pending,
-                    true,
-                );
-                assert_eq!(
-                    frame.text_runs.iter().any(|run| run.value == "Miis (B)"),
-                    !pending,
-                );
-                let center_x = 524.0 + f32::from(width - LOGICAL_WIDTH) * 0.5;
-                assert_eq!(
-                    frame.hit_test(center_x, 404.0),
-                    (!pending).then_some(PointerTarget::OpenMiiPicker),
-                );
+            for native in [false, true] {
+                for populated in [false, true] {
+                    let mut controller = if populated {
+                        controller_with_mii()
+                    } else {
+                        AppController::new()
+                    };
+                    controller.set_mii_faces_loaded(native);
+                    let enabled = native && populated;
+                    let frame = browser_frame_with_mii_resources(
+                        &controller,
+                        &catalog,
+                        None,
+                        width,
+                        crate::localization::Language::English,
+                        native,
+                    );
+                    let label = "Change Displayed Mii (B)";
+                    assert!(!frame.text_runs.iter().any(|run| run.value == "Miis (B)"));
+                    assert_eq!(
+                        frame.text_runs.iter().filter(|run| run.value == label).count(),
+                        usize::from(enabled)
+                    );
+                    let target = PointerTarget::OpenMiiPicker;
+                    let center = f32::from(width) / 2.0;
+                    assert_eq!(frame.hit_test(center, 404.0), enabled.then_some(target));
+                    assert_eq!(frame.hit_test(center, 380.0), Some(PointerTarget::App(4)));
+                    let expected = if enabled {
+                        crate::app::Action::OpenMiiPicker
+                    } else {
+                        crate::app::Action::None
+                    };
+                    assert_eq!(controller.handle(crate::app::Input::Back, &catalog), expected);
+                    assert_eq!(controller.handle_pointer(Some(target), true, &catalog), expected);
+                }
             }
         }
     }
@@ -3716,28 +3734,32 @@ mod tests {
         let miis = crate::mii_picker::read_slots(&data).unwrap();
         let mut controller = AppController::new();
         controller.mii_picker = crate::mii_picker::Picker::new(miis, None);
+        controller.set_mii_faces_loaded(true);
         controller
     }
 
     #[test]
-    fn missing_mii_assets_leave_the_browser_avatar_area_blank() {
-        let controller = controller_with_mii();
+    fn missing_mii_assets_hide_the_browser_picker_and_disable_b() {
+        use crate::app::{Action, Input};
+        let mut controller = controller_with_mii();
+        controller.set_mii_faces_loaded(false);
         let catalog = [app("one")];
-        let frame = browser_frame_with_storage_scan(
+        let frame = browser_frame_with_mii_resources(
             &controller,
             &catalog,
             None,
             LOGICAL_WIDTH,
             crate::localization::Language::English,
             false,
-            false,
         );
         assert!(frame.native_mii.is_none());
         assert!(!frame.commands.contains(&FrameCommand::MiiPreview));
-        assert_eq!(frame.hit_test(68.0, 300.0), None);
+        assert!(frame.text_runs.iter().all(|run| run.value != "Change Displayed Mii (B)"));
+        assert_eq!(frame.hit_test(320.0, 404.0), None);
+        assert_eq!(controller.handle(Input::Back, &catalog), Action::None);
         assert_eq!(
-            frame.hit_test(524.0, 404.0),
-            Some(PointerTarget::OpenMiiPicker)
+            controller.handle_pointer(Some(PointerTarget::OpenMiiPicker), true, &catalog),
+            Action::None,
         );
     }
 
@@ -3745,13 +3767,12 @@ mod tests {
     fn missing_mii_assets_keep_picker_names_but_emit_no_mii_draw_commands() {
         let mut controller = controller_with_mii();
         controller.screen = Screen::MiiPicker;
-        let frame = browser_frame_with_storage_scan(
+        let frame = browser_frame_with_mii_resources(
             &controller,
             &[],
             None,
             LOGICAL_WIDTH,
             crate::localization::Language::English,
-            false,
             false,
         );
         assert!(frame.native_mii.is_none());
@@ -3779,21 +3800,7 @@ mod tests {
         ] {
             controller.set_browser_layout(crate::app::BrowserLayout { columns, rows: 5 }, &catalog);
             let frame = browser_frame_with_viewport(&controller, &catalog, None, width);
-            let during_scan = browser_frame_with_storage_scan(
-                &controller,
-                &catalog,
-                None,
-                width,
-                crate::localization::Language::English,
-                true,
-                true,
-            );
             let native = frame.native_mii.unwrap();
-            assert_eq!(during_scan.native_mii.unwrap().bounds, native.bounds);
-            assert_eq!(
-                during_scan.hit_test(center, 300.0),
-                Some(PointerTarget::OpenMiiPicker),
-            );
             assert_eq!(native.bounds.x + native.bounds.width * 0.5, center);
             assert_eq!((native.bounds.y, native.bounds.bottom()), (196.0, 404.0));
             assert!(native.style.yaw > 0.0 && native.style.yaw < 0.3);
@@ -4175,6 +4182,35 @@ mod tests {
             Err(crate::font::FontError::InvalidFont)
         );
         assert_eq!(frame, original);
+    }
+
+    #[test]
+    fn notices_use_large_fonts_and_keep_long_messages_above_ok() {
+        let face = crate::font::ThemeFontFace::parse(
+            String::from("droid.ttf"),
+            include_bytes!("../assets/droid.ttf").to_vec(),
+        ).unwrap();
+        for kind in [NoticeKind::Generic, NoticeKind::Information, NoticeKind::Warning, NoticeKind::Error] {
+            let mut controller = AppController::new();
+            controller.show_notice_with_kind("Read this from the sofa. ".repeat(50), kind);
+            for viewport in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+                let mut frame = browser_frame_with_viewport(&controller, &[], None, viewport);
+                let title = frame.text_runs.iter().find(|run| run.value == notice_presentation(kind).0).unwrap();
+                assert!(title.size >= 30);
+                let (max_scroll, line_height) = frame.resolve_memos(|run, spec| {
+                    face.layout_memo(&run.value, spec, run.size, run.scale)
+                }).unwrap().unwrap();
+                assert!(max_scroll > 0);
+                let rows: Vec<_> = frame.text_runs.iter().filter(|run| run.y >= 120.0 && run.y < 310.0 && run.value.contains("sofa")).collect();
+                assert!(!rows.is_empty());
+                for row in rows {
+                    assert!(row.size >= 26);
+                    assert!(row.y + f32::from(line_height) <= 304.0);
+                    assert_eq!(row.x, f32::from(viewport) / 2.0);
+                    assert!(face.measure_width(&row.value, row.size) <= 456.0);
+                }
+            }
+        }
     }
 
     #[test]

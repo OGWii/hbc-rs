@@ -1053,16 +1053,7 @@ fn run_hbc(
             );
             wiiload_cleanup_notice_shown = true;
         }
-        if receiver_status == hbc_rs::platform::wiiload::ReceiverStatus::Receiving
-            && held_worker.is_none()
-            && queued_executable.is_none()
-            && !startup.executable_load_pending()
-        {
-            let (completed, total) = hbc_rs::platform::wiiload::receive_progress();
-            startup
-                .runtime_mut()
-                .show_wiiload_receiving_at(hbc_rs::wiiload::progress_percent(completed, total));
-        } else {
+        if receiver_status != hbc_rs::platform::wiiload::ReceiverStatus::Receiving {
             startup.runtime_mut().finish_wiiload_receiving();
         }
         if let Some(completion) = startup.poll_received_zip_install() {
@@ -1144,161 +1135,6 @@ fn run_hbc(
             }
         }
 
-        if deferred_exit.is_none()
-            && queued_executable.is_none()
-            && !network_owner.busy(restart_check.is_some() || scan_job.is_some() || network_save.is_some())
-            && !dev_clock_sync::in_progress()
-            && !startup.storage_scan_pending()
-            && !startup.icon_load_pending()
-            && pending_zip.is_none()
-            && !startup.executable_load_pending()
-            && !startup.received_zip_install_pending()
-            && held_worker.is_none()
-            && startup.runtime().controller().can_present_upload()
-            && let Some(upload) = hbc_rs::platform::wiiload::take_payload()
-        {
-            let hbc_rs::platform::wiiload::ReceivedUpload { payload, metadata } = upload;
-            ogc_system::report(format_args!(
-                "HBC: received payload ready: {} bytes\n",
-                payload.data.as_slice().len()
-            ));
-            if payload.data.as_slice().starts_with(b"PK\x03\x04") {
-                match payload.data.try_into_vec() {
-                    Ok(bytes) => match hbc_rs::wiiload_zip::classify_received_zip(&bytes) {
-                    Ok(hbc_rs::wiiload_zip::WiiloadZipClassification::App {
-                        directory,
-                        extraction,
-                        ..
-                    }) => {
-                        if metadata.is_some_and(|metadata| {
-                            metadata.is_current(hbc_rs::platform::network_restart::now_ms())
-                                && metadata.install_without_asking()
-                        }) {
-                            installing_upload =
-                                start_wiiload_install(&mut startup, bytes, directory);
-                        } else {
-                            match startup.received_zip_destination_exists(&directory) {
-                                Ok(overwrite) => {
-                                    let language = hbc_rs::localization::Language::from_console(
-                                        ogc_conf::get_language(),
-                                        startup.runtime().theme(),
-                                    );
-                                    let confirmation = language.received_zip_confirmation(
-                                        &directory,
-                                        extraction.total_bytes(),
-                                        overwrite,
-                                    );
-                                    pending_zip = Some((bytes, directory));
-                                    startup
-                                        .runtime_mut()
-                                        .request_timed_wiiload_zip_confirmation(
-                                            hbc_rs::platform::network_restart::now_ms(),
-                                        );
-                                    startup
-                                        .runtime_mut()
-                                        .set_wiiload_confirmation_text(confirmation);
-                                }
-                                Err(_) => {
-                                    let message = "Could not check the target storage folder.";
-                                    hbc_rs::platform::wiiload::record_upload_result(
-                                        "error",
-                                        Some("extract"),
-                                        message,
-                                    );
-                                    startup.runtime_mut().show_notice(message);
-                                }
-                            }
-                        }
-                    }
-                    Ok(hbc_rs::wiiload_zip::WiiloadZipClassification::Theme { .. }) => {
-                        match startup.start_received_zip(bytes) {
-                            Ok(()) => {
-                                if display_ready && !cfg!(feature = "startup-diagnostics") {
-                                    // The previous theme still occupies the displayed XFB.
-                                    fade_out_if_visible(Some(&video), "theme");
-                                    fade_step = 0;
-                                }
-                                hbc_rs::platform::wiiload::record_upload_result("theme", None, "");
-                                ogc_system::report(format_args!("HBC: received theme applied\n"));
-                            }
-                            Err(error) => {
-                                ogc_system::report(format_args!(
-                                    "HBC: received theme failed: {error:?}\n"
-                                ));
-                                let message = "Could not apply the received theme.";
-                                hbc_rs::platform::wiiload::record_upload_result(
-                                    "error",
-                                    Some("theme"),
-                                    message,
-                                );
-                                startup
-                                    .runtime_mut()
-                                    .show_notice_with_kind(message, hbc_rs::app::NoticeKind::Error);
-                            }
-                        }
-                    }
-                    Err(_) => {
-                        hbc_rs::platform::wiiload::record_upload_result(
-                            "error",
-                            Some("bad_zip"),
-                            "This is not a usable ZIP file",
-                        );
-                        startup
-                            .runtime_mut()
-                            .show_notice("Received ZIP is not a valid app or theme.");
-                    }
-                    },
-                    Err(_) => {
-                        let message = "Not enough memory to prepare the received ZIP.";
-                        hbc_rs::platform::wiiload::record_upload_result("error", Some("out_of_memory"), message);
-                        startup.runtime_mut().show_notice_with_kind(message, hbc_rs::app::NoticeKind::Error);
-                    }
-                }
-            } else {
-                let plan = if payload.data.as_slice().starts_with(b"\x7fELF") {
-                    hbc_rs::loader::parse_elf32_ppc(
-                        payload.data.as_slice(),
-                        Some(hbc_rs::platform::startup::EXECUTABLE_MEMORY.clone()),
-                    )
-                } else {
-                    hbc_rs::loader::parse_dol(
-                        payload.data.as_slice(),
-                        Some(hbc_rs::platform::startup::EXECUTABLE_MEMORY.clone()),
-                    )
-                };
-                match plan {
-                    Ok(plan) => {
-                        if let Err(notice) = transfer_executable(
-                            display_ready.then_some(&video),
-                            &mut startup,
-                            payload.data,
-                            plan,
-                            payload.args,
-                            hbc_rs::loader::ios_launch_policy(false),
-                            ExecutableOrigin::Wiiload,
-                            metadata
-                                .as_ref()
-                                .and_then(|metadata| core::str::from_utf8(metadata.name()).ok()),
-                        ) {
-                            startup.runtime_mut().show_notice(&notice);
-                        }
-                    }
-                    Err(error) => {
-                        hbc_rs::platform::wiiload::record_upload_result(
-                            "error",
-                            Some("not_wii_app"),
-                            "This is not a valid Wii application",
-                        );
-                        ogc_system::report(format_args!(
-                            "HBC: received executable validation failed: {error:?}\n"
-                        ));
-                        startup.runtime_mut().show_notice(&format!(
-                            "Received data is not a valid Wii application: {error:?}."
-                        ));
-                    }
-                }
-            }
-        }
         frames_since_storage_scan = frames_since_storage_scan.saturating_add(1);
         if frames_since_storage_scan >= 30
             && deferred_exit.is_none()
@@ -1359,6 +1195,11 @@ fn run_hbc(
                 &mut frame,
             );
         }
+        // A button or pointer press in the browser owns this frame, including
+        // HOME and controller shortcuts that consume the sampled input.
+        let local_input_claimed = !frame.pressed.is_empty()
+            || frame.pointer_pressed
+            || frame.screenshot_requested;
         if let Some(snapshot) = controller_snapshot {
             let can_open = fade_alpha.is_none()
                 && matches!(
@@ -1446,13 +1287,12 @@ fn run_hbc(
             first_icons_done = true;
         }
         let pointer_target = pointer.filter(|_| !warming_icons).and_then(|position| {
-            hbc_rs::render::browser_frame_with_storage_scan(
+            hbc_rs::render::browser_frame_with_mii_resources(
                 startup.runtime().controller(),
                 startup.runtime().catalog_view(),
                 startup.runtime().theme(),
                 startup.logical_width(),
                 language,
-                storage_scan_pending,
                 video.native_mii_available(),
             )
             .hit_test(f32::from(position.x), f32::from(position.y))
@@ -1561,13 +1401,12 @@ fn run_hbc(
         } else {
             startup.runtime().catalog_view()
         };
-        let mut scene = hbc_rs::render::browser_frame_with_storage_scan(
+        let mut scene = hbc_rs::render::browser_frame_with_mii_resources(
             startup.runtime().controller(),
             catalog,
             startup.runtime().theme(),
             startup.logical_width(),
             language,
-            storage_scan_pending || warming_icons,
             video.native_mii_available(),
         );
         if display_ready
@@ -2062,6 +1901,15 @@ fn run_hbc(
         #[cfg(feature = "startup-diagnostics")]
         hbc_rs::platform::diagnostics::runtime_stage(1024, "RUNTIME REPORT SAMPLE DONE");
 
+        let upload_frame_available = !local_input_claimed
+            && fade_alpha.is_none()
+            && !controller_dashboard.is_open()
+            && screen_before_input == screen_after_input
+            && page_before_input == startup.runtime().controller().page_start()
+            && columns_before_input == startup.runtime().controller().browser_layout().columns
+            && actions.iter().all(|action| *action == hbc_rs::app::Action::None)
+            && replay_network.is_none();
+
         for (replaying, action) in replay_network.into_iter().map(|action| (true, action))
             .chain(actions.into_iter().map(|action| (false, action))) {
             let transition_active = restart_check.is_some() || scan_job.is_some() || network_save.is_some();
@@ -2427,6 +2275,173 @@ fn run_hbc(
                     startup
                         .runtime_mut()
                         .show_notice_with_kind(&message, hbc_rs::app::NoticeKind::Error);
+                }
+            }
+        }
+
+        if upload_frame_available
+            && deferred_exit.is_none()
+            && queued_executable.is_none()
+            && !network_owner.busy(restart_check.is_some() || scan_job.is_some() || network_save.is_some())
+            && !dev_clock_sync::in_progress()
+            && !startup.storage_scan_pending()
+            && !startup.icon_load_pending()
+            && pending_zip.is_none()
+            && !startup.executable_load_pending()
+            && !startup.received_zip_install_pending()
+            && held_worker.is_none()
+            && startup.runtime().controller().can_present_upload()
+        {
+            if receiver_status == hbc_rs::platform::wiiload::ReceiverStatus::Receiving {
+                let (completed, total) = hbc_rs::platform::wiiload::receive_progress();
+                startup.runtime_mut().show_wiiload_receiving_at(
+                    hbc_rs::wiiload::progress_percent(completed, total),
+                );
+            }
+            let Some(upload) = hbc_rs::platform::wiiload::take_payload() else {
+                continue;
+            };
+            // The producer can complete between the status snapshot and take.
+            startup.runtime_mut().finish_wiiload_receiving();
+            let hbc_rs::platform::wiiload::ReceivedUpload { payload, metadata } = upload;
+            ogc_system::report(format_args!(
+                "HBC: received payload ready: {} bytes\n",
+                payload.data.as_slice().len()
+            ));
+            if payload.data.as_slice().starts_with(b"PK\x03\x04") {
+                match payload.data.try_into_vec() {
+                    Ok(bytes) => match hbc_rs::wiiload_zip::classify_received_zip(&bytes) {
+                    Ok(hbc_rs::wiiload_zip::WiiloadZipClassification::App {
+                        directory,
+                        extraction,
+                        ..
+                    }) => {
+                        if metadata.is_some_and(|metadata| {
+                            metadata.is_current(hbc_rs::platform::network_restart::now_ms())
+                                && metadata.install_without_asking()
+                        }) {
+                            installing_upload =
+                                start_wiiload_install(&mut startup, bytes, directory);
+                        } else {
+                            match startup.received_zip_destination_exists(&directory) {
+                                Ok(overwrite) => {
+                                    let language = hbc_rs::localization::Language::from_console(
+                                        ogc_conf::get_language(),
+                                        startup.runtime().theme(),
+                                    );
+                                    let confirmation = language.received_zip_confirmation(
+                                        &directory,
+                                        extraction.total_bytes(),
+                                        overwrite,
+                                    );
+                                    pending_zip = Some((bytes, directory));
+                                    startup
+                                        .runtime_mut()
+                                        .request_timed_wiiload_zip_confirmation(
+                                            hbc_rs::platform::network_restart::now_ms(),
+                                        );
+                                    startup
+                                        .runtime_mut()
+                                        .set_wiiload_confirmation_text(confirmation);
+                                }
+                                Err(_) => {
+                                    let message = "Could not check the target storage folder.";
+                                    hbc_rs::platform::wiiload::record_upload_result(
+                                        "error",
+                                        Some("extract"),
+                                        message,
+                                    );
+                                    startup.runtime_mut().show_notice(message);
+                                }
+                            }
+                        }
+                    }
+                    Ok(hbc_rs::wiiload_zip::WiiloadZipClassification::Theme { .. }) => {
+                        match startup.start_received_zip(bytes) {
+                            Ok(()) => {
+                                if display_ready && !cfg!(feature = "startup-diagnostics") {
+                                    // The previous theme still occupies the displayed XFB.
+                                    fade_out_if_visible(Some(&video), "theme");
+                                    fade_step = 0;
+                                }
+                                hbc_rs::platform::wiiload::record_upload_result("theme", None, "");
+                                ogc_system::report(format_args!("HBC: received theme applied\n"));
+                            }
+                            Err(error) => {
+                                ogc_system::report(format_args!(
+                                    "HBC: received theme failed: {error:?}\n"
+                                ));
+                                let message = "Could not apply the received theme.";
+                                hbc_rs::platform::wiiload::record_upload_result(
+                                    "error",
+                                    Some("theme"),
+                                    message,
+                                );
+                                startup
+                                    .runtime_mut()
+                                    .show_notice_with_kind(message, hbc_rs::app::NoticeKind::Error);
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        hbc_rs::platform::wiiload::record_upload_result(
+                            "error",
+                            Some("bad_zip"),
+                            "This is not a usable ZIP file",
+                        );
+                        startup
+                            .runtime_mut()
+                            .show_notice("Received ZIP is not a valid app or theme.");
+                    }
+                    },
+                    Err(_) => {
+                        let message = "Not enough memory to prepare the received ZIP.";
+                        hbc_rs::platform::wiiload::record_upload_result("error", Some("out_of_memory"), message);
+                        startup.runtime_mut().show_notice_with_kind(message, hbc_rs::app::NoticeKind::Error);
+                    }
+                }
+            } else {
+                let plan = if payload.data.as_slice().starts_with(b"\x7fELF") {
+                    hbc_rs::loader::parse_elf32_ppc(
+                        payload.data.as_slice(),
+                        Some(hbc_rs::platform::startup::EXECUTABLE_MEMORY.clone()),
+                    )
+                } else {
+                    hbc_rs::loader::parse_dol(
+                        payload.data.as_slice(),
+                        Some(hbc_rs::platform::startup::EXECUTABLE_MEMORY.clone()),
+                    )
+                };
+                match plan {
+                    Ok(plan) => {
+                        if let Err(notice) = transfer_executable(
+                            display_ready.then_some(&video),
+                            &mut startup,
+                            payload.data,
+                            plan,
+                            payload.args,
+                            hbc_rs::loader::ios_launch_policy(false),
+                            ExecutableOrigin::Wiiload,
+                            metadata
+                                .as_ref()
+                                .and_then(|metadata| core::str::from_utf8(metadata.name()).ok()),
+                        ) {
+                            startup.runtime_mut().show_notice(&notice);
+                        }
+                    }
+                    Err(error) => {
+                        hbc_rs::platform::wiiload::record_upload_result(
+                            "error",
+                            Some("not_wii_app"),
+                            "This is not a valid Wii application",
+                        );
+                        ogc_system::report(format_args!(
+                            "HBC: received executable validation failed: {error:?}\n"
+                        ));
+                        startup.runtime_mut().show_notice(&format!(
+                            "Received data is not a valid Wii application: {error:?}."
+                        ));
+                    }
                 }
             }
         }

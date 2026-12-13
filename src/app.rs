@@ -347,13 +347,23 @@ pub struct AppController {
     pointer_target: Option<PointerTarget>,
     pub(crate) avatar_mii: Option<crate::mii_picker::MiiId>,
     pub(crate) mii_picker: crate::mii_picker::Picker,
+    mii_faces_loaded: bool,
     pub(crate) mii_playground: crate::mii_playground::Playground,
 }
 
 impl AppController {
+    pub(crate) fn can_choose_mii(&self) -> bool {
+        self.mii_faces_loaded && self.mii_picker.has_entries()
+    }
+
+    #[cfg(any(target_arch = "powerpc", test))]
+    pub(crate) fn set_mii_faces_loaded(&mut self, loaded: bool) {
+        self.mii_faces_loaded = loaded;
+    }
+
     #[cfg(any(target_arch = "powerpc", test))]
     pub(crate) fn show_cached_mii_picker(&mut self) -> Option<usize> {
-        if self.screen != Screen::Browser {
+        if self.screen != Screen::Browser || !self.can_choose_mii() {
             return None;
         }
         let count = self.mii_picker.refocus(self.avatar_mii)?;
@@ -575,18 +585,10 @@ impl AppController {
         self.screen = Screen::WiiloadInstalling;
     }
 
-    // The receiver can process a second upload while the first owns the UI.
-    // Keep the next payload in its slot until the decision or result is closed.
+    // Like Reborn, keep completed uploads queued outside the browser.
+    // An active receive screen may finish the transfer it already owns.
     pub fn can_present_upload(&self) -> bool {
-        let screen = if self.screen == Screen::Notice {
-            if self.notice_is_upload_result {
-                return false;
-            }
-            self.notice_return_screen
-        } else {
-            self.screen
-        };
-        !matches!(screen, Screen::WiiloadConfirm | Screen::WiiloadInstalling)
+        matches!(self.screen, Screen::Browser | Screen::WiiloadReceiving)
     }
 
     pub fn show_wiiload_receiving(&mut self) {
@@ -1471,7 +1473,9 @@ impl AppController {
         };
         self.reconcile_selection(catalog);
         match (self.screen, target) {
-            (Screen::Browser, PointerTarget::OpenMiiPicker) if pressed => Action::OpenMiiPicker,
+            (Screen::Browser, PointerTarget::OpenMiiPicker) if pressed && self.can_choose_mii() => {
+                Action::OpenMiiPicker
+            }
             (Screen::MiiPlayground, PointerTarget::MiiPlay(target)) => {
                 if pressed {
                     self.mii_playground.select(target);
@@ -1650,7 +1654,7 @@ impl AppController {
 
     fn handle_browser(&mut self, input: Input, catalog: CatalogView<'_>) -> Action {
         match input {
-            Input::Back => Action::OpenMiiPicker,
+            Input::Back if self.can_choose_mii() => Action::OpenMiiPicker,
             Input::Home => {
                 self.screen = Screen::MainMenu;
                 self.menu_focus = 0;
@@ -3166,6 +3170,24 @@ mod tests {
         );
         controller.show_wiiload_receiving();
         assert_eq!(controller.screen, Screen::WiiloadReceiving);
+    }
+
+    #[test]
+    fn wiiload_receive_leaves_non_browser_screens_in_control() {
+        for screen in [Screen::Options, Screen::AppDetails, Screen::About, Screen::MainMenu] {
+            let mut controller = AppController::new();
+            controller.screen = screen;
+            controller.show_wiiload_receiving_at(42);
+            assert_eq!(controller.screen, screen);
+            assert!(!controller.can_present_upload(), "{screen:?}");
+        }
+        let mut controller = AppController::new();
+        controller.show_wiiload_receiving_at(42);
+        assert_eq!(controller.screen, Screen::WiiloadReceiving);
+        controller.show_wiiload_receiving_at(65);
+        assert_eq!(controller.operation_progress(), 65);
+        controller.finish_wiiload_receiving();
+        assert!(controller.can_present_upload());
     }
 
     #[test]

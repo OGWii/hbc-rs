@@ -174,6 +174,10 @@ impl Picker {
         Self { entries, focus }
     }
 
+    pub(crate) fn has_entries(&self) -> bool {
+        !self.entries.is_empty()
+    }
+
     /// Reopen the same cache at the last selected/favorite Mii, not at
     /// the transient focus left by closing the picker.
     #[cfg(any(target_arch = "powerpc", test))]
@@ -345,9 +349,11 @@ mod tests {
             })
             .collect();
         let mut runtime = AppRuntime::new(Vec::new());
+        runtime.seed_mii_avatar(entries.clone());
+        runtime.set_mii_faces_loaded(true);
         assert_eq!(press(&mut runtime, Input::Back), [Action::OpenMiiPicker]);
         let before = runtime.settings().current().clone();
-        runtime.show_mii_picker(entries.clone());
+        assert_eq!(runtime.show_cached_mii_picker(), Some(entries.len()));
         assert_eq!(runtime.controller().mii_picker.pages(), 2);
         press(&mut runtime, Input::NextPage);
         assert_eq!(runtime.controller().mii_picker.entries()[0].name, "Mii 16");
@@ -413,7 +419,7 @@ mod tests {
         // GC B on its own, with no Wii Remote.
         assert!(map_buttons(0x0200, 0).contains(Input::Back));
         let mut runtime = AppRuntime::default();
-        assert_eq!(press(&mut runtime, Input::Back), [Action::OpenMiiPicker]);
+        assert!(press(&mut runtime, Input::Back).is_empty());
         assert_eq!(runtime.show_cached_mii_picker(), None);
         assert_eq!(runtime.controller().screen, Screen::Browser);
         let rows: Vec<_> = (0..18)
@@ -425,6 +431,7 @@ mod tests {
             })
             .collect();
         runtime.seed_mii_avatar(rows);
+        runtime.set_mii_faces_loaded(true);
         let favorite = runtime.controller().mii_picker.avatar(None).unwrap() as *const _;
         assert_eq!(press(&mut runtime, Input::Back), [Action::OpenMiiPicker]);
         assert_eq!(runtime.show_cached_mii_picker(), Some(18));
@@ -450,18 +457,20 @@ mod tests {
     #[test]
     fn rendered_grid_pointer_targets_select_the_visible_cell() {
         let mut runtime = AppRuntime::new(Vec::new());
-        let browser = crate::render::browser_frame(runtime.controller(), &[]);
-        assert_eq!(
-            runtime.update_pointer(browser.hit_test(500.0, 402.0), true),
-            [Action::OpenMiiPicker]
-        );
         let id = MiiId::parse("80000100c0ffee00").unwrap();
-        runtime.show_mii_picker(vec![MiiEntry {
+        runtime.seed_mii_avatar(vec![MiiEntry {
             id,
             raw: [0; 74],
             name: "Mii 01".into(),
             favorite: false,
         }]);
+        runtime.set_mii_faces_loaded(true);
+        let browser = crate::render::browser_frame(runtime.controller(), &[]);
+        assert_eq!(
+            runtime.update_pointer(browser.hit_test(320.0, 404.0), true),
+            [Action::OpenMiiPicker]
+        );
+        assert_eq!(runtime.show_cached_mii_picker(), Some(1));
         runtime.update_pointer(None, false);
         let picker = crate::render::browser_frame(runtime.controller(), &[]);
         assert_eq!(picker.hit_test(180.0, 120.0), None);
@@ -488,6 +497,7 @@ mod tests {
                 name: "Fixture".into(),
                 favorite: false,
             }]);
+        runtime.set_mii_faces_loaded(true);
             assert!(runtime.show_mii_playground());
             let draw = |runtime: &AppRuntime| {
                 browser_frame_with_viewport(runtime.controller(), &[], None, width)
@@ -648,6 +658,7 @@ mod tests {
             controller.set_browser_layout(crate::app::BrowserLayout { columns, rows: 5 }, &catalog);
             let no_avatar = browser_frame_with_viewport(&controller, &catalog, None, width);
             controller.mii_picker = Picker::new(entries.clone(), Some(id(1)));
+            controller.set_mii_faces_loaded(true);
             let frame = browser_frame_with_viewport(&controller, &catalog, None, width);
             assert_eq!(catalog_bounds(&frame), catalog_bounds(&no_avatar));
             let cards: Vec<_> = frame
