@@ -24,6 +24,18 @@ impl<T> IconCache<T> {
         self.entries.is_empty()
     }
 
+    /// Prepare a bounded set before publishing the catalog that owns its indices.
+    pub(crate) fn preload(
+        indices: impl IntoIterator<Item = usize>,
+        mut read: impl FnMut(usize) -> Option<T>,
+    ) -> Self {
+        let mut cache = Self::default();
+        for index in indices.into_iter().take(CAPACITY) {
+            cache.insert(index, read(index));
+        }
+        cache
+    }
+
     pub(crate) fn get(&self, index: usize) -> Option<&T> {
         self.entries
             .iter()
@@ -83,6 +95,20 @@ mod tests {
         assert!((0..20).all(|index| cache.get(index) == Some(&index)));
         assert!((20..40).all(|index| cache.needs_load(index)));
         assert!((40..60).all(|index| cache.get(index) == Some(&index)));
+    }
+
+    #[test]
+    fn preloading_attempts_only_the_budget_and_keeps_original_catalog_indices() {
+        let mut reads = Vec::new();
+        let cache = IconCache::preload((0..100).step_by(2), |index| {
+            reads.push(index);
+            (index != 2).then_some(index)
+        });
+        assert_eq!(reads, (0..CAPACITY * 2).step_by(2).collect::<Vec<_>>());
+        assert_eq!(cache.get(4), Some(&4));
+        assert_eq!(cache.get(2), None);
+        assert!(!cache.needs_load(2));
+        assert!(cache.needs_load(CAPACITY * 2));
     }
 
     #[test]
