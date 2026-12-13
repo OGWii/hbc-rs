@@ -169,7 +169,19 @@ pub(crate) fn usb_controller_hotplug_probe() -> i32 {
     );
     let _ = runtime.update(&InputFrame::default());
     let mut stick_mapper = DigitalStickMapper::<MAX_CONTROLLERS>::new();
+    let mut dashboard = crate::controller_dashboard::ControllerDashboard::default();
     let result = run_usb_hotplug_probe(|stage, snapshot| {
+        if stage == Held {
+            dashboard.open_panel();
+            dashboard.start_player_order();
+        }
+        dashboard.update(snapshot, false, false, false);
+        let expected_usb = snapshot.player(0).and_then(|pad| snapshot.controller_id(pad.source));
+        if dashboard.slots()[0].map(|player| player.id) != expected_usb
+            || dashboard.display_slots()[0].map(|player| player.id) != expected_usb
+        {
+            return Err("USB player missing or stale in the dashboard or order preview");
+        }
         let mut mapped = MappedInput::default();
         map_additional_controllers(snapshot, &mut mapped, &mut stick_mapper)
             .map_err(|_| "USB input mapping")?;
@@ -1073,9 +1085,9 @@ pub fn initialize(view_width: u16, view_height: u16) -> Result<(), i32> {
     super::diagnostics::mark("PAD INIT");
     // SAFETY: HBC owns this manager from startup on its single main thread.
     let manager = unsafe { &mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER) };
-    manager.enable_joycon_join_chord();
     manager.set_bluetooth_startup_hook(Some(report_bluetooth_startup));
     manager.set_bluetooth_event_hook(Some(report_bluetooth_event));
+    manager.enable_joycon_join_chord();
     manager.set_bluetooth_diagnostics_hook(Some(report_bluetooth_diagnostics));
     #[cfg(feature = "startup-diagnostics")]
     manager.set_input_scan_hook(Some(diagnostic_scan_mark));

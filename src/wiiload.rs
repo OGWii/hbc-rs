@@ -454,7 +454,7 @@ pub(crate) enum NetworkInitWait {
 /// One wall-clock budget covers IOS status polls, retries, and retry sleeps.
 /// A timed-out or cancelled call may still own IOS buffers and must not be
 /// synchronously torn down while the backend says initialization is in flight.
-#[cfg(test)]
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
 pub(crate) fn wait_network_initialization(
     started_at: u64,
     budget_ticks: u64,

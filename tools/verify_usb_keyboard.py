@@ -20,6 +20,7 @@ def main():
     args.output.mkdir()
     case = "usb-controller-hotplug" if args.controller_hotplug else "usb-keyboard"
     assertions = ([
+        "HOME and Change Order track assigned USB identity on attach, removal, and replacement.",
         "Unplug emits the held direction release.",
         "An old report and close block reuse, not independent browser navigation.",
         "The replacement opens without a second enumeration.",
