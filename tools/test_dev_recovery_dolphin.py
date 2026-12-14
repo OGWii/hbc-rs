@@ -55,6 +55,15 @@ def verify_stub_publication(elf):
     return paths
 
 
+def capture_returned_hbc(ready, hold_seconds, screenshot_fd, profile, output):
+    """Capture only after the installed title answers its readiness check."""
+    if not ready:
+        raise RuntimeError('Installed title failed the HBC upload-readiness check')
+    if hold_seconds:
+        time.sleep(hold_seconds)
+    return capture_screenshot(screenshot_fd, profile / 'ScreenShots', output)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dol', required=True, type=Path)
@@ -67,7 +76,13 @@ def main():
     parser.add_argument('--deadline-ms', type=int, default=30000)
     parser.add_argument('--debug-port', type=int, default=55286)
     parser.add_argument('--return-title', help='Verify full return to this already installed title in the private NAND copy; reset-stub-entry only')
+    parser.add_argument('--post-return-hold-seconds', type=int, default=0,
+                        help='Wait after the installed title answers, before capturing its screen (0..60)')
     args = parser.parse_args()
+    if not 0 <= args.post_return_hold_seconds <= 60:
+        parser.error('--post-return-hold-seconds must be between 0 and 60')
+    if args.post_return_hold_seconds and not args.return_title:
+        parser.error('--post-return-hold-seconds requires --return-title')
     if args.return_title and args.mode != 'reset-stub-entry':
         parser.error('--return-title requires reset-stub-entry')
     trace_modes = {'reset-stages', 'reset-stub-corrupt', 'reset-stub-entry'}
@@ -596,10 +611,10 @@ def main():
                 result['installed_title_readiness_stderr'] = ready_check.stderr
                 # Use Dolphin's screenshot hotkey while the returned title
                 # runs. The GDB memory reader cannot read VI MMIO on this build.
-                if not result['installed_title_readiness_passed']:
-                    raise RuntimeError('Installed title failed the HBC upload-readiness check')
-                result['returned_hbc_screenshot'] = str(
-                    capture_screenshot(screenshot_fd, profile / 'ScreenShots', OUT))
+                result['post_return_hold_seconds'] = args.post_return_hold_seconds
+                result['returned_hbc_screenshot'] = str(capture_returned_hbc(
+                    result['installed_title_readiness_passed'], args.post_return_hold_seconds,
+                    screenshot_fd, profile, OUT))
                 result['hbc_return_verified'] = result['installed_title_readiness_passed']
                 result['validation_scope'] = 'installed-title-entry-and-upload-readiness'
                 if not result['hbc_return_verified']:
