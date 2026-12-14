@@ -167,8 +167,9 @@ def validate_events(log_text):
 class RemotePipe:
     """Send controls to a Dolphin Pipe-bound emulated Wii Remote."""
 
-    def __init__(self, fd):
+    def __init__(self, fd, *, result=None):
         self.fd = fd
+        self.result = result
 
     def send(self, message, delay=0.2):
         packet = (message + '\n').encode('ascii')
@@ -183,7 +184,10 @@ class RemotePipe:
 
     def axes(self, x, y):
         """Set both Dolphin Pipe axes with one normalized command."""
-        self.send(f'SET MAIN {x:.4f} {y:.4f}')
+        wire_x, wire_y = f'{x:.4f}', f'{y:.4f}'
+        self.send(f'SET MAIN {wire_x} {wire_y}')
+        if self.result is not None:
+            self.result.setdefault('pipe_axes', []).append([float(wire_x), float(wire_y)])
 
     def click(self):
         self.button('A')
@@ -277,6 +281,25 @@ class RemotePipeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'singular'):
             pointer_axis_delta((800, 0, 400, 0), 82, 61)
 
+    def test_axis_evidence_matches_pipe_bytes(self):
+        result = {}
+        reader, writer = os.pipe()
+        try:
+            with patch.object(time, 'sleep'):
+                RemotePipe(writer, result=result).axes(0.12504, 0.75006)
+            self.assertEqual(os.read(reader, 256), b'SET MAIN 0.1250 0.7501\n')
+            self.assertEqual(result['pipe_axes'], [[0.125, 0.7501]])
+        finally:
+            os.close(writer)
+            os.close(reader)
+
+    def test_rejected_pipe_write_is_not_recorded(self):
+        result = {}
+        with patch.object(os, 'write', return_value=0):
+            with self.assertRaisesRegex(RuntimeError, 'Incomplete'):
+                RemotePipe(999, result=result).axes(0.2, 0.3)
+        self.assertNotIn('pipe_axes', result)
+
     def test_wii_buttons_use_independent_pipe_controls(self):
         reader, writer = os.pipe()
         try:
@@ -361,7 +384,7 @@ def click_at(remote, pointer, log_path, x, y, target, index, timeout):
 
 def run_acceptance(args, result, profile, remote_fd, process, screenshot):
     """Drive UI with a Dolphin Pipe Wii Remote and verify production results."""
-    remote = RemotePipe(remote_fd)
+    remote = RemotePipe(remote_fd, result=result)
     log_path = profile / 'Logs/dolphin.log'
     deadline = time.monotonic() + args.startup_timeout
     while time.monotonic() < deadline:

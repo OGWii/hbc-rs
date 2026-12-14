@@ -210,7 +210,16 @@ def main():
                         help='Compare caller stub code and config at child entry and final startup breakpoint')
     parser.add_argument('--step-stub-entry-branch', action='store_true',
                         help='Apply the stub entry branch in the debugger to bypass Dolphin HBReload')
+    parser.add_argument('--axis-sample', action='append', nargs=2, type=float, default=[],
+                        metavar=('X', 'Y'),
+                        help='Replay one normalized main-stick sample in the standard input capture')
     args = parser.parse_args()
+    if any(not 0.0 <= coordinate <= 1.0
+           for sample in args.axis_sample for coordinate in sample):
+        parser.error('--axis-sample values must be from 0 through 1')
+    if args.axis_sample and (args.app_dir or args.home_overlay or args.controller_dashboard
+                             or args.transfer_host or args.rust_settings_host):
+        parser.error('--axis-sample requires the standard input capture')
     if not args.dolphin.is_file() or not os.access(args.dolphin, os.X_OK):
         parser.error(f'Not an executable Dolphin binary: {args.dolphin}')
     if args.reference_wad_title and not (args.verify_app_entry and args.image.suffix.lower() == '.wad'):
@@ -465,7 +474,7 @@ def main():
                     debug.stopped(10)
                     debug.breakpoint(entry)
                     debug.send('c')
-                remote = RemotePipe(remote_fd)
+                remote = RemotePipe(remote_fd, result=result)
 
                 def capture(stage):
                     if process.poll() is not None:
@@ -999,6 +1008,9 @@ def main():
                 remote.button('2')
                 time.sleep(1)
                 capture('button-2')
+                for index, (x, y) in enumerate(args.axis_sample, 1):
+                    remote.axes(x, y)
+                    capture(f'axis-sample-{index:03}')
                 result['capture_complete'] = True
         except Exception as error:
             result['error'] = str(error)
