@@ -106,41 +106,62 @@ pub fn take_console_sync_press() -> bool {
     CONSOLE_SYNC_PRESSED.swap(false, Ordering::AcqRel)
 }
 
-/// Drain accepted keyboard reports before any HBC code can be overwritten.
+/// Why HBC kept control instead of handing execution to another application.
 #[cfg(target_arch = "powerpc")]
-pub fn stop_usb_keyboard_for_handoff() -> Result<(), &'static str> {
+#[derive(Debug)]
+pub enum UsbHidHandoffError {
+    Input(ogc_controller::ControllerError),
+    Timeout,
+}
+
+#[cfg(target_arch = "powerpc")]
+impl core::fmt::Display for UsbHidHandoffError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Input(error) => write!(f, "Could not release USB input: {error:?}"),
+            Self::Timeout => f.write_str(
+                "USB input cleanup did not finish. Unplug the USB input device and retry.",
+            ),
+        }
+    }
+}
+
+/// Drain gamepads, keyboards and queued USB worker work before handing off.
+#[cfg(target_arch = "powerpc")]
+pub fn stop_usb_hid_for_handoff() -> Result<(), UsbHidHandoffError> {
     use ogc_lwp::sys as lwp;
     let start = lwp::now_ticks();
     let timeout = lwp::TICKS_PER_SECOND / 5;
     // SAFETY: handoff runs on the same thread that owns the manager.
     let manager = unsafe { &mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER) };
     manager.pause_usb_hotplug(true);
-    loop {
+    let failure = loop {
         usb_discovery::collect(manager, false);
-        let keyboards_drained = manager.shutdown_usb_boot_keyboards();
+        let drained = manager.shutdown_usb_hid();
         usb_discovery::dispatch(manager);
-        if keyboards_drained && manager.usb_hotplug_idle() && usb_discovery::stop() {
-            KEYBOARD_HELD.store(0, Ordering::Relaxed);
-            return Ok(());
+        match usb_discovery::finish_handoff(drained, usb_discovery::stop) {
+            Ok(true) => {
+                KEYBOARD_HELD.store(0, Ordering::Relaxed);
+                return Ok(());
+            }
+            Ok(false) => {}
+            Err(error) => break UsbHidHandoffError::Input(error),
         }
         if lwp::now_ticks().wrapping_sub(start) >= timeout {
-            manager.enable_usb_boot_keyboards();
-            manager.pause_usb_hotplug(false);
-            usb_discovery::start();
-            return Err("USB input cleanup did not finish; unplug the USB device and retry");
+            break UsbHidHandoffError::Timeout;
         }
         lwp::sleep_ticks((lwp::TICKS_PER_SECOND / 1_000).max(1));
-    }
+    };
+    resume_usb_hid_after_handoff_failure();
+    Err(failure)
 }
 
-/// A later handoff stage failed; allow the browser to discover keyboards again.
+/// A handoff failed; resume the same ownership path without reusing live slots.
 #[cfg(target_arch = "powerpc")]
-pub fn resume_usb_keyboard_after_handoff_failure() {
-    unsafe {
-        let manager = &mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER);
-        manager.enable_usb_boot_keyboards();
-        manager.pause_usb_hotplug(false);
-    }
+pub fn resume_usb_hid_after_handoff_failure() {
+    // SAFETY: only the main thread owns the manager.
+    unsafe { (&mut *core::ptr::addr_of_mut!(CONTROLLER_MANAGER)).resume_usb_hid() };
+    KEYBOARD_HELD.store(0, Ordering::Relaxed);
     usb_discovery::start();
 }
 

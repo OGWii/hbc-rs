@@ -13,6 +13,14 @@ use ogc_lwp::{ThreadHandle, sys as lwp};
 #[cfg(target_arch = "powerpc")]
 use ogc_usb as usb;
 
+/// Stop the worker only after the manager releases its HID requests and handles.
+pub(super) fn finish_handoff<E>(
+    hid_drained: Result<bool, E>,
+    stop_worker: impl FnOnce() -> bool,
+) -> Result<bool, E> {
+    Ok(hid_drained? && stop_worker())
+}
+
 const RUNNING: u8 = 1;
 const STOPPING: u8 = 2;
 const EXITED: u8 = 3;
@@ -231,6 +239,20 @@ pub(super) use wii::{collect, dispatch, start, stop};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handoff_does_not_stop_worker_until_all_hid_is_drained() {
+        let mut stops = 0;
+        let mut stop = || {
+            stops += 1;
+            true
+        };
+        assert_eq!(finish_handoff(Ok::<_, i32>(false), &mut stop), Ok(false));
+        assert_eq!(finish_handoff(Err(-6), &mut stop), Err(-6));
+        assert_eq!(finish_handoff(Ok::<_, i32>(true), &mut stop), Ok(true));
+        assert_eq!(stops, 1);
+        assert_eq!(finish_handoff(Ok::<_, i32>(true), || false), Ok(false));
+    }
 
     #[test]
     fn refused_handoff_reuses_one_worker_without_cancelling_ios() {

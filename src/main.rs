@@ -2897,7 +2897,7 @@ fn prepare_settings_for_exit(
 #[cfg(target_arch = "powerpc")]
 #[derive(Debug)]
 enum HandoffCleanupError {
-    Keyboard(&'static str),
+    UsbInput(hbc_rs::platform::input::UsbHidHandoffError),
     Storage(hbc_rs::platform::startup::StartupError),
     Disc(i32),
     Network(hbc_rs::platform::wiiload::ReceiverError),
@@ -2912,7 +2912,7 @@ enum HandoffCleanupError {
 impl core::fmt::Display for HandoffCleanupError {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::Keyboard(message) => formatter.write_str(message),
+            Self::UsbInput(error) => write!(formatter, "{error}"),
             Self::ReceiverRecovery(reason, error) => {
                 write!(formatter, "{reason}. Wiiload restart also failed: {error:?}")
             }
@@ -2973,7 +2973,7 @@ fn prepare_services_for_handoff(
     }
     if usb_startup::usb_allowed() {
         ogc_system::report(format_args!("HBC: {handoff:?} cleanup: USB input\n"));
-        input::stop_usb_keyboard_for_handoff().map_err(HandoffCleanupError::Keyboard)?;
+        input::stop_usb_hid_for_handoff().map_err(HandoffCleanupError::UsbInput)?;
     }
     let receiver_active =
         || wiiload::indicator_state().network_active && wiiload::assigned_ip().is_some();
@@ -3017,7 +3017,7 @@ fn prepare_services_for_handoff(
             None => error,
         });
     if result.is_err() && usb_startup::usb_allowed() {
-        input::resume_usb_keyboard_after_handoff_failure();
+        input::resume_usb_hid_after_handoff_failure();
     }
     result
 }
