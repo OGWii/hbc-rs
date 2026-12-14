@@ -174,13 +174,27 @@ def describe_failure(args, error):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         "input passes the remaining arguments to hbc-input.py. Example: "
-        "--wii 10.0.0.242 input --kind wiimote home. diagnose reads HBC runtime status; info reads one DEV page (system, video, storage, usb, network)."))
+        "--wii 10.0.0.242 input --kind wiimote home. diagnose reads HBC runtime status; info reads one DEV page (system, video, storage, usb, network). app-report RUN_DIR reads saved app reports offline."))
     parser.add_argument("--wii", default=os.environ.get("HBC_WII", os.environ.get("WII_IP", "10.0.0.242")))
     parser.add_argument("--port", type=int, default=4299)
     parser.add_argument("--timeout", type=float, default=70)
-    parser.add_argument("command", choices=[*COMMANDS, *ALIASES, "status", "wait", "input", "home", "close", "diagnose", "info"])
+    parser.add_argument("command", choices=[*COMMANDS, *ALIASES, "status", "wait", "input", "home", "close", "diagnose", "info", "app-report"])
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
+    if not 1 <= args.port <= 65535 or not 0 < args.timeout <= 600:
+        parser.error("port must be 1..65535 and timeout must be greater than 0 and at most 600 seconds")
+    if args.command == "app-report":
+        if len(args.arguments) != 1:
+            parser.error("app-report requires one saved Wiiload run directory")
+        from hbc_app_report import review as review_app_report
+        directory = args.arguments[0]
+        try:
+            report, code = review_app_report(directory)
+        except (OSError, ValueError) as error:
+            print(f"hbc-control: app-report: {error}. No console connection was made.", file=sys.stderr)
+            return 1
+        print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
+        return code
     if not 1 <= args.port <= 65535 or not 0 < args.timeout <= 600:
         parser.error("port must be 1..65535 and timeout must be greater than 0 and at most 600 seconds")
     try:
