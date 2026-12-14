@@ -6,9 +6,15 @@ use a common read interface. The executable loader retains its size and
 address checks and closes the volume before handing off to the app.
 When the SDK owns SD, the FAT presence worker must not start or stop it.
 
-The exFAT browser does not write. FAT-only Wiiload file management does
-not attach to an exFAT-owned volume. This is not exFAT USB support and does
-not make launched apps understand exFAT or give them write access.
+Wiiload file management (HBCF) borrows an existing exFAT SD mount for
+stat, directory listing, and raw or CRC-framed downloads. The reported
+timestamp is zero (unavailable); entries are read-only over HBCF even when
+local screenshot writes are enabled. The adapter does not mount another
+volume, enable exFAT USB, or grant write access to launched apps.
+
+If the card becomes unavailable while downloading, discard any partial file.
+A raw download must deliver the entire announced byte count. A framed
+download also requires valid frame checksums and a successful terminal frame.
 
 For Dolphin, use the standard pinned PowerPC build and a network-isolated
 private Dolphin profile. Supply a synthetic child DOL with a

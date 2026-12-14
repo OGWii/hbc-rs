@@ -141,12 +141,14 @@ not portable setup instructions.
 
 ### exFAT SD cards
 
-HBC mounts exFAT SD cards **read-only**. It can browse the `apps/` directory
-and launch compatible apps, but it does not install or delete apps, save
-screenshots, or update app badge history on that volume. FAT32 and USB
-keep their existing behavior.
+HBC can browse the `apps/` directory and launch compatible apps from exFAT
+SD. While HBC has the card mounted, Wiiload file management can list
+directories, inspect entries, and download files. That interface remains
+read-only on exFAT. The readback was verified in Dolphin; current-build
+verification on a physical Wii is still pending. FAT32 and USB retain
+their existing routing.
 
 The SDK's [separate opt-in exFAT write path](https://github.com/WeeToolz/libogc-rs/blob/main/docs/exfat.md#guarded-exfat-sd-write-probe)
 passed testing in Dolphin on a disposable SD image. That does not enable
-writes in HBC or verify writes on a physical Wii SD card. A launched app
+Wiiload writes on exFAT or verify the SDK write path on a physical Wii SD card. A launched app
 needs its own exFAT support; FAT-only apps still need FAT32.
