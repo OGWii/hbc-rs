@@ -3052,6 +3052,12 @@ fn transfer_executable(
     use hbc_rs::platform::wiiload;
 
     let remote = matches!(origin, ExecutableOrigin::Wiiload);
+    let ios_launch = hbc_rs::loader::prepare_ios_launch(ios_policy).map_err(|error| {
+        if remote {
+            wiiload::record_upload_result("error", Some("ios_unavailable"), error);
+        }
+        String::from(error)
+    })?;
     let badge_launch = startup.badge_launch_name(&arguments, caption, bytes.as_slice(), remote);
     ogc_system::report(format_args!("HBC: staging executable in MEM2\n"));
     let mut arguments = arguments;
@@ -3104,7 +3110,7 @@ fn transfer_executable(
     fade_out_if_visible(video, "application");
     ogc_system::report(format_args!("HBC: transferring executable control\n"));
     hbc_rs::platform::video::shutdown();
-    unsafe { hbc_rs::loader::transfer_control(launch, ios_policy) }
+    unsafe { hbc_rs::loader::transfer_control(launch, ios_launch) }
 }
 
 #[cfg(target_arch = "powerpc")]

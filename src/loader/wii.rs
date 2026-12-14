@@ -10,6 +10,8 @@ use core::ops::Range;
 use core::ptr;
 
 const SYSCALL_VECTOR: usize = 0x8000_0c00;
+const DECREMENTER_VECTOR: usize = 0x8000_0900;
+const RETURN_FROM_INTERRUPT: u32 = 0x4c00_0064;
 // Classic libogc cache-sync syscall ABI, also installed by C Reborn.
 // Keep this self-contained: HBC's code and stack are about to be cleared.
 const LEGACY_SYSCALL_HANDLER: [u32; 11] = [
@@ -225,6 +227,12 @@ __hbc_launch_trampoline_start:
     cmplw 12,11
     blt .Lflush_cleared_runtime
     sync
+    # Stop an expired HBC timer from interrupting the child before its
+    # scheduler installs a decrementer handler. Keep interrupts masked.
+    lis 0,{handoff_decrementer_hi}
+    ori 0,0,{handoff_decrementer_lo}
+    mtdec 0
+    isync
     lwz 12,4(3)
     mr 3,12
     mtctr 12
@@ -237,6 +245,8 @@ __hbc_launch_trampoline_end:
     argument_lo = const LAUNCH_ARGUMENT_ADDRESS & 0xffff,
     runtime_start_hi = const RUNTIME_CLEAR_START >> 16,
     runtime_end_hi = const RUNTIME_CLEAR_END >> 16,
+    handoff_decrementer_hi = const ogc_lwp::sys::TICKS_PER_SECOND >> 16,
+    handoff_decrementer_lo = const ogc_lwp::sys::TICKS_PER_SECOND & 0xffff,
 );
 
 unsafe extern "C" {
@@ -427,15 +437,15 @@ pub fn stage_launch(
 /// The prior runtime IRQ vectors are restored and the legacy cache-sync
 /// syscall vector is installed before the executable starts.
 /// The executable's crt0 must install any required handlers and set its stack
-/// before it enables interrupts. The selected policy can restore AHB access
-/// after reload.
-pub unsafe fn transfer_control(image: LaunchImage, policy: super::IosLaunchPolicy) -> ! {
+/// before it enables interrupts. The IOS plan must have passed preflight
+/// for this executable before the caller quiesced HBC services.
+pub unsafe fn transfer_control(image: LaunchImage, launch: super::PreparedIosLaunch) -> ! {
+    use super::ios::{IosAction, active_ios};
+
     let trampoline = image.trampoline.as_ptr();
     let trampoline_len = core::mem::size_of_val(image.trampoline.as_slice());
     let context = image.context.as_ptr();
 
-    // Match C HBC: patch current IOS before reloading it, then stop libogc
-    // after the reload and before the final branch.
     unsafe {
         ptr::write_volatile(0x8000_00f8usize as *mut u32, 0x0e7b_e2c0);
         ptr::write_volatile(0x8000_00fcusize as *mut u32, 0x2b73_a840);
@@ -459,40 +469,38 @@ pub unsafe fn transfer_control(image: LaunchImage, policy: super::IosLaunchPolic
         );
         ogc_cache::dc_flush_range(trampoline.cast::<c_void>(), trampoline_len as u32);
         ogc_cache::ic_invalidate_range(trampoline.cast::<c_void>(), trampoline_len as u32);
-        if policy.reload {
-            if policy.ahb_access && ogc_es_sys::patch_ahbprot_reset() != 0 {
-                // HBC services are already stopped. Do not start the app without
-                // its requested access; return to the System Menu instead.
-                ogc_system::reset_system(ogc_system::SYS_RETURNTOMENU as i32, 0, 0);
-                loop {
-                    core::hint::spin_loop();
+        let (reloaded_ios, ahb_access) = match launch.0 {
+            IosAction::Keep => (false, false),
+            IosAction::Authorized(_) => {
+                // Services are stopped now. Do not branch if the title's
+                // authorization or the active IOS changed during teardown.
+                if !launch.still_authorized(active_ios(true)) {
+                    ogc_system::report(format_args!("HBC: active IOS or AHB grant changed; launch stopped\n"));
+                    ogc_system::reset_system(ogc_system::SYS_RETURNTOMENU as i32, 0, 0);
+                    loop {
+                        core::hint::spin_loop();
+                    }
                 }
+                (false, true)
             }
-            let version = ogc_ios::get_preferred_version();
-            ogc_system::report(format_args!("HBC: launch reloading IOS{version}\n"));
-            let reload_result = ogc_ios::launch_new_ios(version);
-            ogc_system::report(format_args!(
-                "HBC: launch IOS reload result: {reload_result}\n"
-            ));
-            if reload_result < 0 {
-                // The HBC runtime is already stopped. Return to System Menu
-                // while the prior IOS is still available instead of starting
-                // the app after a failed IOS transition.
-                ogc_system::reset_system(ogc_system::SYS_RETURNTOMENU as i32, 0, 0);
-                loop {
-                    core::hint::spin_loop();
+            IosAction::Reload(preferred) => {
+                ogc_system::report(format_args!("HBC: launch reloading IOS{preferred}\n"));
+                let reload_result = ogc_ios::launch_new_ios(preferred);
+                ogc_system::report(format_args!(
+                    "HBC: launch IOS reload result: {reload_result}\n"
+                ));
+                if reload_result < 0 {
+                    // Do not launch after a failed IOS transition.
+                    ogc_system::reset_system(ogc_system::SYS_RETURNTOMENU as i32, 0, 0);
+                    loop {
+                        core::hint::spin_loop();
+                    }
                 }
+                (true, false)
             }
-            if policy.ahb_access {
-                core::ptr::write_volatile(
-                    0x0D80_0180usize as *mut u32,
-                    core::ptr::read_volatile(0x0D80_0180usize as *const u32) & !(1 << 21),
-                );
-            }
-        }
+        };
         ogc_system::report(format_args!(
-            "HBC: launch IOS policy: reload={}, ahb_access={}\n",
-            policy.reload, policy.ahb_access
+            "HBC: launch IOS policy: reload={reloaded_ios}, ahb_access={ahb_access}\n"
         ));
         ogc_system::report(format_args!("HBC: launch shutting down runtime\n"));
         ogc_system::reset_system(ogc_system::SYS_SHUTDOWN as i32, 0, 0);
@@ -510,6 +518,16 @@ pub unsafe fn transfer_control(image: LaunchImage, policy: super::IosLaunchPolic
             options(nostack)
         );
         ogc_irq::restore_runtime_exception_vectors();
+        // The old owner can leave a pending decrementer interrupt even
+        // after the timer is rearmed. A child that enables EE before setting
+        // its own timer handler needs a valid return from an empty slot.
+        // Leave any pre-existing nonempty handler exactly as restored.
+        let decrementer = DECREMENTER_VECTOR as *mut u32;
+        if ptr::read_volatile(decrementer) == 0 {
+            ptr::write_volatile(decrementer, RETURN_FROM_INTERRUPT);
+            ogc_cache::dc_flush_range(decrementer.cast(), 4);
+            ogc_cache::ic_invalidate_range(decrementer.cast(), 4);
+        }
         // Reborn installs this vector at handoff because some compressed
         // loaders issue sc before installing their own exception handlers.
         // Neither an inherited handler nor one pointing into this HBC remains

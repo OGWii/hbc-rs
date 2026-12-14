@@ -116,6 +116,15 @@ pub struct IosLaunchPolicy {
     pub ahb_access: bool,
 }
 
+#[cfg(any(target_arch = "powerpc", test))]
+impl IosLaunchPolicy {
+    /// On a minimal NAND, the current IOS can be usable without any installed
+    /// IOS title that the preferred-version search accepts.
+    fn may_keep_current_ios(self, preferred_missing: bool, current: i32) -> bool {
+        self.reload && !self.ahb_access && preferred_missing && (3..=255).contains(&current)
+    }
+}
+
 pub const fn ios_launch_policy(ahb_access: bool) -> IosLaunchPolicy {
     IosLaunchPolicy {
         reload: true,
@@ -267,9 +276,14 @@ pub fn validate_load_plan(
     Ok(())
 }
 
+#[cfg(any(target_arch = "powerpc", test))]
+mod ios;
+
 #[cfg(target_arch = "powerpc")]
 mod wii;
 
+#[cfg(target_arch = "powerpc")]
+pub use ios::{PreparedIosLaunch, prepare_ios_launch};
 #[cfg(target_arch = "powerpc")]
 pub use wii::{LaunchImage, stage_launch, transfer_control};
 
@@ -520,6 +534,23 @@ fn be32(bytes: &[u8], offset: usize) -> Result<u32, ParseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_preferred_ios_can_keep_a_valid_current_ios_for_an_ordinary_app() {
+        let normal = ios_launch_policy(false);
+        assert!(normal.may_keep_current_ios(true, 58));
+        assert!(!normal.may_keep_current_ios(false, 58));
+        for invalid in [-1, 0, 2, 256] {
+            assert!(!normal.may_keep_current_ios(true, invalid));
+        }
+    }
+
+    #[test]
+    fn missing_preferred_ios_does_not_bypass_a_requested_ahb_transition() {
+        assert!(!ios_launch_policy(true).may_keep_current_ios(true, 58));
+        let keep = IosLaunchPolicy { reload: false, ahb_access: false };
+        assert!(!keep.may_keep_current_ios(true, 58));
+    }
 
     #[test]
     fn joycon_launch_hint_handles_wiiload_without_arguments() {
