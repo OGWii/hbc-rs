@@ -311,7 +311,7 @@ pub struct AppController {
     operation_progress: u8,
     notice: Option<String>,
     notice_kind: NoticeKind,
-    notice_is_upload_result: bool,
+    notice_auto_dismiss: bool,
     notice_idle_ticks: u16,
     ignore_pointer_once: bool,
     notice_scroll: usize,
@@ -771,7 +771,7 @@ impl AppController {
         }
     }
 
-    /// Close warnings, errors, and Wiiload results after five seconds without input.
+    /// Close a timed notice after 300 idle frames.
     pub fn tick_timed_notice(&mut self) {
         if !self.timed_notice_active() {
             return;
@@ -793,7 +793,7 @@ impl AppController {
 
     fn dismiss_notice(&mut self) {
         self.notice = None;
-        self.notice_is_upload_result = false;
+        self.notice_auto_dismiss = false;
         self.screen = self.notice_return_screen;
         self.notice_idle_ticks = 0;
     }
@@ -826,7 +826,7 @@ impl AppController {
 
     pub fn timed_notice_active(&self) -> bool {
         self.screen == Screen::Notice
-            && (self.notice_is_upload_result
+            && (self.notice_auto_dismiss
                 || matches!(self.notice_kind, NoticeKind::Warning | NoticeKind::Error))
     }
 
@@ -865,13 +865,17 @@ impl AppController {
     }
 
     pub(crate) fn show_wiiload_result(&mut self, message: String, kind: NoticeKind) {
+        self.show_timed_notice(message, kind);
+    }
+
+    pub(crate) fn show_timed_notice(&mut self, message: String, kind: NoticeKind) {
         self.show_notice_with_kind(message, kind);
-        self.notice_is_upload_result = true;
+        self.notice_auto_dismiss = true;
     }
 
     pub fn show_notice_with_kind(&mut self, message: String, kind: NoticeKind) {
         self.network_scan_foreground = false;
-        self.notice_is_upload_result = false;
+        self.notice_auto_dismiss = false;
         if self.screen != Screen::Notice {
             // An interruption must not restore a previously armed Yes.
             self.delete_confirmation_yes = false;

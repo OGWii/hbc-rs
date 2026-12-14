@@ -289,6 +289,17 @@ impl AppRuntime {
             .show_notice_with_kind(String::from(message), kind);
     }
 
+    #[cfg(any(target_arch = "powerpc", test))]
+    pub(crate) fn show_storage_removed(&mut self, volume: Volume) {
+        let message = match volume {
+            Volume::Sd => "SD removed.",
+            Volume::Usb | Volume::Usb2 => "USB removed.",
+            Volume::CardA | Volume::CardB => return,
+        };
+        self.controller
+            .show_timed_notice(String::from(message), NoticeKind::Information);
+    }
+
     pub fn show_mii_playground(&mut self) -> bool {
         self.controller.show_mii_playground()
     }
@@ -1550,6 +1561,58 @@ mod tests {
         );
 
         assert_eq!(runtime.controller().screen, crate::app::Screen::Browser);
+    }
+
+    #[test]
+    fn storage_removed_needs_no_controller_to_return_to_browser() {
+        for (volume, message) in [
+            (Volume::Sd, "SD removed."),
+            (Volume::Usb, "USB removed."),
+            (Volume::Usb2, "USB removed."),
+        ] {
+            let mut runtime = AppRuntime::new(vec![app("one")]);
+            runtime.show_storage_removed(volume);
+            assert_eq!(runtime.controller().notice(), Some(message));
+            assert_eq!(runtime.controller().notice_kind(), NoticeKind::Information);
+            for _ in 0..299 {
+                assert!(runtime.update(&InputFrame::default()).is_empty());
+            }
+            assert_eq!(runtime.controller().screen, Screen::Notice);
+            assert!(runtime.update(&InputFrame::default()).is_empty());
+            assert_eq!(runtime.controller().screen, Screen::Browser);
+            assert_eq!(runtime.controller().notice(), None);
+        }
+    }
+
+    #[test]
+    fn storage_removed_dismiss_press_does_not_activate_an_app() {
+        let mut runtime = AppRuntime::new(vec![app("one")]);
+        runtime.show_storage_removed(Volume::Sd);
+        let mut frame = InputFrame {
+            pressed: vec![Input::Confirm],
+            ..InputFrame::default()
+        };
+        runtime.update_frame_with_pointer(
+            &mut frame,
+            Some(PointerTarget::App(0)),
+            Some(95),
+            true,
+            true,
+        );
+        assert_eq!(runtime.controller().screen, Screen::Browser);
+        assert_eq!(runtime.controller().notice(), None);
+    }
+
+    #[test]
+    fn regular_information_notice_does_not_inherit_removal_timeout() {
+        let mut runtime = AppRuntime::new(vec![app("one")]);
+        runtime.show_storage_removed(Volume::Sd);
+        runtime.show_notice_with_kind("Read this information.", NoticeKind::Information);
+        for _ in 0..310 {
+            runtime.update(&InputFrame::default());
+        }
+        assert_eq!(runtime.controller().screen, Screen::Notice);
+        assert_eq!(runtime.controller().notice(), Some("Read this information."));
     }
 
     #[test]

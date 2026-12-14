@@ -1869,8 +1869,7 @@ impl WiiStartup {
             ));
         } else if let Some(volume) = removed_volume {
             self.storage_failure_notice.report(None);
-            let message = if volume == Volume::Sd { "SD removed." } else { "USB removed." };
-            self.runtime.show_notice_with_kind(message, crate::app::NoticeKind::Information);
+            self.runtime.show_storage_removed(volume);
         } else if self.volume.is_none() {
             if let Some((volume, error)) = super::storage::selected_mount_error(
                 requested_volume,
