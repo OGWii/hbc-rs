@@ -322,3 +322,7 @@ The Wii PowerPC build checks the target call path. Those checks do not prove
 physical IOS cancellation, descriptor release after removal, real IOS reload,
 or a USB device attached to a real Wii. Keep those checks open until tested
 on hardware with saved results.
+
+HBC keeps its last valid HID snapshot during discovery errors. A working
+IOS V5 HID host can still supply a snapshot when vendor USB initialization
+fails. An empty successful snapshot still removes devices normally.
