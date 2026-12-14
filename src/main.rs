@@ -1401,6 +1401,8 @@ fn run_hbc(
         } else {
             startup.runtime().catalog_view()
         };
+        let app_snapshot =
+            hbc_rs::ui_snapshot::Snapshot::app(startup.runtime().controller(), catalog);
         let mut scene = hbc_rs::render::browser_frame_with_mii_resources(
             startup.runtime().controller(),
             catalog,
@@ -1528,6 +1530,13 @@ fn run_hbc(
         if !display_ready {
             hbc_rs::platform::diagnostics::mark("FIRST GX FRAME");
         }
+        let ui_snapshot = if fade_alpha.is_some() {
+            hbc_rs::ui_snapshot::Snapshot::surface("startup_transition")
+        } else if controller_dashboard.is_open() {
+            hbc_rs::ui_snapshot::Snapshot::surface("controller_roster")
+        } else {
+            app_snapshot
+        };
         let picker_frame = !controller_dashboard.is_open()
             && screen_after_input == hbc_rs::app::Screen::MiiPicker;
         if picker_frame && !mii_picker_presented {
@@ -1723,6 +1732,7 @@ fn run_hbc(
                 && screen_after_input == hbc_rs::app::Screen::Browser;
         }
         if let Err(_error) = unsafe { video.present() } {
+            hbc_rs::platform::wiiload::publish_ui_snapshot(None);
             ogc_system::report(format_args!("HBC: frame presentation failed: {_error:?}\n"));
             #[cfg(feature = "startup-diagnostics")]
             {
@@ -1749,6 +1759,7 @@ fn run_hbc(
             }
             return -4;
         }
+        hbc_rs::platform::wiiload::publish_ui_snapshot(Some(ui_snapshot));
         if fade_alpha.is_some() {
             fade_step += 1;
             if fade_step == BlackFade::FromBlack.frames() {
@@ -4859,6 +4870,22 @@ fn run_home_overlay(
             {
                 scene.pointer_cursor(f32::from(pointer.x), f32::from(pointer.y), false);
             }
+            let front_panel = if closing.is_none() && wireless_menu.is_some() {
+                Some("wireless_settings")
+            } else if dashboard.is_open() {
+                Some("controller_roster")
+            } else if closing.is_none() && remote_details.is_some() {
+                Some("remote_details")
+            } else if closing.is_none() && overlay.page() == Page::Strip && live_test.is_some() {
+                Some("controller_test")
+            } else {
+                None
+            };
+            let ui_snapshot = hbc_rs::ui_snapshot::Snapshot::home(
+                visible_overlay,
+                front_panel,
+                closing.is_some() || strip_remaining != 0 || panel_remaining != 0,
+            );
             // SAFETY: the backdrop and theme stay live through presentation.
             unsafe {
                 renderer::draw_over_backdrop(
@@ -4870,6 +4897,7 @@ fn run_home_overlay(
                 .and_then(|()| video.present())
                 .map_err(|error| format!("Could not display HOME: {error:?}."))?;
             }
+            wiiload::publish_ui_snapshot(Some(ui_snapshot));
             if face_save.is_some()
                 || startup.storage_scan_pending()
                 || startup.device_probe_pending()
@@ -4887,6 +4915,7 @@ fn run_home_overlay(
         }
         Ok(action)
     })();
+    wiiload::publish_ui_snapshot(None);
     // On rendering/controller failure, drain the job before leaving HOME
     // so shutdown or any other FAT action cannot race the commit.
     if let Some(job) = face_save.take() {

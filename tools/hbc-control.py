@@ -118,7 +118,7 @@ HEALTH_FIELDS = ("version", "proto", "ios", "ios_revision", "network", "net_star
                  "tcp_stack_used", "tcp_stack_size", "usb_gecko_ready")
 
 
-def query_info(host, port, timeout, page=None):
+def query_info(host, port, timeout, page=None, *, screen=False):
     """Read one existing HBCS or HBCH record. No hardware commands or retries."""
     if page is None:
         header = b"HBCS" + bytes(12)
@@ -145,6 +145,8 @@ def query_info(host, port, timeout, page=None):
     if page is None:
         if not all(isinstance(data.get(k), str) and data[k] for k in ("network", "version")):
             raise ValueError("missing HBC network state or version")
+        if screen:
+            return screen_snapshot(data)
         return {key: data[key] for key in HEALTH_FIELDS if key in data}
     if set(data) != {page} or not isinstance(data[page], dict) or not data[page]:
         raise ValueError(f"missing or empty DEV Info page: {page}")
@@ -157,6 +159,36 @@ def query_info(host, port, timeout, page=None):
     return {page: rows}
 
 
+def screen_snapshot(report):
+    if "ui_snapshot" not in report:
+        raise ValueError("This HBC build does not support screen snapshots; use a build with screen diagnostics")
+    snapshot = report["ui_snapshot"]
+    if snapshot is None:
+        raise ValueError("HBC has not presented a screen snapshot yet; wait for a new HBC frame")
+    if not isinstance(snapshot, dict):
+        raise ValueError("invalid HBC screen snapshot")
+    schema, age, surface = (snapshot.get(key) for key in ("schema", "age_ms", "screen"))
+    if (type(schema) is not int or schema != 1 or type(age) is not int
+            or not 0 <= age <= 0xffffffff or not isinstance(surface, str) or not surface):
+        raise ValueError("invalid HBC screen snapshot schema, screen or age")
+    for key in ("view", "focus", "selected_app"):
+        if key not in snapshot:
+            raise ValueError(f"invalid HBC screen snapshot: missing {key}")
+    for key in ("view", "focus"):
+        if snapshot[key] is not None and not isinstance(snapshot[key], str):
+            raise ValueError(f"invalid HBC screen snapshot: {key} is not text")
+    app = snapshot["selected_app"]
+    if app is not None:
+        if not isinstance(app, dict) or not all(isinstance(app.get(key), str) and app[key]
+                                                for key in ("name", "directory")):
+            raise ValueError("invalid HBC screen snapshot: selected app has no name or directory")
+        app = {key: app[key] for key in ("name", "directory")}
+    if age > 2000:
+        raise ValueError(f"HBC screen snapshot is stale ({age} ms); wait for a fresh frame or check for a stalled UI")
+    return dict(schema=schema, screen=surface, view=snapshot["view"], focus=snapshot["focus"],
+                selected_app=app, age_ms=age)
+
+
 def describe_failure(args, error):
     cause = error.__cause__ or error
     if isinstance(cause, socket.gaierror):
@@ -164,7 +196,7 @@ def describe_failure(args, error):
     elif isinstance(cause, (TimeoutError, socket.timeout, ConnectionError)) or (
             isinstance(cause, OSError) and cause.errno is not None):
         hint = "Check the LAN address and port. Confirm HBC is open and its network listener is active."
-    elif args.command in ("diagnose", "info", "status", "wait"):
+    elif args.command in ("diagnose", "info", "screen", "status", "wait"):
         hint = "Check the HBC build and Wiiload port. No action was submitted."
     else:
         hint = "Check status before another action. Do not repeat an unconfirmed command."
@@ -174,11 +206,11 @@ def describe_failure(args, error):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         "input passes the remaining arguments to hbc-input.py. Example: "
-        "--wii 10.0.0.242 input --kind wiimote home. diagnose reads HBC runtime status; info reads one DEV page (system, video, storage, usb, network). app-report RUN_DIR reads saved app reports offline."))
+        "--wii 10.0.0.242 input --kind wiimote home. diagnose reads HBC runtime status; info reads one DEV page (system, video, storage, usb, network). screen reads the last presented HBC frame state. app-report RUN_DIR reads saved app reports offline."))
     parser.add_argument("--wii", default=os.environ.get("HBC_WII", os.environ.get("WII_IP", "10.0.0.242")))
     parser.add_argument("--port", type=int, default=4299)
     parser.add_argument("--timeout", type=float, default=70)
-    parser.add_argument("command", choices=[*COMMANDS, *ALIASES, "status", "wait", "input", "home", "close", "diagnose", "info", "app-report"])
+    parser.add_argument("command", choices=[*COMMANDS, *ALIASES, "status", "wait", "input", "home", "close", "diagnose", "info", "screen", "app-report"])
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535 or not 0 < args.timeout <= 600:
@@ -198,7 +230,7 @@ def main(argv=None):
     if not 1 <= args.port <= 65535 or not 0 < args.timeout <= 600:
         parser.error("port must be 1..65535 and timeout must be greater than 0 and at most 600 seconds")
     try:
-        if args.command in ("diagnose", "info"):
+        if args.command in ("diagnose", "info", "screen"):
             page = None
             if args.command == "info":
                 pages = {name.lower(): name for name in PAGES}
@@ -207,7 +239,7 @@ def main(argv=None):
                 page = pages[args.arguments[0].lower()]
             elif args.arguments:
                 parser.error(f"{args.command} takes no arguments")
-            report = query_info(args.wii, args.port, min(args.timeout, 5), page)
+            report = query_info(args.wii, args.port, min(args.timeout, 5), page, screen=args.command == "screen")
             print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
             return 0
         if args.command == "input":

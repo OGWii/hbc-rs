@@ -258,6 +258,28 @@ fn with_mii_metrics<T>(operation: impl FnOnce(&mut crate::mii_picker::PickerMetr
     result
 }
 
+// Only the UI thread writes this bounded snapshot. The receiver copies it
+// with interrupts masked and serializes afterward, without touching UI state.
+struct UiSnapshotCell(UnsafeCell<Option<(crate::ui_snapshot::Snapshot, u32)>>);
+unsafe impl Sync for UiSnapshotCell {}
+static UI_SNAPSHOT: UiSnapshotCell = UiSnapshotCell(UnsafeCell::new(None));
+
+pub fn publish_ui_snapshot(snapshot: Option<crate::ui_snapshot::Snapshot>) {
+    let value = snapshot.map(|sample| (sample, boot_elapsed_ms()));
+    let irq = ogc_irq::irq_disable();
+    // SAFETY: all accesses are serialized by the Wii's single-core IRQ mask.
+    unsafe { *UI_SNAPSHOT.0.get() = value };
+    ogc_irq::irq_restore(irq);
+}
+
+fn ui_snapshot() -> Option<(crate::ui_snapshot::Snapshot, u32)> {
+    let irq = ogc_irq::irq_disable();
+    // SAFETY: copy with IRQs masked; no referenced values escape the cell.
+    let value = unsafe { *UI_SNAPSHOT.0.get() };
+    ogc_irq::irq_restore(irq);
+    value.map(|(sample, timestamp)| (sample, boot_elapsed_ms().wrapping_sub(timestamp)))
+}
+
 pub(crate) fn publish_mii_picker(view: crate::mii_picker::PickerView) {
     let changed = with_mii_metrics(|metrics| {
         let old = metrics.view;
@@ -2870,6 +2892,7 @@ fn status_json(shared: &Shared) -> alloc::string::String {
         log: log_target(),
         usb_gecko_ready: shared.gecko_ready.load(Ordering::Acquire),
         mii_picker: with_mii_metrics(|metrics| *metrics),
+        ui_snapshot: ui_snapshot(),
         lastlog: crate::lastlog::status(),
         crash: crate::crash_report::json(),
         upload: shared

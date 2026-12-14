@@ -36,6 +36,30 @@ class Offline(unittest.TestCase):
         self.assertNotIn('private', out)
 
 
+    def test_screen_reports_fresh_selection_and_focus(self):
+        snapshot = dict(schema=1, screen="app_details", view=None, focus="Load",
+                        selected_app=dict(name="Example", directory="example"), age_ms=18)
+        out, _ = self.invoke("screen", self.frame(dict(version="1", network="listening", ui_snapshot=snapshot)))
+        self.assertEqual(self.packet, b"HBCS" + bytes(12))
+        self.assertEqual(json.loads(out), snapshot)
+
+    def test_screen_explains_old_build_no_frame_and_stale_frame(self):
+        health = dict(version="1", network="listening")
+        cases = (
+            (health, "does not support screen snapshots"),
+            ({**health, "ui_snapshot": None}, "has not presented a screen"),
+            ({**health, "ui_snapshot": dict(schema=1, screen="browser", view=None,
+               focus=None, selected_app=None, age_ms=2001)}, "snapshot is stale"),
+            ({**health, "ui_snapshot": dict(schema=1, screen="browser", view=None,
+               focus=None, selected_app=None, age_ms=True)}, "invalid HBC screen snapshot"),
+        )
+        for reply, reason in cases:
+            with self.subTest(reason=reason):
+                out, err = self.invoke("screen", self.frame(reply), code=1)
+                self.assertFalse(out)
+                self.assertIn(reason, err)
+                self.assertIn("wii.test:4299", err)
+
     def test_info(self):
         for i, name in enumerate(['System', 'Video', 'Storage', 'USB', 'Network']):
             out, _ = self.invoke('info '+name.lower(), self.frame({name: {'Serial':'private', 'Console ID':'private', 'MAC':'private', 'Wi-Fi network':'private', 'Mode':'480i'}}))
