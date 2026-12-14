@@ -21,6 +21,14 @@ pub(super) fn finish_handoff<E>(
     Ok(hid_drained? && stop_worker())
 }
 
+fn discovery_sample<E>(
+    initialized: bool,
+    cached: Option<Result<usize, E>>,
+    legacy_list: impl FnOnce() -> Result<usize, E>,
+) -> Option<Result<usize, E>> {
+    cached.or_else(|| initialized.then(legacy_list))
+}
+
 const RUNNING: u8 = 1;
 const STOPPING: u8 = 2;
 const EXITED: u8 = 3;
@@ -131,26 +139,24 @@ mod wii {
             if STATE.finish_stop() {
                 return null_mut();
             }
-            if !initialized {
+            let mut entries = [usb::UsbDeviceEntry::default(); 8];
+            let mut cached = usb::cached_v5_hid_list_if_detected(&mut entries);
+            if cached.is_none() && !initialized {
                 initialized = usb::initialize() == usb::USB_OK;
+                cached = usb::cached_v5_hid_list_if_detected(&mut entries);
             }
             if STATE.finish_stop() {
                 return null_mut();
             }
-            if initialized {
-                let mut entries = [usb::UsbDeviceEntry::default(); 8];
-                // A temporarily busy/failed IOS query must not disconnect a
-                // previously seen device. A *successful* empty list still does.
-                let count =
-                    usb::cached_v5_hid_list_if_detected(&mut entries).unwrap_or_else(|| {
-                        usb::device_list(&mut entries, usb::USB_CLASS_HID)
-                            .map_err(|error| error.raw())
-                    });
-                if let Ok(count) = count
-                    && count <= entries.len()
-                {
-                    SNAPSHOT.replace(Some(Snapshot { entries, count }));
-                }
+            // A live V5 HID host can provide reports independently of the
+            // vendor host. A failed or pending sample is not an empty list.
+            let count = discovery_sample(initialized, cached, || {
+                usb::device_list(&mut entries, usb::USB_CLASS_HID).map_err(|error| error.raw())
+            });
+            if let Some(Ok(count)) = count
+                && count <= entries.len()
+            {
+                SNAPSHOT.replace(Some(Snapshot { entries, count }));
             }
             for _ in 0..CHECKS_PER_SECOND {
                 if STATE.finish_stop() {
@@ -239,6 +245,29 @@ pub(super) use wii::{collect, dispatch, start, stop};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn healthy_hid_snapshot_is_usable_when_vendor_init_failed() {
+        let ready = Some(Ok::<_, i32>(2));
+        assert_eq!(
+            discovery_sample(false, ready, || panic!("no fallback")),
+            ready
+        );
+        assert_eq!(
+            discovery_sample(false, Some(Err(-6)), || panic!("not empty")),
+            Some(Err(-6))
+        );
+        assert_eq!(
+            discovery_sample(false, None::<Result<usize, i32>>, || panic!(
+                "not initialized"
+            )),
+            None
+        );
+        assert_eq!(
+            discovery_sample(true, None, || Ok::<_, i32>(0)),
+            Some(Ok(0))
+        );
+    }
 
     #[test]
     fn handoff_does_not_stop_worker_until_all_hid_is_drained() {
