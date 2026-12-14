@@ -16,6 +16,7 @@ pub mod errno {
     pub const EISDIR: i32 = 21;
     pub const EINVAL: i32 = 22;
     pub const EFBIG: i32 = 27;
+    pub const EROFS: i32 = 30;
     pub const EPROTO: i32 = 71;
     pub const EBADMSG: i32 = 77;
     pub const ENOSYS: i32 = 88;
@@ -181,9 +182,86 @@ pub fn app_change_name<'a>(active_device: &[u8], path: &'a [u8]) -> Option<&'a [
     Some(name)
 }
 
+/// Borrow only the already mounted SD backend. Reborn mutation operations
+/// are deliberately unavailable regardless of the local screenshot policy.
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) fn exfat_read_path(
+    path: ValidatedPath<'_>,
+    op: Option<Operation>,
+) -> Result<&str, i32> {
+    if !matches!(op, Some(Operation::Stat | Operation::List | Operation::GetRaw | Operation::GetFramed)) {
+        return Err(-errno::EROFS);
+    }
+    let relative = strip_directory_slash(path.bytes)
+        .strip_prefix(b"sd:")
+        .ok_or(-errno::EINVAL)?;
+    core::str::from_utf8(relative).map_err(|_| -errno::EINVAL)
+}
+
+/// Fill the entire advertised data chunk. A shortened file must not turn
+/// into a successful download with a zero-filled tail and a valid CRC.
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) fn fill_download<E>(
+    bytes: &mut [u8],
+    mut read: impl FnMut(&mut [u8]) -> Result<usize, E>,
+) -> Result<(), i32> {
+    let mut filled = 0;
+    while filled < bytes.len() {
+        match read(&mut bytes[filled..]) {
+            Ok(n) if n > 0 && n <= bytes.len() - filled => filled += n,
+            _ => return Err(-errno::EIO),
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_rejects_eof_before_announced_length() {
+        let mut out = [0; 5];
+        let mut source = b"abc".as_slice();
+        let result = fill_download(&mut out, |buf| std::io::Read::read(&mut source, buf));
+        assert_eq!(result, Err(-errno::EIO));
+    }
+
+    #[test]
+    fn download_rejects_overreport_and_read_failure() {
+        let mut out = [0; 3];
+        assert_eq!(fill_download(&mut out, |_| Ok::<_, ()>(4)), Err(-errno::EIO));
+        assert_eq!(fill_download(&mut out, |_| Err(())), Err(-errno::EIO));
+    }
+
+    #[test]
+    fn download_stitches_short_reads_without_fabricating_bytes() {
+        let mut out = [0; 9];
+        let mut input = b"ab\0cdefgh".as_slice();
+        fill_download(&mut out, |buf| {
+            let n = buf.len().min(2);
+            std::io::Read::read(&mut input, &mut buf[..n])
+        }).unwrap();
+        assert_eq!(&out, b"ab\0cdefgh");
+    }
+
+    #[test]
+    fn exfat_only_routes_sd_read_commands_and_valid_utf8() {
+        let path = validate_path(b"sd:/hbc-000.png").unwrap();
+        for op in [Operation::Stat, Operation::List, Operation::GetRaw, Operation::GetFramed] {
+            assert_eq!(exfat_read_path(path, Some(op)), Ok("/hbc-000.png"));
+        }
+        for op in [Operation::PutRaw, Operation::PutFramed, Operation::MakeDirectory,
+                   Operation::Delete, Operation::Checksum] {
+            assert_eq!(exfat_read_path(path, Some(op)), Err(-errno::EROFS));
+        }
+        assert_eq!(exfat_read_path(path, None), Err(-errno::EROFS));
+        fn list(bytes: &[u8]) -> Result<&str, i32> { exfat_read_path(validate_path(bytes).unwrap(), Some(Operation::List)) }
+        assert_eq!(list(b"sd:/"), Ok("/"));
+        assert_eq!(list(b"sd:/apps/"), Ok("/apps"));
+        assert_eq!(list(b"sd:/\xff"), Err(-errno::EINVAL));
+        assert_eq!(list(b"usb:/hbc-000.png"), Err(-errno::EINVAL));
+    }
 
     fn header(operation: u8, path: &[u8], size: u32) -> [u8; HEADER_LEN] {
         let mut bytes = [0; HEADER_LEN];

@@ -2408,6 +2408,11 @@ fn handle_devfile(
             started_at,
         );
     };
+    // The request holds DEVFILE_MOUNT_GATE until all borrowed handles close.
+    // Never mount, unmount or register the browser's SD as a FAT transfer.
+    if volume == super::storage::Volume::Sd && ogc_blockfs::exfat_is_mounted() {
+        return devfile_exfat(shared, client, header, validated, started_at);
+    }
     if let Err(error) = crate::platform::storage::FatStorage::mount_fat(volume) {
         let errno = match error {
             crate::platform::storage::StorageError::Fat(error)
@@ -2627,6 +2632,93 @@ fn devfile_mkdir_parents(path: &[u8]) {
     }
 }
 
+fn exfat_errno(error: ogc_blockfs::Error) -> i32 {
+    use crate::devfile::errno;
+    use ogc_blockfs::Error;
+    use ogc_exfat::Error as Fs;
+    match error {
+        Error::Exfat(Fs::NotFound) => -errno::ENOENT,
+        Error::Exfat(Fs::InvalidPath) => -errno::EINVAL,
+        Error::Exfat(Fs::IsDirectory) => -errno::EISDIR,
+        Error::Exfat(Fs::NotDirectory) => devfile_errno(ogc_fat::FatError::NotDirectory),
+        Error::Busy => devfile_errno(ogc_fat::FatError::Busy),
+        Error::MediaRemoved | Error::NotMounted | Error::DeviceUnavailable => devfile_errno(ogc_fat::FatError::DeviceUnavailable),
+        _ => -errno::EIO,
+    }
+}
+
+// HBCF has no writable exFAT API or exFAT timestamp conversion.
+fn exfat_line(entry: &ogc_exfat::FileInfo) -> Result<Vec<u8>, i32> {
+    let kind = if entry.is_dir { 'd' } else { 'f' };
+    let length = if entry.is_dir { 0 } else { entry.size };
+    if entry.name.bytes().any(|b| b < 0x20) {
+        return Err(-crate::devfile::errno::EINVAL);
+    }
+    let mut line = String::new();
+    line.try_reserve_exact(32 + entry.name.len())
+        .map_err(|_| -crate::devfile::errno::ENOMEM)?;
+    use core::fmt::Write as _;
+    let _ = writeln!(line, "{kind} {length} 0 r {}", entry.name);
+    Ok(line.into_bytes())
+}
+
+fn exfat_listing(path: &str) -> Result<Vec<u8>, i32> {
+    use crate::devfile::{MAX_LIST_SIZE, errno};
+    let mut dir = ogc_blockfs::open_dir(path).map_err(exfat_errno)?;
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(MAX_LIST_SIZE).map_err(|_| -errno::ENOMEM)?;
+    rows.extend_from_slice(b"#list 2\n");
+    while let Some(entry) = dir.next_entry().map_err(exfat_errno)? {
+        let line = exfat_line(&entry)?;
+        if rows.len() + line.len() + b"! truncated\n".len() > MAX_LIST_SIZE {
+            rows.extend_from_slice(b"! truncated\n");
+            break;
+        }
+        rows.extend_from_slice(&line);
+    }
+    Ok(rows)
+}
+
+fn devfile_exfat(
+    shared: &Shared,
+    client: i32,
+    header: &crate::devfile::RequestHeader,
+    validated: crate::devfile::ValidatedPath<'_>,
+    started_at: u64,
+) -> Result<(), ReceiveError> {
+    use crate::devfile::{Operation, errno, exfat_read_path};
+    use super::storage::StorageFile;
+    let fail = |code| write_devfile_reply(shared, client, code, &[], started_at);
+    let path = match exfat_read_path(validated, header.operation) {
+        Ok(path) => path,
+        Err(code) => return fail(code),
+    };
+    let response = match header.operation {
+        Some(Operation::Stat) => ogc_blockfs::stat(path).map_err(exfat_errno)
+            .and_then(|entry| exfat_line(&entry)),
+        Some(Operation::List) => exfat_listing(path),
+        Some(Operation::GetRaw | Operation::GetFramed) => {
+            let mut file = match ogc_blockfs::open(path) {
+                Ok(file) => file,
+                Err(error) => return fail(exfat_errno(error)),
+            };
+            let length = match file.len() {
+                Ok(size) => match u32::try_from(size) {
+                    Ok(n) => n,
+                    Err(_) => return fail(-errno::EFBIG),
+                },
+                Err(error) => return fail(exfat_errno(error)),
+            };
+            return stream_devfile(shared, client, header, started_at, StorageFile::Exfat(file), length);
+        }
+        _ => return fail(-errno::EROFS),
+    };
+    match response {
+        Ok(bytes) => write_devfile_reply(shared, client, 0, &bytes, started_at),
+        Err(code) => fail(code),
+    }
+}
+
 fn devfile_get(
     shared: &Shared,
     client: i32,
@@ -2646,18 +2738,29 @@ fn devfile_get(
             );
         }
     };
-    let mut file = match ogc_fat::FatFile::open(c_path) {
+    let file = match ogc_fat::FatFile::open(c_path) {
         Ok(file) => file,
         Err(error) => {
             return write_devfile_reply(shared, client, devfile_errno(error), &[], started_at);
         }
     };
+    stream_devfile(shared, client, header, started_at, super::storage::StorageFile::Fat(file), metadata.size)
+}
+
+fn stream_devfile(
+    shared: &Shared,
+    client: i32,
+    header: &crate::devfile::RequestHeader,
+    started_at: u64,
+    mut file: super::storage::StorageFile,
+    size: u32,
+) -> Result<(), ReceiveError> {
     let framed = header.operation == Some(crate::devfile::Operation::GetFramed);
     let compress = framed && header.flags & crate::devfile::FLAG_COMPRESS != 0;
-    write_devfile_header(shared, client, 0, metadata.size, started_at)?;
-    let mut remaining = metadata.size;
+    write_devfile_header(shared, client, 0, size, started_at)?;
+    let mut remaining = size;
     shared.receive_completed.store(0, Ordering::Release);
-    shared.receive_total.store(metadata.size, Ordering::Release);
+    shared.receive_total.store(size, Ordering::Release);
     while remaining != 0 {
         let count = (remaining as usize).min(if framed {
             crate::devfile::MAX_FRAME_SIZE
@@ -2672,23 +2775,13 @@ fn devfile_get(
             return Err(ReceiveError::Memory);
         }
         bytes.resize(count, 0);
-        let mut read = 0;
-        while read < count {
-            match file.read(&mut bytes[read..]) {
-                Ok(0) => break,
-                Ok(length) => read += length,
-                Err(_) => {
-                    if framed {
-                        write_devfile_terminal(
-                            shared,
-                            client,
-                            -crate::devfile::errno::EIO,
-                            started_at,
-                        )?;
-                    }
-                    return Err(ReceiveError::Invalid);
-                }
+        if let Err(code) = crate::devfile::fill_download(&mut bytes, |buf| file.read(buf)) {
+            if framed {
+                write_devfile_terminal(shared, client, code, started_at)?;
             }
+            // The raw protocol has already announced the full size. Closing
+            // the socket short is the only unambiguous failure signal.
+            return Err(ReceiveError::Invalid);
         }
         if framed {
             let checksum = crc32fast::hash(&bytes);
@@ -2718,7 +2811,7 @@ fn devfile_get(
         remaining -= count as u32;
         shared
             .receive_completed
-            .store(metadata.size - remaining, Ordering::Release);
+            .store(size - remaining, Ordering::Release);
     }
     if framed {
         write_devfile_terminal(shared, client, 0, started_at)?;
