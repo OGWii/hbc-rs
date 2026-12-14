@@ -469,6 +469,11 @@ fn memory_card_description(result: i32, megabits: i32) -> String {
     )
 }
 
+#[cfg(any(target_arch = "powerpc", test))]
+fn same_usb_device(a: (i32, u16, u16), b: (i32, u16, u16)) -> bool {
+    a.0 == b.0 && (a.0 != 0 || (a.1, a.2) == (b.1, b.2))
+}
+
 #[cfg(target_arch = "powerpc")]
 fn usb_page(page: &mut JsonObject<'_>) {
     const KNOWN: &[(u16, u16, &str)] = &[
@@ -490,16 +495,25 @@ fn usb_page(page: &mut JsonObject<'_>) {
     }
     let mut entries = [ogc_usb::UsbDeviceEntry::default(); 32];
     let mut hid_entries = [ogc_usb::UsbDeviceEntry::default(); 32];
-    let hid_count =
-        ogc_usb::device_list(&mut hid_entries, ogc_usb::USB_CLASS_HID).unwrap_or_default();
+    let hid_count = ogc_usb::device_list(&mut hid_entries, ogc_usb::USB_CLASS_HID);
     match ogc_usb::device_list(&mut entries, 0) {
         Ok(0) => page.string("USB", "Nothing plugged in"),
         Ok(count) => {
             for entry in entries.iter().take(count) {
-                let hid = hid_entries
-                    .iter()
-                    .take(hid_count)
-                    .any(|item| item.device_id == entry.device_id);
+                let category = match hid_count.as_ref() {
+                    Ok(count)
+                        if hid_entries.iter().take(*count).any(|item| {
+                            same_usb_device(
+                                (item.device_id, item.vid, item.pid),
+                                (entry.device_id, entry.vid, entry.pid),
+                            )
+                        }) =>
+                    {
+                        "HID"
+                    }
+                    Ok(_) => "Device",
+                    Err(_) => "Device (HID status unknown)",
+                };
                 let name = KNOWN
                     .iter()
                     .find(|(vid, pid, _)| *vid == entry.vid && *pid == entry.pid)
@@ -508,7 +522,7 @@ fn usb_page(page: &mut JsonObject<'_>) {
                     &alloc::format!("{:04x}:{:04x}", entry.vid, entry.pid),
                     format_args!(
                         "{}{}{}",
-                        if hid { "HID" } else { "Device" },
+                        category,
                         if name.is_some() { ", " } else { "" },
                         name.unwrap_or("")
                     ),
@@ -865,6 +879,15 @@ fn push_quoted(json: &mut String, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::{BuildError, PAGE_NAMES, build_response, selected_pages};
+
+    #[test]
+    fn zero_id_requires_matching_vendor_and_product() {
+        assert!(super::same_usb_device((0, 1, 2), (0, 1, 2)));
+        assert!(!super::same_usb_device((0, 1, 2), (0, 1, 3)));
+        assert!(!super::same_usb_device((0, 1, 2), (0, 3, 2)));
+        assert!(!super::same_usb_device((0, 1, 2), (1, 1, 2)));
+        assert!(super::same_usb_device((5, 1, 2), (5, 1, 2)));
+    }
 
     #[test]
     fn network_routes_select_default_gateway_and_valid_dns_servers() {
