@@ -85,6 +85,17 @@ Joy-Con, Xbox, and Generic wireless.
 - **Exit** retains **Restart Wii**, which the HBC drawer does not offer.
   The overlapping System Menu and shutdown actions match the C layout.
 
+## USB input during app launch
+
+Homebrew Channel waits for its USB keyboards and controllers to release their
+pending reports and handles before it starts an app. If cleanup cannot finish,
+HBC stays open and shows an error. If the message asks you to unplug the USB
+input device, use another controller to retry. This is separate from USB
+storage unmount and from Wii Remote or Joy-Con shutdown.
+
+See [launch and recovery details](docs/port-status.md#application-handoff-and-usb)
+for evidence and remaining Wii tests.
+
 ## Wii build
 
 The Rust version shown in HOME and its info panes comes from the package

@@ -295,3 +295,11 @@ The production FAT storage API case now runs with a private folder-synced SD fix
 The FAT storage case now passes against the target production APIs with a private SD fixture in Dolphin. It checks file operations, ZIP extraction, progress callbacks, screenshot persistence, recursive deletion, and unmount. See the [FAT storage API evidence](review/evidence/reborn-api-fat-storage-rust-dolphin-2026-11-24-r12/README.md).
 
 The production startup theme case now checks theme discovery on SD, preparation, application, and exact archive readback from a minimal private NAND fixture. The replacement path drops the old theme textures before allocating the new set, which matches Reborn theme deinitialization order and fixes the measured Dolphin allocation failure. Physical Wii theme and NAND behavior remain pending. See the [startup theme evidence](review/evidence/reborn-api-wii-startup-theme-rust-dolphin-2026-11-24-r5/README.md).
+
+## USB launch and discovery regression tests
+
+The host tests in the USB discovery worker prevent worker stop when the HID
+manager still owns requests, or reports an error. The hardware information
+test checks zero-ID device matching. These host tests do not exercise IOS
+or physical devices. To validate the lifecycle on Wii, follow
+[the launch and USB acceptance notes](port-status.md#application-handoff-and-usb).

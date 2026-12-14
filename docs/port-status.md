@@ -177,7 +177,7 @@ separate targets.
   access after the IOS reload, matching the C handoff sequence. The loaded crt0
   must set
   the stack and install its own interrupt handlers before enabling interrupts.
-  This path is not verified on Rust hardware.
+  This path still needs validation on a physical Wii.
 - With app badges enabled, HBC tries to record a matching app once, after
   Wiiload stops and storage is ready, just before unmount. A cleared badge
   does not prove that unmount succeeded or that the app started.
@@ -303,3 +303,22 @@ target has no `test` crate.
 
 The C translation catalogs remain the source for the generated Rust catalog.
 The reload stub remains a separate target.
+
+## Application handoff and USB
+
+Launch from the browser and launch over Wiiload use the same service cleanup.
+HBC pauses USB HID discovery, waits for outstanding keyboard and controller
+requests, and releases the handles before stopping the worker. If cleanup
+fails or times out, HBC refuses launch and resumes discovery. Existing HID
+requests retain their slots until they complete. HBC does not pass USB HID
+handles to the next program.
+
+In the USB diagnostics page, legacy devices with ID zero use vendor and
+product IDs for HID matching. When HID enumeration fails, the page marks the
+HID classification as unknown instead of treating the failed query as empty.
+
+Host regression tests cover worker-stop ordering and USB diagnostic identity.
+The Wii PowerPC build checks the target call path. Those checks do not prove
+physical IOS cancellation, descriptor release after removal, real IOS reload,
+or a USB device attached to a real Wii. Keep those checks open until tested
+on hardware with saved results.
