@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Control Rust HBC from a terminal without uploading a DOL."""
 import argparse
+import json
 import importlib.util
 import os
 from pathlib import Path
@@ -110,19 +111,91 @@ def input_sender(host, port, arguments):
     return module.main(["--wii", host, "--port", str(port), *arguments])
 
 
+PAGES = ("System", "Video", "Storage", "USB", "Network")
+HEALTH_FIELDS = ("version", "proto", "ios", "ios_revision", "network", "net_starts",
+                 "receive", "apps", "device", "inserted", "uptime_ms", "startup",
+                 "init_ms", "scan_ms", "arena1_free", "arena2_free", "heap_free",
+                 "tcp_stack_used", "tcp_stack_size", "usb_gecko_ready")
+
+
+def query_info(host, port, timeout, page=None):
+    """Read one existing HBCS or HBCH record. No hardware commands or retries."""
+    if page is None:
+        header = b"HBCS" + bytes(12)
+        limit = 65536
+    else:
+        header = struct.pack(">4sH10x", b"HBCH", 1 << PAGES.index(page))
+        limit = 8192
+    with socket.create_connection((host, port), timeout=timeout) as connection:
+        connection.settimeout(timeout)
+        connection.sendall(header)
+        code, length = struct.unpack(">iI", recv_exact(connection, 8))
+        if code:
+            detail = {-12: "HBC ran out of memory", -27: "HBC report too large"}.get(code, "query rejected")
+            raise ValueError(f"{detail} (HBC status {code})")
+        if not 2 <= length <= limit:
+            raise ValueError(f"invalid report length {length}; expected 2..{limit} bytes")
+        body = recv_exact(connection, length)
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except (ValueError, RecursionError) as error:
+        raise ValueError("invalid UTF-8 JSON from HBC") from error
+    if not isinstance(data, dict):
+        raise ValueError("expected an HBC JSON object")
+    if page is None:
+        if not all(isinstance(data.get(k), str) and data[k] for k in ("network", "version")):
+            raise ValueError("missing HBC network state or version")
+        return {key: data[key] for key in HEALTH_FIELDS if key in data}
+    if set(data) != {page} or not isinstance(data[page], dict) or not data[page]:
+        raise ValueError(f"missing or empty DEV Info page: {page}")
+    # Do not echo stable identifiers, SSID, or network configuration.
+    private = {"Serial", "Console ID", "MAC", "Wi-Fi network", "Settings", "IP", "Gateway", "DNS"}
+    rows = {key: value for key, value in data[page].items()
+            if key not in private and isinstance(value, str)}
+    if not rows:
+        raise ValueError(f"{page} has no displayable fields after privacy filtering")
+    return {page: rows}
+
+
+def describe_failure(args, error):
+    cause = error.__cause__ or error
+    if isinstance(cause, socket.gaierror):
+        hint = "Check --wii against the console's LAN address."
+    elif isinstance(cause, (TimeoutError, socket.timeout, ConnectionError)) or (
+            isinstance(cause, OSError) and cause.errno is not None):
+        hint = "Check the LAN address and port. Confirm HBC is open and its network listener is active."
+    elif args.command in ("diagnose", "info", "status", "wait"):
+        hint = "Check the HBC build and Wiiload port. No action was submitted."
+    else:
+        hint = "Check status before another action. Do not repeat an unconfirmed command."
+    return f"hbc-control: {args.command} at {args.wii}:{args.port}: {error}. {hint}"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         "input passes the remaining arguments to hbc-input.py. Example: "
-        "--wii 10.0.0.242 input --kind wiimote home. Commands operate only while this HBC build is running."))
+        "--wii 10.0.0.242 input --kind wiimote home. diagnose reads HBC runtime status; info reads one DEV page (system, video, storage, usb, network)."))
     parser.add_argument("--wii", default=os.environ.get("HBC_WII", os.environ.get("WII_IP", "10.0.0.242")))
     parser.add_argument("--port", type=int, default=4299)
     parser.add_argument("--timeout", type=float, default=70)
-    parser.add_argument("command", choices=[*COMMANDS, *ALIASES, "status", "wait", "input", "home", "close"])
+    parser.add_argument("command", choices=[*COMMANDS, *ALIASES, "status", "wait", "input", "home", "close", "diagnose", "info"])
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535 or not 0 < args.timeout <= 600:
         parser.error("port must be 1..65535 and timeout must be greater than 0 and at most 600 seconds")
     try:
+        if args.command in ("diagnose", "info"):
+            page = None
+            if args.command == "info":
+                pages = {name.lower(): name for name in PAGES}
+                if len(args.arguments) != 1 or args.arguments[0].lower() not in pages:
+                    parser.error("info requires one page: " + ", ".join(pages))
+                page = pages[args.arguments[0].lower()]
+            elif args.arguments:
+                parser.error(f"{args.command} takes no arguments")
+            report = query_info(args.wii, args.port, min(args.timeout, 5), page)
+            print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
+            return 0
         if args.command == "input":
             return input_sender(args.wii, args.port, args.arguments)
         argument = 0
@@ -165,7 +238,7 @@ def main(argv=None):
         command = COMMANDS[ALIASES.get(args.command, args.command)]
         return run_command(args.wii, args.port, command, args.timeout, argument=argument)
     except (OSError, ValueError, UnicodeError) as error:
-        print(f"hbc-control: {error}", file=sys.stderr)
+        print(describe_failure(args, error), file=sys.stderr)
         return 1
 
 
