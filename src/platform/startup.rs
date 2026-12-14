@@ -903,7 +903,6 @@ pub struct WiiStartup {
     scan_requested_volume: Option<Volume>,
     scan_devfile_gate: Option<super::storage::DevfileMountGuard<'static>>,
     theme_job: Option<super::theme_job::ThemeJob>,
-    storage_presence: super::storage::StoragePresence,
     storage_failure_notice: super::storage::StorageFailureNotice<(Volume, StorageError)>,
     device_probe_notice: super::storage::StorageFailureNotice<(Volume, StorageError)>,
     zip_install_thread: WorkerSlot<ogc_lwp::ThreadHandle>,
@@ -1413,7 +1412,6 @@ impl WiiStartup {
             scan_requested_volume: None,
             scan_devfile_gate: None,
             theme_job: None,
-            storage_presence: super::storage::StoragePresence::default(),
             storage_failure_notice: super::storage::StorageFailureNotice::default(),
             device_probe_notice: super::storage::StorageFailureNotice::default(),
             zip_install_thread: WorkerSlot::new(None),
@@ -1819,7 +1817,9 @@ impl WiiStartup {
             // No mount or Mii resource change needs applying to the video.
             return false;
         }
-        let removed_usb = super::storage::usb_removed_during_scan(self.volume, requested_volume);
+        let removed_volume = super::storage::storage_removed_during_scan(
+            self.volume, requested_volume, result.volume,
+        );
         self.volume = result.volume;
         self.storage = result.storage;
         self.runtime
@@ -1855,7 +1855,6 @@ impl WiiStartup {
                 ogc_system::report(format_args!("HBC: {volume:?} mount failed: {error:?}\n"));
             }
         }
-        let storage_was_removed = self.storage_presence.report_missing(self.volume.is_some());
         if let Some(error) = result.shutdown_error {
             self.runtime.show_notice(&alloc::format!(
                 "Could not stop the previous storage mount ({error:?}). No new device was mounted."
@@ -1868,18 +1867,17 @@ impl WiiStartup {
             self.runtime.show_notice(&alloc::format!(
                 "Could not recover app storage state ({error:?})."
             ));
-        } else if removed_usb {
+        } else if let Some(volume) = removed_volume {
             self.storage_failure_notice.report(None);
-            self.runtime.show_notice_with_kind("USB removed.", crate::app::NoticeKind::Information);
+            let message = if volume == Volume::Sd { "SD removed." } else { "USB removed." };
+            self.runtime.show_notice_with_kind(message, crate::app::NoticeKind::Information);
         } else if self.volume.is_none() {
-            if let Some((volume, error)) = result.mount_errors.iter().find_map(|(volume, error)| {
-                error
-                    .filter(|error| {
-                        *error != StorageError::Fat(ogc_fat::FatError::DeviceUnavailable)
-                    })
-                    .map(|error| (volume, error))
-            }) {
-                if self.storage_failure_notice.report(Some((*volume, error))) {
+            if let Some((volume, error)) = super::storage::selected_mount_error(
+                requested_volume,
+                &result.mount_errors,
+                StorageError::Fat(ogc_fat::FatError::DeviceUnavailable),
+            ) {
+                if self.storage_failure_notice.report(Some((volume, error))) {
                     let notice = match error {
                         StorageError::UsbMount { probe, .. } => alloc::format!(
                             "Could not detect USB storage. Error {} at {:?}. Devices found: {}.",
@@ -1893,10 +1891,6 @@ impl WiiStartup {
                 }
             } else {
                 self.storage_failure_notice.report(None);
-                if storage_was_removed {
-                    self.runtime
-                        .show_notice("Storage was removed. Connect an SD or USB device.");
-                }
             }
         } else if requested_volume.is_some() && self.volume != requested_volume {
             self.runtime
@@ -2624,14 +2618,11 @@ impl WiiStartup {
             return Err(StartupError::Recovery(error));
         }
         if scan.volume.is_none()
-            && let Some((volume, error)) =
-                scan.mount_errors.into_iter().find_map(|(volume, error)| {
-                    error
-                        .filter(|error| {
-                            *error != StorageError::Fat(ogc_fat::FatError::DeviceUnavailable)
-                        })
-                        .map(|error| (volume, error))
-                })
+            && let Some((volume, error)) = super::storage::selected_mount_error(
+                Some(wanted),
+                &scan.mount_errors,
+                StorageError::Fat(ogc_fat::FatError::DeviceUnavailable),
+            )
         {
             return Err(StartupError::StorageMount { volume, error });
         }

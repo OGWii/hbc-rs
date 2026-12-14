@@ -6,33 +6,39 @@ use alloc::{ffi::CString, string::String, vec::Vec};
 #[cfg(target_arch = "powerpc")]
 use crate::catalog::{CatalogStorage, DirectoryEntry};
 
-/// Report removal only after storage was available.
-#[cfg(any(test, target_arch = "powerpc"))]
-#[derive(Default)]
-pub(crate) struct StoragePresence {
-    last_scan_had_storage: Option<bool>,
-}
-
-#[cfg(any(test, target_arch = "powerpc"))]
-impl StoragePresence {
-    pub(crate) fn report_missing(&mut self, has_storage: bool) -> bool {
-        let report = !has_storage && self.last_scan_had_storage == Some(true);
-        self.last_scan_had_storage = Some(has_storage);
-        report
-    }
-}
-
 /// Some IOS hosts report no matching USB interface as raw -6.
 #[cfg(any(test, target_arch = "powerpc"))]
 pub(crate) fn usb_empty_enumeration(enumerate: bool, result: i32, candidates: u32) -> bool {
     enumerate && candidates == 0 && matches!(result, 0 | -6)
 }
 
-/// An automatic full scan with an old USB volume follows a cached offline
-/// mount. An explicit device switch and a cold scan are not removals.
+/// Automatic scans log mount faults but never turn a failed probe into
+/// an unsolicited dialog. For manual choices report only that device.
 #[cfg(any(test, target_arch = "powerpc"))]
-pub(crate) fn usb_removed_during_scan(previous: Option<Volume>, requested: Option<Volume>) -> bool {
-    requested.is_none() && matches!(previous, Some(Volume::Usb | Volume::Usb2))
+pub(crate) fn selected_mount_error<E: Copy + PartialEq>(
+    requested: Option<Volume>,
+    errors: &[(Volume, Option<E>)],
+    device_unavailable: E,
+) -> Option<(Volume, E)> {
+    let requested = requested?;
+    errors.iter().find_map(|&(volume, error)| {
+        error.filter(|&error| volume == requested && error != device_unavailable)
+            .map(|error| (volume, error))
+    })
+}
+
+/// An automatic rescan can report loss of a previously mounted SD or USB
+/// volume, including when a different volume took over.
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) fn storage_removed_during_scan(
+    previous: Option<Volume>,
+    requested: Option<Volume>,
+    mounted: Option<Volume>,
+) -> Option<Volume> {
+    if requested.is_some() || previous == mounted {
+        return None;
+    }
+    previous.filter(|volume| matches!(volume, Volume::Sd | Volume::Usb | Volume::Usb2))
 }
 
 /// An empty enumeration for an unavailable drive is not a mount failure.
@@ -329,7 +335,7 @@ pub fn device_scan_order(preference: i32) -> [Volume; DEVICE_COUNT] {
 #[cfg(test)]
 mod device_selection_tests {
     use super::{
-        OptionsStoragePlan, StorageFailureNotice, StoragePresence, VOLUMES, Volume,
+        OptionsStoragePlan, StorageFailureNotice, VOLUMES, Volume,
         classify_device_presence, device_scan_order, plan_options_storage, unmount_name,
     };
 
@@ -437,12 +443,24 @@ mod device_selection_tests {
     }
 
     #[test]
-    fn usb_removal_notice_requires_an_automatic_scan_of_an_active_usb_mount() {
-        assert!(super::usb_removed_during_scan(Some(Volume::Usb), None));
-        assert!(super::usb_removed_during_scan(Some(Volume::Usb2), None));
-        assert!(!super::usb_removed_during_scan(None, None));
-        assert!(!super::usb_removed_during_scan(Some(Volume::Sd), None));
-        assert!(!super::usb_removed_during_scan(Some(Volume::Usb), Some(Volume::Sd)));
+    fn passive_host_busy_is_silent_and_manual_errors_belong_to_the_selected_volume() {
+        use super::selected_mount_error as select;
+        let errors = [(Volume::Usb, Some(-8)), (Volume::Sd, Some(-1)), (Volume::Usb2, Some(-3))];
+        assert_eq!(select(None, &errors, -1), None);
+        assert_eq!(select(Some(Volume::Sd), &errors, -1), None);
+        assert_eq!(select(Some(Volume::Usb), &errors, -1), Some((Volume::Usb, -8)));
+        assert_eq!(select(Some(Volume::Usb2), &errors, -1), Some((Volume::Usb2, -3)));
+    }
+
+    #[test]
+    fn removal_notice_requires_a_prior_mount_lost_on_an_automatic_scan() {
+        use super::storage_removed_during_scan as removed;
+        assert_eq!(removed(Some(Volume::Usb), None, None), Some(Volume::Usb));
+        assert_eq!(removed(Some(Volume::Usb2), None, Some(Volume::Sd)), Some(Volume::Usb2));
+        assert_eq!(removed(Some(Volume::Sd), None, Some(Volume::Usb)), Some(Volume::Sd));
+        assert_eq!(removed(None, None, None), None);
+        assert_eq!(removed(Some(Volume::Sd), None, Some(Volume::Sd)), None);
+        assert_eq!(removed(Some(Volume::Usb), Some(Volume::Sd), None), None);
     }
 
     #[test]
@@ -515,17 +533,6 @@ mod device_selection_tests {
         assert!(notice.report(Some((Volume::Usb, -22))));
         assert!(!notice.report(None));
         assert!(notice.report(Some((Volume::Usb, -4))));
-    }
-
-    #[test]
-    fn no_storage_notice_is_not_reopened_by_repeated_scans() {
-        let mut presence = StoragePresence::default();
-        assert!(!presence.report_missing(false));
-        assert!(!presence.report_missing(false));
-        assert!(!presence.report_missing(false));
-        assert!(!presence.report_missing(true));
-        assert!(presence.report_missing(false));
-        assert!(!presence.report_missing(false));
     }
 
     #[test]
