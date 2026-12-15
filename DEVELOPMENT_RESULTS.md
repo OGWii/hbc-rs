@@ -1,5 +1,31 @@
 # Development results
 
+## Existing contract closure checkpoint (2026-12-15)
+
+The clean HBC `cd6440c` and SDK `ae022325` candidate passed all 69
+direct PowerPC cases in Dolphin NoGUI/Metal. Normal, debugger-network
+and acceptance ELF/DOL files linked separately. The same source passed
+893 Rust host tests (one ignored). The Python tools passed 403 tests
+with an aliased temporary directory. Clippy completed with warnings.
+
+The audit moves 73 existing partial contracts to implemented. It adds
+no contract IDs. Eighty-seven contracts have named C/Rust comparison
+evidence. The [ledger and generated reports](docs/generated/parity-summary.md)
+keep implementation, host, Dolphin and Wii evidence separate. The
+[checkpoint worklist](docs/review/parity-campaign.md#existing-contract-closure)
+records software defects that still need work.
+
+Two paired C and normal Rust replays confirmed the browser, Details
+and HOME scene sequence at logical widths 640 and 852. The first 852
+run failed the emulator exit check and did not qualify. The repeat ran
+in separate processes and passed with clean profile removal. Title Y
+bounds match C at both widths. The measured 852 title X and Load ink
+bounds still differ by one pixel. No full-frame equality is claimed.
+
+Ordinary installed OHBC return, the current normal installed WAD and
+physical Wii behavior remain unverified. An explicit ES relaunch is
+not an ordinary stub return.
+
 ## Reborn campaign checkpoint (2026-12-15)
 
 The clean HBC `c71f86f` and SDK `ae022325` candidate passed 69/69 direct

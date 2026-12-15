@@ -86,3 +86,41 @@ explicit ES relaunches. The verifier requires the archived stub to appear
 once in each exact ELF and installed DOL. Both returns ran new HBC code
 and accepted input; guest exit left protected profile hashes unchanged.
 The ordinary stub route remains unverified.
+
+## Existing contract closure
+
+The independent audit found no older partial-to-implemented transition
+in the prior checkpoint. This batch closes 73 existing partial records
+without making any new contract IDs. The exact state and remaining action
+for each record stay in `config/parity-ledger.csv`. Hardware-dependent
+verification stays open even if the production code is implemented.
+
+The clean source is HBC `cd6440c`, SDK `ae022325`, and Reborn
+`b6d3535`. The direct 69-case result is separate from the C visual pairs.
+The [normalized receipts](evidence/2026-12-15-contract-closure/) bind the
+named results to those revisions. Run the host comparison tools with the
+pinned Reborn tree. Use Mini-XML 3.3.1 for XML comparisons and a host
+FreeType development install for the line-metric comparison.
+
+| Scope | Implementation and remaining verification |
+| --- | --- |
+| Catalog, settings and locale | Restore a case-folded saved folder, keep unrelated settings, read direct settings fields and use complete translated ZIP prompts. The published codec comparison uses both parsers and both encoders. The current normal installed build has not passed a two-boot check. |
+| Input and exit | Ignore zero-area targets. Consume due browser movement before same-frame confirmation. Keep a deferred Restart after a later Reset. Host input masks, controller state, and actual physical sampling are different layers. |
+| Fonts and Details | Use Reborn's pixel-grid spacing for ordinary faces. Both current standard-view scenes and the repeated widescreen scenes passed. Custom face table selection, kerning, glyph hinting and the remaining one-pixel bounds differences still need work. |
+| Archive processing | Ordinary stored and deflated package cases match for the exercised queries and payloads. Do not infer malformed input compatibility. Parsing and extraction remain partial for the existing header consistency difference. |
+| Installed lifecycle | The verifier now distinguishes ordinary return from explicit relaunch and requires a new usable OHBC session. The retained ordinary trace still stops before executing the stub. No authorized, matching normal WAD was available. |
+| Public APIs | Complete local APIs can use a reviewed, exact Wii-not-applicable reason. The named host, linked PowerPC, Dolphin and pinned C results must still pass. SDK re-exports and live device operations cannot use this exemption. |
+
+Next batches:
+
+1. Qualify a matching normal OHBC package with stock supported tools.
+   Require child execution, ordinary return, usable input, clean exit,
+   two-boot settings persistence and unchanged protected titles.
+2. Verify the deferred Options focus and automatic-device corrections.
+   Close more of the existing partial list with exact C/Rust cases.
+3. Correct the declared XML wrapper mismatch, About spacing, and the
+   validated custom-font metric and kerning gaps. Keep the bare app
+   metadata extension and existing bounds checks.
+4. Reconcile the dedicated SDK change with its own development history.
+   Audit exact SDK identity mapping and Wii applicability. Test live
+   device behavior only under separate hardware authorization.
