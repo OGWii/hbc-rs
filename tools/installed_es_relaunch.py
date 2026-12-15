@@ -22,10 +22,13 @@ CURRENT_FRAMEBUFFER = 0x80670450
 FONT_OFFSET = 0x3d8ee
 FONT_SHA256 = 'ff3640ffffdd774ec56ee7ecacf7bce8324a67071155ade07f4c6380fa879025'
 HANDOFF_TEXT = b'INFO IPC relaunch handoff begins'
+RETURN_CODE = 'hbc_rs::platform::return_stub::initialize'
+RETURN_PROOF_BYTES = 64
 APP = 'ES relaunch probe'
 PROBE_REQUEST = '[OSREPORT]: IPC_RELAUNCH source api=rust mode=foreground title=' + flow.OHBC_TITLE
 ES_REQUEST = flow.RETURN_EVENTS['request']
 TITLE_CONTEXT = flow.RETURN_EVENTS['context']
+CONTEXT_PATTERN = re.compile(r'LaunchPPCTitle: Title context changed: ([0-9a-f]{16})\b')
 IOS58 = 'Starting IOS 000000010000003a'
 HANDOFF = {key: flow.PROBE_EVENTS[key] for key in (
     'local_launch', 'validated', 'receiver_stopped', 'transfer', 'ios_policy', 'runtime_shutdown')}
@@ -34,7 +37,7 @@ DESTINATION = {key: flow.RETURN_EVENTS[key] for key in ('render_loop', 'scanout'
 
 def classify(text):
     """Require explicit child request, real IOS title selection and new presentation."""
-    contexts = re.findall(r'LaunchPPCTitle: Title context changed: ([0-9a-f]{16})\b', text)
+    contexts = CONTEXT_PATTERN.findall(text)
     if contexts != [flow.OHBC_TITLE, flow.OHBC_TITLE]:
         raise RuntimeError('Expected the original and a second OHBC title context')
     pre_request, found, after = text.partition(PROBE_REQUEST)
@@ -54,27 +57,48 @@ def classify(text):
     return [*child, 'explicit_request', *flow.once(after, milestones)]
 
 
-def elf_entry_offset(data):
-    """Read the first 256 entry bytes from a valid executable PT_LOAD range."""
+def classify_cycles(text, count):
+    """Bind each source request to its own following title and render loop."""
+    contexts = list(CONTEXT_PATTERN.finditer(text))
+    launches = [m.start() for m in re.finditer(re.escape(HANDOFF['local_launch']), text)]
+    if (count not in (1, 2) or len(launches) != count or text.count(PROBE_REQUEST) != count
+            or [match[1] for match in contexts] != [flow.OHBC_TITLE] * (count + 1)):
+        raise RuntimeError('Missing or duplicate child launch or installed boot across relaunch cycles')
+    steps = []
+    for index, launch in enumerate(launches):
+        source, destination = contexts[index:index + 2]
+        limit = launches[index + 1] if index + 1 < count else len(text)
+        if not source.end() <= launch < destination.start() < destination.end() <= limit:
+            raise RuntimeError('Child launch and installed boot windows are out of order')
+        steps.append(classify(text[source.start():limit]))
+    return steps
+
+
+def elf_text_offset(data, address, span):
+    """Locate exact file-backed code in one executable PT_LOAD range."""
     if len(data) < 52:
         raise ValueError('The SDK ELF header is truncated')
     header = struct.unpack_from('>16sHHIIIIIHHHHHH', data)
     ident, kind, machine, version, entry, phdr, _, _, length, stride, count, *_ = header
     if (ident[:7] != b'\x7fELF\1\2\1' or (kind, machine, version, entry) != (2, 20, 1, ENTRY)
             or length != 52 or stride != 32 or not 1 <= count <= 32
-            or phdr < length or phdr + stride * count > len(data)):
+            or phdr < length or phdr + stride * count > len(data) or address % 4 or span <= 0):
         raise ValueError('Expected a standard SDK PowerPC ELF and valid program headers')
     matches = []
     for index in range(count):
         tag, offset, _, physical, file_size, memory_size, flags, _ = struct.unpack_from(
             '>8I', data, phdr + stride * index)
-        relative = entry - physical
-        if (tag == 1 and flags & 1 and 0 <= relative <= file_size - 256
+        relative = address - physical
+        if (tag == 1 and flags & 1 and 0 <= relative <= file_size - span
                 and file_size <= memory_size and length <= offset <= len(data) - file_size):
             matches.append(offset + relative)
     if len(matches) != 1:
         raise ValueError('ELF entry is not in one valid executable segment')
     return matches[0]
+
+
+def elf_entry_offset(data):
+    return elf_text_offset(data, ENTRY, 256)
 
 
 def validate_probe(path, sdk_revision):
@@ -110,7 +134,12 @@ def preserve_evidence(text, result):
     record['ios_requested_title'] = bool(found) and ES_REQUEST in after
     record['ios_selected_title'] = bool(found) and TITLE_CONTEXT in after
     try:
-        record['ordered_guest_events'] = classify(text)
+        count = record.get('cycles_requested', 1)
+        steps = classify_cycles(text, count)
+        if count == 1:
+            record['ordered_guest_events'] = steps[0]
+        else:
+            record['cycle_guest_events'] = steps
     except RuntimeError as error:
         record['event_error'] = str(error)
         result['success'] = False
@@ -166,51 +195,117 @@ def capture_child(debug, path, elf):
             'yuyv_sha256': hashlib.sha256(data).hexdigest()}
 
 
-def run(debug, fd, log, probe, args, result, process):
-    record = result['es_relaunch']
+def observe_child(debug, probe, frame_path, timeout, observation):
     elf, offset, _ = probe
-    state = flow.navigate(debug, fd, record, args)
-    flow.select_load(debug, fd, log, record, args, state)
     for label, address in (('entry', ENTRY), ('main', MAIN), ('prepare_es', SUBMIT)):
         debug.breakpoint(address)
         debug.send('c')
-        record[label] = debug.stopped_at(address, args.startup_timeout)
+        observation[label] = debug.stopped_at(address, timeout)
         debug.breakpoint(address, False)
         try:
             if label == 'entry':
-                record['entry_matches'] = flow.verify_loaded_entry(debug, elf, offset, address, kind='elf')
+                observation['entry_matches'] = flow.verify_loaded_entry(debug, elf, offset, address, kind='elf')
             elif label == 'prepare_es':
                 if debug.memory(address, 4) != BRANCH:
                     raise RuntimeError('Child IPC dispatch instruction differs from the exact ELF')
                 try:
-                    record['child_frame'] = capture_child(debug, args.output / 'child-es.png', elf)
+                    observation['child_frame'] = capture_child(debug, frame_path, elf)
                 except (OSError, ValueError, RuntimeError) as error:
                     # Keep the relaunch observation independent of pixel
                     # interpretation. Do not signal while IOS is changing.
-                    record['child_frame_error'] = str(error)
+                    observation['child_frame_error'] = str(error)
         except (Exception, KeyboardInterrupt):
             debug.send('c')
             raise
-    debug.send('c')
-    deadline = time.monotonic() + args.startup_timeout
+def wait_for_destination(log, process, start, timeout):
+    deadline = time.monotonic() + timeout
     while True:
-        text = log.read_text(errors='replace')
+        text = log.read_text(errors='replace')[start:]
         _, _, after = text.partition(PROBE_REQUEST)
         if DESTINATION['fade'] in after:
-            record['ordered_guest_events'] = classify(text)
-            break
+            return classify(text)
         if process.poll() is not None:
             raise RuntimeError('Dolphin exited before the explicit ES relaunch reached the browser')
         if time.monotonic() >= deadline:
             raise TimeoutError('No fresh installed appearance after the explicit ES request')
         time.sleep(.1)
-    state_after = flow.navigate(debug, fd, record, args)
+
+
+def observe_return_code(debug, address, expected, timeout):
+    """Prove new HBC code execution, not an idle or collided receiver timer."""
+    paused = True
     try:
-        if not state_after['session'] or state_after['session'] == state['session']:
-            raise RuntimeError('The same Dolphin process did not reach a new HBC session')
-        record['resumed_session'] = state_after['session']
-        record['usable_relaunch'] = True
-    finally:
+        if debug.memory(address, len(expected)) == expected:
+            raise RuntimeError('Return witness code was still present in the child')
+        debug.breakpoint(address)
         debug.send('c')
-    if 'child_frame_error' in record:
-        raise RuntimeError('Child presentation proof failed; the relaunch result is recorded separately')
+        paused = False
+        stop = debug.stopped(timeout)
+        paused = True
+        debug.breakpoint(address, False)
+        if f'40:{address:08x};' not in stop or debug.memory(address, len(expected)) != expected:
+            raise RuntimeError('The resumed PowerPC code did not match the exact installed ELF')
+        return {'symbol': RETURN_CODE, 'address': f'{address:08x}', 'stop': stop,
+                'prefix_sha256': hashlib.sha256(expected).hexdigest(), 'absent_in_child': True}
+    finally:
+        if paused:
+            debug.send('c')
+
+
+def receiver_token_reused(before, after, code):
+    """The nonzero timebase sample can repeat even with an observed title reboot."""
+    if (code.get('symbol') != RETURN_CODE or not code.get('absent_in_child')
+            or not before['session'] or not after['session']):
+        raise RuntimeError('Missing fresh HBC code evidence or active receiver token')
+    return before['session'] == after['session']
+
+
+def run(debug, fd, log, probe, args, result, process):
+    record = result['es_relaunch']
+    count = args.es_relaunch_cycles
+    code_elf = args.elf.read_bytes()
+    address = debug.names[RETURN_CODE]
+    at = elf_text_offset(code_elf, address, RETURN_PROOF_BYTES)
+    expected = code_elf[at:at + RETURN_PROOF_BYTES]
+    state = flow.navigate(debug, fd, record, args)
+    if debug.memory(address, RETURN_PROOF_BYTES) != expected:
+        debug.send('c')
+        raise RuntimeError('The initial return witness code does not match the selected OHBC ELF')
+    if count > 1:
+        record['cycles'] = []
+    for index in range(count):
+        text = log.read_text(errors='replace')
+        contexts = list(CONTEXT_PATTERN.finditer(text))
+        if [match[1] for match in contexts] != [flow.OHBC_TITLE] * (index + 1):
+            debug.send('c')
+            raise RuntimeError('No fresh installed browser to begin this explicit cycle')
+        start = contexts[-1].start()
+        frame_name = 'child-es.png'
+        observation = record
+        if count > 1:
+            observation = {'cycle': index + 1, 'starting_session': state['session']}
+            record['cycles'].append(observation)
+            frame_name = f'child-es-{index + 1}.png'
+        flow.select_load(debug, fd, log, record, args, state, start_offset=start)
+        observe_child(debug, probe, args.output / frame_name, args.startup_timeout, observation)
+        try:
+            observation['return_code'] = observe_return_code(debug, address, expected, args.startup_timeout)
+        except (OSError, ValueError, RuntimeError) as error:
+            # Do not interrupt IOS when the entry breakpoint was not observed.
+            # The title and any later frame receipt remain independent.
+            observation['return_code_error'] = str(error)
+        observation['ordered_guest_events'] = wait_for_destination(log, process, start, args.startup_timeout)
+        state_after = flow.navigate(debug, fd, record, args)
+        try:
+            observation['receiver_token_reused'] = receiver_token_reused(
+                state, state_after, observation.get('return_code', {}))
+            observation['resumed_session'] = state_after['session']
+            observation['usable_destination'] = True
+            if 'child_frame_error' in observation:
+                raise RuntimeError('Child presentation proof failed; the relaunch result is recorded separately')
+        except (Exception, KeyboardInterrupt):
+            debug.send('c')
+            raise
+        state = state_after
+    record['usable_relaunch'] = True
+    debug.send('c')

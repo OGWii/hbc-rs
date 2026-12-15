@@ -34,6 +34,48 @@ class EsRelaunchTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(RuntimeError):
                 es.classify(bad)
 
+    def test_two_cycles_require_distinct_complete_ordered_boot_windows(self):
+        one = self.valid_trace()
+        two = one + '\n' + one.split('\n', 1)[1]
+        self.assertEqual(es.classify_cycles(one, 1), [es.classify(one)])
+        self.assertEqual(es.classify_cycles(two, 2), [es.classify(one), es.classify(one)])
+        bad_second = two.rsplit(es.DESTINATION['fade'], 1)[0]
+        repeated_claim = one + '\n' + '\n'.join((*es.HANDOFF.values(), es.PROBE_REQUEST))
+        for text in (one, bad_second, repeated_claim, two + '\n' + es.PROBE_REQUEST):
+            with self.subTest(text=text), self.assertRaises(RuntimeError):
+                es.classify_cycles(text, 2)
+
+    def test_second_cycle_cannot_borrow_the_first_child_events(self):
+        one = self.valid_trace()
+        second = one.split('\n', 1)[1].replace(es.ES_REQUEST, '').replace(es.PROBE_REQUEST, '')
+        with self.assertRaises(RuntimeError):
+            es.classify_cycles(one + '\n' + second, 2)
+
+    def test_return_witness_requires_new_execution_and_exact_hbc_code(self):
+        address = 0x800f1c98
+        code = bytes(range(64))
+        debug = Mock()
+        debug.memory.side_effect = [bytes(64), code]
+        debug.stopped.return_value = 'T0540:800f1c98;01:817fffb0;'
+        proof = es.observe_return_code(debug, address, code, 10)
+        self.assertEqual(proof['symbol'], es.RETURN_CODE)
+        self.assertEqual(proof['address'], '800f1c98')
+        self.assertTrue(proof['absent_in_child'])
+        debug.stopped.assert_called_once_with(10)
+        debug.write.assert_not_called()
+        for actual in ([code], [bytes(64), code[::-1]]):
+            with self.subTest(actual=actual), self.assertRaises(RuntimeError):
+                debug.memory.side_effect = actual
+                es.observe_return_code(debug, address, code, 10)
+
+    def test_matching_receiver_tick_is_not_a_boot_identity(self):
+        code = {'absent_in_child': True, 'symbol': es.RETURN_CODE}
+        before, after = {'session': 1000}, {'session': 1000}
+        self.assertTrue(es.receiver_token_reused(before, after, code))
+        for invalid in ({}, {'absent_in_child': False}):
+            with self.assertRaises(RuntimeError):
+                es.receiver_token_reused(before, after, invalid)
+
     def test_normal_elf_entry_uses_executable_load_segment_and_file_offset(self):
         payload = bytearray(0x300)
         struct.pack_into('>16sHHIIIIIHHHHHH', payload, 0,

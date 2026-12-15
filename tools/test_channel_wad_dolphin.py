@@ -688,6 +688,8 @@ def main():
                         help='Check the installed browser rejects a known invalid DOL and recovers')
     parser.add_argument('--verify-es-relaunch', type=Path, metavar='PROBE_ELF',
                         help='Launch the qualified SDK ELF and observe its explicit ES relaunch of OHBC')
+    parser.add_argument('--es-relaunch-cycles', type=int, choices=(1, 2), default=1,
+                        help='Repeat the explicit ES relaunch in the same emulator process')
     parser.add_argument('--sd-image', type=Path,
                         help='Synthetic, two-app SD image cloned for the settings check')
     parser.add_argument('--host', help='Local IP for Wiiload or browser input verification')
@@ -744,6 +746,8 @@ def main():
         parser.error('--verify-load-error requires --installed-title and --video-backend')
     if args.verify_es_relaunch and not (args.installed_title and args.video_backend):
         parser.error('--verify-es-relaunch requires --installed-title and --video-backend')
+    if args.es_relaunch_cycles != 1 and not args.verify_es_relaunch:
+        parser.error('--es-relaunch-cycles requires --verify-es-relaunch')
     if args.sd_image and not args.verify_settings_restart:
         parser.error('--sd-image requires --verify-settings-restart')
     if args.verify_power_shutdown and not args.verify_video_startup_order:
@@ -945,6 +949,7 @@ def run_channel(args, result, normal_launch, network_test):
                 fixture = flow.configure_fixture(profile, es_probe[0], es.APP, kind='elf')
                 result['es_relaunch'] = {'fixture': fixture, 'identity': es_probe[2],
                                          'frames': [], 'buttons': [], 'usable_relaunch': False,
+                                         'cycles_requested': args.es_relaunch_cycles,
                                          'ordinary_stub_return_tested': False}
             else:
                 flow.configure_fixture(profile, probe[0], flow.RETURN_APP)

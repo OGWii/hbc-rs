@@ -297,13 +297,14 @@ def navigate(debug, fd, record, args):
     return browse_options(debug, fd, record, args, frame(debug, record, args, 'browser', 0))
 
 
-def select_load(debug, fd, log, record, args, state):
+def select_load(debug, fd, log, record, args, state, *, start_offset=0):
     """Confirm the one named fixture. A release never reaches a new guest."""
-    record['before_details'] = require_pad_only(debug.number(POINTER_OWNER), log.read_text(errors='replace'))
+    text = log.read_text(errors='replace')[start_offset:]
+    record['before_details'] = require_pad_only(debug.number(POINTER_OWNER), text)
     details = press_frame(debug, fd, record, args, state, 'A', 'app_details')
     record['buttons'][-1] = 'A/details'
     try:
-        text = log.read_text(errors='replace')
+        text = log.read_text(errors='replace')[start_offset:]
         if details['session'] != state['session'] or PROBE_EVENTS['local_launch'] in text:
             raise RuntimeError('The original parent no longer owns the Load action')
         record['before_load'] = require_pad_only(debug.number(POINTER_OWNER), text)
