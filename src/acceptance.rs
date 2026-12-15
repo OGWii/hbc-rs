@@ -1283,6 +1283,19 @@ fn metadata_settings() -> i32 {
         ));
         return -1;
     }
+    let nested = crate::metadata::parse_settings_xml(
+        r#"<?xml version="1.0"?><hbc><plugin><device>4</device><app_sel>other</app_sel><sideways_remotes>1</sideways_remotes></plugin><device>1</device><net_hang_reload>1</net_hang_reload></hbc>"#,
+    );
+    if !matches!(nested, Ok(ref settings) if settings.device == 1 && settings.selected_app.is_none() && !settings.sideways_remotes && settings.net_hang_reload)
+    {
+        ogc_system::report(format_args!(
+            "FAIL metadata-settings direct fields: {nested:?}\n"
+        ));
+        return -1;
+    }
+    ogc_system::report(format_args!(
+        "PASS metadata-settings direct Reborn fields\n"
+    ));
     0
 }
 
@@ -1314,6 +1327,18 @@ fn settings_state() -> i32 {
         ));
         return -13;
     }
+
+    let mut reborn = expected.clone();
+    reborn.progress_arc = true;
+    reborn.sideways_remotes = true;
+    reborn.net_hang_reload = true;
+    let round_trip =
+        encode_settings_xml(&reborn).and_then(|xml| decode_settings_xml(xml.as_bytes()));
+    if round_trip != Ok(reborn) {
+        ogc_system::report(format_args!("FAIL settings-state Reborn switches\n"));
+        return -14;
+    }
+    ogc_system::report(format_args!("PASS settings-state Reborn switches\n"));
 
     let defaults = UserSettings::default();
     let loaded = crate::settings::load_or_create(
