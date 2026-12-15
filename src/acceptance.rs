@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::{vec, vec::Vec};
 
 mod fixtures;
+mod loader_poll;
 mod retained_diagnostics;
 
 use fixtures::expected_settings;
@@ -2702,26 +2703,24 @@ fn wii_startup_dol_load_api() -> i32 {
         ogc_system::report(format_args!("FAIL valid DOL load begin\n"));
         return -3;
     }
-    let mut valid_image = None;
-    for _ in 0..128 {
-        match startup.advance_selected_executable_load() {
-            Ok(Some(image)) => {
-                valid_image = Some(image);
-                break;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                ogc_system::report(format_args!("FAIL valid DOL load result {error:?}\n"));
-                return -4;
-            }
+    let yield_loader = || ogc_lwp::sys::sleep_ticks((ogc_lwp::sys::TICKS_PER_SECOND / 1_000).max(1));
+    let valid_image = match loader_poll::poll_loader(
+        5_000,
+        || startup.advance_selected_executable_load(),
+        yield_loader,
+    ) {
+        Ok(Some(image)) => image,
+        Ok(None) => {
+            ogc_system::report(format_args!(
+                "FAIL valid DOL load did not complete progress={}\n",
+                startup.runtime().operation_progress()
+            ));
+            return -4;
         }
-    }
-    let Some(valid_image) = valid_image else {
-        ogc_system::report(format_args!(
-            "FAIL valid DOL load did not complete progress={}\n",
-            startup.runtime().operation_progress()
-        ));
-        return -4;
+        Err(error) => {
+            ogc_system::report(format_args!("FAIL valid DOL load result {error:?}\n"));
+            return -4;
+        }
     };
     if startup.executable_load_pending() {
         ogc_system::report(format_args!("FAIL valid DOL load remained pending\n"));
@@ -2747,20 +2746,18 @@ fn wii_startup_dol_load_api() -> i32 {
         ogc_system::report(format_args!("FAIL malformed DOL load begin\n"));
         return -7;
     }
-    let mut malformed_error = None;
-    for _ in 0..128 {
-        match startup.advance_selected_executable_load() {
-            Ok(Some(_)) => {
-                ogc_system::report(format_args!("FAIL malformed DOL was accepted\n"));
-                return -8;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                malformed_error = Some(error);
-                break;
-            }
+    let malformed_error = match loader_poll::poll_loader(
+        5_000,
+        || startup.advance_selected_executable_load(),
+        yield_loader,
+    ) {
+        Ok(Some(_)) => {
+            ogc_system::report(format_args!("FAIL malformed DOL was accepted\n"));
+            return -8;
         }
-    }
+        Ok(None) => None,
+        Err(error) => Some(error),
+    };
     if !matches!(
         malformed_error,
         Some(StartupError::ExecutableParse {
