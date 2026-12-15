@@ -35,3 +35,32 @@ observed. The baseline generated ledger lists 477 contracts, 216 current host,
 71 current Dolphin and three C/Rust passes. The worktrees and revisions were
 rechecked before starting. Take new receipts from committed source snapshots
 so concurrent edits cannot be included silently.
+
+## Runtime checkpoints
+
+- The first expanded direct DOL, built from HBC `0c931a4` and SDK
+  `04f822a4`, passed 68/68 cases in Dolphin 2609b NoGUI/Metal.
+  The two new guests check the browser description fallback and the developer
+  transfer caption. This is interim evidence, not evidence for a newer build.
+- The installed diagnostic package recovered from an inert, no-section DOL.
+  The same OHBC browser and its selected app remained usable. The test used
+  the production error path and tested Options, Back, and guest shutdown.
+- The unchanged stock emulator reached the ordinary child branch to
+  `0x80001800` and then stopped before observing execution of the legacy
+  reload stub. This does not demonstrate a return.
+- The same diagnostic package passed an independent ELF child launch and
+  standard ES relaunch. Actual child frame output, the ES launch of OHBC,
+  new browser input, and clean guest exit were observed. This is a different
+  operation from the ordinary return stub. No emulator patch or signature
+  bypass was used. The current normal installed package is not qualified.
+- On a disposable FAT SD image, the new staged install test verified
+  preservation of unrelated data, rejection of a damaged archive, rollback
+  after an executable-kind mismatch, retention of an older backup, rejection
+  of approval captured before a same-slot remount, and data retained afterward.
+  The media fixture and result have separate hashes. This does not qualify
+  USB, exFAT, or device swaps on hardware.
+- The dedicated SDK dependency moved to `ae022325` on
+  `hbc-parity-sideways-20261215` for the opt-in HOME Sideways Remote choice.
+  The original SDK branch and main were not edited. The opt-in host tests
+  and exact C toggle cases do not show physical motion or two-boot persistence
+  of this option on a current installed package.

@@ -136,3 +136,26 @@ record. Missing fields stay unverified. Do not fill gaps with expected values.
 The output `result.json` identifies this as retained evidence. Every required
 check must pass. A failed, blocked or skipped required check gives exit 1.
 A receipt for a failed or incomplete capture does not replace the source logs.
+
+### Explicit ES relaunch and ordinary return
+
+The maintained installed runner accepts `--verify-es-relaunch PROBE_ELF`
+and, optionally, `--es-relaunch-cycles 2`. Use the probe's linked ELF and
+matching manifest, the exact retained diagnostic WAD/ELF pair, the expected
+WAD SHA-256, and an authorized disposable NAND clone. This is not a
+direct-DOL boot and does not install a new or unsigned title. Use the pinned
+NoGUI executable and Metal; close no other running Dolphin session.
+
+In the verified two-cycle test, each child ELF rendered its independent
+frame, requested the installed OHBC title through ES, and restored HBC code
+that was not present in the child. An actual breakpoint hit and matched
+bytes at return-stub initialization prove fresh parent execution on each
+return. Each new browser responded to its own Options/Back sequence.
+A millisecond-derived service token can repeat across these boots; it is
+not a session identity. The guest shut down cleanly and the protected
+profile hashes agreed with their starting values.
+
+The ordinary loader-stub path is a separate test. It reached a branch
+to the unchanged legacy stub in stock Dolphin, but the emulator stopped
+before observing the stub run or the browser return. The explicit ES test
+does not qualify that path, the current normal-release WAD, or physical Wii.
