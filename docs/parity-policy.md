@@ -131,3 +131,15 @@ python3 -B -m unittest discover -s tools -p test_parity.py
 ```
 
 Stale API records in the summary count broken ledger-to-inventory links. Checking the complete compiler extract is a separate step. A source-level test or probe association is not execution evidence for an SDK API.
+
+When a tool-only commit follows a tested application revision, record the
+PowerPC receipt from the exact clean checkout that produced the DOL and ELF.
+Do not replace the build's revision with the current branch name. The ledger
+can retain the result while the application and SDK input digests are
+unchanged. If either digest changes, repeat applicable cases or move the
+result to history before marking the contract current.
+
+Keep a composite run's observations separate: the full guest suite can pass
+without every ledger contract running. A synthetic SDK test, a C control,
+a compiler-resolved alias, a rendering-command test, and a latched frame
+each prove different facts.

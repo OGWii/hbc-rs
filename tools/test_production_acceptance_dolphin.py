@@ -110,6 +110,7 @@ CONSOLE_MARKERS = {
     **GRAPHICS_MARKERS,
     'browser-description-fallback': ('PASS browser description in English and Spanish',),
     'wiiload-transfer-caption': ('PASS validated transfer path and full UTF-8 caption',),
+    'home-overlay-app-api': ('PASS app HOME sideways Remote menu, setting and hit targets',),
     'staged-app-install-api': (
         'PASS staged app install preserved data and updated catalog',
         'PASS staged app install repaired a catalog mismatch',

@@ -8,6 +8,7 @@ mod fixtures;
 mod remote_input_fixture;
 mod loader_poll;
 mod retained_diagnostics;
+mod sideways_choice;
 mod storage_install;
 
 use fixtures::expected_settings;
@@ -4677,6 +4678,13 @@ fn home_overlay_app_api() -> i32 {
         ));
         return -8;
     }
+    if let Err(reason) = sideways_choice::verify() {
+        ogc_system::report(format_args!("FAIL app HOME sideways Remote: {reason}\n"));
+        return -70;
+    }
+    ogc_system::report(format_args!(
+        "PASS app HOME sideways Remote menu, setting and hit targets\n"
+    ));
     ogc_system::report(format_args!(
         "PASS app HOME overlay API defaults, slots, input, drawing, actions and confirmation\n"
     ));
