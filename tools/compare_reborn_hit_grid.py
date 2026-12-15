@@ -7,11 +7,12 @@ import subprocess
 import tempfile
 
 from parity import REBORN_REVISION, ROOT
+import reborn_compare as rc
 from parity_evidence import digest
 from record_parity_host import _build
 
 FIXTURE = ROOT / "tests/fixtures/reborn-hit-rects.tsv"
-REFERENCE = "channel/channelapp/source/view.c"
+REFERENCE = "view.c"
 PREAMBLE = r"""
 #include <stdio.h>
 #include <stdint.h>
@@ -51,14 +52,9 @@ int main(void) {
 """
 
 
-def check(reborn):
-    source = subprocess.check_output(
-        ["git", "-C", str(reborn), "show", f"{REBORN_REVISION}:{REFERENCE}"],
-        text=True,
-    )
-    # Use the pinned function itself, with only its layout structs supplied.
-    function = source[source.index("s8 view_widget_at_xy ("):
-                      source.index("s8 view_widget_at_ir (")]
+def check(reborn, output=None):
+    state = rc.snapshot(output)
+    function = rc.function(rc.pinned(reborn, REFERENCE), "s8 view_widget_at_xy (")
     with tempfile.TemporaryDirectory(prefix="hbc-hit-grid-") as temporary:
         work = Path(temporary)
         c_file, binary = work / "view.c", work / "reference"
@@ -82,12 +78,19 @@ def check(reborn):
             if old != new:
                 raise ValueError(f"first difference: C={old!r}, Rust={new!r}")
     print(f"{expected} coordinates match Reborn {REBORN_REVISION[:7]}")
-    print(f"C binary: {c_hash}")
-    print(f"Rust test binary: {digest(rust_binary.read_bytes())}")
-    print(f"Output: {digest(c_output)}")
+    name = "reborn-hit-grid"
+    case = rc.comparison(name, c_hash, c_output, rust_output, expected,
+                         inputs=FIXTURE.read_bytes())
+    rc.write_receipt(output, state, name, digest(rust_binary.read_bytes()), [case],
+                     {name: {key: ["c_rust_compare"] for key in (
+                         "HBC-API-RENDER-HITTEST-01", "HBC-API-RENDER-HIT-TARGET-01",
+                     )}}, Path(__file__))
+    print(f"Output: {case['c_output_sha256']}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reborn", type=Path)
-    check(parser.parse_args().reborn)
+    parser.add_argument("--output", type=Path)
+    options = parser.parse_args()
+    check(options.reborn, options.output)
