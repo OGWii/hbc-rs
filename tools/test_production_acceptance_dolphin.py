@@ -108,6 +108,14 @@ GRAPHICS_MARKERS = {
 }
 CONSOLE_MARKERS = {
     **GRAPHICS_MARKERS,
+    'lifecycle-api': (
+        'PASS lifecycle deferred restart survives reset',
+        'PASS lifecycle requests, debugger defaults, callbacks and cleanup ordering',
+    ),
+    'catalog-reconcile-api': (
+        'PASS catalog Reborn lowercase folder restored without a settings write',
+        'PASS catalog reconcile identity, page and removal behavior',
+    ),
     'browser-description-fallback': ('PASS browser description in English and Spanish',),
     'wiiload-transfer-caption': ('PASS validated transfer path and full UTF-8 caption',),
     'home-overlay-app-api': ('PASS app HOME sideways Remote menu, setting and hit targets',),

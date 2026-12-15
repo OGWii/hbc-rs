@@ -10,7 +10,10 @@ import test_production_acceptance_dolphin as acceptance
 
 class SettingsAcceptanceTests(unittest.TestCase):
     def test_expanded_cases_need_their_actual_guest_markers(self):
-        for case in ("browser-description-fallback", "wiiload-transfer-caption"):
+        for case in (
+            "browser-description-fallback", "wiiload-transfer-caption",
+            "catalog-reconcile-api", "lifecycle-api",
+        ):
             with self.subTest(case=case):
                 self.assertIn(case, acceptance.expected_case_names(acceptance.CASES))
                 report = {"case": case, "result": 0, "success": True}
