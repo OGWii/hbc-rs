@@ -1,4 +1,5 @@
 """Host regressions for installed-channel evidence. These do not run Dolphin."""
+import hashlib
 import json
 import ipaddress
 from pathlib import Path
@@ -87,6 +88,33 @@ class InstalledTitleTests(unittest.TestCase):
         self.assertEqual(channel.boot_selection(args), ['--nand_title', '000100014f484243'])
         args.installed_title = False
         self.assertEqual(channel.boot_selection(args), ['-e', str(args.wad.resolve())])
+
+    @staticmethod
+    def stub_fixture():
+        # Fixed SDK STUBHAXX header, then inert bytes. No guest runs this.
+        return bytes.fromhex('48000010535455424841585800000000') + b'o' * 368
+
+    def test_archived_stub_matches_only_the_same_proven_bytes_in_elf_and_boot_dol(self):
+        archived = self.stub_fixture()
+        identity = {'size': len(archived), 'sha256': hashlib.sha256(archived).hexdigest()}
+        elf = b'this text says STUBHAXX but is not a stub' + archived + bytes(100)
+        boot = bytes(260) + archived + bytes(40)
+        self.assertEqual(channel.archived_stub(elf, boot, identity), archived)
+        self.assertNotEqual(channel.archived_stub(elf, boot, identity), archived[:-1] + b'n')
+
+    def test_archived_stub_rejects_missing_ambiguous_or_incompatible_identity(self):
+        stub = self.stub_fixture()
+        identity = {'size': len(stub), 'sha256': hashlib.sha256(stub).hexdigest()}
+        for elf, boot, expected in ((stub, b'wrong', identity),
+                                    (b'wrong', stub, identity),
+                                    (stub * 2, stub, identity),
+                                    (stub, stub * 2, identity),
+                                    (stub, stub, {**identity, 'size': 0x1701}),
+                                    (stub, stub, {**identity, 'sha256': 'a' * 64}),
+                                    (stub, stub, {**identity, 'size': str(len(stub))}),
+                                    (stub, stub, {})):
+            with self.subTest(expected=expected), self.assertRaises(ValueError):
+                channel.archived_stub(elf, boot, expected)
 
     def test_installed_mode_requires_an_independent_package_identity_and_no_gui(self):
         argv = ['channel', '--wad', 'x.wad', '--elf', 'y.elf', '--output', 'new',

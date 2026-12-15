@@ -18,7 +18,8 @@ import tempfile
 import time
 from types import SimpleNamespace
 from dolphin_test_support import (
-    Blocked, Debugger, LocalDebuggerEndpoint, copy_private_tree, hbc_stub_branch_offset,
+    Blocked, Debugger, HBC_STUB_CONFIG_OFFSET, LocalDebuggerEndpoint,
+    copy_private_tree, hbc_stub_branch_offset,
     installed_title, read_hbc_stub,
     unattended_command, verify_installed_hbc_stub, write_dolphin_config,
 )
@@ -146,6 +147,32 @@ def verify_package_file(path, files):
     if (path.is_symlink() or not path.is_file() or path.stat().st_size != expected['size']
             or hashlib.sha256(path.read_bytes()).hexdigest() != expected['sha256']):
         raise RuntimeError(f'Package identity mismatch: {path.name}')
+
+
+def archived_stub(elf, boot_dol, identity):
+    """Find the exact packaged stub, not a later checkout's compiled asset."""
+    size = identity.get('size') if isinstance(identity, dict) else None
+    digest = identity.get('sha256') if isinstance(identity, dict) else None
+    if (type(size) is not int or not 0x180 <= size <= HBC_STUB_CONFIG_OFFSET
+            or not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest)):
+        raise ValueError('Invalid archived return stub identity')
+    selected = None
+    for marker in re.finditer(b'STUBHAXX', elf):
+        start = marker.start() - 4
+        if not 0 <= start <= len(elf) - size:
+            continue
+        candidate = elf[start:start + size]
+        branch = hbc_stub_branch_offset(candidate)
+        if branch is not None and branch < size and hashlib.sha256(candidate).hexdigest() == digest:
+            if selected is not None:
+                raise ValueError('Ambiguous archived return stub in the diagnostic ELF')
+            selected = candidate
+    if selected is None:
+        raise ValueError('Archived return stub is absent from the diagnostic ELF')
+    offset = boot_dol.find(selected)
+    if offset == -1 or boot_dol.find(selected, offset + 1) != -1:
+        raise ValueError('Archived return stub does not identify one region in the installed boot DOL')
+    return selected
 
 
 def load_control():
@@ -851,6 +878,7 @@ def run_channel(args, result, normal_launch, network_test):
     connection = None
     hotkey_fd = None
     ui_remote_fd = None
+    expected_stub = None
     if not args.nand:
         raise Blocked('Supply --nand explicitly; the normal Dolphin NAND is not a test fixture')
     source_nand = args.nand.resolve(strict=True)
@@ -880,6 +908,12 @@ def run_channel(args, result, normal_launch, network_test):
             if result['protected_clone'] != result['protected_before']:
                 raise RuntimeError('The cloned NAND does not match the donor')
             verify_installed_clone(profile, args, result)
+            if not args.verify_settings_restart:
+                boot_dol = args.wad.parent / 'hbc-rs-debug-channel.dol'
+                expected_stub = archived_stub(args.elf.read_bytes(), boot_dol.read_bytes(),
+                                              manifest.get('return_stub'))
+                result['expected_stub'] = {'source': 'verified diagnostic ELF and installed boot DOL',
+                                           **manifest['return_stub']}
         if args.priiloader_recovery:
             hbc = installed_title(profile, '000100014f484243')
             priiloader_settings = profile / 'Wii/title/00000001/00000002/data/loader.ini'
@@ -1009,7 +1043,9 @@ def run_channel(args, result, normal_launch, network_test):
                             child_log_offset = log_path.stat().st_size if log_path.is_file() else 0
                             initial_stub = read_hbc_stub(debug)
                             (args.output / 'stub-before.bin').write_bytes(initial_stub)
-                    expected = (Path(__file__).resolve().parents[1] / 'assets/return_stub.bin').read_bytes()
+                    expected = expected_stub
+                    if expected is None:
+                        expected = (Path(__file__).resolve().parents[1] / 'assets/return_stub.bin').read_bytes()
                     actual = read_hbc_stub(debug)
                     result['return_stub_sha256'] = hashlib.sha256(actual[:len(expected)]).hexdigest()
                     (args.output / 'stub-after.bin').write_bytes(actual)
@@ -1039,7 +1075,8 @@ def run_channel(args, result, normal_launch, network_test):
                             elif args.verify_es_relaunch:
                                 es.run(debug, ui_remote_fd, log_path, es_probe, args, result, process)
                             else:
-                                flow.run(debug, ui_remote_fd, log_path, probe, args, result, process)
+                                flow.run(debug, ui_remote_fd, log_path, probe, args, result, process,
+                                         stub=expected)
                         else:
                             verify_browser_input(load_control(), args, result, log_path, process)
 

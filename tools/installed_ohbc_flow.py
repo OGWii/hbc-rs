@@ -2,7 +2,6 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import time
 
@@ -427,7 +426,7 @@ def record_early_stop(console, result):
     return natural
 
 
-def run(debug, fd, log, probe, args, result, process):
+def run(debug, fd, log, probe, args, result, process, *, stub):
     record = result['child']
     payload, symbols, offset, dispatch = probe
     timeout = args.startup_timeout
@@ -445,7 +444,6 @@ def run(debug, fd, log, probe, args, result, process):
     record['exit_status'] = int(debug.command('p3'), 16)
     if record['exit_status'] != 0:
         raise RuntimeError('Child exit requested a nonzero status')
-    stub = (Path(__file__).resolve().parents[1] / 'assets/return_stub.bin').read_bytes()
     record['dispatch'] = observe_dispatch(debug, dispatch, stub, timeout)
     record['stub_entry'] = watch_return_breakpoint(debug, process, record, 'stub entry',
                                                   HBC_STUB_ADDRESS, timeout)
