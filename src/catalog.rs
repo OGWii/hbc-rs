@@ -378,6 +378,20 @@ impl<'a> VisibleEntries<'a> {
         self.indices.iter().map(|&i| &self.entries[i])
     }
 
+    /// Reborn stores a lowercased folder at exit and calls app_entry_find
+    /// on the filtered list. Keep the actual spelling for all later I/O.
+    pub(crate) fn find_folder(&self, folder: &str) -> Option<(usize, &'a AppEntry)> {
+        // A non-FAT caller can supply two distinct case variants.
+        self.iter()
+            .enumerate()
+            .find(|(_, entry)| entry.directory == folder)
+            .or_else(|| {
+                self.iter()
+                    .enumerate()
+                    .find(|(_, entry)| entry.directory.eq_ignore_ascii_case(folder))
+            })
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.indices.len()
     }

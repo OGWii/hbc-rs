@@ -2188,11 +2188,16 @@ impl AppController {
         {
             return;
         }
-        if let Some(index) = self
+        if let Some((index, entry)) = self
             .selected_app
             .as_deref()
-            .and_then(|identity| visible.iter().position(|entry| entry.directory == identity))
+            .and_then(|identity| visible.find_folder(identity))
         {
+            if self.selected_app.as_deref() != Some(entry.directory.as_str()) {
+                // A case-only replacement restores focus, not launch or delete consent.
+                self.invalidate_app_target();
+                self.selected_app = Some(entry.directory.clone());
+            }
             self.selected_index = index;
         } else {
             if self.selected_app.is_some() {

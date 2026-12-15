@@ -188,3 +188,47 @@ fn late_probe_revokes_armed_confirmation_on_missing_media() {
     assert!(!rt.controller().delete_confirmation_yes());
     assert_eq!(rt.controller().screen, Screen::Browser);
 }
+
+#[test]
+fn refresh_preserves_folder_case_but_not_a_previous_decision() {
+    let mut ui = armed().controller().clone();
+    ui.reconcile_catalog(&[app("AAA"), app("AlPhA")]);
+    assert_eq!(ui.selected_app.as_deref(), Some("AlPhA"));
+    assert_eq!(ui.selected_index(), 1);
+    assert_eq!(ui.screen, Screen::Browser);
+    assert!(!ui.delete_confirmation_yes());
+    assert_eq!(
+        ui.handle(Input::Confirm, &[app("AAA"), app("AlPhA")]),
+        Action::None
+    );
+    assert_eq!(ui.screen, Screen::AppDetails);
+}
+
+#[test]
+fn restored_folder_uses_ascii_folding_only_in_the_visible_order() {
+    use hbc_rs::catalog::{Filter, SortOrder};
+    let mut ui = hbc_rs::app::AppController::new();
+    let catalog = [app("Alpha"), app("Émulator")];
+    ui.selected_app = Some("ÉMULATOR".into());
+    ui.reconcile_catalog(&catalog);
+    assert_eq!(ui.selected_app.as_deref(), Some("Émulator"));
+    ui.selected_app = Some("émulator".into());
+    ui.reconcile_catalog(&catalog);
+    assert_eq!(ui.selected_app.as_deref(), Some("Alpha"));
+    ui.selected_app = Some("ÉMULATOR".into());
+    ui.sort = SortOrder::ReleaseDate;
+    ui.filter = Filter::MetadataOnly;
+    ui.reconcile_catalog(&catalog);
+    assert_eq!(ui.selected_app, None);
+    assert_eq!((ui.selected_index(), ui.page_start()), (0, 0));
+}
+
+#[test]
+fn a_reordered_exact_folder_wins_over_a_case_only_alias() {
+    // A host catalog can include both spellings even though FAT cannot.
+    let mut ui = hbc_rs::app::AppController::new();
+    ui.selected_app = Some("App".into());
+    ui.reconcile_catalog(&[app("alpha"), app("APP"), app("App")]);
+    assert_eq!(ui.selected_app.as_deref(), Some("App"));
+    assert_eq!(ui.selected_index(), 2);
+}
