@@ -163,10 +163,29 @@ impl ThemeFontFace {
     pub fn cached_glyph_count(&self) -> usize {
         self.cache.len()
     }
+
+    /// Return pixel ascent, descent, and the adjustment that gives Reborn's
+    /// baseline spacing. The adjustment can be negative: FreeType rounds
+    /// the face height independently of the outward-rounded baseline bounds.
     pub fn horizontal_line_metrics(&self, pixel_size: u16) -> Option<(f32, f32, f32)> {
-        self.font
-            .horizontal_line_metrics(f32::from(pixel_size))
-            .map(|m| (m.ascent, m.descent, m.line_gap))
+        let em = self.font.units_per_em();
+        let metrics = self.font.horizontal_line_metrics(em)?;
+        // FreeType uses a 16.16 scale to convert design units to 26.6 pixels.
+        // Keep the signed rounding step before fitting each value to the grid.
+        let units = em as i64;
+        let scale = ((i64::from(pixel_size) << 22) + units / 2) / units;
+        let scaled = |value: f32| {
+            let product = value as i64 * scale;
+            (product + 0x8000 - i64::from(product < 0)) >> 16
+        };
+        let ascent = (scaled(metrics.ascent) + 63) >> 6;
+        let descent = scaled(metrics.descent) >> 6;
+        let spacing = (scaled(metrics.new_line_size) + 32) >> 6;
+        Some((
+            ascent as f32,
+            descent as f32,
+            (spacing - ascent + descent) as f32,
+        ))
     }
 
     pub fn horizontal_kern(&self, left: char, right: char, pixel_size: u16) -> Option<f32> {
@@ -329,6 +348,37 @@ mod tests {
     }
 
     const DROID_REGULAR: &[u8] = include_bytes!("../assets/droid.ttf");
+
+    #[test]
+    fn reborn_line_metrics_match_pixel_grid_and_memo_spacing() {
+        let face = ThemeFontFace::parse("droid.ttf".into(), DROID_REGULAR.to_vec()).unwrap();
+        let spec = crate::text_layout::MemoSpec {
+            width: 150.0,
+            height: 46.0,
+            scroll: 1,
+        };
+        let memo = face
+            .layout_memo("First\nSecond\nThird", spec, 20, 1.0)
+            .unwrap();
+        assert_eq!(memo.line_height, 23.0);
+        assert_eq!(memo.max_scroll, 1);
+        assert_eq!(memo.lines, ["Second", "Third"]);
+        // Values from the pinned Reborn font_get_* functions and FreeType.
+        // The face height rounds independently of the two baseline bounds.
+        for (size, ascent, descent, spacing) in [
+            (1, 1.0, -1.0, 1.0),
+            (7, 7.0, -2.0, 8.0),
+            (12, 12.0, -3.0, 14.0),
+            (16, 15.0, -4.0, 19.0),
+            (18, 17.0, -5.0, 21.0),
+            (20, 19.0, -5.0, 23.0),
+            (22, 21.0, -6.0, 26.0),
+            (128, 119.0, -31.0, 149.0),
+        ] {
+            let (a, d, gap) = face.horizontal_line_metrics(size).unwrap();
+            assert_eq!((a, d, a - d + gap), (ascent, descent, spacing), "{size}");
+        }
+    }
 
     #[test]
     fn caption_cap_height_matches_the_rasterized_m() {

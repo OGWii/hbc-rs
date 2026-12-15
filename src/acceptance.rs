@@ -4192,6 +4192,13 @@ fn font_api() -> i32 {
         ogc_system::report(format_args!("FAIL font API line metrics values\n"));
         return -1;
     }
+    if (ascent, descent, ascent - descent + line_gap) != (17.0, -5.0, 21.0)
+        || face.horizontal_line_metrics(20) != Some((19.0, -5.0, -1.0))
+    {
+        ogc_system::report(format_args!("FAIL font API Reborn pixel spacing\n"));
+        return -1;
+    }
+    ogc_system::report(format_args!("PASS font API Reborn pixel spacing\n"));
     let kern_face = match ThemeFontFace::parse(
         String::from("kern-test.ttf"),
         include_bytes!("../tests/fixtures/droid-kern-test.ttf").to_vec(),
