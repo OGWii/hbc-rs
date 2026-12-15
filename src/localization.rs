@@ -723,6 +723,16 @@ mod tests {
         );
     }
     #[test]
+    fn reborn_transfer_choices_use_the_pinned_catalogs() {
+        assert_eq!(Language::Spanish.text("Percent"), "Porcentaje");
+        assert_eq!(Language::Japanese.text("Circle"), "円");
+        assert_eq!(Language::French.text("Progress:"), "Progression:");
+        assert_eq!(Language::German.text("Wrap rows"), "Zeilen umbrechen");
+        assert_eq!(Language::Italian.text("Turn page"), "Gira pagina");
+        assert_eq!(Language::Dutch.text("Grid edges:"), "Rasterranden:");
+    }
+
+    #[test]
     fn reborn_labels_use_the_translated_catalog() {
         assert_eq!(Language::Spanish.text("Custom"), "Propio");
         assert_eq!(Language::French.text("Receiving"), "Réception");

@@ -63,9 +63,9 @@ def rust_string(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def render() -> str:
+def render(catalog_dir: Path = CATALOGS) -> str:
     catalogs = {
-        language: read_catalog(CATALOGS / f"{stem}.po")
+        language: read_catalog(catalog_dir / f"{stem}.po")
         for stem, language in LANGUAGES.items()
     }
     expected = set(next(iter(catalogs.values())))
@@ -114,9 +114,11 @@ def render() -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--catalogs", type=Path, default=CATALOGS,
+                        help="Path to the Reborn channel/channelapp/i18n directory")
     args = parser.parse_args()
     try:
-        generated = render()
+        generated = render(args.catalogs)
         if args.check:
             if not OUTPUT.is_file() or OUTPUT.read_text(encoding="utf-8") != generated:
                 raise ValueError(f"{OUTPUT} is stale; run python3 tools/generate-localization.py")
