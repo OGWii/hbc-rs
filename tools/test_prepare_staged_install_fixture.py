@@ -18,7 +18,7 @@ class StagedInstallFixtureTests(unittest.TestCase):
             old = sd / "apps/InstallProbe/boot.dol"
             self.assertEqual(zlib.crc32(old.read_bytes()), 0x60E07FEA)
             self.assertEqual((sd / "acceptance/install-fixture.ok").read_bytes(),
-                             b"HBC-STAGED-INSTALL-PRIVATE-v1\n")
+                             b"HBC-STAGED-INSTALL-PRIVATE-v2\n")
             self.assertTrue((sd / "apps/InstallProbe/assets/empty").is_dir())
             self.assertEqual((sd / "apps/KeepProbe/data.bin").read_bytes(), b"other app data\n")
             self.assertEqual((sd / "apps/.BackupProbe.hbc-backup/save.dat").read_bytes(),
@@ -42,6 +42,10 @@ class StagedInstallFixtureTests(unittest.TestCase):
             with ZipFile(sd / "acceptance/install-damaged.zip") as package:
                 self.assertEqual(package.testzip(), "InstallProbe/assets/shared.txt")
                 self.assertNotEqual(zlib.crc32(package.read("InstallProbe/boot.dol")), 0x184AC938)
+            with ZipFile(sd / "acceptance/install-non-executable.zip") as package:
+                self.assertIsNone(package.testzip())
+                self.assertEqual(package.read("InstallProbe/boot.dol"),
+                                 b"This is an ordinary text file.\n")
             with ZipFile(sd / "acceptance/install-stale-consent.zip") as package:
                 self.assertIsNone(package.testzip())
                 self.assertEqual(zlib.crc32(package.read("InstallProbe/boot.dol")), 0x60E07FEA)

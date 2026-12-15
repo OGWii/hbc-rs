@@ -116,6 +116,7 @@ CONSOLE_MARKERS = {
         'PASS staged app install kept the earlier recovery backup',
         'PASS staged app install persisted across an SD remount',
         'PASS staged app install refused a damaged archive before commit',
+        'PASS staged app install preserved the working app when replacement was not executable',
         'PASS staged app install rejected stale consent after an SD remount',
     ),
 }

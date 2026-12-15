@@ -62,7 +62,7 @@ class AcceptanceResultChecks(unittest.TestCase):
     def test_staged_install_requires_each_guest_transfer_and_storage_witness(self):
         case = "staged-app-install-api"
         markers = acceptance.CONSOLE_MARKERS[case]
-        self.assertEqual(len(markers), 6)
+        self.assertEqual(len(markers), 7)
         for missing in markers:
             with self.subTest(missing=missing):
                 result = {"case": case, "success": True, "result": 0}

@@ -17,6 +17,45 @@ pub enum WiiloadZipKind {
     Theme,
 }
 
+impl WiiloadZipKind {
+    pub(crate) const fn artifact_name(self) -> &'static str {
+        match self {
+            Self::Elf => "boot.elf",
+            Self::Dol => "boot.dol",
+            Self::Theme => "theme.zip",
+        }
+    }
+
+    fn from_artifact_name(name: &str) -> Option<Self> {
+        [Self::Elf, Self::Dol, Self::Theme]
+            .into_iter()
+            .find(|kind| name.eq_ignore_ascii_case(kind.artifact_name()))
+    }
+}
+
+/// Check the selected app artifact before the installer can replace old files.
+/// Other archive members do not use the executable loader. A designated theme
+/// follows the existing theme install path.
+#[cfg(any(target_arch = "powerpc", test))]
+pub(crate) fn validate_selected_app_member(
+    kind: WiiloadZipKind,
+    path: &str,
+    bytes: &[u8],
+) -> Result<bool, crate::loader::ParseError> {
+    use crate::loader::{EXECUTABLE_MEMORY, parse_dol, parse_elf32_ppc, validate_load_plan};
+
+    if !path.eq_ignore_ascii_case(kind.artifact_name()) {
+        return Ok(false);
+    }
+    let plan = match kind {
+        WiiloadZipKind::Elf => parse_elf32_ppc(bytes, Some(EXECUTABLE_MEMORY)),
+        WiiloadZipKind::Dol => parse_dol(bytes, Some(EXECUTABLE_MEMORY)),
+        WiiloadZipKind::Theme => return Ok(true),
+    }?;
+    validate_load_plan(bytes, &plan, &EXECUTABLE_MEMORY)?;
+    Ok(true)
+}
+
 /// State of the destination at the time the app install prompt is shown.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ZipInstallTarget {
@@ -32,7 +71,7 @@ impl ZipInstallTarget {
     pub(crate) fn new(
         volume: crate::platform::storage::Volume,
         mount_epoch: u64,
-    media_generation: u32,
+        media_generation: u32,
         directory: &str,
         replace_existing: bool,
     ) -> Self {
@@ -114,21 +153,12 @@ fn classify_app(data: &[u8]) -> Result<WiiloadZipClassification, WiiloadZipError
             None => directory = Some(components[0]),
             _ => {}
         }
-        if !entry.is_directory && components.len() == 2 {
-            let kind = if components[1].eq_ignore_ascii_case("boot.elf") {
-                Some(WiiloadZipKind::Elf)
-            } else if components[1].eq_ignore_ascii_case("boot.dol") {
-                Some(WiiloadZipKind::Dol)
-            } else if components[1].eq_ignore_ascii_case("theme.zip") {
-                Some(WiiloadZipKind::Theme)
-            } else {
-                None
-            };
-            if let Some(kind) = kind
-                && executable.replace((entry.name.as_str(), kind)).is_some()
-            {
-                return Err(WiiloadZipError::InvalidApp);
-            }
+        if !entry.is_directory
+            && components.len() == 2
+            && let Some(kind) = WiiloadZipKind::from_artifact_name(components[1])
+            && executable.replace((entry.name.as_str(), kind)).is_some()
+        {
+            return Err(WiiloadZipError::InvalidApp);
         }
     }
     let directory = directory.ok_or(WiiloadZipError::InvalidApp)?;
@@ -198,6 +228,47 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn executable_inspection_requires_the_exact_root_artifact() {
+        let text = b"This is an ordinary text file.\n";
+        for (kind, selected) in [
+            (WiiloadZipKind::Dol, "BOOT.DOL"),
+            (WiiloadZipKind::Elf, "boot.elf"),
+        ] {
+            assert_eq!(
+                validate_selected_app_member(kind, selected, text),
+                Err(crate::loader::ParseError::Truncated)
+            );
+            assert_eq!(
+                validate_selected_app_member(kind, "assets/boot.dol", text),
+                Ok(false)
+            );
+            assert_eq!(
+                validate_selected_app_member(kind, "meta.xml", text),
+                Ok(false)
+            );
+        }
+        let mut dol = vec![0; 0x104];
+        for (offset, value) in [
+            (0, 0x100u32),
+            (0x48, 0x8000_4000),
+            (0x90, 4),
+            (0xe0, 0x8000_4000),
+        ] {
+            dol[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
+        }
+        dol[0x100..].copy_from_slice(&0x4e80_0020u32.to_be_bytes());
+        assert_eq!(
+            validate_selected_app_member(WiiloadZipKind::Dol, "BOOT.DOL", &dol),
+            Ok(true)
+        );
+        let theme = include_bytes!("../tests/fixtures/theme-valid.zip");
+        assert_eq!(
+            validate_selected_app_member(WiiloadZipKind::Theme, "theme.zip", theme),
+            Ok(true)
+        );
+    }
 
     use crate::test_support::zip;
 

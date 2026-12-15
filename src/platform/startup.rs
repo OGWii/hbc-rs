@@ -337,9 +337,18 @@ impl ZipInstallError {
             Self::Storage(StorageError::Management(crate::management::ManagementError::UnresolvedInstallBackup)) => {
                 String::from("An earlier app backup still exists. Keep it or recover its files before updating this app.")
             }
+            Self::Storage(StorageError::AppExecutable(error)) => {
+                format!("Could not install the received app: invalid executable ({error:?}).")
+            }
             Self::Storage(error) => {
                 format!("Could not write the received app files: {error:?}.")
             }
+            Self::StorageCleanup {
+                operation: StorageError::AppExecutable(error),
+                cleanup,
+            } => format!(
+                "Could not install the received app: invalid executable ({error:?}); cleanup also failed ({cleanup:?})."
+            ),
             Self::StorageCleanup { operation, cleanup } => format!(
                 "Could not write the received app files ({operation:?}); cleanup also failed ({cleanup:?})."
             ),
@@ -427,7 +436,7 @@ fn install_received_app(
         AppInstallPaths, DirectoryCommitError, ExtractionOperation, ManagementError,
         StagedInstallError, finish_staged_install,
     };
-    use crate::wiiload_zip::WiiloadZipKind;
+    use crate::wiiload_zip::{WiiloadZipKind, validate_selected_app_member};
 
     check_app_install_media(storage, generation).map_err(ZipInstallError::Storage)?;
     let paths = AppInstallPaths::new(directory)
@@ -437,14 +446,11 @@ fn install_received_app(
         stage,
         backup,
     } = &paths;
-    let (kind, executable, limit) = match kind {
-        WiiloadZipKind::Elf => (AppKind::Elf, "boot.elf", EXECUTABLE_SIZE_LIMIT),
-        WiiloadZipKind::Dol => (AppKind::Dol, "boot.dol", EXECUTABLE_SIZE_LIMIT),
-        WiiloadZipKind::Theme => (
-            AppKind::Theme,
-            "theme.zip",
-            THEME_SIZE_LIMIT.min(EXECUTABLE_SIZE_LIMIT),
-        ),
+    let executable = kind.artifact_name();
+    let (catalog_kind, limit) = match kind {
+        WiiloadZipKind::Elf => (AppKind::Elf, EXECUTABLE_SIZE_LIMIT),
+        WiiloadZipKind::Dol => (AppKind::Dol, EXECUTABLE_SIZE_LIMIT),
+        WiiloadZipKind::Theme => (AppKind::Theme, THEME_SIZE_LIMIT.min(EXECUTABLE_SIZE_LIMIT)),
     };
     let expected_size = plan
         .operations()
@@ -494,13 +500,30 @@ fn install_received_app(
         .create_app_stage_directory(stage)
         .map_err(ZipInstallError::Storage)?;
     let extraction = overlay.as_ref().map_or(plan, |overlay| &overlay.extraction);
+    let mut checked_artifact = false;
     let result = storage
-        .extract_new_app_files(bytes, archive, extraction, stage, |completed, total| {
-            ZIP_INSTALL_TOTAL_BYTES.store(total.min(u32::MAX as u64) as u32, Ordering::Relaxed);
-            ZIP_INSTALL_PROGRESS_BYTES
-                .store(completed.min(u32::MAX as u64) as u32, Ordering::Release);
-        })
+        .extract_new_app_files(
+            bytes,
+            archive,
+            extraction,
+            stage,
+            |path, member| {
+                checked_artifact |= validate_selected_app_member(kind, path, member)
+                    .map_err(StorageError::AppExecutable)?;
+                Ok(())
+            },
+            |completed, total| {
+                ZIP_INSTALL_TOTAL_BYTES.store(total.min(u32::MAX as u64) as u32, Ordering::Relaxed);
+                ZIP_INSTALL_PROGRESS_BYTES
+                    .store(completed.min(u32::MAX as u64) as u32, Ordering::Release);
+            },
+        )
         .and_then(|()| {
+            if !checked_artifact {
+                return Err(StorageError::Management(
+                    ManagementError::InstalledAppUnverified,
+                ));
+            }
             if let Some(overlay) = &overlay {
                 storage.copy_app_overlay(target, stage, &overlay.retained)?;
             }
@@ -537,7 +560,7 @@ fn install_received_app(
                 EXECUTABLE_SIZE_LIMIT,
                 THEME_SIZE_LIMIT,
             )?;
-            if !catalog.confirms_install(directory, kind, expected_size) {
+            if !catalog.confirms_install(directory, catalog_kind, expected_size) {
                 return Err(crate::catalog::ScanError::Storage {
                     path: target.clone(),
                     source: StorageError::Management(ManagementError::InstalledAppUnverified),

@@ -698,6 +698,7 @@ pub enum StorageError {
         probe: ogc_usbstorage_sys::UsbProbeStatus,
     },
     Archive(crate::archive::ZipError),
+    AppExecutable(crate::loader::ParseError),
     Management(crate::management::ManagementError),
     InvalidPath,
     Allocation,
@@ -1345,7 +1346,7 @@ impl FatStorage {
     where
         F: FnMut(u64, u64),
     {
-        self.extract_archive_at(archive_bytes, archive, plan, destination, false, progress)
+        self.extract_archive_at(archive_bytes, archive, plan, destination, false, |_, _| Ok(()), progress)
     }
 
     pub(super) fn extract_new_app_files(
@@ -1354,9 +1355,10 @@ impl FatStorage {
         archive: &crate::archive::ZipArchive,
         plan: &crate::management::ExtractionPlan,
         destination: &str,
+        inspect: impl FnMut(&str, &[u8]) -> Result<(), StorageError>,
         progress: impl FnMut(u64, u64),
     ) -> Result<(), StorageError> {
-        self.extract_archive_at(archive_bytes, archive, plan, destination, true, progress)
+        self.extract_archive_at(archive_bytes, archive, plan, destination, true, inspect, progress)
     }
 
     fn extract_archive_at(
@@ -1366,6 +1368,7 @@ impl FatStorage {
         plan: &crate::management::ExtractionPlan,
         destination: &str,
         new_only: bool,
+        mut inspect: impl FnMut(&str, &[u8]) -> Result<(), StorageError>,
         mut progress: impl FnMut(u64, u64),
     ) -> Result<(), StorageError> {
         self.require_writable()?;
@@ -1399,6 +1402,9 @@ impl FatStorage {
                             crate::archive::ZipError::SizeMismatch,
                         ));
                     }
+                    // Inspect the verified output buffer before opening any
+                    // destination for this member. Do not inflate it again.
+                    inspect(path, &bytes)?;
                     let relative = join_safe_path(destination, path)?;
                     let full = self.full_path(&relative)?;
                     let mut file = if new_only {

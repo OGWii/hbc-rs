@@ -16,7 +16,7 @@ from test_hbc_ui_dolphin import make_nonlaunching_dol
 
 
 REPO = Path(__file__).resolve().parents[1]
-MARKER = b"HBC-STAGED-INSTALL-PRIVATE-v1\n"
+MARKER = b"HBC-STAGED-INSTALL-PRIVATE-v2\n"
 
 
 def _meta(name):
@@ -91,6 +91,10 @@ def prepare_staged_install_fixture(profile):
             "InstallProbe/meta.xml": _meta("Must Not Replace Verified App"),
             "InstallProbe/assets/shared.txt": b"bad CRC member\n",
         }), "InstallProbe/assets/shared.txt"),
+        "acceptance/install-non-executable.zip": _package({
+            "InstallProbe/boot.dol": b"This is an ordinary text file.\n",
+            "InstallProbe/meta.xml": _meta("Not an executable replacement"),
+        }),
         "acceptance/install-stale-consent.zip": _package({
             "InstallProbe/boot.dol": old,
             "InstallProbe/meta.xml": _meta("Approved Only Before Remount"),
@@ -108,7 +112,7 @@ def prepare_staged_install_fixture(profile):
         with path.open("xb") as file:
             file.write(data)
     return {
-        "fixture": "staged-app-install-v1",
+        "fixture": "staged-app-install-v2",
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
         "empty_directory": empty,
     }

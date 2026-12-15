@@ -25,6 +25,7 @@ const PROBE_POLLS: usize = 5_000;
 enum Outcome {
     Installed,
     Damaged,
+    NotExecutable,
     RolledBack,
     KeptBackup,
 }
@@ -154,6 +155,12 @@ fn start_and_join(startup: &mut WiiStartup, path: &CStr, expected: Outcome) -> R
         if let Some(result) = startup.poll_received_zip_install() {
             let operation_matches = match (&expected, &result.operation) {
                 (Outcome::Installed, Ok(())) => true,
+                (
+                    Outcome::NotExecutable,
+                    Err(ZipInstallError::Storage(StorageError::AppExecutable(
+                        crate::loader::ParseError::Truncated,
+                    ))),
+                ) => true,
                 (
                     Outcome::Damaged,
                     Err(ZipInstallError::Storage(StorageError::Archive(ZipError::CrcMismatch))),
@@ -286,7 +293,7 @@ fn check() -> Result<(), i32> {
     // Do not make a media change here until the fixture proves it is seeded.
     bytes(
         c"sd:/acceptance/install-fixture.ok",
-        b"HBC-STAGED-INSTALL-PRIVATE-v1\n",
+        b"HBC-STAGED-INSTALL-PRIVATE-v2\n",
     )?;
     catalog(&startup, 260, "Install Probe Original")?;
     boot(c"sd:/apps/InstallProbe/boot.dol", 260, OLD_BOOT)?;
@@ -328,6 +335,17 @@ fn check() -> Result<(), i32> {
     verified_files(config_attributes)?;
     ogc_system::report(format_args!(
         "PASS staged app install refused a damaged archive before commit\n"
+    ));
+
+    start_and_join(
+        &mut startup,
+        c"sd:/acceptance/install-non-executable.zip",
+        Outcome::NotExecutable,
+    )?;
+    catalog(&startup, 264, "Install Probe Updated")?;
+    verified_files(config_attributes)?;
+    ogc_system::report(format_args!(
+        "PASS staged app install preserved the working app when replacement was not executable\n"
     ));
 
     start_and_join(
