@@ -63,10 +63,14 @@ def check_revision(root: Path, revision: str) -> None:
     """Report-only commits are fine; an invented or different implementation is not."""
     if not REVISION.fullmatch(revision):
         raise ValueError("invalid source revision")
-    result = subprocess.run(["git", "diff", "--quiet", revision, "--", *INPUTS],
+    result = subprocess.run(["git", "diff", "--quiet", f"{revision}^{{commit}}", "--", *INPUTS],
                             cwd=root, capture_output=True)
     if result.returncode:
         raise ValueError(f"missing revision or different tracked implementation inputs: {revision}")
+    untracked = subprocess.run(["git", "ls-files", "-z", "--others", "--exclude-standard", "--", *INPUTS],
+                               cwd=root, capture_output=True, check=True)
+    if untracked.stdout:
+        raise ValueError(f"untracked implementation inputs under {root}")
 
 
 def _unique_fields(pairs):
@@ -78,8 +82,13 @@ def _unique_fields(pairs):
     return result
 
 
+def _nonfinite(value: str):
+    raise ValueError(f"non-finite JSON value {value}")
+
+
 def read_json(data: bytes) -> dict:
-    report = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
+    report = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields,
+                        parse_constant=_nonfinite)
     if not isinstance(report, dict):
         raise ValueError("expected a JSON object")
     return report
@@ -243,6 +252,21 @@ def check_libtest(case: dict) -> None:
         raise ValueError(f"{name}: expected one completed Rust test result")
 
 
+def _clean_process_exit(status) -> bool:
+    return type(status) is int and status == 0
+
+
+def _valid_dolphin_case(case: dict) -> bool:
+    return (
+        _clean_process_exit(case.get("process_exit_code"))
+        and all(key not in case or _clean_process_exit(case[key])
+                for key in ("exit_status", "dolphin_exit_code"))
+        and case.get("started", True) is True
+        and case.get("timed_out", False) is False
+        and case.get("cleanup", "terminated") in ("terminated", "process_exited")
+    )
+
+
 def check_result(registry: dict, result: dict) -> dict[str, dict]:
     for key in ("run_id", "build_id", "platform", "artifact_sha256"):
         if _name(registry, key) != _name(result, key):
@@ -266,6 +290,10 @@ def check_result(registry: dict, result: dict) -> dict[str, dict]:
     if result.get("error") and result["success"]:
         raise ValueError("successful run contains an error")
     platform = result["platform"]
+    if platform in ("powerpc", "wii", "dolphin") and not SHA.fullmatch(_name(result, "elf_sha256")):
+        raise ValueError("invalid elf_sha256")
+    if platform == "dolphin" and not SHA.fullmatch(_name(result, "emulator_sha256")):
+        raise ValueError("invalid emulator_sha256")
     if platform in ("wii", "dolphin") and result.get("physical_wii_tested") is not (platform == "wii"):
         raise ValueError("physical Wii execution flag does not match platform")
     for name, case in cases.items():
@@ -283,6 +311,8 @@ def check_result(registry: dict, result: dict) -> dict[str, dict]:
                 raise ValueError(f"{name}: build result must name the compile or link operation")
         if platform == "host":
             check_libtest(case)
+        if platform == "dolphin" and not _valid_dolphin_case(case):
+            raise ValueError(f"{name}: invalid Dolphin execution or cleanup")
         if platform == "c_rust":
             for key in ("c_artifact_sha256", "c_output_sha256", "rust_output_sha256"):
                 if not SHA.fullmatch(_name(case, key)):
@@ -339,6 +369,11 @@ class Evidence:
             raise ValueError("comparison is not against the pinned C revision")
         self.registry_cache[path] = (registry, result, cases)
         return self.registry_cache[path]
+
+    def build_identity(self, run_id: str) -> tuple[str, str, str]:
+        """Include the linked ELF when pairing a build and runtime result."""
+        _, result, _ = self.registry_cache[self.run_ids[run_id]]
+        return result["build_id"], result["artifact_sha256"], result.get("elf_sha256", "")
 
     def _current(self, path: Path, case: str, dim: str, row: dict) -> dict:
         registry, result, cases = self._registry(path)

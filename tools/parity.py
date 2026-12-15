@@ -297,7 +297,7 @@ def _validate_evidence_tokens(row: dict[str, str], line: int, ledger: Path,
     index = index or _evidence_index()
     errors: list[str] = []
     context = f"{ledger}:{line} [{row['id']}]"
-    supported: dict[str, set[tuple[str, str]]] = {}
+    supported: dict[str, set[tuple[str, str, str]]] = {}
     tokens = parity_evidence.tokens(row)
     if len(set(tokens)) != len(tokens):
         errors.append(f"{context}: duplicate evidence token")
@@ -308,7 +308,7 @@ def _validate_evidence_tokens(row: dict[str, str], line: int, ledger: Path,
             errors.append(f"{context}: {token!r}: {error}")
             continue
         if entry["applicability"] == "current":
-            supported.setdefault(entry["scope"], set()).add((entry["build_id"], entry["artifact_sha256"]))
+            supported.setdefault(entry["scope"], set()).add(index.build_identity(entry["run_id"]))
 
     required = {dim for dim in DIMENSIONS if row.get(dim) in {"pass", "fail"}}
     if not required and row.get("evidence_revision", "").strip():

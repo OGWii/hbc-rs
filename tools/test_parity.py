@@ -320,8 +320,13 @@ class EvidenceTests(unittest.TestCase):
                 libtest="test startup ... ok",
                 summary="test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 123 filtered out; finished in 0.00s",
             )
+        if platform in ("powerpc", "dolphin", "wii"):
+            self.result["elf_sha256"] = "d" * 64
         if platform in ("dolphin", "wii"):
             self.result["physical_wii_tested"] = platform == "wii"
+        if platform == "dolphin":
+            self.result["emulator_sha256"] = "e" * 64
+            self.result["cases"][0]["process_exit_code"] = 0
         self.registry = {k: self.result[k] for k in ("run_id", "platform", "build_id", "artifact_sha256")}
         self.registry.update(schema=ev.SCHEMA, result_file="result.json",
                              checks={"startup": {"TEST": dimensions or [platform]}})
@@ -439,6 +444,64 @@ class EvidenceTests(unittest.TestCase):
                 self.write()
                 self.assertTrue(self.errors(**row))
 
+    def test_dolphin_pass_requires_executed_case_and_clean_process_exit(self):
+        self.record("dolphin")
+        row = dict(host="pending", dolphin="pass", evidence="dolphin:" + self.token)
+        self.assertEqual(self.errors(**row), [])
+        case = self.result["cases"][0]
+        for change in (
+            {"process_exit_code": -9}, {"process_exit_code": False},
+            {"exit_status": -9}, {"dolphin_exit_code": False},
+            {"timed_out": True}, {"started": False}, {"cleanup": "killed"},
+            {"cleanup": "forced-kill"}, {"cleanup": "not_started"},
+            {"process_exit_code": None},
+        ):
+            with self.subTest(change=change):
+                self.result["cases"] = [case | change]
+                self.write()
+                self.assertIn("startup: invalid Dolphin execution or cleanup", "\n".join(self.errors(**row)))
+        self.result["cases"] = [{k: v for k, v in case.items() if k != "process_exit_code"}]
+        self.write()
+        self.assertTrue(self.errors(**row))
+
+    def test_dolphin_requires_exact_emulator_and_elf_hashes(self):
+        self.record("dolphin")
+        row = dict(host="pending", dolphin="pass", evidence="dolphin:" + self.token)
+        self.assertEqual(self.errors(**row), [])
+        for field in ("emulator_sha256", "elf_sha256"):
+            with self.subTest(field=field):
+                old = self.result.pop(field)
+                self.write()
+                self.assertIn(field, "\n".join(self.errors(**row)))
+                self.result[field] = old
+
+    def test_dolphin_cannot_reuse_link_evidence_from_another_elf(self):
+        self.record("powerpc", ["ppc_link"])
+        self.result["cases"][0]["operation"] = "ppc_link"
+        self.write()
+        build_dir = self.directory.parent / "build"
+        build_dir.mkdir()
+        for name in ("result.json", "run.json"):
+            (build_dir / name).write_bytes((self.directory / name).read_bytes())
+
+        self.record("dolphin")
+        self.result["run_id"] = self.registry["run_id"] = "dolphin-example"
+        self.write()
+        row = dict(host="pending", ppc_link="pass", dolphin="pass",
+                   evidence="dolphin:" + self.token + ";ppc_link:" + self.token.replace("/test/", "/build/"))
+        self.assertEqual(self.errors(**row), [])
+        self.result["elf_sha256"] = "f" * 64
+        self.write()
+        self.assertIn("dolphin and ppc_link evidence refer to different builds", "\n".join(self.errors(**row)))
+
+    def test_nonfinite_json_is_not_a_receipt(self):
+        self.record()
+        for value in (float("nan"), float("inf"), -float("inf")):
+            with self.subTest(value=value):
+                self.result["metadata"] = {"metric": value}
+                self.write()
+                self.assertIn("non-finite JSON value", "\n".join(self.errors()))
+
     def test_link_receipt_cannot_cover_compilation(self):
         self.record("powerpc", ["ppc_link"])
         row = dict(host="pending", ppc_link="pass", evidence="ppc_link:" + self.token)
@@ -535,6 +598,13 @@ class HostRecorderTests(unittest.TestCase):
             run.return_value.returncode = 128
             with self.assertRaisesRegex(ValueError, "revision"):
                 ev.check_revision(Path("."), "b" * 40)
+
+    def test_untracked_implementation_cannot_be_credited_to_a_revision(self):
+        with patch("subprocess.run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = b"src/fixture.rs\\0"
+            with self.assertRaisesRegex(ValueError, "untracked implementation"):
+                ev.check_revision(Path("."), "a" * 40)
 
     def test_zero_exit_code_without_an_executed_case_does_not_pass(self):
         with patch("subprocess.run") as run:
