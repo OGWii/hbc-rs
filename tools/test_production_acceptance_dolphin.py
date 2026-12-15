@@ -108,6 +108,12 @@ GRAPHICS_MARKERS = {
 }
 CONSOLE_MARKERS = {
     **GRAPHICS_MARKERS,
+    'device-availability-api': ('PASS device preference preserves saved selection',),
+    'metadata-settings': ('PASS metadata-settings direct Reborn fields',),
+    'settings-state': (
+        'PASS settings-state Reborn switches',
+        'PASS settings-state dirty, save and load',
+    ),
     'font-api': (
         'PASS font API Reborn pixel spacing',
         'PASS font API metrics, glyphs and memo layout',

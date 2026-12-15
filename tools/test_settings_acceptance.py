@@ -13,6 +13,7 @@ class SettingsAcceptanceTests(unittest.TestCase):
         for case in (
             "browser-description-fallback", "wiiload-transfer-caption",
             "catalog-reconcile-api", "lifecycle-api", "font-api", "runtime-pointer-api",
+            "device-availability-api", "metadata-settings", "settings-state",
         ):
             with self.subTest(case=case):
                 self.assertIn(case, acceptance.expected_case_names(acceptance.CASES))
