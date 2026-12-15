@@ -62,6 +62,50 @@ fn invalid_preference_does_not_replace_the_last_saved_volume() {
 }
 
 #[test]
+fn preference_changes_only_the_device_before_a_catalog_scan() {
+    let original = UserSettings {
+        device: 1,
+        selected_app: Some("PreviouslySelected".into()),
+        sort_order: 2,
+        browse_mode: 1,
+        new_badges: true,
+        edge_paging: true,
+        progress_arc: true,
+        sideways_remotes: true,
+        net_hang_reload: true,
+        ..UserSettings::default()
+    };
+    let mut runtime = AppRuntime::default();
+    runtime.load_settings(original.clone());
+    assert!(runtime.controller().selected_app.is_none());
+
+    // Reborn changes only settings.device. A missing catalog is not a
+    // deliberate request to clear the last selected application.
+    for device in [1, 4, -1, 5, 0] {
+        let before = runtime.settings().current().clone();
+        runtime.set_preferred_device(device);
+        let valid = (0..5).contains(&device);
+        let expected = UserSettings {
+            device: if valid { device } else { before.device },
+            ..original.clone()
+        };
+        assert_eq!(runtime.settings().current(), &expected);
+        assert_eq!(runtime.settings().is_dirty(), before != expected);
+        let mut bytes = None;
+        let saved = runtime.save_settings_if_dirty(|settings| {
+            bytes = Some(encode_settings_xml(settings)?);
+            Ok::<_, hbc_rs::settings::SettingsCodecError>(())
+        });
+        assert_eq!(saved, Ok(before != expected));
+        assert_eq!(bytes.is_some(), before != expected);
+        if let Some(xml) = bytes {
+            assert_eq!(decode_settings_xml(xml.as_bytes()).unwrap(), expected);
+        }
+        assert!(!runtime.settings().is_dirty());
+    }
+}
+
+#[test]
 fn device_indices_and_fallback_order_keep_both_usb_slots_distinct() {
     use Volume::{CardA, CardB, Sd, Usb, Usb2};
     // Source: appentry.c devices[]. The saved preferred volume goes first.

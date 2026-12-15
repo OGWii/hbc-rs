@@ -408,10 +408,10 @@ impl AppRuntime {
 
     pub fn set_preferred_device(&mut self, device: i32) {
         self.controller.set_preferred_device(device);
-        // Automatic selection must not replace the last saved device.
+        // Reborn updates only the preference. Until a catalog scan completes,
+        // the browser selection can be empty or belong to another volume.
         if self.controller.preferred_device() >= 0 {
             self.settings.current_mut().device = device;
-            self.sync_settings();
         }
     }
 
