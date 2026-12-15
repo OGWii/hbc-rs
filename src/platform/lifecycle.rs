@@ -117,10 +117,16 @@ pub fn take_debugger_break() -> bool {
     false
 }
 
+/// Reborn latches shutdown and restart independently. A later Reset callback
+/// requests exit but does not clear either choice while storage drains.
 pub fn defer_exit(pending: &mut Option<ExitRequest>, request: ExitRequest) {
-    if *pending != Some(ExitRequest::PowerOff) {
-        *pending = Some(request);
-    }
+    use ExitRequest::{PowerOff, Restart, ReturnToMenu};
+
+    *pending = Some(match (*pending, request) {
+        (Some(PowerOff), _) | (_, PowerOff) => PowerOff,
+        (Some(Restart), _) | (_, Restart) => Restart,
+        _ => ReturnToMenu,
+    });
 }
 
 pub fn take_ready_exit(
@@ -281,6 +287,24 @@ mod tests {
             Some(ExitRequest::PowerOff)
         );
         assert_eq!(pending, None);
+    }
+
+    #[test]
+    fn a_later_reset_does_not_cancel_a_deferred_restart() {
+        use ExitRequest::{PowerOff, Restart, ReturnToMenu};
+
+        let mut pending = None;
+        defer_exit(&mut pending, Restart);
+        assert_eq!(take_ready_exit(&mut pending, true), None);
+        defer_exit(&mut pending, ReturnToMenu);
+        assert_eq!(take_ready_exit(&mut pending, false), Some(Restart));
+        assert_eq!(take_ready_exit(&mut pending, false), None);
+
+        defer_exit(&mut pending, ReturnToMenu);
+        defer_exit(&mut pending, Restart);
+        defer_exit(&mut pending, PowerOff);
+        defer_exit(&mut pending, Restart);
+        assert_eq!(take_ready_exit(&mut pending, false), Some(PowerOff));
     }
 
     #[test]

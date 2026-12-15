@@ -366,6 +366,20 @@ fn lifecycle_api() -> i32 {
     }
 
     let mut pending = None;
+    defer_exit(&mut pending, ExitRequest::Restart);
+    signal.request_reset();
+    let Some(reset) = signal.take() else {
+        return -1;
+    };
+    defer_exit(&mut pending, reset);
+    if take_ready_exit(&mut pending, true).is_some()
+        || take_ready_exit(&mut pending, false) != Some(ExitRequest::Restart)
+        || pending.is_some()
+    {
+        return -1;
+    }
+    ogc_system::report(format_args!("PASS lifecycle deferred restart survives reset\n"));
+
     defer_exit(&mut pending, ExitRequest::ReturnToMenu);
     defer_exit(&mut pending, ExitRequest::PowerOff);
     defer_exit(&mut pending, ExitRequest::ReturnToMenu);
