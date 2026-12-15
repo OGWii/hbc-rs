@@ -8,7 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 APP_FIXTURES = (
@@ -19,6 +19,16 @@ APP_FIXTURES = (
 NAME_ORDER = ('Amber', 'Birch', 'Cedar')
 DATE_ORDER = ('Cedar', 'Birch', 'Amber')
 EVENT_PREFIX = 'HBC_UI_EVENT v=1 '
+POINTER_TOLERANCE = 4
+
+# Centers in the 640-wide Options layout. Both drivers add the viewport shift.
+OPTION_POINTS = {
+    0: (178, 120),  # SD
+    5: (339, 221),  # Name
+    6: (424, 221),  # Date
+    8: (150, 320),  # Network setup
+    9: (192, 364),  # OK
+}
 
 
 def make_nonlaunching_dol():
@@ -267,7 +277,7 @@ class PointerDriver:
             self.remote.result.setdefault('pointer_moves', []).append(trace)
         for attempt in range(budget + 1):
             dx, dy = x - actual[0], y - actual[1]
-            if abs(dx) <= 4 and abs(dy) <= 4:
+            if max(abs(dx), abs(dy)) <= POINTER_TOLERANCE:
                 trace['reached'] = True
                 return actual
             if attempt == budget:
@@ -392,6 +402,14 @@ class DolphinProfileTests(unittest.TestCase):
             self.assertEqual(sd_image.read_bytes(), b'private test')
 
 
+def verify_click_position(event, x, y):
+    if event.get('valid') != '1':
+        raise RuntimeError('Wii Remote click produced an invalid screen position')
+    actual_x, actual_y = int(event['x']), int(event['y'])
+    if max(abs(actual_x - x), abs(actual_y - y)) > POINTER_TOLERANCE:
+        raise RuntimeError(f'Wii Remote pointer reached {actual_x},{actual_y}; expected {x},{y}')
+
+
 def click_at(remote, pointer, log_path, x, y, target, index, timeout):
     x += (pointer.width - 640) // 2
     before = len(parse_events(log_path.read_text(errors='replace')))
@@ -404,16 +422,41 @@ def click_at(remote, pointer, log_path, x, y, target, index, timeout):
         timeout,
         f'Wii Remote pointer click on {target}[{index}] at {x},{y}',
         after_count=before)
-    if event.get('valid') != '1':
-        raise RuntimeError('Wii Remote click produced an invalid screen position')
-    actual_x, actual_y = int(event['x']), int(event['y'])
-    if abs(actual_x - x) > 12 or abs(actual_y - y) > 12:
-        raise RuntimeError(f'Wii Remote pointer reached {actual_x},{actual_y}; expected {x},{y}')
+    verify_click_position(event, x, y)
     presses = [item for item in parse_events(log_path.read_text(errors='replace'))[before:]
                if item['name'] == 'pointer_press']
     if len(presses) != 1:
         raise RuntimeError(f'One Pipe A press produced {len(presses)} guest pointer presses')
     return event
+
+
+class ClickTests(unittest.TestCase):
+    def click_date(self, width, dx, dy):
+        pointer = Mock(width=width)
+        x, y = 424 + (width - 640) // 2, 221
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / 'dolphin.log'
+            log_path.touch()
+            remote = Mock()
+            remote.click.side_effect = lambda: log_path.write_text(
+                f'{EVENT_PREFIX}name=pointer_press valid=1 x={x + dx} y={y + dy} '
+                'target=option index=6\n')
+            event = click_at(remote, pointer, log_path, *OPTION_POINTS[6], 'option', 6, 1)
+            pointer.move_to.assert_called_once_with(x, y)
+            remote.click.assert_called_once_with()
+            self.assertEqual(event['index'], '6')
+
+    def test_permits_exactly_four_pixels_after_viewport_shift(self):
+        for width in (640, 852):
+            self.click_date(width, 4, -4)
+            self.click_date(width, -4, 4)
+
+    def test_rejects_a_five_pixel_drift_after_settling(self):
+        for width in (640, 852):
+            for dx, dy in [(5, 0), (0, -5)]:
+                with self.subTest(width=width, dx=dx, dy=dy):
+                    with self.assertRaisesRegex(RuntimeError, 'expected'):
+                        self.click_date(width, dx, dy)
 
 
 def run_acceptance(args, result, profile, remote_fd, process, screenshot):
@@ -468,25 +511,23 @@ def run_acceptance(args, result, profile, remote_fd, process, screenshot):
         log_path,
         lambda item: item['name'] == 'pointer_press',
         5, 'clipped Wii Remote pointer sample', after_count=edge_before)
-    if edge_event.get('valid') != '1' or (
-            int(edge_event['x']) < width - 10 or int(edge_event['y']) < 470):
-        raise RuntimeError(f'Wii Remote did not reach the clipped screen edge: {edge_event}')
+    verify_click_position(edge_event, *targets[0])
     remote.button('B')
     for target in targets[1:]:
         pointer.move_to(*target)
 
     # Date then Name ensures both settings transitions produce actual orders.
     remote.button('1')
-    click_at(remote, pointer, log_path, 320, 265, 'option', 6, 10)
-    click_at(remote, pointer, log_path, 180, 360, 'option', 9, 10)
+    click_at(remote, pointer, log_path, *OPTION_POINTS[6], 'option', 6, 10)
+    click_at(remote, pointer, log_path, *OPTION_POINTS[9], 'option', 9, 10)
     wait_for_events(log_path,
                     lambda item: item['name'] == 'sort_changed' and item.get('key') == 'date'
                     and _titles(item) == DATE_ORDER,
                     10, 'Date sort and visible order')
     screenshot('ui-date-sort')
     remote.button('1')
-    click_at(remote, pointer, log_path, 180, 265, 'option', 5, 10)
-    click_at(remote, pointer, log_path, 180, 360, 'option', 9, 10)
+    click_at(remote, pointer, log_path, *OPTION_POINTS[5], 'option', 5, 10)
+    click_at(remote, pointer, log_path, *OPTION_POINTS[9], 'option', 9, 10)
     wait_for_events(log_path,
                     lambda item: item['name'] == 'sort_changed' and item.get('key') == 'name'
                     and _titles(item) == NAME_ORDER,
@@ -494,7 +535,7 @@ def run_acceptance(args, result, profile, remote_fd, process, screenshot):
     screenshot('ui-name-sort')
 
     remote.button('1')
-    click_at(remote, pointer, log_path, 300, 330, 'option', 8, 10)
+    click_at(remote, pointer, log_path, *OPTION_POINTS[8], 'option', 8, 10)
     screenshot('ui-network-settings')
     click_at(remote, pointer, log_path, 120, 420, 'network_option', 6, 10)
     wait_for_events(log_path,
@@ -549,22 +590,23 @@ def run_network_settings(args, result, profile, screenshot):
     def click(x, y, target, index, release=True):
         before = len(parse_events(log_path.read_text(errors='replace')))
         press('a', (x + shift, y), release)
-        wait_for_events(
+        event, _ = wait_for_events(
             log_path,
             lambda event: event['name'] == 'pointer_press' and event.get('valid') == '1'
             and event.get('target') == target and event.get('index') == str(index),
             10, f'{target} {index}', after_count=before,
         )
+        verify_click_position(event, x + shift, y)
 
     settings_xml = profile / 'Wii/title/00010001/4f484243/data/settings.xml'
-    for index, x, key, order, stored in [
-        (6, 320, 'date', DATE_ORDER, '1'),
-        (5, 180, 'name', NAME_ORDER, '0'),
+    for index, key, order, stored in [
+        (6, 'date', DATE_ORDER, '1'),
+        (5, 'name', NAME_ORDER, '0'),
     ]:
         before = len(parse_events(log_path.read_text(errors='replace')))
         press('1')
-        click(x, 265, 'option', index)
-        click(180, 360, 'option', 9)
+        click(*OPTION_POINTS[index], 'option', index)
+        click(*OPTION_POINTS[9], 'option', 9)
         wait_for_events(
             log_path,
             lambda event: event['name'] == 'sort_changed' and event.get('key') == key
@@ -578,8 +620,8 @@ def run_network_settings(args, result, profile, screenshot):
     press('1')
     # Options starts the live device probe on its periodic storage tick.
     time.sleep(1)
-    click(158, 115, 'option', 0)
-    click(300, 330, 'option', 8)
+    click(*OPTION_POINTS[0], 'option', 0)
+    click(*OPTION_POINTS[8], 'option', 8)
     screenshot('ui-network-settings')
     click(470, 122, 'network_option', 0)
     click(69, 149, 'keyboard_key', 0)
@@ -589,7 +631,7 @@ def run_network_settings(args, result, profile, screenshot):
     screenshot('ui-network-password-keyboard')
     press('b')
     click(515, 362, 'network_option', 5)
-    click(300, 330, 'option', 8)
+    click(*OPTION_POINTS[8], 'option', 8)
     screenshot('ui-network-settings-reopened')
     click(420, 420, 'network_option', 7)
     screenshot('ui-network-no-backup-confirmation')
