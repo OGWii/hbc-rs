@@ -8,17 +8,15 @@ It does not issue a reset, execute a stub or emulate IOS.
 """
 
 import argparse
-from datetime import datetime, timezone
 from itertools import product
 from pathlib import Path
 import re
 import subprocess
 import tempfile
-import uuid
 
 import parity
 import parity_evidence as ev
-import record_parity_host as host
+import reborn_compare as rc
 
 
 CONTRACTS = {
@@ -42,11 +40,6 @@ def fixtures() -> dict[str, tuple[str, ...]]:
     }
 
 
-def pinned(reborn: Path, path: str) -> str:
-    obj = f"{parity.REBORN_REVISION}:channel/channelapp/{path}"
-    return subprocess.check_output(["git", "-C", str(reborn), "show", obj], text=True)
-
-
 def between(text: str, start: str, stop: str) -> str:
     if text.count(start) != 1:
         raise ValueError(f"Expected one C anchor: {start}")
@@ -55,9 +48,12 @@ def between(text: str, start: str, stop: str) -> str:
 
 
 def c_driver(reborn: Path) -> str:
-    main = pinned(reborn, "source/main.c")
-    title = pinned(reborn, "source/title.c")
-    config = pinned(reborn, "config.h")
+    main = rc.pinned(reborn, "main.c")
+    title = rc.pinned(reborn, "title.c")
+    config = subprocess.check_output(
+        ["git", "-C", str(reborn), "show", f"{parity.REBORN_REVISION}:channel/channelapp/config.h"],
+        text=True,
+    )
     # Keep the real callbacks, HOME cases, startup decision and final dispatch.
     # Only the low-memory address, logging and OS calls have host substitutes.
     callbacks = between(main, "static void reset_cb(", "void config_language(")
@@ -72,7 +68,7 @@ def c_driver(reborn: Path) -> str:
         between(config, "#define MY_TITLEID ", "\n"),
         between(config, "#define STUB_MAGIC ", "\n"),
         between(title, "static u64 title_id =", "\n"),
-        between(title, "u64 title_get_id(void)", "\n}") + "\n}",
+        rc.function(title, "u64 title_get_id(void)"),
         between(main, "static volatile bool should_exit;", "\n"),
         between(main, "static volatile bool shutdown;", "\n"),
         between(main, "static bool restart;", "\n"),
@@ -232,27 +228,17 @@ def compare(case, inputs, c_output, rust_output, c_hash):
     reference, candidate = [observations(case, inputs, data) for data in (c_output, rust_output)]
     differences = [{"input": name, "c": c, "rust": r}
                    for name, c, r in zip(inputs, reference, candidate, strict=True) if c != r]
-    return {
-        "case": case, "result": int(bool(differences)), "success": not differences,
-        "comparator": "sha256-equal", "input_sha256": ev.digest("\n".join(inputs).encode()),
-        "c_artifact_sha256": c_hash, "c_output_sha256": ev.digest(c_output),
-        "rust_output_sha256": ev.digest(rust_output), "fixtures": len(inputs),
-        "differences": differences,
-    }
+    result = rc.comparison(case, c_hash, c_output, rust_output, len(inputs),
+                           inputs="\n".join(inputs).encode())
+    return result | {"differences": differences}
 
 
 def run(reborn: Path, output: Path | None) -> bool:
-    if output:
-        if output.exists():
-            raise ValueError("Use a new receipt directory")
-        snapshot = host._snapshot()
-        ev.check_revision(parity.ROOT, snapshot["source_revision"])
-        ev.check_revision(parity.SDK_SOURCE, snapshot["sdk_revision"])
+    snapshot = rc.snapshot(output)
     cases = []
     with tempfile.TemporaryDirectory(prefix="hbc-lifecycle-") as folder:
         executables = build(Path(folder), reborn)
         c_hash, rust_hash = [ev.digest(exe.read_bytes()) for exe in executables]
-        executed = datetime.now(timezone.utc).isoformat()
         for name, inputs in fixtures().items():
             results = [subprocess.check_output([exe, name, *inputs], timeout=30)
                        for exe in executables]
@@ -262,30 +248,10 @@ def run(reborn: Path, output: Path | None) -> bool:
             print(f"{name}: {len(inputs) - len(differences)}/{len(inputs)} matched")
             if differences:
                 print(f"First difference: {differences[0]}")
-    success = all(case["success"] for case in cases)
-    if output:
-        if snapshot != host._snapshot():
-            raise RuntimeError("Implementation changed during comparison")
-        identity = {
-            "platform": "c_rust", "run_id": str(uuid.uuid4()),
-            "build_id": f"lifecycle:{rust_hash[:16]}", "artifact_sha256": rust_hash,
-        }
-        result = snapshot | identity | {
-            "reborn_revision": parity.REBORN_REVISION, "executed_at": executed,
-            "complete": True, "cleanup_verified": True, "success": success,
-            "probe_sha256": ev.digest(Path(__file__).read_bytes()), "cases": cases,
-        }
-        output.mkdir(parents=True)
-        host._write(output / "result.json", result)
-        checks = {name: {key: ["c_rust_compare"] for key in keys}
-                  for name, keys in CONTRACTS.items()}
-        registry = identity | {
-            "schema": ev.SCHEMA, "checks": checks, "result_file": "result.json",
-            "result_sha256": ev.digest((output / "result.json").read_bytes()),
-        }
-        ev.check_result(registry, result)
-        host._write(output / "run.json", registry)
-    return success
+    checks = {name: {key: ["c_rust_compare"] for key in keys}
+              for name, keys in CONTRACTS.items()}
+    rc.write_receipt(output, snapshot, "lifecycle", rust_hash, cases, checks, Path(__file__))
+    return all(case["success"] for case in cases)
 
 
 if __name__ == "__main__":
