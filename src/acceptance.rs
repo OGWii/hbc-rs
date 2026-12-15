@@ -2436,6 +2436,71 @@ fn renderer_draw_frame_api() -> i32 {
         video::shutdown();
         return result;
     }
+    // Reborn positions the 24x24 ring at (512,416). Texel (13,3) is
+    // opaque in the first quarter and lies above the Percent text.
+    let ring = (419 * 640 + 525) * 4;
+    let center = (428 * 640 + 524) * 4;
+    let (Some(baseline), Some(hole)) = (
+        captured.pixels.get(ring..ring + 4),
+        captured.pixels.get(center..center + 4),
+    ) else {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL transfer EFB sample bounds\n"));
+        return -10;
+    };
+    let ink = [213, 224, 233, 255];
+    for (clock, expected) in [(None, baseline), (Some(0), &ink[..])] {
+        use crate::wiiload::{RebornTransferProgress, RebornTransferStyle};
+        let mut transfer = crate::render::browser_frame(&crate::app::AppController::new(), &[]);
+        transfer.devfile_transfer_status_with_arc(
+            RebornTransferProgress {
+                operation: b'p',
+                name: "data.bin",
+                completed: 25,
+                total: 100,
+                style: RebornTransferStyle::Truncate,
+                elapsed_ms: 0,
+                receiving: "Receiving",
+                sending: "Sending",
+            },
+            clock,
+            None,
+            |run| renderer::measure_text(&theme, run),
+        );
+        let percent = transfer
+            .text_runs
+            .iter()
+            .any(|run| run.value.contains("25%"));
+        if percent != clock.is_none() || transfer.transfer_arc.is_some() != clock.is_some() {
+            video::shutdown();
+            ogc_system::report(format_args!("FAIL transfer footer mode clock={clock:?}\n"));
+            return -10;
+        }
+        let image = unsafe { renderer::draw_frame(&video, &transfer, |_| None, &theme) }
+            .and_then(|()| video.capture_efb_rgba());
+        let Ok(image) = image else {
+            video::shutdown();
+            ogc_system::report(format_args!(
+                "FAIL transfer GX draw or capture clock={clock:?}\n"
+            ));
+            return -10;
+        };
+        let pixel = image.pixels.get(ring..ring + 4);
+        if (image.width, image.height) != (640, 480)
+            || baseline == ink
+            || pixel != Some(expected)
+            || (clock.is_some() && image.pixels.get(center..center + 4) != Some(hole))
+        {
+            video::shutdown();
+            ogc_system::report(format_args!(
+                "FAIL transfer EFB clock={clock:?} expected={expected:?} actual={pixel:?}\n"
+            ));
+            return -11;
+        }
+    }
+    ogc_system::report(format_args!(
+        "PASS transfer Percent background, Circle ink and clear center in EFB\n"
+    ));
     // A failed HOME screenshot should show the current theme under the strip.
     let mut home = crate::home_overlay_app::AppHomeOverlay::default();
     if home.open_programmatically().is_err() {
