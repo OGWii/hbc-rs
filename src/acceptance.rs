@@ -2500,7 +2500,7 @@ fn renderer_draw_frame_api() -> i32 {
             return -1;
         }
     };
-    let theme = ThemeTextures::load(None);
+    let mut theme = ThemeTextures::load(None);
     let background_color = [22, 112, 157, 255];
     let frame = crate::render::browser_frame(&crate::app::AppController::new(), &[]);
     if let Err(error) = unsafe { renderer::draw_frame(&video, &frame, |_| None, &theme) } {
@@ -2597,6 +2597,101 @@ fn renderer_draw_frame_api() -> i32 {
     }
     ogc_system::report(format_args!(
         "PASS transfer Percent background, Circle ink and clear center in EFB\n"
+    ));
+    // Reborn keeps ordinary RGBA artwork linear while font masks and the
+    // existing direct texture API use nearest. A 4x4 edge scaled 4:1 makes
+    // the two paths observably different at the two middle pixel centers.
+    let (red, blue) = ([208, 32, 16, 255], [16, 32, 208, 255]);
+    let edge = crate::png::GxRgba8Texture::from_pixels(4, 4, |x, y| {
+        if x < 2 {
+            red
+        } else if y < 2 {
+            blue
+        } else {
+            [16, 32, 208, 0]
+        }
+    });
+    let Ok(edge) = edge else {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL renderer artwork edge texture\n"));
+        return -12;
+    };
+    let mut edge_art = crate::render::Frame::default();
+    let bounds = crate::render::Rect {
+        x: 40.0,
+        y: 220.0,
+        width: 16.0,
+        height: 16.0,
+    };
+    edge_art
+        .commands
+        .push(crate::render::FrameCommand::ThemeArt {
+            art: crate::render::ThemeArt::Dialog,
+            bounds,
+            focused: false,
+            fallback: crate::render::FillRect {
+                bounds,
+                color: crate::render::Color::rgb(0, 0, 0),
+            },
+        });
+    let dialog = theme.dialog.replace(edge);
+    let edge_image = unsafe { renderer::draw_frame(&video, &edge_art, |_| None, &theme) }
+        .and_then(|()| unsafe {
+            video.draw_texture(
+                theme.dialog.as_ref().expect("test edge installed"),
+                80.0,
+                220.0,
+                16.0,
+                16.0,
+            )
+        })
+        .and_then(|()| video.capture_efb_rgba());
+    let Ok(edge_image) = edge_image else {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL renderer artwork edge draw or capture\n"));
+        return -12;
+    };
+    // Capture synchronized GX before replacing the test texture.
+    theme.dialog = dialog;
+    let pixel = |image: &crate::png::RgbaImage, x: usize, y: usize| -> Option<[u8; 4]> {
+        let offset = (y * image.width as usize + x) * 4;
+        image.pixels.get(offset..offset + 4)?.try_into().ok()
+    };
+    let linear = [pixel(&edge_image, 47, 222), pixel(&edge_image, 48, 222)];
+    let nearest = [pixel(&edge_image, 87, 222), pixel(&edge_image, 88, 222)];
+    let alpha_pair = [pixel(&edge_image, 42, 234), pixel(&edge_image, 54, 234)];
+    let unobstructed = pixel(&captured, 54, 234);
+    ogc_system::report(format_args!(
+        "GX artwork edge linear={linear:?} nearest={nearest:?} alpha={alpha_pair:?} background={unobstructed:?}\n"
+    ));
+    // The two pixels straddle the same texel boundary. At four display
+    // pixels per texel their filter weights differ by exactly one quarter.
+    // Do not assume symmetric phases: Metal samples skew toward blue.
+    let span = blue[2] - red[2];
+    let midpoint = red[2] + span / 2;
+    let mixed = linear[0].zip(linear[1]).is_some_and(|(left, right)| {
+        left[2] > red[2]
+            && left[2] < midpoint
+            && right[2] > midpoint
+            && right[2] < blue[2]
+            && right[2] - left[2] == span / 4
+            && [left, right].into_iter().all(|pixel| {
+                u16::from(pixel[0]) + u16::from(pixel[2]) == u16::from(red[0]) + u16::from(red[2])
+                    && pixel[1] == red[1]
+                    && pixel[3] == 255
+            })
+    });
+    if !mixed
+        || nearest != [Some(red), Some(blue)]
+        || unobstructed.is_none()
+        || alpha_pair != [Some(red), unobstructed]
+    {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL renderer artwork edge sampling policy\n"));
+        return -12;
+    }
+    ogc_system::report(format_args!(
+        "PASS Reborn linear artwork edge and nearest explicit texture sampling\n"
     ));
     // A failed HOME screenshot should show the current theme under the strip.
     let mut home = crate::home_overlay_app::AppHomeOverlay::default();

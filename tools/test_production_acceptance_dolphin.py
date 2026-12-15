@@ -103,6 +103,7 @@ GRAPHICS_MARKERS = {
     'renderer-draw-frame-api': (
         'PASS transfer Percent background, Circle ink and clear center in EFB',
         'PASS production GX frame and known background EFB pixel',
+        'PASS Reborn linear artwork edge and nearest explicit texture sampling',
     ),
 }
 CONSOLE_MARKERS = {

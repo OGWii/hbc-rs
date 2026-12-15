@@ -399,6 +399,33 @@ impl VideoSystem {
         width: f32,
         height: f32,
     ) -> Result<(), VideoError> {
+        unsafe { self.draw_filtered_texture(texture, x, y, width, height, ogc_gx::GX_NEAR) }
+    }
+
+    /// Reborn uses linear sampling for RGBA artwork, not for glyph masks.
+    ///
+    /// # Safety
+    /// The same texture lifetime and GX ownership rules as draw_texture apply.
+    pub(crate) unsafe fn draw_artwork(
+        &self,
+        texture: &GxRgba8Texture,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    ) -> Result<(), VideoError> {
+        unsafe { self.draw_filtered_texture(texture, x, y, width, height, ogc_gx::GX_LINEAR) }
+    }
+
+    unsafe fn draw_filtered_texture(
+        &self,
+        texture: &GxRgba8Texture,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        filter: u8,
+    ) -> Result<(), VideoError> {
         self.draw_state.submit(
             DrawFormat::Textured,
             || self.configure_format(DrawFormat::Textured),
@@ -417,7 +444,7 @@ impl VideoSystem {
                             mipmap: 0,
                         },
                     );
-                    ogc_gx::init_tex_obj_filter_mode(&mut object, ogc_gx::GX_NEAR, ogc_gx::GX_NEAR);
+                    ogc_gx::init_tex_obj_filter_mode(&mut object, filter, filter);
                     ogc_gx::draw_textured_rect(
                         &mut object,
                         x,

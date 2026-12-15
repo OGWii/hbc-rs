@@ -220,7 +220,7 @@ unsafe fn draw_background(
         )
     {
         unsafe {
-            video.draw_texture(background, bounds.x, bounds.y, bounds.width, bounds.height)?;
+            video.draw_artwork(background, bounds.x, bounds.y, bounds.width, bounds.height)?;
         }
     }
     for command in &frame.commands {
@@ -236,7 +236,7 @@ unsafe fn draw_background(
             };
             if let Some(texture) = theme.bubbles[texture as usize].as_ref() {
                 unsafe {
-                    video.draw_texture(texture, bounds.x, bounds.y, bounds.width, bounds.height)?;
+                    video.draw_artwork(texture, bounds.x, bounds.y, bounds.width, bounds.height)?;
                 }
             }
         }
@@ -257,7 +257,7 @@ unsafe fn draw_background(
         )
     {
         unsafe {
-            video.draw_texture(logo, bounds.x, bounds.y, bounds.width, bounds.height)?;
+            video.draw_artwork(logo, bounds.x, bounds.y, bounds.width, bounds.height)?;
         }
     }
     Ok(())
@@ -415,7 +415,7 @@ unsafe fn draw_contents<'a>(
                     continue;
                 };
                 unsafe {
-                    video.draw_texture(icon, bounds.x, bounds.y, bounds.width, bounds.height)?;
+                    video.draw_artwork(icon, bounds.x, bounds.y, bounds.width, bounds.height)?;
                 }
             }
             FrameCommand::StatusIndicator { indicator, bounds } => {
@@ -436,7 +436,7 @@ unsafe fn draw_contents<'a>(
                 };
                 if let Some(texture) = texture {
                     unsafe {
-                        video.draw_texture(
+                        video.draw_artwork(
                             texture,
                             bounds.x,
                             bounds.y,
@@ -682,7 +682,7 @@ unsafe fn draw_texture_or_fill(
     fallback: crate::render::FillRect,
 ) -> Result<(), VideoError> {
     if let Some(texture) = texture {
-        unsafe { video.draw_texture(texture, bounds.x, bounds.y, bounds.width, bounds.height) }
+        unsafe { video.draw_artwork(texture, bounds.x, bounds.y, bounds.width, bounds.height) }
     } else {
         unsafe { draw_solid_fill(video, bounds, fallback) }
     }
