@@ -45,6 +45,7 @@ fn status() -> String {
         log: None,
         usb_gecko_ready: false,
         mii_picker: crate::mii_picker::PickerMetrics::default(),
+        ui_snapshot: None,
         lastlog: lastlog::status(),
         crash: crash_report::json(),
         upload: None,

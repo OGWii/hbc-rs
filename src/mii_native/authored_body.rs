@@ -234,6 +234,7 @@ impl Model {
     /// Body joints use Reborn's local height/build scales, not inherited
     /// parent scales. The parent's scale only moves a child's joint center.
     /// Animations provide local scale, Euler rotation and translation with bind defaults.
+    #[cfg(test)]
     pub(crate) fn transforms(
         &self,
         height: u8,

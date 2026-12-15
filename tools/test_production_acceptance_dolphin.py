@@ -15,12 +15,10 @@ import tempfile
 import time
 from dolphin_test_support import Debugger, copy_private_tree, verified_artifact, write_dolphin_config
 
-ROOT = Path(__file__).resolve().parents[3]
 REPO = Path(__file__).resolve().parents[1]
 TEMP_ROOT = Path('/Volumes/SSD/WiiDev/tmp/hbc-production-acceptance')
-EXPECTED_XML = (b'<?xml version="1.0" encoding="UTF-8"?><hbc><device>1</device>'
-                b'<sort_order>2</sort_order><browse_mode>1</browse_mode>'
-                b'<app_sel>sd:/apps/acceptance/boot.dol</app_sel></hbc>')
+EXPECTED_XML = (REPO / 'tests/fixtures/acceptance-settings.xml').read_bytes()
+EXPECTED_BANNER = REPO / 'assets/save_banner.bin'
 
 
 def run_case(dol, names, profile, output, case, port, dolphin_arch):
@@ -249,7 +247,7 @@ def main():
             raise RuntimeError('Failed banner save changed settings')
         results.append(run_case(args.dol.resolve(), names, profile, args.output, 'settings-banner-retry', args.debug_port,
                                 args.dolphin_arch))
-        if banner.read_bytes() != (ROOT / 'RustPorts/hbc-rs/assets/save_banner.bin').read_bytes():
+        if banner.read_bytes() != EXPECTED_BANNER.read_bytes():
             raise RuntimeError('Banner retry did not commit the required asset bytes')
     report = {'sha256': digest, 'dolphin_arch': args.dolphin_arch or 'native',
               'profile': str(profile), 'sd_fixture': str(sd_fixture) if sd_fixture else None,

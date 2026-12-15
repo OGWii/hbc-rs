@@ -4,7 +4,10 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::{vec, vec::Vec};
 
+mod fixtures;
 mod retained_diagnostics;
+
+use fixtures::expected_settings;
 
 fn network_start_deadline() -> i32 {
     use crate::wiiload::{
@@ -83,18 +86,6 @@ fn network_start_deadline() -> i32 {
         return 3;
     }
     0
-}
-
-fn expected_settings() -> UserSettings {
-    UserSettings {
-        device: 1,
-        sort_order: 2,
-        browse_mode: 1,
-        new_badges: false,
-        edge_paging: false,
-        selected_app: Some(String::from("sd:/apps/acceptance/boot.dol")),
-        avatar_mii: None,
-    }
 }
 
 /// # Safety
@@ -1283,19 +1274,36 @@ fn metadata_settings() -> i32 {
 fn settings_state() -> i32 {
     use crate::settings::{SettingsInitializationError, decode_settings_xml, encode_settings_xml};
 
-    let expected_xml = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><hbc><device>1</device><sort_order>2</sort_order><browse_mode>1</browse_mode><new_badges>0</new_badges><edge_paging>0</edge_paging><app_sel>sd:/apps/acceptance/boot.dol</app_sel></hbc>";
     let expected = expected_settings();
-    if encode_settings_xml(&expected).as_deref().map(str::as_bytes) != Ok(expected_xml)
-        || decode_settings_xml(expected_xml) != Ok(expected.clone())
-    {
-        ogc_system::report(format_args!("FAIL settings-state XML codec\n"));
-        return -1;
+    let encoded = match encode_settings_xml(&expected) {
+        Ok(xml) => xml,
+        Err(error) => {
+            ogc_system::report(format_args!("FAIL settings-state encode: {error:?}\n"));
+            return -10;
+        }
+    };
+    if encoded.as_bytes() != fixtures::SETTINGS_XML {
+        ogc_system::report(format_args!("FAIL settings-state XML bytes: {encoded:?}\n"));
+        return -11;
+    }
+    let decoded = match decode_settings_xml(fixtures::SETTINGS_XML) {
+        Ok(settings) => settings,
+        Err(error) => {
+            ogc_system::report(format_args!("FAIL settings-state decode: {error:?}\n"));
+            return -12;
+        }
+    };
+    if decoded != expected {
+        ogc_system::report(format_args!(
+            "FAIL settings-state decoded values: {decoded:?}\n"
+        ));
+        return -13;
     }
 
     let defaults = UserSettings::default();
     let loaded = crate::settings::load_or_create(
         defaults.clone(),
-        || Ok::<_, u8>(expected.clone()),
+        || Ok::<_, u8>(decoded),
         |_| false,
         |_| Err(1),
     );
@@ -1387,10 +1395,10 @@ fn settings_state() -> i32 {
         device: 4,
         sort_order: 1,
         browse_mode: 1,
-        new_badges: false,
-        edge_paging: false,
+        new_badges: true,
+        edge_paging: true,
         selected_app: Some(String::from("selected")),
-        avatar_mii: None,
+        ..UserSettings::default()
     });
     if runtime.catalog().len() != 1
         || runtime.controller().preferred_device() != 4
@@ -1398,6 +1406,8 @@ fn settings_state() -> i32 {
         || runtime.controller().filter != crate::catalog::Filter::MetadataOnly
         || runtime.controller().browser_layout().columns != 3
         || runtime.controller().selected_app.as_deref() != Some("selected")
+        || !runtime.controller().app_badges_enabled()
+        || !runtime.controller().edge_paging()
         || runtime.settings().is_dirty()
     {
         ogc_system::report(format_args!(
@@ -3123,12 +3133,8 @@ fn wii_startup_theme_api() -> i32 {
         .runtime_mut()
         .load_settings(crate::metadata::UserSettings {
             device: 0,
-            sort_order: 0,
-            browse_mode: 0,
-            new_badges: false,
-            edge_paging: false,
             selected_app: Some(String::from("ThemeProbe")),
-            avatar_mii: None,
+            ..UserSettings::default()
         });
     let prepared_theme = match startup.prepare_selected_theme() {
         Ok(theme) => theme,
@@ -4345,37 +4351,88 @@ fn home_overlay_app_api() -> i32 {
         pressed: alloc::vec![Input::Right],
         ..InputFrame::default()
     }));
-    if action != Ok(FrameAction::None)
-        || overlay.selected() != 3
-        || overlay.tick(Some(Key::Right), false) != Ok(FrameAction::None)
-        || overlay.selected() != 4
-        || overlay.tick(Some(Key::Confirm), false) != Ok(FrameAction::None)
-        || overlay.page() != Page::WiiMote
-        || overlay.item_label(0) != "Find remotes"
-        || !overlay.item_enabled(1)
-        || overlay.tick(Some(Key::Confirm), false) != Ok(FrameAction::Perform(Request::FindRemotes))
-        || overlay
-            .complete(Request::FindRemotes, OperationResult::Failed)
-            .is_err()
-        || !overlay.is_open()
-    {
-        ogc_system::report(format_args!("FAIL app HOME overlay remote action\n"));
-        return -6;
+    if action != Ok(FrameAction::None) || (overlay.page(), overlay.selected()) != (Page::Strip, 3) {
+        ogc_system::report(format_args!(
+            "FAIL app HOME mapped Right: {action:?}, {:?}/{}\n",
+            overlay.page(),
+            overlay.selected()
+        ));
+        return -60;
     }
-    if overlay.tick(Some(Key::Back), false) != Ok(FrameAction::None)
-        || overlay.page() != Page::Strip
-        || overlay.selected() != 4
-        || overlay.tick(Some(Key::Left), false) != Ok(FrameAction::None)
-        || overlay.tick(Some(Key::Left), false) != Ok(FrameAction::None)
-        || overlay.tick(Some(Key::Confirm), false) != Ok(FrameAction::None)
-        || overlay.page() != Page::Exit
+    // A navigation step must never request a host operation.
+    let step = |overlay: &mut AppHomeOverlay, key, page, selected| {
+        let action = overlay.tick(Some(key), false);
+        if action != Ok(FrameAction::None)
+            || (overlay.page(), overlay.selected()) != (page, selected)
+        {
+            ogc_system::report(format_args!(
+                "FAIL app HOME {key:?}: {action:?}, {:?}/{} expected {page:?}/{selected}\n",
+                overlay.page(),
+                overlay.selected()
+            ));
+            return false;
+        }
+        true
+    };
+    if !step(&mut overlay, Key::Right, Page::Strip, 4) {
+        return -61;
+    }
+    if !step(&mut overlay, Key::Confirm, Page::WiiMote, 0) {
+        return -62;
+    }
+    let labels = (overlay.item_label(0), overlay.item_label(1));
+    if labels != (fixtures::PAIR_LABEL, "Disconnect remotes") {
+        ogc_system::report(format_args!(
+            "FAIL app HOME controller labels: {labels:?}\n"
+        ));
+        return -63;
+    }
+    let enabled = (overlay.item_enabled(0), overlay.item_enabled(1));
+    if overlay.count() != 2 || enabled != (true, true) {
+        ogc_system::report(format_args!(
+            "FAIL app HOME controller capabilities: count={} enabled={enabled:?}\n",
+            overlay.count()
+        ));
+        return -64;
+    }
+    let action = overlay.tick(Some(Key::Confirm), false);
+    if action != Ok(FrameAction::Perform(Request::FindRemotes)) {
+        ogc_system::report(format_args!(
+            "FAIL app HOME controller request: {action:?}\n"
+        ));
+        return -65;
+    }
+    if let Err(error) = overlay.complete(Request::FindRemotes, OperationResult::Failed) {
+        ogc_system::report(format_args!(
+            "FAIL app HOME controller completion: {error:?}\n"
+        ));
+        return -66;
+    }
+    if !overlay.is_open() || (overlay.page(), overlay.selected()) != (Page::WiiMote, 0) {
+        ogc_system::report(format_args!(
+            "FAIL app HOME controller failure state: open={} {:?}/{}\n",
+            overlay.is_open(),
+            overlay.page(),
+            overlay.selected()
+        ));
+        return -67;
+    }
+    if !step(&mut overlay, Key::Back, Page::Strip, 4) {
+        return -68;
+    }
+    if !step(&mut overlay, Key::Left, Page::Strip, 3)
+        || !step(&mut overlay, Key::Left, Page::Strip, 2)
+        || !step(&mut overlay, Key::Confirm, Page::Exit, 0)
         || overlay.count() != 4
     {
         ogc_system::report(format_args!("FAIL app HOME overlay exit page\n"));
         return -7;
     }
-    overlay.tick(Some(Key::Down), false).ok();
-    overlay.tick(Some(Key::Down), false).ok();
+    if !step(&mut overlay, Key::Down, Page::Exit, 1)
+        || !step(&mut overlay, Key::Down, Page::Exit, 2)
+    {
+        return -69;
+    }
     if overlay.tick(Some(Key::Confirm), false) != Ok(FrameAction::None)
         || overlay.pending_confirmation() != Some(Request::RestartConsole)
         || overlay.item_label(overlay.selected()) != "Confirm Restart Wii"
@@ -5418,17 +5475,21 @@ fn launch(elf: bool) -> i32 {
             return -5;
         }
     };
+    let launch = match loader::prepare_ios_launch(loader::IosLaunchPolicy {
+        reload: false,
+        ahb_access: false,
+    }) {
+        Ok(launch) => launch,
+        Err(error) => {
+            ogc_system::report(format_args!("FAIL ios_preflight {error}\n"));
+            return -6;
+        }
+    };
     // Poison both zero-fill destinations. A missing copy/clear must fail.
     unsafe {
         core::ptr::write_volatile(0x80012004 as *mut u32, 0xa5a5a5a5);
         core::ptr::write_volatile(0x80013000 as *mut u32, 0xa5a5a5a5);
-        loader::transfer_control(
-            image,
-            loader::IosLaunchPolicy {
-                reload: false,
-                ahb_access: false,
-            },
-        )
+        loader::transfer_control(image, launch)
     }
 }
 

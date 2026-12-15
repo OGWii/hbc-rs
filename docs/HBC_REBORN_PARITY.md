@@ -1,5 +1,15 @@
 # HBC Reborn parity
 
+## Reborn settings compatibility
+
+The Rust XML codec preserves enabled `progress_arc`, `sideways_remotes` and
+`net_hang_reload` values on a save that changes another setting. Missing or
+invalid values default to off, as in the pinned C reader. False values stay
+omitted, so the default Rust XML does not change. This is a codec check, not
+implementation of the progress arc, controller mode, or automatic reload.
+It does not establish a save/reload across an installed-channel boot.
+
+
 
 ## HOME overlay integration checkpoint
 

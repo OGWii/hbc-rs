@@ -2,7 +2,9 @@
 
 use alloc::{format, string::String};
 
-use crate::metadata::{LEGACY_APP_SELECTION_BYTES, MAX_APP_SELECTION_BYTES, UserSettings, parse_settings_xml};
+use crate::metadata::{
+    LEGACY_APP_SELECTION_BYTES, MAX_APP_SELECTION_BYTES, UserSettings, parse_settings_xml,
+};
 
 pub const SETTINGS_PATH: &str = "settings.xml";
 pub const MAX_SETTINGS_XML_SIZE: usize = 16 * 1024;
@@ -61,12 +63,26 @@ pub fn encode_settings_xml(settings: &UserSettings) -> Result<String, SettingsCo
         u8::from(settings.new_badges),
         u8::from(settings.edge_paging),
     );
-    if let Some(selected_app) = settings
-        .selected_app
-        .as_deref()
-        .filter(|name| name.len() <= MAX_APP_SELECTION_BYTES
-            && crate::catalog::valid_folder_name(name))
-    {
+    // Omit false values so existing Rust files retain their encoding. Both
+    // implementations interpret a missing Reborn field as false.
+    for (enabled, element) in [
+        (settings.progress_arc, "<progress_arc>1</progress_arc>"),
+        (
+            settings.sideways_remotes,
+            "<sideways_remotes>1</sideways_remotes>",
+        ),
+        (
+            settings.net_hang_reload,
+            "<net_hang_reload>1</net_hang_reload>",
+        ),
+    ] {
+        if enabled {
+            xml.push_str(element);
+        }
+    }
+    if let Some(selected_app) = settings.selected_app.as_deref().filter(|name| {
+        name.len() <= MAX_APP_SELECTION_BYTES && crate::catalog::valid_folder_name(name)
+    }) {
         // C HBC ignores the extension. Never give it an alias for a long name.
         let (open, close) = if selected_app.len() <= LEGACY_APP_SELECTION_BYTES {
             ("<app_sel>", "</app_sel>")
@@ -180,11 +196,17 @@ mod tests {
     fn read_only_startup_restores_mii_and_defaults_only_when_missing() {
         let xml = b"<hbc><avatar_mii>80000110c0ffee00</avatar_mii></hbc>";
         let defaults = UserSettings::default();
-        let loaded = load_read_only(defaults.clone(), || decode_settings_xml(xml), |_| false)
-            .unwrap();
+        let loaded =
+            load_read_only(defaults.clone(), || decode_settings_xml(xml), |_| false).unwrap();
         assert_eq!(loaded.avatar_mii.unwrap().to_string(), "80000110c0ffee00");
-        assert_eq!(load_read_only(defaults.clone(), || Err(-106), |e| *e == -106), Ok(defaults.clone()));
-        assert_eq!(load_read_only(defaults, || Err(-102), |e| *e == -106), Err(-102));
+        assert_eq!(
+            load_read_only(defaults.clone(), || Err(-106), |e| *e == -106),
+            Ok(defaults.clone())
+        );
+        assert_eq!(
+            load_read_only(defaults, || Err(-102), |e| *e == -106),
+            Err(-102)
+        );
     }
 
     #[test]
@@ -257,6 +279,7 @@ mod tests {
             edge_paging: true,
             selected_app: Some("a<&\"b".into()),
             avatar_mii: None,
+            ..UserSettings::default()
         };
         let xml = encode_settings_xml(&settings).unwrap();
         assert!(xml.contains("a&lt;&amp;&quot;b"));
@@ -277,6 +300,42 @@ mod tests {
             assert_eq!(xml.contains("<app_sel>"), tag == "app_sel");
             assert_eq!(decode_settings_xml(xml.as_bytes()).unwrap(), settings);
         }
+    }
+
+    #[test]
+    fn save_keeps_enabled_reborn_settings_without_changing_legacy_defaults() {
+        const C_XML: &[u8] = b"<hbc><progress_arc>1</progress_arc><sideways_remotes>1</sideways_remotes><net_hang_reload>1</net_hang_reload></hbc>";
+        let mut state = SettingsState::default();
+        *state.current_mut() = decode_settings_xml(C_XML).unwrap();
+        state.mark_persisted();
+        state.current_mut().sort_order = 2;
+        let mut bytes = alloc::vec::Vec::new();
+        assert!(
+            state
+                .save_if_dirty(|settings| {
+                    bytes = encode_settings_xml(settings)?.into_bytes();
+                    Ok::<(), SettingsCodecError>(())
+                })
+                .unwrap()
+        );
+        let text = core::str::from_utf8(&bytes).unwrap();
+        for field in ["progress_arc", "sideways_remotes", "net_hang_reload"] {
+            assert!(
+                text.contains(&format!("<{field}>1</{field}>")),
+                "lost Reborn field {field}"
+            );
+        }
+        assert_eq!(decode_settings_xml(&bytes).unwrap(), *state.current());
+        assert!(!state.is_dirty());
+
+        let disabled = decode_settings_xml(
+            b"<hbc><progress_arc>2</progress_arc><sideways_remotes>-1</sideways_remotes><net_hang_reload>invalid</net_hang_reload></hbc>",
+        ).unwrap();
+        assert_eq!(disabled, UserSettings::default());
+        assert_eq!(
+            encode_settings_xml(&disabled),
+            encode_settings_xml(&UserSettings::default())
+        );
     }
 
     #[test]

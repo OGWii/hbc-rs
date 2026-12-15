@@ -48,6 +48,12 @@ pub struct UserSettings {
     pub browse_mode: i32,
     pub new_badges: bool,
     pub edge_paging: bool,
+    /// Retained when round-tripping Reborn settings; not a runtime control.
+    pub progress_arc: bool,
+    /// Retained when round-tripping Reborn settings; not a runtime control.
+    pub sideways_remotes: bool,
+    /// Retained when round-tripping Reborn settings; never triggers a reload.
+    pub net_hang_reload: bool,
     pub selected_app: Option<String>,
     pub avatar_mii: Option<MiiId>,
 }
@@ -60,6 +66,9 @@ impl Default for UserSettings {
             browse_mode: 0,
             new_badges: false,
             edge_paging: false,
+            progress_arc: false,
+            sideways_remotes: false,
+            net_hang_reload: false,
             selected_app: None,
             avatar_mii: None,
         }
@@ -201,16 +210,22 @@ pub fn parse_settings_xml(xml: &str) -> Result<UserSettings, String> {
         browse_mode: number(node, "browse_mode", 0),
         new_badges: number(node, "new_badges", 0) == 1,
         edge_paging: number(node, "edge_paging", 0) == 1,
+        progress_arc: number(node, "progress_arc", 0) == 1,
+        sideways_remotes: number(node, "sideways_remotes", 0) == 1,
+        net_hang_reload: number(node, "net_hang_reload", 0) == 1,
         avatar_mii: node
             .raw_text("avatar_mii")
             .as_deref()
             .and_then(MiiId::parse),
         selected_app: node
             .raw_text("app_sel_full")
-            .filter(|name| name.len() <= MAX_APP_SELECTION_BYTES
-                && crate::catalog::valid_folder_name(name))
-            .or_else(|| node.raw_text("app_sel")
-                .filter(|name| name.len() <= LEGACY_APP_SELECTION_BYTES)),
+            .filter(|name| {
+                name.len() <= MAX_APP_SELECTION_BYTES && crate::catalog::valid_folder_name(name)
+            })
+            .or_else(|| {
+                node.raw_text("app_sel")
+                    .filter(|name| name.len() <= LEGACY_APP_SELECTION_BYTES)
+            }),
     })
 }
 
