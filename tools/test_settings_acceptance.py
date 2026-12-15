@@ -58,3 +58,98 @@ class SettingsAcceptanceTests(unittest.TestCase):
             hashlib.sha256(acceptance.EXPECTED_BANNER.read_bytes()).hexdigest(),
             "8cec6655d2104ebfba6ddc9b2b7b4e99da8f84a77976d27d7b7b5772ab6c74b6",
         )
+
+
+class AcceptanceReportTests(unittest.TestCase):
+    def test_report_rejects_missing_case_and_records_exact_order(self):
+        results = [{"case": "home-overlay-app-api", "success": True, "result": 0}]
+        expected = ("home-overlay-app-api", "settings-state")
+
+        report = acceptance.case_summary(expected, results)
+
+        self.assertEqual(report["expected_cases"], list(expected))
+        self.assertEqual(report["executed_cases"], ["home-overlay-app-api"])
+        self.assertEqual(report["counts"], {"passed": 1, "failed": 0, "blocked": 1, "skipped": 0})
+        self.assertFalse(report["complete"])
+        self.assertFalse(report["success"])
+
+    def test_duplicate_or_reordered_results_never_make_suite_complete(self):
+        a = {"case": "settings-state", "success": True, "result": 0}
+        b = {"case": "home-overlay-app-api", "success": True, "result": 0}
+        expected = ("settings-state", "home-overlay-app-api")
+        for results in ((a, a), (b, a)):
+            with self.subTest(results=results):
+                self.assertFalse(acceptance.case_summary(expected, results)["success"])
+        self.assertTrue(acceptance.case_summary(expected, (a, b))["success"])
+
+    def test_full_case_plan_contains_every_historical_case(self):
+        import json
+
+        history = (acceptance.REPO / "docs/review/evidence"
+                   / "2026-12-15-inherited-acceptance/result.json")
+        historical_names = {record["case"] for record in json.loads(history.read_text())["cases"]}
+
+        planned = acceptance.expected_case_names(acceptance.CASES)
+
+        self.assertEqual(len(planned), len(set(planned)))
+        self.assertLessEqual(historical_names, set(planned))
+        self.assertNotIn("settings", planned)
+        self.assertIn("settings-banner-retry", planned)
+
+    def test_release_failure_is_distinct_from_guest_failure(self):
+        result = {"case": "settings-state", "success": False, "result": 0,
+                  "cleanup_error": "required forced termination"}
+
+        report = acceptance.case_summary(("settings-state",), [result])
+
+        self.assertTrue(report["complete"])
+        self.assertFalse(report["success"])
+        self.assertEqual(report["counts"], {"passed": 0, "failed": 1, "blocked": 0, "skipped": 0})
+
+    def test_bad_fixture_does_not_omit_independent_case(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        args = SimpleNamespace(dol=Path("test.dol"), output=Path("unused"), debug_port=1)
+        overlay = {"case": "home-overlay-app-api", "success": True, "started": True, "result": 0}
+        with patch.object(acceptance, "run_case", return_value=overlay) as run:
+            results = []
+            acceptance.run_requested_cases(
+                args, {}, Path(__file__) / "no-profile", [],
+                ("playtime-reset-api", "home-overlay-app-api"), results)
+
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(results[0]["case"], "playtime-reset-api")
+        self.assertFalse(results[0]["started"])
+        self.assertEqual(results[1], overlay)
+
+    def test_mismatched_saved_bytes_keep_zero_guest_code_but_fail_case(self):
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            args = SimpleNamespace(dol=Path("test.dol"), output=profile, debug_port=1)
+
+            def simulate(_dol, _names, _profile, _output, case, _port, _command):
+                if case == "settings-save":
+                    data = profile / "Wii/title/00010001/48424345/data"
+                    data.mkdir(parents=True)
+                    (data / "settings.xml").write_bytes(b"<hbc/>")
+                return {"case": case, "success": True, "started": True, "result": 0}
+
+            with patch.object(acceptance, "run_case", side_effect=simulate):
+                results = []
+                acceptance.run_requested_cases(
+                    args, {}, profile, [], ("settings", "settings-state"), results)
+
+        saved = results[1]
+        self.assertEqual(saved["result"], 0)
+        self.assertFalse(saved["success"])
+        self.assertIn("independent expected bytes", saved["error"])
+        self.assertEqual(results[-1]["case"], "settings-state")
+        self.assertTrue(results[-1]["success"])
+        self.assertEqual(acceptance.case_summary(
+            acceptance.expected_case_names(("settings", "settings-state")), results)["counts"],
+            {"passed": 2, "failed": 1, "blocked": 4, "skipped": 0})

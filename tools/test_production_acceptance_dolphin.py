@@ -25,13 +25,107 @@ EXPECTED_XML = (REPO / 'tests/fixtures/acceptance-settings.xml').read_bytes()
 EXPECTED_BANNER = REPO / 'assets/save_banner.bin'
 
 
+CASES = (
+    'launch-dol',
+    'launch-elf',
+    'settings',
+    'theme-storage-api',
+    'fat-storage-api',
+    'wii-startup-theme-api',
+    'wii-startup-dol-load-api',
+    'playtime-reset-api',
+    'settings-state',
+    'wiiload-header',
+    'wiiload-policy',
+    'wiiload-zip',
+    'wiiload-controller',
+    'runtime-state-api',
+    'runtime-pointer-api',
+    'runtime-measured-memo-api',
+    'text-layout-api',
+    'render-frame-api',
+    'video-platform-api',
+    'renderer-draw-frame-api',
+    'wii-startup-state-api',
+    'background-animation-api',
+    'wiiload-state-api',
+    'wiiload-start-api',
+    'zip-install-error-api',
+    'renderer-layout-memos-api',
+    'lifecycle-api',
+    'metadata-date',
+    'metadata-update',
+    'metadata-settings',
+    'metadata-theme',
+    'metadata-app',
+    'catalog',
+    'theme-package',
+    'theme-textures-api',
+    'archive-api',
+    'png-api',
+    'management-api',
+    'font-api',
+    'localization-api',
+    'overlay-control-api',
+    'home-overlay-app-api',
+    'network-restart-api',
+    'network-restart-worker-api',
+    'input-platform-api',
+    'remote-input-api',
+    'app-notice-api',
+    'about-api',
+    'loader-helpers',
+    'app-controller',
+    'main-menu-api',
+    'executable-loading-api',
+    'detail-focus-api',
+    'catalog-reconcile-api',
+    'storage-volumes',
+    'device-availability-api',
+    'app-deletion',
+    'input-policy',
+    'input-mapping',
+    'render-hit-test',
+    'disc-stop',
+)
+SETTINGS_CASES = (
+    'settings-direct', 'settings-save', 'settings-load', 'settings-load-recovery',
+    'settings-banner-error', 'settings-banner-retry',
+)
+
+
+def expected_case_names(requested):
+    return [name for case in requested
+            for name in (SETTINGS_CASES if case == 'settings' else (case,))]
+
+
+def case_summary(expected, results):
+    expected = list(expected)
+    executed = [result['case'] for result in results if result.get('started', True)]
+    complete = bool(expected) and executed == expected
+    passed = sum(result['success'] is True and 'cleanup_error' not in result
+                 for result in results if result.get('started', True))
+    blocked = [name for name in expected if name not in executed]
+    return {
+        'expected_cases': expected,
+        'executed_cases': executed,
+        'blocked_cases': blocked,
+        'counts': {'passed': passed, 'failed': len(executed) - passed,
+                   'blocked': len(blocked), 'skipped': 0},
+        'complete': complete,
+        'success': complete and passed == len(expected),
+    }
+
+
 def run_case(dol, names, profile, output, case, port, command):
-    result = {'case': case, 'success': False}
+    result = {'case': case, 'success': False, 'started': False,
+              'timed_out': False, 'cleanup': 'not_started', 'log': case + '.log'}
     connection = None
     process = None
-    with (output / (case + '.log')).open('w') as log:
+    with (output / result['log']).open('w') as log:
         try:
             process = subprocess.Popen([*command, '-u', str(profile), '-e', str(dol), '-C', f'Dolphin.General.GDBPort={port}', '-C', 'Dolphin.Core.CPUThread=False', '-C', 'Dolphin.Core.PauseOnPanic=False'], stdout=log, stderr=log)
+            result.update(started=True, process_id=process.pid)
             deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
                 try:
@@ -88,16 +182,21 @@ def run_case(dol, names, profile, output, case, port, command):
             result['success'] = True
         except Exception as error:
             result['error'] = str(error)
+            result['timed_out'] = isinstance(error, TimeoutError)
         finally:
             if connection is not None:
                 connection.close()
             if process is not None:
-                process.terminate()
+                running = process.poll() is None
+                if running:
+                    process.terminate()
                 try:
-                    process.wait(timeout=5)
+                    result['exit_status'] = process.wait(timeout=5)
+                    result['cleanup'] = 'terminated' if running else 'process_exited'
                 except subprocess.TimeoutExpired:
                     process.kill()
-                    process.wait(timeout=5)
+                    result['exit_status'] = process.wait(timeout=5)
+                    result['cleanup'] = 'killed'
                     result['success'] = False
                     result['cleanup_error'] = 'Dolphin required forced termination'
     print(json.dumps(result), flush=True)
@@ -133,57 +232,67 @@ def main():
                         help='Explicit disposable Wii directory for NAND-backed cases.')
     parser.add_argument('--dolphin-arch', choices=['arm64', 'x86_64'],
                         help='Select a Dolphin architecture on macOS; x86_64 uses Rosetta.')
-    parser.add_argument('--cases', nargs='+', choices=['launch-dol', 'launch-elf', 'settings', 'theme-storage-api', 'fat-storage-api', 'wii-startup-theme-api', 'wii-startup-dol-load-api', 'playtime-reset-api', 'settings-state', 'wiiload-header', 'wiiload-policy', 'wiiload-zip', 'wiiload-controller', 'runtime-state-api', 'runtime-pointer-api', 'runtime-measured-memo-api', 'text-layout-api', 'render-frame-api', 'video-platform-api', 'renderer-draw-frame-api', 'wii-startup-state-api', 'background-animation-api', 'wiiload-state-api', 'wiiload-start-api', 'zip-install-error-api', 'renderer-layout-memos-api', 'lifecycle-api', 'metadata-date', 'metadata-update', 'metadata-settings', 'metadata-theme', 'metadata-app', 'catalog', 'theme-package', 'theme-textures-api', 'archive-api', 'png-api', 'management-api', 'font-api', 'localization-api', 'overlay-control-api', 'home-overlay-app-api', 'network-restart-api', 'network-restart-worker-api', 'input-platform-api', 'remote-input-api', 'app-notice-api', 'about-api', 'loader-helpers', 'app-controller', 'main-menu-api', 'executable-loading-api', 'detail-focus-api', 'catalog-reconcile-api', 'storage-volumes', 'device-availability-api', 'app-deletion', 'input-policy', 'input-mapping', 'render-hit-test', 'disc-stop'], default=['launch-dol', 'launch-elf', 'settings'])
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--cases', nargs='+', choices=CASES,
+                           help='Run only the named cases (default: launch-dol launch-elf settings).')
+    selection.add_argument('--all', action='store_true', help='Run the complete acceptance plan.')
+    parser.add_argument('--work-dir', type=Path, default=TEMP_ROOT,
+                        help='Directory for isolated disposable emulator profiles.')
     parser.add_argument('--sdk-root', type=Path, default=Path(__file__).resolve().parents[2] / 'libogc-rs')
     args = parser.parse_args()
+    requested = CASES if args.all else args.cases or ('launch-dol', 'launch-elf', 'settings')
+    if len(set(requested)) != len(requested):
+        parser.error('Do not request the same acceptance case more than once')
+    expected = expected_case_names(requested)
     try:
         binary = args.dolphin or os.getenv('DOLPHIN_NOGUI') or shutil.which('dolphin-emu-nogui')
         command = unattended_command(binary, screenshots=False)
     except Blocked as error:
         parser.error(str(error))
+    binary = Path(command[0])
     if args.dolphin_arch:
         command = ['/usr/bin/arch', f'-{args.dolphin_arch}', *command]
     needs_nand = any(case in ('settings', 'theme-storage-api', 'playtime-reset-api')
-                     for case in args.cases)
+                     for case in requested)
     if needs_nand and not args.nand:
         parser.error('NAND-backed cases require --nand pointing to a disposable Wii directory')
     args.output.mkdir(parents=True, exist_ok=False)
-    TEMP_ROOT.mkdir(parents=True, exist_ok=True)
-    (TEMP_ROOT / 'tmp').mkdir(exist_ok=True)
+    workspace = args.work_dir.resolve()
+    (workspace / 'tmp').mkdir(parents=True, exist_ok=True)
     names, digest, manifest = verified_artifact(
-        args.dol.resolve(), args.elf.resolve(), TEMP_ROOT, args.sdk_root.resolve()
+        args.dol.resolve(), args.elf.resolve(), workspace, args.sdk_root.resolve()
     )
     if manifest['development'] or manifest['target'] != 'emulator-acceptance':
         raise RuntimeError('Use the normal emulator-acceptance test binary')
-    profile = Path(tempfile.mkdtemp(prefix='hbc-production-acceptance-', dir=TEMP_ROOT))
+    profile = Path(tempfile.mkdtemp(prefix='hbc-production-acceptance-', dir=workspace))
     if needs_nand:
         copy_private_tree(args.nand.resolve(strict=True), profile / 'Wii')
     else:
         (profile / 'Wii').mkdir()
     config = profile / 'Config'
     config.mkdir()
-    if any(case in ('fat-storage-api', 'wii-startup-theme-api', 'wii-startup-dol-load-api') for case in args.cases):
+    if any(case in ('fat-storage-api', 'wii-startup-theme-api', 'wii-startup-dol-load-api') for case in requested):
         (config / 'Logger.ini').write_text(
             '[Options]\nWriteToFile=True\nVerbosity=4\n'
             '[Logs]\nOSREPORT=True\nCORE=True\nBOOT=True\nIOS_ES=True\n'
             'IOS_NET=True\n', encoding='utf-8')
     sd_fixture = None
     theme_fixture = None
-    if 'fat-storage-api' in args.cases:
+    if 'fat-storage-api' in requested:
         sd_fixture = profile / 'Load/WiiSDSync/acceptance'
         sd_fixture.mkdir(parents=True)
         (sd_fixture / 'payload.bin').write_bytes(b'fat-payload')
-    elif 'wii-startup-dol-load-api' in args.cases:
+    elif 'wii-startup-dol-load-api' in requested:
         sd_fixture = profile / 'Load/WiiSDSync/apps'
-    if any(case in ('fat-storage-api', 'wii-startup-theme-api') for case in args.cases):
+    if any(case in ('fat-storage-api', 'wii-startup-theme-api') for case in requested):
         theme_fixture = profile / 'Load/WiiSDSync/apps/ThemeProbe'
         theme_fixture.mkdir(parents=True)
         (theme_fixture / 'meta.xml').write_text(
             '<app><name>Theme Probe</name></app>\n', encoding='utf-8')
         shutil.copyfile(REPO / 'tests/fixtures/theme-valid.zip', theme_fixture / 'theme.zip')
-    if 'wii-startup-theme-api' in args.cases:
+    if 'wii-startup-theme-api' in requested:
         (profile / 'Wii/title/00010001/48424345/data').mkdir(parents=True, exist_ok=True)
-    if 'wii-startup-dol-load-api' in args.cases:
+    if 'wii-startup-dol-load-api' in requested:
         apps = profile / 'Load/WiiSDSync/apps'
         valid_app = apps / 'AValidDOL'
         bad_app = apps / 'ZBadDOL'
@@ -204,73 +313,110 @@ def main():
         struct.pack_into('>I', bad_dol, 0x90, 48)
         struct.pack_into('>I', bad_dol, 0xe0, 0x80004000)
         (bad_app / 'boot.dol').write_bytes(bad_dol)
-    sd_enabled = any(case in ('fat-storage-api', 'wii-startup-theme-api', 'wii-startup-dol-load-api') for case in args.cases)
+    sd_enabled = any(case in ('fat-storage-api', 'wii-startup-theme-api', 'wii-startup-dol-load-api') for case in requested)
     sd_config = 'WiiSDCard=True\nWiiSDCardAllowWrites=True\nWiiSDCardEnableFolderSync=True' if sd_enabled else 'WiiSDCard=False'
     write_dolphin_config(config, f'[Core]\nCPUThread=False\n{sd_config}\n[Interface]\nConfirmStop=False\nUsePanicHandlers=False\n')
     results = []
-    for case in args.cases:
-        if case == 'playtime-reset-api':
-            record = profile / 'Wii/title/00000001/00000002/data/play_rec.dat'
-            before = record.read_bytes()
-            if len(before) < 4 or not any(before[:4]):
-                raise RuntimeError('Playtime fixture must have a nonzero four-byte prefix')
-            result = run_case(args.dol.resolve(), names, profile, args.output, case, args.debug_port,
-                              command)
-            if result['success']:
-                after = record.read_bytes()
-                if len(after) != len(before) or after[:4] != bytes(4) or after[4:] != before[4:]:
-                    result.update(success=False, error='Reset did not clear only the committed four-byte prefix')
-                else:
-                    result['playtime_prefix_reset'] = True
-            results.append(result)
-            continue
-        if case != 'settings':
-            results.append(run_case(args.dol.resolve(), names, profile, args.output, case, args.debug_port,
-                                    command))
-            continue
-        # Use a fresh direct-DOL data directory in the isolated copy only.
-        data = profile / 'Wii/title/00010001/48424345/data'
-        if data.exists():
-            shutil.rmtree(data)
-        results.append(run_case(args.dol.resolve(), names, profile, args.output, 'settings-direct', args.debug_port,
-                                command))
-        results.append(run_case(args.dol.resolve(), names, profile, args.output, 'settings-save', args.debug_port,
-                                command))
-        if not results[-1]['success']:
-            continue
-        settings = data / 'settings.xml'
-        if settings.read_bytes() != EXPECTED_XML:
-            raise RuntimeError('Persisted XML does not match independent expected bytes')
-        results.append(run_case(args.dol.resolve(), names, profile, args.output, 'settings-load', args.debug_port,
-                                command))
-        # Recreate an interrupted replacement from committed serialized bytes.
+    report = {
+        'schema': 'hbc-rs direct Dolphin production acceptance v2',
+        'sha256': digest,
+        'elf_sha256': hashlib.sha256(args.elf.read_bytes()).hexdigest(),
+        'build': manifest,
+        'emulator_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
+        'emulator_executable': str(binary),
+        'dolphin_arch': args.dolphin_arch or 'native',
+        'profile': str(profile),
+        'sd_fixture': str(sd_fixture) if sd_fixture else None,
+        'theme_fixture': str(theme_fixture) if theme_fixture else None,
+        'cases': results,
+    }
+    try:
+        run_requested_cases(args, names, profile, command, requested, results)
+    finally:
+        report.update(case_summary(expected, results))
+        (args.output / 'result.json').write_text(json.dumps(report, indent=2) + '\n')
+    return 0 if report['success'] else 1
+
+
+def run_requested_cases(args, names, profile, command, requested, results):
+    def run(case, check=None):
+        result = run_case(args.dol.resolve(), names, profile, args.output, case,
+                          args.debug_port, command)
+        results.append(result)
+        if result['success'] and check is not None:
+            try:
+                check()
+            except (OSError, RuntimeError, ValueError) as error:
+                result.update(success=False, error=f'{type(error).__name__}: {error}')
+        return result['success']
+
+    def check_playtime():
+        after = record.read_bytes()
+        if len(after) != len(before) or after[:4] != bytes(4) or after[4:] != before[4:]:
+            raise RuntimeError('Reset did not clear only the committed four-byte prefix')
+
+    for case in requested:
+        try:
+            if case == 'playtime-reset-api':
+                record = profile / 'Wii/title/00000001/00000002/data/play_rec.dat'
+                before = record.read_bytes()
+                if len(before) < 4 or not any(before[:4]):
+                    raise RuntimeError('Playtime fixture must have a nonzero four-byte prefix')
+                if run(case, check_playtime):
+                    results[-1]['playtime_prefix_reset'] = True
+            elif case == 'settings':
+                run_settings_cases(profile, run, results)
+            else:
+                run(case)
+        except (OSError, RuntimeError, ValueError) as error:
+            # A fixture failure must not prevent independent cases from running.
+            group = expected_case_names((case,))
+            done = {result['case'] for result in results}
+            for name in group:
+                if name not in done:
+                    results.append({'case': name, 'success': False, 'started': False,
+                                    'error': f'{type(error).__name__}: {error}'})
+
+
+def run_settings_cases(profile, run, results):
+    def require_bytes(path, expected, message):
+        if path.read_bytes() != expected:
+            raise RuntimeError(message)
+
+    # This is a direct DOL data directory in the runner's disposable copy.
+    data = profile / 'Wii/title/00010001/48424345/data'
+    if data.exists():
+        shutil.rmtree(data)
+    settings = data / 'settings.xml'
+    banner = data / 'banner.bin'
+    run('settings-direct')
+
+    def check_saved():
+        require_bytes(settings, EXPECTED_XML,
+                      'Persisted XML does not match independent expected bytes')
+
+    if not run('settings-save', check_saved):
+        prerequisite = 'settings-save'
+    else:
+        run('settings-load')
+        # Simulate an interrupted replacement starting with persisted bytes.
         backup = data / '_bak'
         backup.mkdir(exist_ok=True)
         settings.rename(backup / 'settings.xml')
-        results.append(run_case(args.dol.resolve(), names, profile, args.output, 'settings-load-recovery', args.debug_port,
-                                command))
-        if not settings.exists() or settings.read_bytes() != EXPECTED_XML:
-            raise RuntimeError('Restart did not recover the persisted backup')
-        banner = data / 'banner.bin'
-        banner.unlink()
-        # Missing banner forces the real create path. The debugger injects
-        # a permission failure at ISFS create_file, rather than relying on
-        # host filesystem permissions that Dolphin may not enforce.
-        before = settings.read_bytes()
-        results.append(run_case(args.dol.resolve(), names, profile, args.output, 'settings-banner-error', args.debug_port,
-                                command))
-        if settings.read_bytes() != before:
-            raise RuntimeError('Failed banner save changed settings')
-        results.append(run_case(args.dol.resolve(), names, profile, args.output, 'settings-banner-retry', args.debug_port,
-                                command))
-        if banner.read_bytes() != EXPECTED_BANNER.read_bytes():
-            raise RuntimeError('Banner retry did not commit the required asset bytes')
-    report = {'sha256': digest, 'dolphin_arch': args.dolphin_arch or 'native',
-              'profile': str(profile), 'sd_fixture': str(sd_fixture) if sd_fixture else None,
-              'theme_fixture': str(theme_fixture) if theme_fixture else None, 'cases': results,
-              'success': all(r['success'] for r in results)}
-    (args.output / 'result.json').write_text(json.dumps(report, indent=2) + '\n')
-    return 0 if report['success'] else 1
+        if not run('settings-load-recovery', check_saved):
+            prerequisite = 'settings-load-recovery'
+        else:
+            banner.unlink()
+            before = settings.read_bytes()
+            run('settings-banner-error', lambda: require_bytes(
+                settings, before, 'Failed banner save changed settings'))
+            run('settings-banner-retry', lambda: require_bytes(
+                banner, EXPECTED_BANNER.read_bytes(), 'Banner retry did not commit the required asset bytes'))
+            return
+    done = {result['case'] for result in results}
+    results.extend({'case': name, 'success': False, 'started': False,
+                    'error': f'Requires successful {prerequisite}'}
+                   for name in SETTINGS_CASES if name not in done)
 
 
 if __name__ == '__main__':
