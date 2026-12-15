@@ -27,11 +27,8 @@ def summarize_yuyv_luma(data: bytes, width: int, height: int) -> dict[str, int]:
     return summary
 
 
-def write_yuyv_png(path, data: bytes, width: int, height: int):
-    """Write an RGB PNG from a validated YUYV software framebuffer."""
-    import struct
-    import zlib
-
+def yuyv_rgb(data: bytes, width: int, height: int) -> bytes:
+    """Decode packed, limited-range YUYV with the same matrix for both guests."""
     if width <= 0 or height <= 0 or width % 2:
         raise ValueError("YUYV dimensions must have a positive even width")
     expected = width * height * 2
@@ -46,9 +43,25 @@ def write_yuyv_png(path, data: bytes, width: int, height: int):
                         (298*c - 100*d - 208*e + 128) >> 8,
                         (298*c + 516*d + 128) >> 8)
             rgb.extend(max(0, min(255, value)) for value in channels)
+    return bytes(rgb)
+
+
+def write_rgb_png(path, rgb: bytes, width: int, height: int):
+    """Write unscaled 8-bit RGB with no row padding."""
+    import struct
+    import zlib
+
+    if width <= 0 or height <= 0 or len(rgb) != width * height * 3:
+        raise ValueError("RGB frame size does not match dimensions")
+
     def chunk(kind, data):
         return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
     rows = b''.join(b'\x00' + rgb[y*width*3:(y+1)*width*3] for y in range(height))
     png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
            + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
     path.write_bytes(png)
+
+
+def write_yuyv_png(path, data: bytes, width: int, height: int):
+    """Write an RGB PNG from a validated YUYV software framebuffer."""
+    write_rgb_png(path, yuyv_rgb(data, width, height), width, height)
