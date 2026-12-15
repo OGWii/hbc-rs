@@ -1,0 +1,119 @@
+{
+  "artifact_sha256": "352e2ca026334fe68a7d91a80f2e20c03828efed9840516c8f3867e678f00bda",
+  "build_id": "cargo-test:lib:352e2ca026334fe6",
+  "checks": {
+    "archive::tests::extracts_stored_and_raw_deflate_entries": {
+      "HBC-API-ARCHIVE-EXTRACT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "archive::tests::lists_file_and_directory_entries": {
+      "HBC-API-ARCHIVE-ENTRIES-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-ARCHIVE-ENTRY-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::blocked_settings_persistence_does_not_overwrite_unreadable_data": {
+      "HBC-API-EXT-RUNTIME-SETTINGS-PERSISTENCE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-SAVE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::exit_preserves_unreadable_settings_without_blocking_launch": {
+      "HBC-API-RUNTIME-SETTINGS-EXIT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::exit_returns_write_failure_and_retries_dirty_settings": {
+      "HBC-API-RUNTIME-SETTINGS-EXIT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::settings_load_and_frame_updates_keep_sort_and_selection_persistent": {
+      "HBC-API-RUNTIME-SETTINGS-GET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-LOAD-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::load_errors_do_not_write_defaults_and_initial_save_errors_fail": {
+      "HBC-API-SETTINGS-INIT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::save_if_dirty_skips_clean_values_and_marks_only_successful_saves": {
+      "HBC-API-SETTINGS-STATE-DIRTY-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-STATE-SAVE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::save_keeps_enabled_reborn_settings_without_changing_legacy_defaults": {
+      "HBC-API-SETTINGS-DECODE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-ENCODE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-SETTINGS-REBORN-FIELDS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::settings_codec_rejects_invalid_utf8_and_oversized_xml": {
+      "HBC-API-SETTINGS-DECODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::settings_defaults_match_hbc_and_dirty_state_is_coalesced": {
+      "HBC-API-SETTINGS-STATE-CURRENT-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-STATE-DIRTY-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-STATE-MARK-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-STATE-MUT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "theme::tests::caps_entry_count_and_rejects_bad_theme_xml": {
+      "HBC-API-ARCHIVE-PARSE-LIMITED-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "436d4841bb0e93cd16218589d7e66f4a8b4133d10d67ab32554f0b0004f1c4cc",
+  "run_id": "64760d6d-cd9b-46fc-b18f-4f9775cd0821",
+  "schema": "hbc-parity-v1"
+}

@@ -1,0 +1,35 @@
+{
+  "artifact_sha256": "352e2ca026334fe68a7d91a80f2e20c03828efed9840516c8f3867e678f00bda",
+  "build_id": "cargo-test:lib:352e2ca026334fe6",
+  "checks": {
+    "app::tests::edge_paging_is_opt_in_and_preserves_the_row_when_applied": {
+      "HBC-INPUT-BROWSER-EDGE-PAGING-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "browser_navigation::tests::edge_paging_ignores_empty_or_invalid_layouts": {
+      "HBC-INPUT-BROWSER-EDGE-PAGING-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "browser_navigation::tests::edge_paging_matches_shared_reborn_vectors": {
+      "HBC-INPUT-BROWSER-EDGE-PAGING-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::applied_edge_paging_uses_the_existing_settings_state": {
+      "HBC-INPUT-BROWSER-EDGE-PAGING-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "eba73d8c9c3a9cf12bc0b2529245c5d65e9de38e064ec23c8538a3fad2ab4704",
+  "run_id": "04beb617-b369-42f1-93b8-6c5410ae19a8",
+  "schema": "hbc-parity-v1"
+}

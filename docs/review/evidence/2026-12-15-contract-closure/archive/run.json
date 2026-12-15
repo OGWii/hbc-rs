@@ -1,0 +1,57 @@
+{
+  "artifact_sha256": "81d270fc42450403724327e294bc2dbe6a7a9b5d49a0facefd0898b223861c39",
+  "build_id": "reborn-archive:81d270fc42450403",
+  "checks": {
+    "archive-app-count": {
+      "HBC-API-ARCHIVE-PARSE-LIMITED-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-WIILOAD-ZIP-01": [
+        "c_rust_compare"
+      ]
+    },
+    "archive-entries": {
+      "HBC-API-ARCHIVE-ENTRIES-01": [
+        "c_rust_compare"
+      ]
+    },
+    "archive-extract": {
+      "HBC-API-ARCHIVE-EXTRACT-01": [
+        "c_rust_compare"
+      ]
+    },
+    "archive-lookup": {
+      "HBC-API-ARCHIVE-ENTRY-01": [
+        "c_rust_compare"
+      ]
+    },
+    "archive-parse": {
+      "HBC-API-ARCHIVE-PARSE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "theme-count": {
+      "HBC-API-ARCHIVE-PARSE-LIMITED-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-THEME-PACKAGE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "theme-extract": {
+      "HBC-API-THEME-EXTRACT-01": [
+        "c_rust_compare"
+      ]
+    },
+    "theme-name": {
+      "HBC-API-THEME-NAME-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "78fd79a2678c540d12529b9010c7900d581547a79db97330be966b6ce2ae7dd8",
+  "run_id": "bd554907-0383-433b-8412-8bd116aeba0e",
+  "schema": "hbc-parity-v1"
+}

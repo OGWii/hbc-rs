@@ -1,0 +1,44 @@
+{
+  "artifact_sha256": "352e2ca026334fe68a7d91a80f2e20c03828efed9840516c8f3867e678f00bda",
+  "build_id": "cargo-test:lib:352e2ca026334fe6",
+  "cases": [
+    {
+      "case": "app::tests::edge_paging_is_opt_in_and_preserves_the_row_when_applied",
+      "libtest": "test app::tests::edge_paging_is_opt_in_and_preserves_the_row_when_applied ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "browser_navigation::tests::edge_paging_ignores_empty_or_invalid_layouts",
+      "libtest": "test browser_navigation::tests::edge_paging_ignores_empty_or_invalid_layouts ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "browser_navigation::tests::edge_paging_matches_shared_reborn_vectors",
+      "libtest": "test browser_navigation::tests::edge_paging_matches_shared_reborn_vectors ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::applied_edge_paging_uses_the_existing_settings_state",
+      "libtest": "test runtime::tests::applied_edge_paging_uses_the_existing_settings_state ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-15T23:35:34.215005+00:00",
+  "platform": "host",
+  "run_id": "04beb617-b369-42f1-93b8-6c5410ae19a8",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "9403c3c04f38543ca3b348c8794d761b116626487bf032a21319a27ff301583d",
+  "source_revision": "cd6440c491d7246f0d92a5d4fe159b79ea0fc921",
+  "success": true
+}

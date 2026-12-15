@@ -1,0 +1,296 @@
+{
+  "artifact_sha256": "af54921c9232af61627fc65f83a46672ebdd067064596d5f10f4a28c6a31f412",
+  "build_id": "emulator-acceptance:af54921c9232af61",
+  "cases": [
+    {
+      "case": "settings-save",
+      "cleanup": "terminated",
+      "console_sha256": "f62422c0602bde5f468dabd368a08d4845843013d687b27b70697864f3a20870",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "settings-load",
+      "cleanup": "terminated",
+      "console_sha256": "d30037e5b7a62d2439c150b8bf01e35283090248544567e939b5d75579b0fd20",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "staged-app-install-api",
+      "cleanup": "terminated",
+      "console_sha256": "baf056b35a68e28ea35164c9f8a3d09bdab02eb59fafe83e92669df34579c8f4",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "wii-startup-dol-load-api",
+      "cleanup": "terminated",
+      "console_sha256": "a603621c4cb5fe41a4ed29d17a156b979e18b76688270b0656e140280450e65a",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "playtime-reset-api",
+      "cleanup": "terminated",
+      "console_sha256": "3edec15ddf630b9431dcb803ad12e3a27d837e500693ac1693591684e1bb4789",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "settings-state",
+      "cleanup": "terminated",
+      "console_sha256": "abf21ff75b1e4b0a6e617d681949da7342e8955e01a218c0f4298916cb052348",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "runtime-state-api",
+      "cleanup": "terminated",
+      "console_sha256": "affe8b0da744dd932be8b86b7e4f71d56aa2375dae3255687ea65318a94c71a9",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "runtime-pointer-api",
+      "cleanup": "terminated",
+      "console_sha256": "fd279df955b5b5dbb525bd443df9504bc1837a4c3797383f149d8f1b10875ecb",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "text-layout-api",
+      "cleanup": "terminated",
+      "console_sha256": "d12d01ace8aef27c2c2c8bd43c4cf8d9bb7809ebd6d9840133ba2a06ca5f337e",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "video-platform-api",
+      "cleanup": "terminated",
+      "console_sha256": "1b22443e1da303149043570c7d55278b3f11304b839ed19ef4ada98ee473e79f",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "renderer-draw-frame-api",
+      "cleanup": "terminated",
+      "console_sha256": "f93b7d60b9bbe9de03c7ba9cb5d365d2ba6f972df3f277683448e9f0975de875",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "browser-description-fallback",
+      "cleanup": "terminated",
+      "console_sha256": "eec9952abaa5376501d43b98d8c23e1aa5b75c7215291092f5dfe6e54c207ccc",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "wiiload-transfer-caption",
+      "cleanup": "terminated",
+      "console_sha256": "21cdb654f4b58883bb09d1e6e13945db00fa13d0bd760a927eb1195c1393ed5e",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "renderer-layout-memos-api",
+      "cleanup": "terminated",
+      "console_sha256": "b51ea505f37cf550b8397e10e563e7dd650a57a46bfb9b473904298a3be1e0b1",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "lifecycle-api",
+      "cleanup": "terminated",
+      "console_sha256": "8dd79d8b4d64f92ab79937d9bfd0b5f401503432085c5f42b9512cf927e4c7e6",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "metadata-settings",
+      "cleanup": "terminated",
+      "console_sha256": "09e54f0ec95b530d6a5b059b681d5d163a9b14c8a1252d47597d8a80c76943b9",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "archive-api",
+      "cleanup": "terminated",
+      "console_sha256": "ad58c1310c4b33411dac8d753565edf9981be8439b9e31bed80fd641872ddd19",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "font-api",
+      "cleanup": "terminated",
+      "console_sha256": "f9215cb83f96e979ebd79e4e88975a1dbf8cc236cadc9ad2d8422776bee7c436",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "localization-api",
+      "cleanup": "terminated",
+      "console_sha256": "e2070dd67fcc4027050e619cfe2c53b02e366d2ab9a0807fc810360dfe6fcbcb",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "home-overlay-app-api",
+      "cleanup": "terminated",
+      "console_sha256": "44d8ff8f89c0215a6765c90f5f245e220014b8698a67068a3ef07003524ba227",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "remote-input-api",
+      "cleanup": "terminated",
+      "console_sha256": "d898b5687cb4b758d581e023b64525ec3a38870a0848738dc8841b2dde49a8a4",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "loader-helpers",
+      "cleanup": "terminated",
+      "console_sha256": "1c30554ee7057c4289034d4330067e2e65a023ec35b8ffafe3b083146e269a31",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "catalog-reconcile-api",
+      "cleanup": "terminated",
+      "console_sha256": "22c2db4821106797da98618e1bb9e01487c49854c34e8ae02ceb7e51bff29360",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "storage-volumes",
+      "cleanup": "terminated",
+      "console_sha256": "8247d3014e9f5449801d3ae60552bc69d4168e26cc5b0d0a0878e2767ec86254",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "device-availability-api",
+      "cleanup": "terminated",
+      "console_sha256": "c668e112508b3187f2ae492c098de712f433c13d23308cb03a4dd62a839d6918",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "input-mapping",
+      "cleanup": "terminated",
+      "console_sha256": "0388efa774047d3cbc52960f0292b99ad1e80cf29451a35c550ad8f2c12bace9",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "render-hit-test",
+      "cleanup": "terminated",
+      "console_sha256": "68e30f7fd03b7cb108664256fbef92580b70f88799909dcdd800b601da7d24a6",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "elf_sha256": "78bae014bff679c55166a666b6916a4473f00592e6c765639c6f2bd33957db90",
+  "emulator_sha256": "473e21311073edacd1b411d874c9a9e62b7a96bb9c2966c0f5e21077206005a8",
+  "executed_at": "2026-12-15T23:32:09+00:00",
+  "physical_wii_tested": false,
+  "platform": "dolphin",
+  "run_id": "382b9f59-5337-4706-9ac0-f710c2f25182",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "9403c3c04f38543ca3b348c8794d761b116626487bf032a21319a27ff301583d",
+  "source_revision": "cd6440c491d7246f0d92a5d4fe159b79ea0fc921",
+  "success": true,
+  "unfiltered_result_sha256": "40808e5f185bec36bb3f6bfc907da3ac32955383c2f0ab2a5bf82bac907d3e6f",
+  "verified_plan_counts": {
+    "blocked": 0,
+    "failed": 0,
+    "passed": 69,
+    "skipped": 0
+  }
+}

@@ -1,0 +1,100 @@
+{
+  "artifact_sha256": "352e2ca026334fe68a7d91a80f2e20c03828efed9840516c8f3867e678f00bda",
+  "build_id": "cargo-test:lib:352e2ca026334fe6",
+  "cases": [
+    {
+      "case": "archive::tests::extracts_stored_and_raw_deflate_entries",
+      "libtest": "test archive::tests::extracts_stored_and_raw_deflate_entries ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "archive::tests::lists_file_and_directory_entries",
+      "libtest": "test archive::tests::lists_file_and_directory_entries ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::blocked_settings_persistence_does_not_overwrite_unreadable_data",
+      "libtest": "test runtime::tests::blocked_settings_persistence_does_not_overwrite_unreadable_data ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::exit_preserves_unreadable_settings_without_blocking_launch",
+      "libtest": "test runtime::tests::exit_preserves_unreadable_settings_without_blocking_launch ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::exit_returns_write_failure_and_retries_dirty_settings",
+      "libtest": "test runtime::tests::exit_returns_write_failure_and_retries_dirty_settings ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::settings_load_and_frame_updates_keep_sort_and_selection_persistent",
+      "libtest": "test runtime::tests::settings_load_and_frame_updates_keep_sort_and_selection_persistent ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings::tests::load_errors_do_not_write_defaults_and_initial_save_errors_fail",
+      "libtest": "test settings::tests::load_errors_do_not_write_defaults_and_initial_save_errors_fail ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings::tests::save_if_dirty_skips_clean_values_and_marks_only_successful_saves",
+      "libtest": "test settings::tests::save_if_dirty_skips_clean_values_and_marks_only_successful_saves ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings::tests::save_keeps_enabled_reborn_settings_without_changing_legacy_defaults",
+      "libtest": "test settings::tests::save_keeps_enabled_reborn_settings_without_changing_legacy_defaults ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings::tests::settings_codec_rejects_invalid_utf8_and_oversized_xml",
+      "libtest": "test settings::tests::settings_codec_rejects_invalid_utf8_and_oversized_xml ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings::tests::settings_defaults_match_hbc_and_dirty_state_is_coalesced",
+      "libtest": "test settings::tests::settings_defaults_match_hbc_and_dirty_state_is_coalesced ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "theme::tests::caps_entry_count_and_rejects_bad_theme_xml",
+      "libtest": "test theme::tests::caps_entry_count_and_rejects_bad_theme_xml ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.00s"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-15T23:38:49.138886+00:00",
+  "platform": "host",
+  "run_id": "64760d6d-cd9b-46fc-b18f-4f9775cd0821",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "9403c3c04f38543ca3b348c8794d761b116626487bf032a21319a27ff301583d",
+  "source_revision": "cd6440c491d7246f0d92a5d4fe159b79ea0fc921",
+  "success": true
+}

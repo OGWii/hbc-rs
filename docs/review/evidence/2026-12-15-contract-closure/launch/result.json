@@ -1,0 +1,51 @@
+{
+  "artifact_sha256": "569968ad631737fc3757a40c1074b609d2e0158ed0ae6011cfa9a81313791cdf",
+  "build_id": "launch-inputs:569968ad631737fc",
+  "cases": [
+    {
+      "c_artifact_sha256": "e8767c26091bc026a56b689bc14992ff72b1ece62b08030fb869dc56dc431f60",
+      "c_output_sha256": "c72a38aa63f79dc0cb31c8f5b7cf40f96bdb28dd89f1ef614da7009fd2ea8173",
+      "case": "launch-arguments",
+      "comparator": "sha256-equal",
+      "different_rows": [],
+      "fixtures": 116,
+      "input_sha256": "0ac063eaeb277fc6afe4f8457468ecbd6014f8451564afb1cdc09e37f0f9127c",
+      "metadata_helper_sha256": "76c7333d1da499b82a20d79c08f2366abe2ea86ac05c82371c461030f68ee0bb",
+      "mxml_header_sha256": "f1f5a412108284b22955b05b27ee53ad9092a3b36751219110b780827f46bb8f",
+      "mxml_library_sha256": "4ff3a4bd6a2b9ff6e4f8e3c2367f07945f2818569f1b77542e626f58bc55d478",
+      "result": 0,
+      "rust_output_sha256": "c72a38aa63f79dc0cb31c8f5b7cf40f96bdb28dd89f1ef614da7009fd2ea8173",
+      "success": true,
+      "xml_helper_sha256": "7e4e4b2aea48de209f6b1da1b9e6e10c5a9a80817cda27a7040ac8fa0c25aa2d"
+    },
+    {
+      "c_artifact_sha256": "e8767c26091bc026a56b689bc14992ff72b1ece62b08030fb869dc56dc431f60",
+      "c_output_sha256": "92d76c6bfb997b6f71908a8f2e11df947506ab5e0f233152fc651d755d518343",
+      "case": "launch-flags",
+      "comparator": "sha256-equal",
+      "different_rows": [],
+      "fixtures": 116,
+      "input_sha256": "0ac063eaeb277fc6afe4f8457468ecbd6014f8451564afb1cdc09e37f0f9127c",
+      "metadata_helper_sha256": "76c7333d1da499b82a20d79c08f2366abe2ea86ac05c82371c461030f68ee0bb",
+      "mxml_header_sha256": "f1f5a412108284b22955b05b27ee53ad9092a3b36751219110b780827f46bb8f",
+      "mxml_library_sha256": "4ff3a4bd6a2b9ff6e4f8e3c2367f07945f2818569f1b77542e626f58bc55d478",
+      "result": 0,
+      "rust_output_sha256": "92d76c6bfb997b6f71908a8f2e11df947506ab5e0f233152fc651d755d518343",
+      "success": true,
+      "xml_helper_sha256": "7e4e4b2aea48de209f6b1da1b9e6e10c5a9a80817cda27a7040ac8fa0c25aa2d"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-15T23:33:39.059020+00:00",
+  "harness_sha256": "ad724a29cc35004b7959e338ae9475e25ae43e0e6fae0728b98abedd7cc604c0",
+  "platform": "c_rust",
+  "probe_sha256": "7b3c3efd1d2f5d3c177ad5eca4978ac671d09e659712f0317ea2b48bc4c23ce9",
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "run_id": "72cdaf06-6239-49da-ac8a-8048439006a6",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "9403c3c04f38543ca3b348c8794d761b116626487bf032a21319a27ff301583d",
+  "source_revision": "cd6440c491d7246f0d92a5d4fe159b79ea0fc921",
+  "success": true
+}
