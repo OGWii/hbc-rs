@@ -12,66 +12,15 @@
 //!     "$work/check" "$work"
 
 use hbc_rs::{
-    catalog::{
-        AppEntry, AppKind, CatalogStorage, DirectoryEntry, Filter, SortOrder, scan_apps,
-        visible_entries,
-    },
+    catalog::{AppEntry, AppKind, Filter, SortOrder, scan_apps, visible_entries},
     loader::{EXECUTABLE_MEMORY, parse_dol},
     png::{PngError, decode_hbc_app_icon},
     theme::MAX_THEME_ARCHIVE_BYTES,
 };
-use std::{env, fs, io, path::Path};
+use std::{env, fs, path::Path};
 
-// Only adapt host I/O. HBC owns scanning, XML, icon checks and ordering.
-#[derive(Default)]
-struct Host(Option<fs::ReadDir>);
-
-impl CatalogStorage for Host {
-    type Error = io::Error;
-
-    fn open_dir(&mut self, path: &str) -> io::Result<()> {
-        self.0 = Some(fs::read_dir(path)?);
-        Ok(())
-    }
-
-    fn next_dir_entry(&mut self) -> io::Result<Option<DirectoryEntry>> {
-        let Some(item) = self
-            .0
-            .as_mut()
-            .expect("open directory")
-            .next()
-            .transpose()?
-        else {
-            return Ok(None);
-        };
-        let kind = item.file_type()?;
-        assert!(!kind.is_symlink(), "linked fixture entry");
-        Ok(Some(DirectoryEntry {
-            name: item.file_name().into_string().expect("UTF-8 fixture name"),
-            is_directory: kind.is_dir(),
-        }))
-    }
-
-    fn close_dir(&mut self) {
-        self.0 = None;
-    }
-
-    fn file_size(&mut self, path: &str) -> io::Result<Option<u64>> {
-        match fs::symlink_metadata(path) {
-            Ok(info) if info.is_file() => Ok(Some(info.len())),
-            Ok(_) => Err(io::Error::other("expected a regular fixture file")),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        }
-    }
-
-    fn read_file(&mut self, path: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
-        match self.file_size(path)? {
-            Some(size) if size <= limit as u64 => fs::read(path).map(Some),
-            _ => Ok(None),
-        }
-    }
-}
+mod reborn_catalog_host;
+use reborn_catalog_host::Host;
 
 fn order(apps: &[AppEntry], sort: SortOrder) -> Vec<&str> {
     let filter = match sort {
@@ -94,7 +43,7 @@ fn check(root: &Path, case: &str) {
         MAX_THEME_ARCHIVE_BYTES as u64,
     )
     .expect("scan_apps");
-    assert!(host.0.is_none(), "directory still open after scan");
+    assert!(host.is_closed(), "directory still open after scan");
     let name = order(&apps, SortOrder::Name);
     match case {
         "empty-sd" => assert!(apps.is_empty()),
