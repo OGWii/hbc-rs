@@ -4,6 +4,13 @@ The authoritative functional reference is HBC Reborn (`C-sources/hbc-reborn`, pi
 The Rust port must preserve all original functionality, compatibility, user interaction, visual behavior, and supported workflows.
 Do not remove or disable Rust extensions to simplify parity work.
 
+For unattended Dolphin runs, verify NoGUI with an isolated profile first.
+Use the [NoGUI guide](dolphin-nogui.md) to distinguish CPU execution, GX
+output, a captured frame, and input. Do not infer a graphics pass from a
+zero return code when the guest log reports a failed assertion. A matched
+capture must use equivalent fixtures and viewports. A review of paired pixels
+does not prove that every displayed UI state or dynamic region matches.
+
 ## Approved difference categories
 
 Only four categories of behavioral difference are permitted in [`config/parity-ledger.csv`](../config/parity-ledger.csv).

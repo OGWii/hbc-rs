@@ -335,3 +335,10 @@ on hardware with saved results.
 HBC keeps its last valid HID snapshot during discovery errors. A working
 IOS V5 HID host can still supply a snapshot when vendor USB initialization
 fails. An empty successful snapshot still removes devices normally.
+
+## Phase 2 runtime status
+
+See the [Phase 2 run report](review/phase2-runtime.md) for the unattended
+builds, the installed diagnostic title, and the matched browser frames.
+Normal direct-DOL and retained installed results are separate. Do not treat
+the diagnostic package as the current release.

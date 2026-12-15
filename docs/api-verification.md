@@ -305,3 +305,11 @@ manager still owns requests, or reports an error. The hardware information
 test checks zero-ID device matching. These host tests do not exercise IOS
 or physical devices. To validate the lifecycle on Wii, follow
 [the launch and USB acceptance notes](port-status.md#application-handoff-and-usb).
+
+## Phase 2 exact checks
+
+The Phase 2 host and NoGUI receipts name the individual checks and the
+contracts they exercise. They do not give physical coverage to a host API
+or to a compiled SDK call. The C preferred-device comparison uses 100
+fixed pairs and compares the actual output of the pinned C setter and the
+Rust application setter. It does not mount or write a storage volume.

@@ -186,3 +186,12 @@ persistence remain separate checks. See HBC-CATALOG-BADGES-01.
   See `HBC-DATA-03`.
 - The reference build disables its updater and provides no trusted installer.
   Keep the existing XML parser. See `HBC-EXCLUDE-01`.
+
+## Phase 2 follow-up
+
+Use the [Phase 2 runtime report](phase2-runtime.md) before repeating an
+earlier test. Prioritize independently observed installed return, equivalent
+640- and 852-pixel pointer actions, and the matched C/Rust text differences.
+Keep the safe settings and volume behavior. Treat the HOME sideways control,
+network recovery, developer identifiers, and Message Board writes as
+separate work. Do not use an IOS permission or signature workaround.

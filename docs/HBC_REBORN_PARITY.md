@@ -23,3 +23,11 @@ It does not establish a save/reload across an installed-channel boot.
 - Added a synchronous `HomeOverlaySession::run` entry point matching Reborn's app-thread `hbc_agent_home()` execution model.
 - Added a one-shot `OpenSignal` for remote/developer-triggered overlay requests without fabricating controller input.
 - HBC's normal screenshot chord and the overlay now share `capture_and_save_screenshot`, including the early no-storage check.
+
+## Phase 2 changes
+
+The Options screen exposes Reborn's Percent and Circle choices. The saved
+choice selects the transfer footer. The saved sideways setting controls
+Wii Remote D-pad orientation. The HOME setting control is not implemented.
+See the [runtime report](review/phase2-runtime.md) and the generated evidence
+for tested paths and remaining differences.

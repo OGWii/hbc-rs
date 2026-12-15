@@ -286,6 +286,25 @@ def tap(fd, button):
         time.sleep(0.25)
 
 
+def configure_pipe_pad(profile, *, sync=False):
+    """Bind the test pad and SD to this profile. No desktop inputs."""
+    pipe = profile / 'Pipes/ohbc-pad'
+    pipe.parent.mkdir()
+    os.mkfifo(pipe, 0o600)
+    config = profile / 'Config'
+    (config / 'GCPadNew.ini').write_text(
+        '[GCPad1]\nDevice = Pipe/0/ohbc-pad\n' +
+        ''.join(f'Buttons/{key} = `Button {key}`\n' for key in 'ABXY'))
+    write_dolphin_config(config, '[Core]\nCPUThread=False\nSIDevice0=6\nSIDevice1=0\n'
+                         'SIDevice2=0\nSIDevice3=0\nWiiSDCard=True\nWiiSDCardAllowWrites=False\n'
+                         f'WiiSDCardEnableFolderSync={sync}\nWiiSDCardFilesize={67108864 if sync else 0}\n'
+                         f'[General]\nWiiSDCardPath={profile / "Load/WiiSD.raw"}\n'
+                         f'WiiSDCardSyncFolder={profile / "Load/WiiSDSync"}\n'
+                         '[Interface]\nConfirmStop=False\nUsePanicHandlers=False\n'
+                         '[Input]\nBackgroundInput=True\n')
+    return pipe
+
+
 def settings_command(args, dolphin, profile):
     return [*dolphin, '-u', str(profile), *boot_selection(args),
             '-C', 'Dolphin.Core.CPUThread=False', '-C', 'Dolphin.Core.PauseOnPanic=False']
@@ -321,16 +340,7 @@ def run_settings_restart(args, result, profile, dolphin):
         subprocess.run(['/bin/cp', '-c', str(args.sd_image), str(sd)], check=True)
     else:
         shutil.copyfile(args.sd_image, sd)
-    pipe = profile / 'Pipes/ohbc-grid'
-    pipe.parent.mkdir()
-    os.mkfifo(pipe, 0o600)
-    config = profile / 'Config'
-    (config / 'GCPadNew.ini').write_text('[GCPad1]\nDevice = Pipe/0/ohbc-grid\nButtons/Y = `Button Y`\n')
-    write_dolphin_config(config, '[Core]\nCPUThread=False\nSIDevice0=6\nSIDevice1=0\n'
-                         'SIDevice2=0\nSIDevice3=0\nWiiSDCard=True\nWiiSDCardAllowWrites=False\n'
-                         'WiiSDCardEnableFolderSync=False\nWiiSDCardFilesize=0\n'
-                         f'WiiSDCardPath={sd}\n[Interface]\nConfirmStop=False\nUsePanicHandlers=False\n'
-                         '[Input]\nBackgroundInput=True\n')
+    pipe = configure_pipe_pad(profile)
     paths = {'profile': str(profile), 'sd': str(sd)}
     evidence = {'baseline': {**paths, **result['protected_before']}}
     result['settings_restart'] = evidence
@@ -672,6 +682,8 @@ def main():
     parser.add_argument('--video-backend', help='Choose a verified NoGUI graphics backend')
     parser.add_argument('--verify-settings-restart', action='store_true',
                         help='Check one list-to-grid change on two independent installed boots')
+    parser.add_argument('--verify-child-return', type=Path, metavar='PROBE_DOL',
+                        help='Launch the SDK hbc_return_probe via the installed SD browser')
     parser.add_argument('--sd-image', type=Path,
                         help='Synthetic, two-app SD image cloned for the settings check')
     parser.add_argument('--host', help='Local IP for Wiiload or browser input verification')
@@ -708,9 +720,10 @@ def main():
     normal_launch = any((args.self_load_dol, args.storage_dol, args.return_test_dol))
     network_test = args.priiloader_recovery or normal_launch
     if args.installed_title:
-        if (args.verify_video_startup_order == args.verify_settings_restart
+        if (sum((args.verify_video_startup_order, args.verify_settings_restart,
+                 bool(args.verify_child_return))) != 1
                 or args.attended_gui or network_test):
-            parser.error('--installed-title needs exactly one unattended startup or settings check')
+            parser.error('--installed-title needs exactly one unattended startup, settings or child check')
         try:
             ipaddress.IPv4Address(args.host)
         except ipaddress.AddressValueError:
@@ -721,6 +734,8 @@ def main():
         parser.error('--expected-wad-sha256 requires --installed-title')
     if args.verify_settings_restart and not (args.installed_title and args.sd_image):
         parser.error('--verify-settings-restart requires --installed-title and --sd-image')
+    if args.verify_child_return and not (args.installed_title and args.video_backend):
+        parser.error('--verify-child-return requires --installed-title and --video-backend')
     if args.sd_image and not args.verify_settings_restart:
         parser.error('--sd-image requires --verify-settings-restart')
     if args.verify_power_shutdown and not args.verify_video_startup_order:
@@ -795,17 +810,22 @@ def run_channel(args, result, normal_launch, network_test):
             dolphin.extend(['-v', args.video_backend])
             result['video_backend'] = args.video_backend
         result['backend'] = 'headless'
+    video_startup = args.verify_video_startup_order or bool(args.verify_child_return)
     if not normal_launch and not args.verify_settings_restart:
         names = {}
         ambiguous = set()
         for line in subprocess.check_output([args.nm, '-C', str(args.elf)], text=True).splitlines():
             fields = line.split(maxsplit=2)
-            if len(fields) == 3 and fields[1] in ('T', 't'):
+            if len(fields) == 3 and (fields[1] in ('T', 't') or
+                                     args.verify_child_return and fields[1] in ('b', 'd')):
                 name, address = fields[2], int(fields[0], 16)
                 if names.setdefault(name, address) != address:
                     ambiguous.add(name)
         milestones = startup_milestones(names, recovery=args.priiloader_recovery,
-                                        video=args.verify_video_startup_order)
+                                        video=video_startup)
+        if args.verify_child_return:
+            import installed_ohbc_flow as flow
+            probe = flow.validate_probe(args, result, names, ambiguous)
         if ambiguous.intersection(milestones):
             raise RuntimeError(f'Ambiguous startup symbols: {sorted(ambiguous.intersection(milestones))}')
     process = None
@@ -902,6 +922,10 @@ def run_channel(args, result, normal_launch, network_test):
         if args.verify_settings_restart:
             run_settings_restart(args, result, profile, dolphin)
             return
+        if args.verify_child_return:
+            flow.configure_fixture(profile, probe)
+            pad = configure_pipe_pad(profile, sync=True)
+            ui_remote_fd = os.open(pad, os.O_RDWR | os.O_NONBLOCK)
         if network_test:
             pipes = profile / 'Pipes'
             pipes.mkdir(exist_ok=True)
@@ -969,9 +993,9 @@ def run_channel(args, result, normal_launch, network_test):
                         if actual[:len(expected)] != wanted:
                             raise RuntimeError('Return stub does not match the recovery entry expectation')
                     else:
-                        title = manifest['title_id'] if args.verify_video_startup_order else '000100014f484243'
+                        title = manifest['title_id'] if video_startup else '000100014f484243'
                         result['return_stub_config'] = verify_installed_hbc_stub(actual, expected, title)
-                    if args.verify_video_startup_order:
+                    if video_startup:
                         debug.send('c')
                         result['video_startup_order'] = wait_for_video_boot(
                             log_path, child_log_offset, args.startup_timeout, title_source='installed')
@@ -979,7 +1003,11 @@ def run_channel(args, result, normal_launch, network_test):
                         result['first_frame_order'] = check_first_frame(guest)
                         if args.installed_title:
                             result['observed_title'] = verify_title_context(log_path.read_text(errors='replace'))
-                        verify_browser_input(load_control(), args, result, log_path, process)
+                        if args.verify_child_return:
+                            wait_for_fade(log_path, args.startup_timeout)
+                            flow.run(debug, ui_remote_fd, log_path, probe, args, result, process)
+                        else:
+                            verify_browser_input(load_control(), args, result, log_path, process)
 
                     if args.priiloader_recovery:
                         # The recovery-validation WAD holds before app loading.
@@ -1044,6 +1072,8 @@ def run_channel(args, result, normal_launch, network_test):
                         result.setdefault('error', 'Installed guest did not verify the power callback and shutdown')
                 if log_path.is_file():
                     shutil.copy2(log_path, args.output / 'dolphin.log')
+                    if args.verify_child_return:
+                        flow.preserve_partial(log_path.read_text(errors='replace'), result)
                     if args.storage_dol and not args.ui_acceptance and 'launch_log_checks' not in result:
                         # Preserve independent child evidence even when input,
                         # screenshots or session synchronization failed.

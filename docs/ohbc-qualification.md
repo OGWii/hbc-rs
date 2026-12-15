@@ -10,21 +10,63 @@ mode as headless. A missing capability gives a blocked result before a NAND
 copy or guest start. Supply a disposable source with `--nand`. The runner
 does not select the normal Dolphin NAND.
 
-The direct-DOL production acceptance runner uses the same NoGUI admission.
-NAND-backed cases require an explicit disposable Wii directory with `--nand`.
-The runner does not fall back to the normal Dolphin profile.
+See the [NoGUI build and qualification guide](dolphin-nogui.md). The
+direct-DOL runner uses the same admission check. Use `--all` for its complete
+66-case plan, or `--cases home-overlay-app-api settings-state` for the two
+previous failures. NAND-backed cases require an explicit disposable `--nand`.
+The settings group expands to six independently recorded guest cases.
+SD tests use separate profiles. The runner never selects the normal NAND.
+Use `--graphics-backend Metal` with the qualified macOS build. Confirm both
+the PowerPC result code and required guest markers for a graphics pass.
 
+### Boot an already installed title
 
-The installed startup check requires `--host` for the local browser input test.
-It checks the exact ELF, runtime and IOS entry points, title return stub, GX
-rendering, XFB copy, observed scanout, browser, Options, then Back. It does
-not infer usability from a listening port. A symbol lookup is not a breakpoint
-hit. A breakpoint hit is not a complete frame.
+Use `--installed-title` to boot an existing OHBC through Dolphin's
+`--nand_title` option. The package is identity evidence only. This mode
+does not use the WAD as a boot input, install it, sign it, or modify the
+source NAND. Pass the exact packaged ELF and the independently recorded
+WAD digest. Use a new output directory, an approved NAND donor and a
+verified SD image for the settings case.
 
-The UI, self-load, return and recovery paths use GUI screenshot hotkeys.
-They are blocked in unattended mode. The separate `--attended-gui` option
-requires an interactive terminal and can take focus. Never use it for an
-unattended test. Do not relax signature or package checks to run a test.
+```sh
+python3 -B tools/test_channel_wad_dolphin.py --installed-title \
+  --verify-settings-restart --dolphin "$DOLPHIN_NOGUI" --work-dir "$WORK" \
+  --wad "$WAD" --elf "$ELF" --expected-wad-sha256 "$WAD_SHA256" \
+  --nand "$NAND_DONOR" --sd-image "$SD_FIXTURE" --host "$LOCAL_IPV4" \
+  --output "$NEW_OUTPUT"
+```
+
+The settings run sends one input through a profile-local GameCube pipe
+after the browser fade. It checks the new presented layout, the write
+to the OHBC title data directory and exact saved XML. A second process
+uses the same cloned NAND and SD state. It must show the saved layout.
+Both processes must exit normally. LULZ and protected unrelated NAND
+hashes must remain unchanged. This run does not qualify an uninstalled
+package, the normal Rust release, real controller hardware, or
+signature trust.
+
+The startup-order check measures IOS, GX, XFB and first scanout with
+the exact ELF. A listening port is not browser proof. A breakpoint hit
+is not a complete frame. The attended legacy UI, self-load and recovery
+paths still use the GUI screenshot hotkey and remain blocked for
+unattended runs. The `--attended-gui` mode requires separate approval.
+Do not relax signature or package checks to run a test.
+
+### Check a child launched by the installed browser
+
+For the retained diagnostic ELF, replace the settings arguments with
+`--verify-child-return "$PROBE_DOL" --video-backend Metal`. Keep the same
+package identity checks. Supply the clean SDK `hbc_return_probe` DOL with
+its adjacent ELF and build manifest. The probe has no child graphics.
+
+The runner uses only the pad in the disposable profile. It checks each
+presented screen and the Return probe selection before it sends one A on
+Load. It releases A only when the parent stops at its load entry. The
+observed run checked the child's entry bytes, SD argument, _start, main
+and exit-to-loader request. The emulator then stopped normally. The
+runner did not see the return-stub entry or a returned OHBC session, so
+this test returned failure. A successful child read or exit request is
+not a return pass. Do not repeat confirmation after an uncertain handoff.
 
 The SD launch check reads the last presented frame before it selects Load.
 The current details screen starts on Load. Left selects Delete. A bounded

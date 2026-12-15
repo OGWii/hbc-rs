@@ -994,3 +994,13 @@ SDK is `04f822a4f888770839d2d90a467c8ca15321a42c`, unchanged by this work.
 - Workspace-wide format checking reports existing formatting differences
   in untouched HBC and SDK files. Scoped new settings/fixture/test files
   and the submitted diff passed; no bulk format rewrite was performed.
+
+## NoGUI HBC qualification (2026-12-15 UTC)
+
+The [Phase 2 runtime report](docs/review/phase2-runtime.md) separates the
+66-case acceptance DOL, the paired normal HBC browser, and the historical
+installed OHBC debugger package. The first acceptance receipt overcounted
+two blank graphics cases. The final suite checks real GX/EFB and the
+presented XFB and reports 66 of 66 correct results. The installed diagnostic
+build reloaded a changed layout on a second independent NoGUI boot. Neither
+result establishes a new WAD installation or a physical Wii result.
