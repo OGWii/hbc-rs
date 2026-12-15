@@ -42,5 +42,5 @@ class LifecycleComparisonTests(unittest.TestCase):
 
     def test_never_overwrite_an_existing_receipt(self):
         with tempfile.TemporaryDirectory() as output:
-            with self.assertRaisesRegex(ValueError, "new receipt directory"):
+            with self.assertRaisesRegex(ValueError, "new output directory"):
                 probe.run(Path(output), Path(output))
