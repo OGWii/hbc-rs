@@ -33,7 +33,7 @@ pub fn layout_memo(
     {
         return Err(crate::font::FontError::InvalidSize);
     }
-    let lines = wrap_memo_text(value, spec.width, measure)?;
+    let lines = wrap_memo_text(value, spec.width, WrapUnit::Pixels, measure)?;
     let visible = (spec.height / line_height).max(1.0) as usize;
     let max_scroll = lines.len().saturating_sub(visible);
     let start = spec.scroll.min(max_scroll);
@@ -91,13 +91,22 @@ pub fn wrap_memo_lines(value: &str, max_chars: usize) -> Vec<String> {
     if max_chars == 0 {
         return Vec::new();
     }
-    wrap_memo_text(value, max_chars as f32, |line| line.chars().count() as f32)
-        .expect("character-count metrics always fit a single character")
+    wrap_memo_text(value, max_chars as f32, WrapUnit::Characters, |line| {
+        line.chars().count() as f32
+    })
+    .expect("character-count metrics always fit a single character")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WrapUnit {
+    Pixels,
+    Characters,
 }
 
 fn wrap_memo_text(
     value: &str,
     width: f32,
+    unit: WrapUnit,
     mut measure: impl FnMut(&str) -> f32,
 ) -> Result<Vec<String>, crate::font::FontError> {
     use crate::font::FontError;
@@ -114,7 +123,14 @@ fn wrap_memo_text(
         if !measured.is_finite() || measured < 0.0 {
             return Err(FontError::InvalidFont);
         }
-        Ok(measured <= width)
+        // Reborn breaks before the glyph at the right edge, but after
+        // an ASCII space. Never let a trailing space exceed our bounds.
+        // Keep a single exact-width glyph whole and character counts inclusive.
+        Ok(measured < width
+            || (measured == width
+                && (unit == WrapUnit::Characters
+                    || text.ends_with(' ')
+                    || text.chars().nth(1).is_none())))
     };
     let mut lines = Vec::new();
     for paragraph in value.split('\n') {
@@ -179,8 +195,8 @@ mod tests {
             scroll: 0,
         };
         let memo = super::layout_memo("WW ii WW\n\nWWWW", spec, 10.0, measure).unwrap();
-        assert_eq!(memo.lines, ["WW ii", " WW"]);
-        assert_eq!(memo.max_scroll, 3);
+        assert_eq!(memo.lines, ["WW ", "ii "]);
+        assert_eq!(memo.max_scroll, 4);
         let end = super::layout_memo(
             "WW ii WW\n\nWWWW",
             super::MemoSpec {
@@ -245,6 +261,26 @@ mod tests {
         );
         assert_eq!(wrap_memo_lines("漢字仮名", 2), ["漢字", "仮名"]);
         assert_eq!(wrap_memo_lines("é  ", 2), ["é ", " "]);
+    }
+
+    #[test]
+    fn measured_edge_keeps_a_whole_utf8_glyph_and_rejects_an_oversized_space() {
+        let spec = super::MemoSpec {
+            width: 10.0,
+            height: 30.0,
+            scroll: 0,
+        };
+        let memo =
+            super::layout_memo("漢字", spec, 10.0, |s| 10.0 * s.chars().count() as f32).unwrap();
+        assert_eq!(memo.lines, ["漢", "字"]);
+        assert_eq!(
+            super::layout_memo("i ", spec, 10.0, |s| if s.contains(' ') {
+                11.0
+            } else {
+                2.0
+            }),
+            Err(crate::font::FontError::GlyphTooLarge)
+        );
     }
 
     #[test]

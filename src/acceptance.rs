@@ -5,8 +5,8 @@ use alloc::string::String;
 use alloc::{vec, vec::Vec};
 
 mod fixtures;
-mod loader_poll;
 mod remote_input_fixture;
+mod loader_poll;
 mod retained_diagnostics;
 
 use fixtures::expected_settings;
@@ -392,8 +392,9 @@ fn lifecycle_api() -> i32 {
             Ok(())
         }
     }) != Err((ExitCleanupStep::Disc, -37))
-        || events != [ExitCleanupStep::Storage, ExitCleanupStep::Disc]
+        || events != fixtures::STOP_AT_DISC
     {
+        ogc_system::report(format_args!("FAIL application cleanup steps: {events:?}\n"));
         return -1;
     }
 
@@ -621,60 +622,38 @@ fn zip_install_error_api() -> i32 {
 
 fn renderer_layout_memos_api() -> i32 {
     use crate::{
-        font::{DEFAULT_REGULAR_FONT_KEY, FontError},
+        font::FontError,
         platform::{renderer, theme::ThemeTextures, video::VideoError},
-        render::{Color, Frame, TextRun},
-        text_layout::MemoSpec,
+        render::Frame,
     };
 
     let theme = ThemeTextures::load(None);
     let mut frame = Frame::default();
-    frame.text_runs.push(TextRun {
-        x: 10.0,
-        y: 20.0,
-        value: String::from("alpha beta gamma delta"),
-        scale: 1.0,
-        color: Color::rgb(255, 255, 255),
-        file: Some(String::from(DEFAULT_REGULAR_FONT_KEY)),
-        fallback_file: None,
-        size: 12,
-        memo: Some(MemoSpec {
-            width: 44.0,
-            height: 180.0,
-            scroll: 0,
-        }),
-        right_align: false,
-        center_align: false,
-        center_cap_height: false,
-    });
+    frame
+        .text_runs
+        .push(fixtures::font_memo(fixtures::DROID_TEXT, 44.0, 180.0));
     let result = renderer::layout_memos(&mut frame, &theme);
-    if !matches!(result, Ok(Some((0, line_height))) if line_height > 0)
-        || frame.text_runs.len() < 2
-        || frame.text_runs.iter().any(|run| run.memo.is_some())
-        || frame.text_runs[0].value != "alpha"
+    if result != Ok(Some((0, 14)))
+        || frame.text_runs.len() != fixtures::DROID_ROWS.len()
+        || frame
+            .text_runs
+            .iter()
+            .zip(fixtures::DROID_ROWS)
+            .enumerate()
+            .any(|(index, (row, expected))| {
+                row.memo.is_some() || row.value != expected || row.y != 76.0 + 14.0 * index as f32
+            })
     {
-        ogc_system::report(format_args!("FAIL renderer memo layout API result\n"));
+        ogc_system::report(format_args!("FAIL renderer memo layout: {result:?}\n"));
+        for row in &frame.text_runs {
+            ogc_system::report(format_args!("row at y={}: {:?}\n", row.y, row.value));
+        }
         return -1;
     }
     let mut invalid = Frame::default();
-    invalid.text_runs.push(TextRun {
-        x: 0.0,
-        y: 0.0,
-        value: String::from("invalid"),
-        scale: 1.0,
-        color: Color::rgb(255, 255, 255),
-        file: Some(String::from(DEFAULT_REGULAR_FONT_KEY)),
-        fallback_file: None,
-        size: 12,
-        memo: Some(MemoSpec {
-            width: 0.0,
-            height: 20.0,
-            scroll: 0,
-        }),
-        right_align: false,
-        center_align: false,
-        center_cap_height: false,
-    });
+    invalid
+        .text_runs
+        .push(fixtures::font_memo("invalid", 0.0, 20.0));
     if renderer::layout_memos(&mut invalid, &theme) != Err(VideoError::Font(FontError::InvalidSize))
         || invalid.text_runs[0].memo.is_none()
     {
@@ -1968,34 +1947,26 @@ fn runtime_measured_memo_api() -> i32 {
 fn text_layout_api() -> i32 {
     use crate::text_layout::{MemoSpec, layout_memo, wrap_lines, wrap_memo_lines};
 
-    let measure = |value: &str| {
-        value
-            .chars()
-            .map(|character| match character {
-                'W' => 10.0,
-                'i' => 2.0,
-                _ => 3.0,
-            })
-            .sum::<f32>()
-    };
+    use fixtures::{MEASURED_ROWS, MEASURED_TEXT, measure};
+
     let spec = MemoSpec {
         width: 27.0,
         height: 20.0,
         scroll: 0,
     };
-    let memo = match layout_memo("WW ii WW\n\nWWWW", spec, 10.0, measure) {
+    let memo = match layout_memo(MEASURED_TEXT, spec, 10.0, measure) {
         Ok(memo) => memo,
         Err(error) => {
             ogc_system::report(format_args!("FAIL text layout measured memo {error:?}\n"));
             return -1;
         }
     };
-    if memo.lines != ["WW ii", "WW"] || memo.max_scroll != 3 || memo.line_height != 10.0 {
-        ogc_system::report(format_args!("FAIL text layout measured rows\n"));
+    if memo.lines != MEASURED_ROWS[..2] || memo.max_scroll != 4 || memo.line_height != 10.0 {
+        ogc_system::report(format_args!("FAIL text layout measured rows: {memo:?}\n"));
         return -2;
     }
     let end = match layout_memo(
-        "WW ii WW\n\nWWWW",
+        MEASURED_TEXT,
         MemoSpec {
             scroll: 999,
             ..spec
@@ -2009,7 +1980,7 @@ fn text_layout_api() -> i32 {
             return -3;
         }
     };
-    if end.lines != ["WW", "WW"]
+    if end.lines != MEASURED_ROWS[4..]
         || layout_memo("text", MemoSpec { width: 0.0, ..spec }, 10.0, measure)
             != Err(crate::font::FontError::InvalidSize)
     {

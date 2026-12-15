@@ -1,11 +1,14 @@
 //! Host checks for the portable behavior used by the Dolphin acceptance cases.
 use hbc_rs::{
     app::Input,
+    font,
     home_overlay::{OperationResult, OverlayError, Request},
     home_overlay_app::{AppHomeOverlay, Capabilities, FrameAction, Key, Page, overlay_input},
     metadata::UserSettings,
-    platform::input::InputFrame,
+    platform::{self, input::InputFrame},
+    render,
     settings::{SettingsState, decode_settings_xml, encode_settings_xml},
+    text_layout,
 };
 
 #[path = "../src/acceptance/fixtures.rs"]
@@ -153,4 +156,103 @@ fn configured_hbc_has_a_distinct_scan_button() {
         .complete(Request::FindRemotes, OperationResult::Failed)
         .unwrap();
     assert!(overlay.is_open());
+}
+
+#[test]
+fn measured_memo_matches_reborn_at_the_pixel_boundary_and_at_each_scroll_position() {
+    use text_layout::{MemoSpec, layout_memo};
+
+    for (width, expected) in [
+        (26.0, &fixtures::MEASURED_ROWS[..]),
+        (27.0, &fixtures::MEASURED_ROWS[..]),
+        (30.0, &["WW ii ", "WW", "", "WW", "WW"]),
+        (31.0, &["WW ii ", "WW", "", "WWW", "W"]),
+    ] {
+        let last = expected.len() - 2;
+        for scroll in (0..=last).chain([usize::MAX]) {
+            let spec = MemoSpec {
+                width,
+                height: 20.0,
+                scroll,
+            };
+            let memo = layout_memo(fixtures::MEASURED_TEXT, spec, 10.0, fixtures::measure).unwrap();
+            let start = scroll.min(last);
+            assert_eq!(
+                memo.lines,
+                expected[start..start + 2],
+                "width={width} scroll={scroll}"
+            );
+            assert_eq!(memo.max_scroll, last);
+            assert_eq!(memo.line_height, 10.0);
+        }
+    }
+}
+
+#[test]
+fn droid_memo_preserves_break_spaces_and_rejects_invalid_bounds_without_a_partial_frame() {
+    use font::{DEFAULT_REGULAR_FONT_KEY, FontError, ThemeFontFace};
+
+    let face = ThemeFontFace::parse(
+        DEFAULT_REGULAR_FONT_KEY.into(),
+        include_bytes!("../assets/droid.ttf").to_vec(),
+    )
+    .unwrap();
+    let mut frame = render::Frame::default();
+    frame
+        .text_runs
+        .push(fixtures::font_memo(fixtures::DROID_TEXT, 44.0, 180.0));
+    let resolve = |frame: &mut render::Frame| {
+        frame.resolve_memos(|run, spec| {
+            assert_eq!(run.file.as_deref(), Some(DEFAULT_REGULAR_FONT_KEY));
+            face.layout_memo(&run.value, spec, run.size, run.scale)
+        })
+    };
+    let mut invalid = frame.clone();
+    invalid
+        .text_runs
+        .push(fixtures::font_memo("invalid", 0.0, 20.0));
+    let original = invalid.clone();
+    assert_eq!(resolve(&mut invalid), Err(FontError::InvalidSize));
+    assert_eq!(invalid, original);
+    assert_eq!(resolve(&mut frame), Ok(Some((0, 14))));
+    assert_eq!(frame.text_runs.len(), fixtures::DROID_ROWS.len());
+    for (index, (row, expected)) in frame.text_runs.iter().zip(fixtures::DROID_ROWS).enumerate() {
+        assert_eq!(row.value, expected);
+        assert_eq!(row.memo, None);
+        assert_eq!(row.y, 76.0 + 14.0 * index as f32);
+    }
+}
+
+#[test]
+fn failed_app_handoff_stops_at_disc_after_the_receiver_and_storage() {
+    use platform::lifecycle::{ExitCleanupStep::Disc, Handoff, run_handoff_cleanup};
+
+    let mut events = Vec::new();
+    let result = run_handoff_cleanup(Handoff::Application, |step| {
+        events.push(step);
+        if step == Disc { Err(-37) } else { Ok(()) }
+    });
+    assert_eq!(result, Err((Disc, -37)));
+    assert_eq!(events, fixtures::STOP_AT_DISC);
+}
+
+#[test]
+fn a_trailing_space_cannot_push_a_measured_row_past_the_right_edge() {
+    // At 28 and 29 pixels Reborn includes the final space on a 30-pixel row.
+    // Keep the space on the next row instead. No text is lost or clipped.
+    for width in [28.0, 29.0] {
+        let spec = text_layout::MemoSpec {
+            width,
+            height: 50.0,
+            scroll: 0,
+        };
+        let memo = text_layout::layout_memo(fixtures::MEASURED_TEXT, spec, 10.0, fixtures::measure)
+            .unwrap();
+        assert_eq!(memo.lines, ["WW ii", " WW", "", "WW", "WW"]);
+        assert!(
+            memo.lines
+                .iter()
+                .all(|line| fixtures::measure(line) <= width)
+        );
+    }
 }
