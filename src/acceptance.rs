@@ -2321,6 +2321,20 @@ fn video_platform_api() -> i32 {
         }
     }
 
+    // The production screenshot reads the displayed YUYV XFB, not the EFB.
+    // Complete the real copy and wait for scanout before invoking the callback.
+    if let Err(error) = unsafe { video.present() } {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL video frame presentation {error:?}\n"));
+        return -10;
+    }
+    if let Err(error) = video.wait_for_scanout() {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL video post-copy scanout {error:?}\n"));
+        return -11;
+    }
+    video.show();
+
     let mut save_called = false;
     if !matches!(
         crate::platform::home_overlay::capture_and_save_screenshot(&video, false, |_| {
@@ -2359,29 +2373,29 @@ fn video_platform_api() -> i32 {
         }
     };
     let screenshot_panel = (410 * screenshot.width as usize + 20) * 4;
+    let panel = screenshot.pixels.get(screenshot_panel..screenshot_panel + 4);
+    let pair: Option<[u8; 4]> = video.snapshot_display().ok().and_then(|snapshot| {
+        let (_, _, stride, bytes) = snapshot.yuyv();
+        let offset = 410 * stride + 20 * 2;
+        bytes.get(offset..offset + 4)?.try_into().ok()
+    });
+    ogc_system::report(format_args!(
+        "VIDEO screenshot EFB={}x{} XFB={}x{} PNG={}x{} panel(20,410) YUYV={pair:?} RGBA={panel:?}\n",
+        captured.width, captured.height, info.width, info.height, screenshot.width, screenshot.height
+    ));
+    // The opaque HOME panel is [16, 22, 35] in the EFB (checked above).
+    // Dolphin's WriteXFBEncoder rounds the two identical pixels to YUYV.
+    // Reborn sdk/hbc_agent/overlay.c converts this pair back to [16, 23, 34].
     if screenshot.width != u32::from(info.width)
         || screenshot.height != captured.height
-        || screenshot
-            .pixels
-            .get(screenshot_panel..screenshot_panel + 4)
-            != Some(&[16, 22, 35, 255][..])
+        || screenshot.height != u32::from(info.height)
+        || pair != Some([35, 134, 35, 124])
+        || panel != Some(&[16, 23, 34, 255][..])
     {
         video::shutdown();
         ogc_system::report(format_args!("FAIL video screenshot PNG image\n"));
         return -9;
     }
-
-    if let Err(error) = unsafe { video.present() } {
-        video::shutdown();
-        ogc_system::report(format_args!("FAIL video frame presentation {error:?}\n"));
-        return -10;
-    }
-    if let Err(error) = video.wait_for_scanout() {
-        video::shutdown();
-        ogc_system::report(format_args!("FAIL video post-copy scanout {error:?}\n"));
-        return -11;
-    }
-    video.show();
     video::shutdown();
     ogc_system::report(format_args!(
         "PASS video, HOME overlay GX chrome, screenshot PNG, EFB capture and presentation\n"
