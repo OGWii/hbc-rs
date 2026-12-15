@@ -76,6 +76,35 @@ class MatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'incomplete'):
             state.check_trace(rust,SELECTION)
 
+    def test_explicit_grid_exercise_extends_only_the_populated_trace(self):
+        self.assertEqual(state.expected_trace(SELECTION,False)[0],ORDER)
+        stages, actions = state.expected_trace(SELECTION,True)
+        self.assertEqual(stages,ORDER+('grid','after_grid'))
+        self.assertEqual(actions[-2:],(('Y','grid'),('Y','after_grid')))
+        with self.assertRaises(ValueError):
+            state.expected_trace(None,True)
+
+    def test_new_grid_event_must_follow_the_input_boundary(self):
+        old = ('I[OSREPORT]: HBC_UI_EVENT v=1 name=browser_page_presented start=0 columns=1\n')
+        new = ('I[OSREPORT]: HBC_UI_EVENT v=1 name=browser_page_presented start=0 columns=4\n')
+        with patch.object(run,'read_log',return_value=old+new):
+            self.assertEqual(run.layout_event(Path('x'),len(old),4),{'page_start':0,'columns':4})
+            self.assertIsNone(run.layout_event(Path('x'),len(old+new),4))
+            with self.assertRaises(RuntimeError):
+                run.layout_event(Path('x'),len(old),3)
+            with self.assertRaises(RuntimeError):
+                run.layout_event(Path('x'),0,4)
+
+    def test_pad_release_is_guest_poll_not_fifo_write(self):
+        d = Mock()
+        d.command.side_effect = ['00000000','00000800','00000000','00000000']
+        stops = Mock(debug=d)
+        stops.at.return_value = 'T0540:801c257c;'
+        value = state.pad_release(stops,0x801c257c,0x801c25b4,0x0800)
+        self.assertEqual(value['samples'],[0x0800,0])
+        self.assertEqual(value['held'],0)
+        stops.at.assert_any_call((0x801c25b4,'4e800020'))
+
     def test_published_rust_symbol_table_shape_is_checked(self):
         rows = [f'{0x80004000+i*512:08x} {size or 128:08x} '
                 + ('b' if size else 'T') + ' ' + name

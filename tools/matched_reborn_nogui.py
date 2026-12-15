@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import re
 import socket
 import struct
 import subprocess
@@ -22,10 +23,10 @@ from dolphin_capture_config import configure_capture_profile
 from dolphin_test_support import (Debugger, LocalDebuggerEndpoint, dol_entry_offset,
                                   unattended_command, verified_artifact, write_dolphin_config)
 from matched_nogui_state import (C_DOL, C_ELF, C_REVISION, C_SCAN, C_PLOT, C_DIALOG,
-                                C_HOME_DRAW, C_HOME_RETRACE, C_HOME_RESTORED, C_CONFIGURATION,
-                                C_LATCH, C_FB_HOME, R_PREFIX, R_INPUT, R_PRESENT, R_LATCH,
+                                C_HOME_DRAW, C_HOME_RETRACE, C_HOME_RESTORED, C_CONFIGURATION, C_COLUMNS, C_PAD_HELD,
+                                C_LATCH, C_FB_HOME, R_PREFIX, R_INPUT, R_PRESENT, R_LATCH, R_PAD_HELD,
                                 FRAME, FRAME_BYTES, Stops, action, c_catalog, c_dimensions, c_home, c_selection,
-                                c_view, canonical_scene, check_trace, guest_address, read_rust_scene, register,
+                                c_view, canonical_scene, check_trace, guest_address, pad_release, read_rust_scene, register,
                                 rust_symbols, sha, trace_digest, trace_prefix, verify_pair, verify_pair_envelope,
                                 verify_scene, word, xfb)
 from qualify_nogui import connect, front_pid, shutdown
@@ -37,7 +38,7 @@ SD_BYTES = 64 * 1024 * 1024
 SEED_DOL_SHA256 = '0977c31ecb479e81d384eddf6f82b28a1ce6cef47d9d9a369f879a3a34fc097a'
 TIMEOUT = 12
 PAD_CONFIG = ('[GCPad1]\nDevice = Pipe/0/matched\nButtons/A = `Button A`\nButtons/B = `Button B`\n'
-              'Buttons/Z = `Button Z`\nButtons/Start = `Button START`\n')
+              'Buttons/Y = `Button Y`\nButtons/Z = `Button Z`\nButtons/Start = `Button START`\n')
 
 
 def save_json(path, value):
@@ -67,7 +68,7 @@ def prepare_artifacts(args, work):
     return {
         'c': {'dol': c_dol, 'metadata': {'dol_sha256': C_DOL, 'elf_sha256': C_ELF,
                                        'source_revision': C_REVISION}},
-        'rust': {'dol': rust_dol, 'names': rust_symbols(nm_data),
+        'rust': {'dol': rust_dol, 'names': rust_symbols(nm_data, grid=args.exercise_grid),
                  'metadata': {'dol_sha256': digest, 'elf_sha256': elf_hash,
                               'source_revision': manifest['source_revision'],
                               'sdk_revision': manifest['sdk_revision']}}
@@ -176,14 +177,28 @@ def seed_sd(prefix, work, fixture, out, width, dol):
         save_json(out/'seed.json', result)
 
 
+def layout_event(log, start, expected):
+    data = read_log(log)[start:]
+    events = re.findall(r'\[OSREPORT\]: HBC_UI_EVENT v=1 name=browser_page_presented '
+                        r'start=(\d+) columns=(\d+)[^\S\n]*$', data, re.M)
+    if not events:
+        return None
+    if len(events) != 1 or tuple(map(int, events[0])) != (0, expected):
+        raise RuntimeError(f'Unexpected new layout event: {events}')
+    return {'page_start': 0, 'columns': expected}
+
+
 def expected_order(fixture):
     return fixture.get('name_order', [])
 
 
 def capture_frame(label, observed, debug, latch, out, run):
     expected = verify_scene(observed, label, run['selected'])
+    observed_time = time.monotonic()
     pixels = xfb(debug, latch, out/label)
     run['frames'][label] = {'state': observed, 'semantic': expected, 'pixels': pixels,
+                            'semantic_observed_monotonic': observed_time,
+                            'xfb_readback_complete_monotonic': time.monotonic(),
                             'stop': run['last_stop']}
     return expected
 
@@ -204,7 +219,7 @@ def visit_c(stops, pad, out, run, expected_width, fixture):
     chosen = run['selected']
     detail_app = None
 
-    def observe(label, required):
+    def observe(label, required, columns=1):
         # The plot breakpoint advances naturally on each complete consumer
         # frame, not on a wall-time sleep or a guessed network ready event.
         prior = None
@@ -213,15 +228,17 @@ def visit_c(stops, pad, out, run, expected_width, fixture):
             view, focus = c_view(d, catalog)
             # C queues GX_CopyDisp after its draw wait. Confirm the same view
             # on two successive plots before sampling the latched buffer.
-            current = (view, focus)
-            if view != required or current != prior:
+            actual_columns = word(d, C_COLUMNS)
+            current = (view, focus, actual_columns)
+            if view != required or columns != actual_columns or current != prior:
                 prior = current
                 continue
             if required == 'details' and focus != 'Load':
                 raise RuntimeError('C details is not on Load')
             selected = focus if view == 'browser' else detail_app
             state = {'screen': 'browser' if view == 'browser' else 'app_details',
-                     'view': None, 'selected_app': selected,
+                     'view': {'grid': 'grid', 'after_grid': 'list'}.get(label),
+                     'columns': actual_columns, 'selected_app': selected,
                      'focus': 'Load' if view == 'details' else ('Selected app' if selected else None)}
             return capture_frame(label, state, d, C_LATCH, out, run)
         raise TimeoutError(f'C did not present {required}')
@@ -250,6 +267,11 @@ def visit_c(stops, pad, out, run, expected_width, fixture):
                                'selected_app': None, 'open': opened}, d, C_LATCH, out, run)
         action(pad, 'B', 'after_home', stops, run['actions'], watch=C_HOME_RESTORED)
         observe('after_home', 'browser')
+        if run['exercise_grid']:
+            for label, columns in (('grid', 4 if expected_width == 852 else 3), ('after_grid', 1)):
+                edge = action(pad, 'Y', label, stops, run['actions'])
+                observe(label, 'browser', columns)
+                edge['release_observed'] = pad_release(stops, *C_PAD_HELD, 0x0800)
 
 
 def visit_rust(stops, pad, out, run, expected_width, fixture, names, proc, log):
@@ -259,7 +281,7 @@ def visit_rust(stops, pad, out, run, expected_width, fixture, names, proc, log):
               'name=display_fade direction=in state=complete')
     last = 0
 
-    def observe(label):
+    def observe(label, *, event=None):
         nonlocal last
         target = canonical_scene(label, run['selected'])
         for _ in range(90):
@@ -273,6 +295,12 @@ def visit_rust(stops, pad, out, run, expected_width, fixture, names, proc, log):
                 continue
             if state['presented_ms'] <= last:
                 raise RuntimeError('Rust presentation did not advance')
+            if event:
+                verified = layout_event(log, *event)
+                if verified is None:
+                    continue
+                state.update(verified)
+                state['view'] = 'grid' if label == 'grid' else 'list'
             size = [word(d, names[R_PREFIX+'SCREEN_WIDTH'], 2),
                     word(d, names[R_PREFIX+'SCREEN_HEIGHT'], 2)]
             latch, published = word(d, names[R_LATCH]), word(d, names[R_PREFIX+'SCREEN_FRAMEBUFFER'])
@@ -293,13 +321,20 @@ def visit_rust(stops, pad, out, run, expected_width, fixture, names, proc, log):
         for button, label in (('A', 'details'), ('B', 'after_details'), ('HOME', 'home'), ('B', 'after_home')):
             action(pad, button, label, stops, run['actions'])
             observe(label)
+        if run['exercise_grid']:
+            for label, columns in (('grid', 4 if expected_width == 852 else 3), ('after_grid', 1)):
+                old = len(read_log(log))
+                edge = action(pad, 'Y', label, stops, run['actions'])
+                observe(label, event=(old, columns))
+                edge['release_observed'] = pad_release(stops, names[R_PAD_HELD], names['pad_held_return'], 0x0800)
 
 
-def run_guest(kind, prefix, work, binary, seed, fixture, width, out):
+def run_guest(kind, prefix, work, binary, seed, fixture, width, out, grid=False):
     out.mkdir(mode=0o700)
     run = {'kind': kind, **binary['metadata'], 'fixture_sha256': fixture['fixture_sha256'],
            'emulator_sha256': sha(prefix[0]), 'selected': fixture.get('expected_selection'),
-           'frames': {}, 'actions': [], 'format': 'YUYV422-retrace-latch', 'success': False}
+           'frames': {}, 'actions': [], 'format': 'YUYV422-retrace-latch', 'success': False,
+           'exercise_grid': grid}
     console = out/'console.log'
     profile = None
     try:
@@ -324,6 +359,7 @@ def run_guest(kind, prefix, work, binary, seed, fixture, width, out):
             with console.open('xb') as log:
                 fd = os.open(pipe, os.O_RDWR | os.O_NONBLOCK)
                 with os.fdopen(fd, 'rb+', buffering=0) as controller:
+                    run['popen_request_monotonic'] = time.monotonic()
                     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
                     run['pid'] = proc.pid
                     try:
@@ -351,7 +387,9 @@ def run_guest(kind, prefix, work, binary, seed, fixture, width, out):
                                 except (OSError, RuntimeError) as error:
                                     run['resume_error'] = str(error)
                     finally:
+                        run['shutdown_wait_started_monotonic'] = time.monotonic()
                         shutdown(proc, run)
+                        run['owned_process_exited_monotonic'] = time.monotonic()
                         endpoint.remove_socket()
                         run['socket_removed'] = not endpoint.path.exists()
                         run['sd_after_sha256'] = sha(media)
@@ -409,7 +447,10 @@ def main():
     parser.add_argument('--seed-dol', type=Path, required=True, help='Qualified standalone SDK return probe')
     parser.add_argument('--scenario', required=True, choices=('empty-sd', 'populated-sd'))
     parser.add_argument('--width', type=int, required=True, choices=(640, 852))
+    parser.add_argument('--exercise-grid', action='store_true', help='Also toggle grid and restore list once')
     args = parser.parse_args()
+    if args.exercise_grid and args.scenario != 'populated-sd':
+        parser.error('Grid exercise requires the populated SD fixture')
     prefix = unattended_command(args.dolphin or os.getenv('DOLPHIN_NOGUI') or shutil.which('dolphin-emu-nogui'),
                                 screenshots=False)
     args.work_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -420,6 +461,8 @@ def main():
     out = args.output.resolve()
     result = {'schema': SCHEMA, 'scenario': args.scenario, 'viewport': [args.width, 480],
               'semantic_trace_verified': False, 'pixel_metrics': None, 'runs': {},
+              'harness_sha256': sha(__file__),
+              'state_reader_sha256': sha(Path(__file__).with_name('matched_nogui_state.py')),
               'limits': 'No timing, physical display, Wii Remote, or complete parity claim.'}
     try:
         with tempfile.TemporaryDirectory(prefix='pair-', dir=workspace) as directory:
@@ -437,7 +480,7 @@ def main():
             for kind, binary in inputs.items():
                 if sha(binary['dol']) != binary['metadata']['dol_sha256']:
                     raise RuntimeError(f'{kind} DOL changed after admission')
-                result['runs'][kind] = run_guest(kind, prefix, work, binary, image, fixture, args.width, out/kind)
+                result['runs'][kind] = run_guest(kind, prefix, work, binary, image, fixture, args.width, out/kind, grid=args.exercise_grid)
             result['pixel_metrics'] = compare(result['runs'], fixture.get('expected_selection'), args.width, out)
             verify_pair(result['runs']['c'], result['runs']['rust'], args.width, fixture.get('expected_selection'))
             result['semantic_trace_verified'] = True

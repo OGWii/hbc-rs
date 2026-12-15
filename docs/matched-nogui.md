@@ -58,6 +58,14 @@ or Exit to dismiss the overlay. All sends use a FIFO in the private profile.
 Close any successfully opened HOME through the normal B input. If evidence
 becomes ambiguous, stop the run; never resend an unconfirmed action.
 
+Add `--exercise-grid` to the populated run to toggle grid and return to list
+with two Y edges after HOME closes. C must show three columns at 640 or four
+at 852. Rust must report a new presented page and the same column count.
+Each guest must then report one column and keep the same app selection.
+The runner waits at the exact GameCube pad return for channel 0; the guest
+must see Y released before another press. A FIFO write alone is not a
+release acknowledgement.
+
 The empty trace makes no input. No test here selects an installed title,
 starts a child, uses a Wii Remote or claims physical pointer behavior.
 
@@ -82,6 +90,12 @@ unscaled `pixel_metrics`. A clean but incomplete run can record a valid
 prefix, but it is not a complete pass. All pixels count, including clock,
 bubbles, differing controller labels and animations. Review those features
 separately before assigning a production defect to the rendering code.
+
+The receipts record host monotonic observations for process launch, each
+controller send/release, the independently observed scene, capture completion,
+and managed shutdown/wait. Use them to audit liveness and measurement overhead.
+They include debugger pauses and controller dwell. Do not treat them as
+guest-only render cost, physical input latency or hardware speed.
 
 For exact C backdrop arithmetic on the host, without Dolphin:
 

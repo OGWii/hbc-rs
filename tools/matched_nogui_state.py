@@ -14,11 +14,12 @@ from xfb_capture import summarize_yuyv_luma, write_yuyv_png
 C_DOL = '628c28d48be811ae6f28df00b861a7236ffb7ecbeadee6c5447034c8f34cb9b5'
 C_ELF = '7874dbb9c8036a9beeeca1f7c88f66c32d8a177292dbec83ad34632754358da2'
 C_REVISION = 'b6d3535c8d98a2ec9aad5c66926db688ca6c0595'
-PAD = {'A': ('A',), 'B': ('B',), 'HOME': ('Z', 'START')}
+PAD = {'A': ('A',), 'B': ('B',), 'HOME': ('Z', 'START'), 'Y': ('Y',)}
 R_PREFIX = 'hbc_rs::platform::wiiload::'
 R_INPUT = 'hbc_rs::platform::input::'
 R_PRESENT = '<hbc_rs::platform::video::VideoSystem>::present'
 R_LATCH = 'ogc_video_sys::LAST_FRAMEBUFFER'
+R_PAD_HELD = 'ogc_input_sys::pad_buttons_held'
 REQUIRED_RUST = {R_PRESENT: None, R_LATCH: 4, R_PREFIX+'UI_SNAPSHOT': 296,
                  R_PREFIX+'SCREEN_WIDTH': 2, R_PREFIX+'SCREEN_HEIGHT': 2,
                  R_PREFIX+'SCREEN_FRAMEBUFFER': 4, R_PREFIX+'SCREEN_BYTE_LEN': 4,
@@ -34,6 +35,8 @@ C_HOME_DRAW = (0x81386de4, None)
 C_HOME_RETRACE = (0x81380744, '2c1f0000')
 C_HOME_RESTORED = (0x81380780, '81410b9c')
 C_BROWSER = 0x8164b45c
+C_COLUMNS = 0x815dd76c
+C_PAD_HELD = (0x8145f294, 0x8145f2c0)
 C_FIRST_SET = 0x815dd770
 C_TOP_OFFSET = 0x8164b460
 C_ENTRIES = 0x816185ec
@@ -63,16 +66,18 @@ def guest_address(pointer, size, *, alignment=1):
     raise ValueError(f'Guest pointer outside Wii RAM or unaligned: {pointer:08x}')
 
 
-def rust_symbols(table):
+def rust_symbols(table, *, grid=False):
     """Admit unique, exact-size data symbols; do not treat a symbol as execution."""
+    required = {**REQUIRED_RUST, R_PAD_HELD: None} if grid else REQUIRED_RUST
     result = {}
+    pad_length = None
     for line in table.splitlines():
         fields = line.split(maxsplit=3)
-        if len(fields) != 4 or fields[3] not in REQUIRED_RUST:
+        if len(fields) != 4 or fields[3] not in required:
             continue
         address, size, kind, name = fields
         length = int(size, 16)
-        intended = REQUIRED_RUST[name]
+        intended = required[name]
         if name in result or not 0 < length <= 0x10000:
             raise ValueError(f'Duplicate or invalid ELF symbol: {name}')
         if intended is None and kind not in ('t', 'T'):
@@ -80,8 +85,14 @@ def rust_symbols(table):
         if intended is not None and (length != intended or kind.lower() not in ('b', 'd', 'r')):
             raise ValueError(f'ELF diagnostic layout changed: {name}')
         result[name] = guest_address(int(address, 16), length)
-    if set(result) != set(REQUIRED_RUST):
-        raise ValueError(f'Missing exact normal ELF symbols: {sorted(REQUIRED_RUST.keys() - result.keys())}')
+        if name == R_PAD_HELD:
+            if length < 4 or length % 4:
+                raise ValueError('Invalid PAD_ButtonsHeld code size')
+            pad_length = length
+    if set(result) != set(required):
+        raise ValueError(f'Missing exact normal ELF symbols: {sorted(required.keys() - result.keys())}')
+    if grid:
+        result['pad_held_return'] = result[R_PAD_HELD] + pad_length - 4
     return result
 
 
@@ -90,8 +101,9 @@ def canonical_scene(label, selection):
         return {'screen': 'home', 'view': 'strip', 'focus': 'Exit', 'selected_app': None}
     if label == 'details':
         return {'screen': 'app_details', 'view': None, 'focus': 'Load', 'selected_app': selection}
-    if label in ('browser', 'after_details', 'after_home'):
-        return {'screen': 'browser', 'view': None,
+    if label in ('browser', 'after_details', 'after_home', 'grid', 'after_grid'):
+        view = {'grid': 'grid', 'after_grid': 'list'}.get(label)
+        return {'screen': 'browser', 'view': view,
                 'focus': 'Selected app' if selection else None, 'selected_app': selection}
     raise ValueError(f'Unknown frame {label}')
 
@@ -103,9 +115,19 @@ def verify_scene(actual, label, selection):
     return expected
 
 
+def expected_trace(selected, grid):
+    if not selected:
+        if grid:
+            raise ValueError('The grid scenario needs selected fixture apps')
+        return ('browser',), ()
+    steps = (('A', 'details'), ('B', 'after_details'), ('HOME', 'home'), ('B', 'after_home'))
+    if grid:
+        steps += (('Y', 'grid'), ('Y', 'after_grid'))
+    return ('browser', *(target for _, target in steps)), steps
+
+
 def trace_prefix(record, selected):
-    stages = ('browser', 'details', 'after_details', 'home', 'after_home') if selected else ('browser',)
-    expected = (('A', 'details'), ('B', 'after_details'), ('HOME', 'home'), ('B', 'after_home')) if selected else ()
+    stages, expected = expected_trace(selected, record.get('exercise_grid', False))
     observed = tuple(record['frames'])
     actions = record['actions']
     if len(actions) > len(expected) or len(observed) > len(stages) or observed != stages[:len(observed)]:
@@ -127,10 +149,13 @@ def trace_prefix(record, selected):
 
 def check_trace(record, selected):
     seen, trace = trace_prefix(record, selected)
-    if seen != (('browser', 'details', 'after_details', 'home', 'after_home') if selected else ('browser',)):
+    if seen != expected_trace(selected, record.get('exercise_grid', False))[0]:
         raise ValueError('The observed frame sequence is incomplete')
     if len(record['actions']) != len(seen) - 1:
         raise ValueError('Unexpected additional input')
+    for edge in record['actions']:
+        if edge['action'] == 'Y' and edge.get('release_observed', {}).get('held', 0xffff) & 0x0800:
+            raise ValueError('The guest did not acknowledge the grid button release')
     return seen, trace
 
 
@@ -143,6 +168,8 @@ def verify_pair_envelope(c, rust, width):
     for field in ('emulator_sha256', 'sd_sha256', 'fixture_sha256', 'viewport', 'guest_xfb_dimensions', 'format'):
         if not c.get(field) or c.get(field) != rust.get(field):
             raise ValueError(f'Mismatched {field}')
+    if c.get('exercise_grid', False) != rust.get('exercise_grid', False):
+        raise ValueError('Grid exercise differs between the paired runs')
     for run in (c, rust):
         if (run.get('forced') is not False or run.get('exit_code') != 0
                 or run.get('foreground_is_emulator') is True or not run.get('cleanup_verified')
@@ -326,6 +353,24 @@ class Stops:
         self.paused = False
 
 
+def pad_release(stops, entry, ret, mask):
+    """Observe the already-running pad consumer, not a queued FIFO release."""
+    samples = []
+    for _ in range(20):
+        stop = stops.at((entry, None))
+        if register(stops.debug, 3) != 0:
+            continue
+        ret_stop = stops.at((ret, '4e800020'))  # blr
+        held = register(stops.debug, 3)
+        if not 0 <= held <= 0xffff:
+            raise RuntimeError('Invalid PAD_ButtonsHeld result')
+        samples.append(held)
+        if not held & mask:
+            return {'channel': 0, 'held': held, 'samples': samples, 'entry': stop,
+                    'return': ret_stop}
+    raise RuntimeError('The emulated pad did not acknowledge release')
+
+
 def fifo_edge(fd, keys, edge):
     if edge not in ('PRESS', 'RELEASE') or keys not in PAD.values():
         raise ValueError('Unknown matched-test controller action')
@@ -337,11 +382,13 @@ def fifo_edge(fd, keys, edge):
 def action(fd, name, target, stops, trace, *, watch=None, hold=.14):
     """Exactly one safe action. Release even if the selected transition times out."""
     keys = PAD[name]
-    if target not in {'A': ('details',), 'B': ('after_details', 'after_home'), 'HOME': ('home',)}[name]:
+    if target not in {'A': ('details',), 'B': ('after_details', 'after_home'), 'HOME': ('home',),
+                      'Y': ('grid', 'after_grid')}[name]:
         raise ValueError('Unexpected matched-test target for the button edge')
     item = dict(action=name, keys=list(keys), target=target, held_seconds=None, released=False)
     trace.append(item)
     started = time.monotonic()
+    item['press_sent_monotonic'] = started
     fifo_edge(fd, keys, 'PRESS')
     try:
         if watch:
@@ -351,6 +398,7 @@ def action(fd, name, target, stops, trace, *, watch=None, hold=.14):
             time.sleep(hold)
     finally:
         fifo_edge(fd, keys, 'RELEASE')
-        item['held_seconds'] = time.monotonic() - started
+        item['release_sent_monotonic'] = time.monotonic()
+        item['held_seconds'] = item['release_sent_monotonic'] - started
         item['released'] = True
     return item
