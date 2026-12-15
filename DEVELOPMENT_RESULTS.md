@@ -1,5 +1,15 @@
 # Development results
 
+## Reborn campaign checkpoint (2026-12-15)
+
+The clean HBC `8f66e83` and SDK `ae022325` candidate passed 69/69 direct
+PowerPC acceptance cases on Dolphin 2609b NoGUI/Metal. The original 66 all
+passed. Three added cases cover browser descriptions, transfer captions, and
+staged app updates. Normal, debugger-network, and acceptance builds are
+separate. They do not establish normal installed channel or physical Wii
+behavior. See the [campaign record](docs/review/parity-campaign.md) and
+[scoped evidence](docs/generated/parity-summary.md).
+
 ## Browser and upload checks (2026-12-11)
 
 Each row describes a separate build. These runs did not test a physical Wii.

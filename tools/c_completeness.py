@@ -184,9 +184,9 @@ ENTRY_POINTS = {
     "source/avatar.c": {
         "UI-MII-PICKER-01": "avatar_init avatar_deinit avatar_reload avatar_choose avatar_mii_id avatar_ask_picker avatar_clicked loader loader_body",
         "MII-BROWSER-MOTION-01": "avatar_draw avatar_get_info",
-        "MII-PLAYGROUND-01": "avatar_pg_begin avatar_pg_end avatar_pg_size avatar_pg_expression avatar_pg_pose",
-        "DEVNET-HBCM-01": "avatar_pg_json",
-        "DEVNET-HBCD-01": "avatar_anims_json avatar_anim_name",
+        "MII-PLAYGROUND-01": "avatar_pg_begin avatar_pg_end avatar_pg_size avatar_pg_expression avatar_pg_pose avatar_anim_name avatar_play",
+        "DEVNET-STATUS-01": "avatar_pg_json avatar_anims_json",
+        "DEVNET-HBCD-01": "avatar_play",
     },
     "source/blob.c": {"THEME-03": "blob_free"},
     "source/bootlog.c": {
@@ -241,7 +241,7 @@ ENTRY_POINTS = {
     "source/main.c": {"BOOT-01": "__IOS_LoadStartupIOS", "SYSTEM-01": "power_cb main_exit_asked"},
     "source/manage.c": {"ZIP-01": "manage_is_zip", "INSTALL-01": "manage_func"},
     "source/miipick.c": {"UI-MII-PICKER-01": "worker worker_body make_ring make_tip miipick_status_json"},
-    "source/miiplay.c": {"MII-PLAYGROUND-01": "miiplay_ask miiplay_asked", "DEVNET-HBCM-01": "miiplay_status_json"},
+    "source/miiplay.c": {"MII-PLAYGROUND-01": "miiplay_ask miiplay_asked", "DEVNET-STATUS-01": "miiplay_status_json"},
     "source/nandperm.c": {"IOS-NANDPERM-01": "nand_relock"},
     "source/netinit.c": {"WIILOAD-NET-DEADLINE-01": "netinit_wait"},
     "source/netrecovery.c": {
@@ -304,7 +304,6 @@ ENTRY_POINTS = {
         "HOME-AGENT-SAFETY-01": "agent_way_out_note agent_reset_recently agent_stop_record hbc_agent_init hbc_agent_stop hbc_agent_alive hbc_agent_alive_reset hbc_agent_hold agent_monitor_start "
                                 "agent_monitor_running watchdog hbc_agent_fatal hbc_agent_fatal_now agent_panic agent_exc agent_stopped",
         "HOME-OVERLAY-01": "agent_paused agent_cfg",
-        "DEVNET-HBCR-01": "agent_exit agent_request_exit agent_power_off hbc_agent_exit_requested",
     },
     "sdk/hbc_agent/agent_int.h": {"HOME-AGENT-SAFETY-01": "agent_ram agent_ram_word agent_uncached agent_cached"},
     "sdk/hbc_agent/alloc_wrap.c": {"HOME-AGENT-SAFETY-01": "__wrap_malloc __wrap_calloc __wrap_realloc __wrap_memalign"},
@@ -393,8 +392,10 @@ DETAILS = {
         "usb_receivebuffer usb_sendbuffersafe usb_receivebuffersafe usb_checkgecko usb_flush",
     ),
     "sdk/hbc_agent/agent.c": (
-        "The app supplies its own listener: home_init sets cfg.no_network; devnet requests are separate.",
-        "handle may_listen nap net_start agent_thread hbc_agent_listen hbc_agent_net_wait",
+        "Standalone agent listener and app exit hooks. HBC home_init disables the agent listener "
+        "and button safety callbacks; HBC owns its network requests and exit.",
+        "handle may_listen nap net_start agent_thread hbc_agent_listen hbc_agent_net_wait "
+        "agent_exit agent_request_exit agent_power_off hbc_agent_exit_requested",
     ),
     "sdk/hbc_netlog/hbc_netlog.h": (
         "Child log client; HBC publishes and checks the handoff block in devnet.c.",

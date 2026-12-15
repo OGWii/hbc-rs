@@ -313,3 +313,13 @@ contracts they exercise. They do not give physical coverage to a host API
 or to a compiled SDK call. The C preferred-device comparison uses 100
 fixed pairs and compares the actual output of the pinned C setter and the
 Rust application setter. It does not mount or write a storage volume.
+
+## Campaign evidence
+
+The current campaign re-executes each mapped host witness using the selected
+test name. Separate receipt registries identify production Dolphin cases and
+paired build identities. The direct acceptance guest verifies the API only
+where its check observes that exact behavior. The SDK test batch and its
+standalone method tests remain separate from HBC caller receipts. The
+[parity summary](generated/parity-summary.md) lists the current coverage
+without credit from historical passes.

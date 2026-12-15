@@ -195,3 +195,13 @@ earlier test. Prioritize independently observed installed return, equivalent
 Keep the safe settings and volume behavior. Treat the HOME sideways control,
 network recovery, developer identifiers, and Message Board writes as
 separate work. Do not use an IOS permission or signature workaround.
+
+## Campaign follow-up
+
+See [the current execution record](parity-campaign.md). The Sideways HOME
+choice, parent-library input ownership fixes, staged install, and actual
+artwork sampling have named regression evidence. Keep physical input,
+ordinary return-stub execution, current installed settings, and unsigned
+package support out of their claims. Reborn HBCM saves Mii faces; HBCS
+reports avatar and playground status. Reborn HBCR sets network cleanup
+policy; it is not a general exit command.

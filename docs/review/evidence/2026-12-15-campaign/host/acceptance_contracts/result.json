@@ -1,0 +1,79 @@
+{
+  "artifact_sha256": "c2b2d1342187fe52fe0b714be79999b4e06e0a3bc183bde04ad79fe93dc14982",
+  "build_id": "cargo-test:acceptance_contracts:c2b2d1342187fe52",
+  "cases": [
+    {
+      "case": "a_trailing_space_cannot_push_a_measured_row_past_the_right_edge",
+      "libtest": "test a_trailing_space_cannot_push_a_measured_row_past_the_right_edge ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "configured_hbc_has_a_distinct_scan_button",
+      "libtest": "test configured_hbc_has_a_distinct_scan_button ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "droid_memo_preserves_break_spaces_and_rejects_invalid_bounds_without_a_partial_frame",
+      "libtest": "test droid_memo_preserves_break_spaces_and_rejects_invalid_bounds_without_a_partial_frame ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.03s"
+    },
+    {
+      "case": "failed_app_handoff_stops_at_disc_after_the_receiver_and_storage",
+      "libtest": "test failed_app_handoff_stops_at_disc_after_the_receiver_and_storage ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "generic_overlay_pairs_only_when_enabled_and_restores_controller_focus_on_back",
+      "libtest": "test generic_overlay_pairs_only_when_enabled_and_restores_controller_focus_on_back ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "legacy_paths_are_read_as_text_but_not_saved_as_app_directories",
+      "libtest": "test legacy_paths_are_read_as_text_but_not_saved_as_app_directories ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "measured_memo_matches_reborn_at_the_pixel_boundary_and_at_each_scroll_position",
+      "libtest": "test measured_memo_matches_reborn_at_the_pixel_boundary_and_at_each_scroll_position ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "reborn_browser_options_and_escaped_selection_survive_save_and_reload",
+      "libtest": "test reborn_browser_options_and_escaped_selection_survive_save_and_reload ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings_fixture_saves_exact_bytes_and_reloads_the_selected_directory",
+      "libtest": "test settings_fixture_saves_exact_bytes_and_reloads_the_selected_directory ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-15T22:51:01.106511+00:00",
+  "platform": "host",
+  "run_id": "dbf39da1-f8c5-4e86-a65b-a33b7acf81b0",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "5ae09996dfad9d2750e7c7fe45c4e4affdd18751133f18542df7781b0fada4d7",
+  "source_revision": "8f66e83498594cb5c375cf9df83dfd747c87970c",
+  "success": true
+}

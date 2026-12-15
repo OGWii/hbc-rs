@@ -15,12 +15,12 @@ for the limits of the host and Dolphin checks.
 
 ## Parity checkpoint
 
-The HOME and settings acceptance fixtures now match current production
-contracts in host tests. Three separate PowerPC builds link. The earlier
-22/24 Dolphin result remains historical and failed overall. It does not
-verify the new binaries or installed OHBC. Do not use the macOS GUI for
-unattended replays that must preserve the operator's focus. An approved
-compatible background runner is still required.
+The [campaign checkpoint](review/parity-campaign.md) distinguishes direct
+DOL tests, matched C/Rust frames, and archived installed tests. HBC
+`8f66e83` passed 69/69 direct acceptance cases using the verified NoGUI/Metal
+runner. The historical diagnostic OHBC passed two explicit ES relaunches.
+The ordinary legacy return and the current normal installed WAD remain
+unqualified. Do not use the macOS GUI for unattended tests.
 
 ## Reborn parity source baseline
 

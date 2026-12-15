@@ -5,9 +5,8 @@
 The Rust XML codec preserves enabled `progress_arc`, `sideways_remotes` and
 `net_hang_reload` values on a save that changes another setting. Missing or
 invalid values default to off, as in the pinned C reader. False values stay
-omitted, so the default Rust XML does not change. This is a codec check, not
-implementation of the progress arc, controller mode, or automatic reload.
-It does not establish a save/reload across an installed-channel boot.
+omitted, so the default Rust XML does not change. The codec result does not establish an automatic IOS reload or an installed
+save/reload of the current Sideways option.
 
 
 
@@ -28,6 +27,15 @@ It does not establish a save/reload across an installed-channel boot.
 
 The Options screen exposes Reborn's Percent and Circle choices. The saved
 choice selects the transfer footer. The saved sideways setting controls
-Wii Remote D-pad orientation. The HOME setting control is not implemented.
+Wii Remote D-pad orientation. The later campaign added the HOME Sideways choice. Its host tests cover
+the existing settings save path. Current installed persistence is still open.
 See the [runtime report](review/phase2-runtime.md) and the generated evidence
 for tested paths and remaining differences.
+
+## Current runtime campaign
+
+See [the campaign record](review/parity-campaign.md) for exact case scope.
+A direct DOL pass does not qualify an installed title. Explicit ES relaunch
+of the archived diagnostic title does not qualify the ordinary return stub.
+The staged Wiiload ZIP update protects the old folder and checks the bound
+medium. A malformed archive or wrong app kind does not retire the old app.

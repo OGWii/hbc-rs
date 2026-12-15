@@ -8,8 +8,8 @@ Reference: `C-sources/hbc-reborn` at `b6d3535c8d98a2ec9aad5c66926db688ca6c0595`.
 Scope: channel/channelapp/{source,stub,banner}, top-level app headers and sdk/. The lexical scan includes inactive branches, duplicate conditional definitions and numeric slot callbacks. It is not a preprocessed build, a complete call graph or evidence that a behavior works.
 
 - Inspected **78 C files**, **85 headers** (13 with definitions) and **4 assembly files**.
-- Found **1590 C definitions** and **47 header definitions**. Without direct ledger anchors: **1439 C** and **43 header**.
-- **477 ledger rows**, including Rust-only APIs and extensions; **458** implemented or partial, **13** out of scope. These are not counts of distinct C behaviors.
+- Found **1590 C definitions** and **47 header definitions**. Without direct ledger anchors: **1437 C** and **42 header**.
+- **482 ledger rows**, including Rust-only APIs and extensions; **463** implemented or partial, **13** out of scope. These are not counts of distinct C behaviors.
 - **6 open or blocked contracts**: `HBC-DATA-MBOARD-01`, `HBC-DEVNET-HBCB-01`, `HBC-DEVNET-HBCD-01`, `HBC-DEVNET-HBCM-01`, `HBC-DEVNET-HBCR-01`, `HBC-EXCLUDE-01`. A single function can own both implemented and missing contracts.
 - **0 unreviewed definitions**; **0 unreviewed condition tokens**: None.
 
@@ -17,13 +17,13 @@ A disposition identifies what to compare. It never promotes partial coverage, so
 
 | Disposition | Definitions |
 |---|---:|
-| `directly_mapped` | 130 |
-| `covered_by_behavior_contract` | 1138 |
+| `directly_mapped` | 133 |
+| `covered_by_behavior_contract` | 1139 |
 | `shared_rust_implementation` | 9 |
 | `safety_difference` | 11 |
 | `bug_fix` | 1 |
-| `implementation_detail` | 246 |
-| `missing` | 102 |
+| `implementation_detail` | 250 |
+| `missing` | 94 |
 | `unreviewed` | 0 |
 
 ## Outstanding source reviews
@@ -183,19 +183,19 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 
 | Disposition | Contract / rationale | Definitions |
 |---|---|---|
+| `covered_by_behavior_contract` | `HBC-DEVNET-HBCD-01`, `HBC-MII-PLAYGROUND-01` (reviewed entry) | `avatar_play:297` |
+| `covered_by_behavior_contract` | `HBC-DEVNET-STATUS-01` (reviewed entry) | `avatar_pg_json:984`, `avatar_anims_json:998` |
 | `covered_by_behavior_contract` | `HBC-MII-BROWSER-MOTION-01` (local call) | `approach:318 ← pose_for:507`, `pose_for:507 ← avatar_frame:828`, `check_pose:666 ← avatar_draw:731`, `fit_depth:700 ← avatar_draw:731`, `pg_move:779 ← avatar_frame:828` |
 | `covered_by_behavior_contract` | `HBC-MII-BROWSER-MOTION-01` (reviewed entry) | `avatar_draw:731`, `avatar_get_info:922` |
 | `covered_by_behavior_contract` | `HBC-MII-BROWSER-MOTION-01`, `HBC-UI-MII-PICKER-01` (local call) | `start:232 ← avatar_init:241`, `unload:251 ← avatar_deinit:269`, `fx_reset:404 ← unload:251` |
 | `covered_by_behavior_contract` | `HBC-MII-BROWSER-SWAP-01`, `HBC-MII-FX-01` (local call) | `landing:410 ← effects:449`, `poof:431 ← effects:449` |
-| `covered_by_behavior_contract` | `HBC-MII-PLAYGROUND-01` (local call) | `avatar_play:297 ← avatar_pg_begin:935`, `rnd:313 ← avatar_pg_end:949` |
-| `covered_by_behavior_contract` | `HBC-MII-PLAYGROUND-01` (reviewed entry) | `avatar_pg_begin:935`, `avatar_pg_end:949`, `avatar_pg_size:957`, `avatar_pg_expression:965`, `avatar_pg_pose:969` |
+| `covered_by_behavior_contract` | `HBC-MII-PLAYGROUND-01` (local call) | `rnd:313 ← avatar_pg_end:949` |
+| `covered_by_behavior_contract` | `HBC-MII-PLAYGROUND-01` (reviewed entry) | `avatar_pg_begin:935`, `avatar_pg_end:949`, `avatar_pg_size:957`, `avatar_pg_expression:965`, `avatar_pg_pose:969`, `avatar_anim_name:980` |
 | `covered_by_behavior_contract` | `HBC-UI-MII-PICKER-01` (local call) | `id_hex:97 ← loader_body:151`, `pick_mii:107 ← loader_body:151` |
 | `covered_by_behavior_contract` | `HBC-UI-MII-PICKER-01` (reviewed entry) | `loader:144`, `loader_body:151`, `avatar_init:241`, `avatar_deinit:269`, `avatar_reload:279`, `avatar_choose:283`, `avatar_mii_id:289`, `avatar_ask_picker:293` |
 | `covered_by_behavior_contract` | `HBC-UI-MII-PICKER-01` (reviewed entry) | `avatar_clicked:302` |
 | `directly_mapped` | `HBC-MII-BROWSER-MOTION-01` (ledger anchor) | `avatar_frame:828` |
 | `directly_mapped` | `HBC-MII-BROWSER-SWAP-01`, `HBC-MII-FX-01` (ledger anchor) | `effects:449` |
-| `missing` | `HBC-DEVNET-HBCD-01` (reviewed entry) | `avatar_anim_name:980`, `avatar_anims_json:998` |
-| `missing` | `HBC-DEVNET-HBCM-01` (reviewed entry) | `avatar_pg_json:984` |
 
 ### `channel/channelapp/source/blob.c`
 
@@ -298,8 +298,8 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 
 | Disposition | Contract / rationale | Definitions |
 |---|---|---|
-| `covered_by_behavior_contract` | `HBC-DEVNET-FILE-01` (local call) | `devfile_in_apps:10 ← devfile_display_name:28` |
-| `covered_by_behavior_contract` | `HBC-DEVNET-FILE-01` (reviewed entry) | `devfile_display_name:28` |
+| `covered_by_behavior_contract` | `HBC-UI-TRANSFER-NAME-01` (local call) | `devfile_in_apps:10 ← devfile_display_name:28` |
+| `directly_mapped` | `HBC-UI-TRANSFER-NAME-01` (ledger anchor) | `devfile_display_name:28` |
 
 ### `channel/channelapp/source/devfile_rm.h`
 
@@ -411,7 +411,7 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | `covered_by_behavior_contract` | `HBC-API-VIDEO-BEGIN-FRAME-01`, `HBC-API-VIDEO-CONFIGURE-SOLID-01`, `HBC-API-VIDEO-CONFIGURE-TEXTURED-01`, `HBC-API-VIDEO-DRAW-SOLID-01`, `HBC-API-VIDEO-DRAW-TEXTURE-01` (local call) | `gfx_diag_token:595 ← gfx_frame_start:614` |
 | `covered_by_behavior_contract` | `HBC-API-VIDEO-DRAW-SOLID-01`, `HBC-API-VIDEO-DRAW-TEXTURE-01` (local call) | `get_origin:307 ← set_scissor:324`, `set_scissor:324 ← gfx_frame_push:632`, `plot_vert_c:346 ← plot_gradient:352`, `plot_gradient:352 ← gfx_frame_push:632`, `plot_vert:390 ← plot_texture:396`, `plot_texture:396 ← gfx_frame_push:632`, `plot_draw:475 ← gfx_frame_push:632`, `gfx_restore:555 ← plot_draw:475` |
 | `covered_by_behavior_contract` | `HBC-API-VIDEO-PRESENT-01`, `HBC-API-VIDEO-VSYNC-01` (local call) | `gpu_regs:713 ← frame_wait:741`, `frame_wait:741 ← gfx_frame_end:761` |
-| `covered_by_behavior_contract` | `HBC-GX-01` (reviewed entry) | `gfx_gen_gradient:222`, `gfx_gen_tex:234`, `gfx_qe_origin_push:265`, `gfx_qe_origin_pop:270`, `gfx_qe_scissor_reset:275`, `gfx_qe_scissor:284`, `gfx_qe_entity:293`, `gfx_depth_fill:516` |
+| `covered_by_behavior_contract` | `HBC-GX-01` (reviewed entry) | `gfx_gen_gradient:222`, `gfx_qe_origin_push:265`, `gfx_qe_origin_pop:270`, `gfx_qe_scissor_reset:275`, `gfx_qe_scissor:284`, `gfx_qe_entity:293`, `gfx_depth_fill:516` |
 | `covered_by_behavior_contract` | `HBC-VIDEO-01` (reviewed entry) | `gfx_xfb:203`, `gfx_set_efb_buffer:216`, `frame_drawn_cb:709` |
 | `directly_mapped` | `HBC-API-FRAME-WIDTH-01` (ledger anchor) | `gfx_video_mode:207` |
 | `directly_mapped` | `HBC-API-RENDER-FRAME-VIEWPORT-01`, `HBC-API-RUNTIME-WIDESCREEN-01`, `HBC-API-VIDEO-INITIALIZE-01`, `HBC-API-VIDEO-SHOW-01`, `HBC-VIDEO-01` (ledger anchor) | `gfx_init_video:48` |
@@ -421,6 +421,7 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | `directly_mapped` | `HBC-API-VIDEO-INFO-01` (ledger anchor) | `gfx_get_efb_size:211` |
 | `directly_mapped` | `HBC-API-VIDEO-PRESENT-01`, `HBC-API-VIDEO-VSYNC-01` (ledger anchor) | `gfx_frame_end:761` |
 | `directly_mapped` | `HBC-API-VIDEO-SHUTDOWN-01` (ledger anchor) | `gfx_deinit:188` |
+| `directly_mapped` | `HBC-UI-ARTWORK-FILTER-01` (ledger anchor) | `gfx_gen_tex:234` |
 | `directly_mapped` | `HBC-UI-BUBBLE-SHADE-01` (ledger anchor) | `frame_state:602` |
 
 ### `channel/channelapp/source/ggets.c`
@@ -536,7 +537,7 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | `covered_by_behavior_contract` | `HBC-ZIP-01` (reviewed entry) | `manage_is_zip:137` |
 | `directly_mapped` | `HBC-API-APP-DELETE-01`, `HBC-API-FAT-REMOVE-APP-FOLDER`, `HBC-API-FAT-REMOVE-DIRECTORY-TREE` (ledger anchor) | `rmdir_hier:120` |
 | `directly_mapped` | `HBC-API-ARCHIVE-ENTRIES-01`, `HBC-API-ARCHIVE-ENTRY-01`, `HBC-API-ARCHIVE-PARSE-01`, `HBC-API-ARCHIVE-PARSE-LIMITED-01`, `HBC-API-ARCHIVE-PATH-01`, `HBC-API-THEME-PACKAGE-01`, `HBC-THEME-01`, `HBC-ZIP-02` (ledger anchor) | `manage_check_zip_theme:244` |
-| `directly_mapped` | `HBC-API-ARCHIVE-EXTRACT-01`, `HBC-API-EXTRACTION-OPERATIONS-01`, `HBC-API-FAT-EXTRACT-ARCHIVE`, `HBC-API-FAT-EXTRACT-ARCHIVE-WITH-PROGRESS`, `HBC-API-THEME-EXTRACT-01`, `HBC-API-ZIP-INSTALL-ERROR-01`, `HBC-INSTALL-01`, `HBC-INSTALL-02` (ledger anchor) | `manage_extract_zip:331` |
+| `directly_mapped` | `HBC-API-ARCHIVE-EXTRACT-01`, `HBC-API-EXTRACTION-OPERATIONS-01`, `HBC-API-FAT-EXTRACT-ARCHIVE`, `HBC-API-FAT-EXTRACT-ARCHIVE-WITH-PROGRESS`, `HBC-API-THEME-EXTRACT-01`, `HBC-API-ZIP-INSTALL-ERROR-01`, `HBC-INSTALL-01`, `HBC-INSTALL-02`, `HBC-STORAGE-ZIP-TRANSACTION-01` (ledger anchor) | `manage_extract_zip:331` |
 | `directly_mapped` | `HBC-API-EXTRACTION-PLAN-01`, `HBC-API-EXTRACTION-TOTAL-01`, `HBC-ZIP-01` (ledger anchor) | `manage_check_zip_app:141` |
 | `directly_mapped` | `HBC-API-FAT-ENSURE-DIRECTORY` (ledger anchor) | `mkdir_hier:37` |
 | `safety_difference` | `HBC-API-INSTALL-COMMIT-01`, `HBC-API-INSTALL-ROLLBACK-01` (ledger anchor) | `manage_run:482` |
@@ -554,10 +555,10 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 
 | Disposition | Contract / rationale | Definitions |
 |---|---|---|
+| `covered_by_behavior_contract` | `HBC-DEVNET-STATUS-01` (reviewed entry) | `miiplay_status_json:319` |
 | `covered_by_behavior_contract` | `HBC-MII-PLAYGROUND-01` (local call) | `fill:92 ← show:144`, `scaled:113 ← show_mii_playground:195`, `button:121 ← show:144`, `show:144 ← show_mii_playground:195`, `press:184 ← show_mii_playground:195` |
 | `covered_by_behavior_contract` | `HBC-MII-PLAYGROUND-01` (reviewed entry) | `miiplay_ask:81`, `miiplay_asked:85` |
 | `directly_mapped` | `HBC-MII-PLAYGROUND-01` (ledger anchor) | `show_mii_playground:195` |
-| `missing` | `HBC-DEVNET-HBCM-01` (reviewed entry) | `miiplay_status_json:319` |
 
 ### `channel/channelapp/source/miires.c`
 
@@ -739,17 +740,18 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 
 | Disposition | Contract / rationale | Definitions |
 |---|---|---|
-| `covered_by_behavior_contract` | `HBC-API-FRAME-MEMO-RESOLVE-01`, `HBC-API-TEXT-LAYOUT-MEMO-WRAP-01`, `HBC-UI-01`, `HBC-UI-MEMO-PLACEMENT-01`, `HBC-UI-MII-PICKER-01` (local call) | `widget_init:242 ← widget_label:267` |
+| `covered_by_behavior_contract` | `HBC-API-FRAME-MEMO-RESOLVE-01`, `HBC-API-TEXT-LAYOUT-MEMO-WRAP-01`, `HBC-UI-01`, `HBC-UI-BROWSER-DESCRIPTION-01`, `HBC-UI-MEMO-PLACEMENT-01`, `HBC-UI-MII-PICKER-01` (local call) | `widget_init:242 ← widget_label:267` |
 | `covered_by_behavior_contract` | `HBC-CATALOG-BADGES-01` (reviewed entry) | `widget_new_badge:454` |
 | `covered_by_behavior_contract` | `HBC-UI-01` (local call) | `badge_pixel:44 ← badge_gen_pill:53`, `badge_gen_pill:53 ← badge_theme_reinit:118`, `badge_gen_glow:83 ← badge_theme_reinit:118`, `badge_theme_reinit:118 ← widgets_theme_reinit:125`, `widgets_theme_reinit:125 ← widgets_init:130` |
 | `covered_by_behavior_contract` | `HBC-UI-01` (reviewed entry) | `widgets_deinit:134`, `widget_free:137`, `widget_set_flag:165`, `widget_toggle_flag:172`, `widget_fade_gradient:201`, `widget_label:267`, `widget_image:283`, `widget_button:343` |
-| `covered_by_behavior_contract` | `HBC-UI-01` (reviewed entry) | `widget_button_scale:406`, `widget_grid_app_entry:493`, `widget_app_entry:579`, `widget_progress:664`, `widget_gradient:709` |
+| `covered_by_behavior_contract` | `HBC-UI-01` (reviewed entry) | `widget_button_scale:406`, `widget_grid_app_entry:493`, `widget_progress:664`, `widget_gradient:709` |
 | `covered_by_behavior_contract` | `HBC-UI-MEMO-PLACEMENT-01` (reviewed entry) | `widget_scroll_memo_deco:231`, `widget_memo_deco:805` |
 | `covered_by_behavior_contract` | `HBC-UI-MII-PICKER-01` (reviewed entry) | `widget_mii_coin:556` |
 | `directly_mapped` | `HBC-API-APP-DETAIL-MAX-SCROLL-01` (ledger anchor) | `widget_scroll_memo:212` |
 | `directly_mapped` | `HBC-API-FRAME-MEMO-RESOLVE-01`, `HBC-API-TEXT-LAYOUT-MEMO-WRAP-01`, `HBC-UI-MEMO-PLACEMENT-01` (ledger anchor) | `widget_memo:731` |
 | `directly_mapped` | `HBC-API-WIILOAD-PROGRESS-01` (ledger anchor) | `widget_set_progress:176` |
 | `directly_mapped` | `HBC-UI-01` (ledger anchor) | `widgets_init:130` |
+| `directly_mapped` | `HBC-UI-BROWSER-DESCRIPTION-01` (ledger anchor) | `widget_app_entry:579` |
 | `directly_mapped` | `HBC-UI-BUTTON-CAPTION-01` (ledger anchor) | `widget_button_set_caption:423` |
 
 ### `channel/channelapp/source/wpadqueue.c`
@@ -829,10 +831,10 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | Disposition | Contract / rationale | Definitions |
 |---|---|---|
 | `covered_by_behavior_contract` | `HBC-API-HBCK-LENGTH-01`, `HBC-DEVNET-INFO-01`, `HBC-DEVNET-KEY-01` (local call) | `get_u16:477 ← hbc_agent_handle:440` |
-| `covered_by_behavior_contract` | `HBC-DEVNET-HBCR-01`, `HBC-DEVNET-LOG-01`, `HBC-HOME-AGENT-SAFETY-01` (local call) | `record_name:166 ← lastlog_write:171`, `lastlog_write:171 ← agent_lastlog:197` |
 | `covered_by_behavior_contract` | `HBC-DEVNET-KEY-01` (reviewed entry) | `agent_key_clear:350`, `hbc_agent_push_keys:389` |
 | `covered_by_behavior_contract` | `HBC-DEVNET-LOG-01` (local call) | `log_write:129 ← agent_log_raw:145`, `write_block:594 ← set_log_target:610` |
 | `covered_by_behavior_contract` | `HBC-DEVNET-LOG-01` (reviewed entry) | `agent_log_raw:145`, `log_write_out:149`, `log_write_err:153`, `agent_lastlog:197`, `lastlog_at_exit:260`, `agent_log_text:265`, `set_log_target:610` |
+| `covered_by_behavior_contract` | `HBC-DEVNET-LOG-01`, `HBC-HOME-AGENT-SAFETY-01` (local call) | `record_name:166 ← lastlog_write:171`, `lastlog_write:171 ← agent_lastlog:197` |
 | `covered_by_behavior_contract` | `HBC-DEVNET-SCREEN-01` (reviewed entry) | `agent_set_screen_size:397` |
 | `covered_by_behavior_contract` | `HBC-DEVNET-STATUS-01` (local call) | `uptime_ms:481 ← status_json:509`, `json_safe:487 ← status_json:509`, `stack_used:499 ← status_json:509`, `lasting_json:1047 ← status_json:509` |
 | `covered_by_behavior_contract` | `HBC-DEVNET-STATUS-01` (reviewed entry) | `agent_uptime_ms:473`, `status_json:509` |
@@ -848,8 +850,8 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | `directly_mapped` | `HBC-API-HBCK-POP-01` (ledger anchor) | `agent_key_pop:333` |
 | `directly_mapped` | `HBC-API-HBCK-PUSH-01` (ledger anchor) | `push_keys:377` |
 | `directly_mapped` | `HBC-DEVNET-SCREEN-01` (ledger anchor) | `send_screen:403` |
-| `implementation_detail` | The app supplies its own listener: home_init sets cfg.no_network; devnet requests are separate. | `handle:649`, `may_listen:705`, `nap:711`, `net_start:717`, `agent_thread:732`, `hbc_agent_listen:1400`, `hbc_agent_net_wait:1424` |
-| `missing` | `HBC-DEVNET-HBCR-01` (reviewed entry) | `agent_exit:615`, `agent_request_exit:633`, `agent_power_off:639`, `hbc_agent_exit_requested:1420` |
+| `implementation_detail` | Standalone agent listener and app exit hooks. HBC home_init disables the agent listener and button safety callbacks; HBC owns its network requests and exit. | `agent_exit:615`, `agent_request_exit:633`, `agent_power_off:639`, `handle:649`, `may_listen:705`, `nap:711`, `net_start:717`, `agent_thread:732` |
+| `implementation_detail` | Standalone agent listener and app exit hooks. HBC home_init disables the agent listener and button safety callbacks; HBC owns its network requests and exit. | `hbc_agent_listen:1400`, `hbc_agent_exit_requested:1420`, `hbc_agent_net_wait:1424` |
 
 ### `sdk/hbc_agent/agent_int.h`
 
@@ -917,8 +919,8 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | `covered_by_behavior_contract` | `HBC-API-APP-OVERLAY-COMPLETE-01` (local call) | `wav_poll:897 ← fx_tick:942`, `fx_tick:942 ← home:1632`, `cal_sample:991 ← home:1632`, `ext_name:1150 ← poll:1202`, `button_names:1161 ← poll:1202`, `poll:1202 ← home:1632`, `in_mem1:1616 ← home:1632`, `same_ram:1627 ← home:1632` |
 | `covered_by_behavior_contract` | `HBC-API-APP-OVERLAY-COMPLETE-01`, `HBC-HOME-OVERLAY-01` (local call) | `mp_release:103 ← act:1374`, `find_stop:924 ← fx_stop_all:963`, `fx_stop_all:963 ← act:1374`, `reconnect:1185 ← act:1374`, `do_exit:1360 ← act:1374` |
 | `covered_by_behavior_contract` | `HBC-API-HBCK-MAP-01`, `HBC-API-HBCK-MERGE-01`, `HBC-API-HBCK-PACE-01` (local call) | `hbc_agent_remotes_scanned:290 ← read_input:1541`, `hbc_agent_remote_sideways:298 ← hbc_agent_remote_buttons:302`, `hbc_agent_remote_buttons:302 ← read_input:1541` |
-| `covered_by_behavior_contract` | `HBC-API-HOME-OVERLAY-CHROME-01`, `HBC-API-OVERLAY-CLOSE-01`, `HBC-API-OVERLAY-COMPLETE-01`, `HBC-API-OVERLAY-IS-OPEN-01`, `HBC-API-OVERLAY-OPEN-01`, `HBC-API-OVERLAY-REQUEST-01` (local call) | `in_vi_ram:1622 ← hbc_agent_home_fb:1908` |
-| `covered_by_behavior_contract` | `HBC-API-HOME-OVERLAY-CHROME-01`, `HBC-API-OVERLAY-CLOSE-01`, `HBC-API-OVERLAY-COMPLETE-01`, `HBC-API-OVERLAY-IS-OPEN-01`, `HBC-API-OVERLAY-OPEN-01`, `HBC-API-OVERLAY-REQUEST-01`, `HBC-HOME-OVERLAY-01` (local call) | `home_watched:1863 ← hbc_agent_home:1902` |
+| `covered_by_behavior_contract` | `HBC-API-HOME-OVERLAY-CHROME-01`, `HBC-API-OVERLAY-CLOSE-01`, `HBC-API-OVERLAY-COMPLETE-01`, `HBC-API-OVERLAY-IS-OPEN-01`, `HBC-API-OVERLAY-OPEN-01`, `HBC-API-OVERLAY-REQUEST-01`, `HBC-HOME-OVERLAY-01`, `HBC-UI-HOME-DIM-01` (local call) | `home_watched:1863 ← hbc_agent_home:1902` |
+| `covered_by_behavior_contract` | `HBC-API-HOME-OVERLAY-CHROME-01`, `HBC-API-OVERLAY-CLOSE-01`, `HBC-API-OVERLAY-COMPLETE-01`, `HBC-API-OVERLAY-IS-OPEN-01`, `HBC-API-OVERLAY-OPEN-01`, `HBC-API-OVERLAY-REQUEST-01`, `HBC-UI-HOME-DIM-01` (local call) | `in_vi_ram:1622 ← hbc_agent_home_fb:1908` |
 | `covered_by_behavior_contract` | `HBC-CONTROLLERS-HOME-01` (local call) | `have_handles:66 ← agent_wpad_handles:266`, `keeper_needed:333 ← keeper_thread:342`, `queued:438 ← agent_remote_diag:477`, `note_value:535 ← snd_make:552`, `snd_make:552 ← snd_init:593`, `fx_rumble:849 ← pulse:932` |
 | `covered_by_behavior_contract` | `HBC-CONTROLLERS-HOME-01` (reviewed entry) | `mp_want:91`, `agent_wpad_handles:266`, `apply_remote:311`, `keeper_thread:342`, `keeper_start:370`, `agent_remote_diag:477`, `snd_init:593`, `wav_load:620` |
 | `covered_by_behavior_contract` | `HBC-CONTROLLERS-HOME-01` (reviewed entry) | `wav_play:866`, `pulse:932`, `hbc_agent_calibration:1031`, `disconnect:1355` |
@@ -931,7 +933,7 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | `covered_by_behavior_contract` | `HBC-HOME-OVERLAY-01` (local call) | `ntp_join:819 ← agent_overlay_stop:1876`, `fx_sound:856 ← act:1374`, `wav_join:888 ← agent_overlay_stop:1876`, `find_start:915 ← act:1374`, `set_all:1348 ← act:1374` |
 | `covered_by_behavior_contract` | `HBC-HOME-OVERLAY-01` (reviewed entry) | `agent_overlay_state:235`, `agent_overlay_cost_json:255`, `hbc_agent_toast:1119`, `act:1374`, `agent_overlay_stop:1876`, `hbc_agent_home:1902` |
 | `directly_mapped` | `HBC-API-HBCK-MAP-01`, `HBC-API-HBCK-MERGE-01`, `HBC-API-HBCK-PACE-01` (ledger anchor) | `read_input:1541` |
-| `directly_mapped` | `HBC-API-HOME-OVERLAY-CHROME-01`, `HBC-API-OVERLAY-CLOSE-01`, `HBC-API-OVERLAY-COMPLETE-01`, `HBC-API-OVERLAY-IS-OPEN-01`, `HBC-API-OVERLAY-OPEN-01`, `HBC-API-OVERLAY-REQUEST-01` (ledger anchor) | `hbc_agent_home_fb:1908` |
+| `directly_mapped` | `HBC-API-HOME-OVERLAY-CHROME-01`, `HBC-API-OVERLAY-CLOSE-01`, `HBC-API-OVERLAY-COMPLETE-01`, `HBC-API-OVERLAY-IS-OPEN-01`, `HBC-API-OVERLAY-OPEN-01`, `HBC-API-OVERLAY-REQUEST-01`, `HBC-UI-HOME-DIM-01` (ledger anchor) | `hbc_agent_home_fb:1908` |
 | `directly_mapped` | `HBC-API-HOME-OVERLAY-SCREENSHOT-01` (ledger anchor) | `screenshot:1041` |
 | `directly_mapped` | `HBC-HOME-DEV-REMOTE-01` (ledger anchor) | `reset_remotes:449` |
 | `directly_mapped` | `HBC-HOME-DEV-SNTP-01` (ledger anchor) | `ntp_start:804` |
