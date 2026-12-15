@@ -771,11 +771,30 @@ fn device_availability_api() -> i32 {
         }
     }
     let mut runtime = AppRuntime::default();
+    let mut saved = UserSettings {
+        device: 0,
+        selected_app: Some("PreviouslySelected".into()),
+        ..UserSettings::default()
+    };
+    runtime.load_settings(saved.clone());
+    runtime.set_preferred_device(0);
+    if runtime.settings().current() != &saved || runtime.settings().is_dirty() {
+        ogc_system::report(format_args!("FAIL unchanged preference erased saved selection\n"));
+        return -4;
+    }
     runtime.set_preferred_device(1);
-    if runtime.settings().current().device != 1 || !runtime.settings().is_dirty() {
+    saved.device = 1;
+    if runtime.settings().current() != &saved || !runtime.settings().is_dirty() {
         ogc_system::report(format_args!("FAIL preferred device settings sync\n"));
         return -2;
     }
+    runtime.set_preferred_device(-1);
+    if runtime.controller().preferred_device() != -1 || runtime.settings().current() != &saved {
+        ogc_system::report(format_args!("FAIL automatic preference overwrote settings\n"));
+        return -5;
+    }
+    ogc_system::report(format_args!("PASS device preference preserves saved selection\n"));
+    runtime.set_preferred_device(1);
     runtime.set_active_device(Some(4));
     runtime.update(&crate::platform::input::InputFrame {
         pressed: alloc::vec![crate::app::Input::OpenOptions],
