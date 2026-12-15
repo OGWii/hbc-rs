@@ -64,6 +64,16 @@ class PreferredDeviceTests(unittest.TestCase):
         stale = output.replace(b"1 0 1 0 0\n", b"1 0 1 1 1\n", 1)
         self.assertFalse(probe.compare(output, stale, "a" * 64, probe.UPDATES)["success"])
 
+    def test_preference_comparison_catches_lost_selection_and_false_dirty_state(self):
+        pairs = probe.SCENARIOS[probe.SELECTION]
+        self.assertEqual(pairs, probe.PAIRS)
+        output = "".join(f"{old} {new} {old} 1 0\n" for old, new in pairs).encode()
+        for mutation in (b"1 1 1 0 0\n", b"1 1 1 1 1\n"):
+            candidate = output.replace(b"1 1 1 1 0\n", mutation, 1)
+            result = probe.compare(output, candidate, "a" * 64, probe.SELECTION)
+            self.assertFalse(result["success"])
+            self.assertEqual(len(result["differences"]), 1)
+
     def test_never_overwrite_a_retained_run(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(ValueError, "new output directory"):
