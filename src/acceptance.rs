@@ -4,6 +4,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::{vec, vec::Vec};
 
+mod browser_catalog;
 mod fixtures;
 mod remote_input_fixture;
 mod loader_poll;
@@ -3247,6 +3248,14 @@ fn fat_storage_api() -> i32 {
         return -23;
     }
 
+    if let Err(reason) = browser_catalog::fat_adapter(&mut storage) {
+        ogc_system::report(format_args!("FAIL FAT catalog adapter: {reason}\n"));
+        return -24;
+    }
+    ogc_system::report(format_args!(
+        "PASS FAT catalog adapter directory lifecycle, bounded reads and app scan\n"
+    ));
+
     let expected = b"fat-payload";
     let mut buffer = [0u8; 32];
     if storage.read_file_into("acceptance/payload.bin", &mut buffer) != Ok(Some(expected.len()))
@@ -3854,6 +3863,9 @@ fn catalog() -> i32 {
         ogc_system::report(format_args!("FAIL catalog filter or sort\n"));
         return -1;
     }
+    ogc_system::report(format_args!(
+        "PASS catalog visible ordering by name, date, custom and filter\n"
+    ));
     ogc_system::report(format_args!("PASS catalog scan and sort\n"));
     0
 }
@@ -5048,6 +5060,14 @@ fn input_platform_api() -> i32 {
 }
 
 fn remote_input_api() -> i32 {
+    if let Err(reason) = crate::platform::input::verify_sideways_orientation() {
+        ogc_system::report(format_args!("FAIL remote input Sideways orientation: {reason}\n"));
+        return -5;
+    }
+    ogc_system::report(format_args!(
+        "PASS remote input Sideways pose vote and logical press, hold and release\n"
+    ));
+
     use crate::{
         app::Input,
         platform::input::{PointerPosition, remote_frame},
@@ -5351,6 +5371,17 @@ fn app_controller() -> i32 {
             metadata: None,
         })
         .collect();
+    if let Err(reason) = browser_catalog::navigation(&catalog) {
+        ogc_system::report(format_args!("FAIL browser API and edge paging: {reason}\n"));
+        return -13;
+    }
+    ogc_system::report(format_args!(
+        "PASS browser API list and grid indices, layout, exact page slices and endpoints\n"
+    ));
+    ogc_system::report(format_args!(
+        "PASS browser API Reborn edge vectors with opt-in ragged page transitions\n"
+    ));
+
     let mut controller = AppController::new();
     let navigation = controller.page_navigation(&catalog);
     if controller.visible_apps(&catalog).len() != 7

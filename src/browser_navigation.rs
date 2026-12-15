@@ -85,31 +85,41 @@ pub(crate) fn edge_step(
     }
 }
 
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) fn verify_reborn_edges() -> Result<(), &'static str> {
+    for line in include_str!("../tests/fixtures/reborn-browser-edges.tsv").lines() {
+        let mut fields = line.split('#').next().unwrap_or("").split_whitespace();
+        if fields.clone().next().is_none() {
+            continue;
+        }
+        let [
+            Some(selected),
+            Some(count),
+            Some(columns),
+            Some(rows),
+            Some(direction),
+            Some(expected),
+        ] = core::array::from_fn(|_| fields.next().and_then(|field| field.parse::<usize>().ok()))
+        else {
+            return Err("invalid Reborn edge fixture fields");
+        };
+        if fields.next().is_some()
+            || !matches!(direction, 2 | 8)
+            || edge_step(selected, count, columns, rows, direction == 2) != expected
+        {
+            return Err("incorrect Reborn edge fixture result");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn edge_paging_matches_shared_reborn_vectors() {
-        for line in include_str!("../tests/fixtures/reborn-browser-edges.tsv").lines() {
-            let line = line.split('#').next().unwrap().trim();
-            if line.is_empty() {
-                continue;
-            }
-            let values = line
-                .split_whitespace()
-                .map(|field| field.parse::<usize>().unwrap())
-                .collect::<alloc::vec::Vec<_>>();
-            let [selected, count, columns, rows, direction, expected] = values[..] else {
-                panic!("invalid fixture row: {line}");
-            };
-            assert!(matches!(direction, 2 | 8), "invalid fixture direction");
-            assert_eq!(
-                edge_step(selected, count, columns, rows, direction == 2),
-                expected,
-                "{line}"
-            );
-        }
+        assert_eq!(verify_reborn_edges(), Ok(()));
     }
 
     #[test]

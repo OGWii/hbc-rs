@@ -78,6 +78,9 @@ use ogc_controller::ControllerManager;
 #[path = "input_sideways.rs"]
 mod sideways;
 
+#[cfg(all(target_arch = "powerpc", feature = "emulator-acceptance"))]
+pub(crate) use sideways::verify_sideways_orientation;
+
 #[cfg(any(test, target_arch = "powerpc"))]
 #[path = "input_usb_discovery.rs"]
 mod usb_discovery;

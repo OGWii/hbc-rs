@@ -124,11 +124,76 @@ fn rotate(buttons: u32) -> u32 {
     result
 }
 
+/// Exercise the production mapper with supplied pose and button samples.
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) fn verify_sideways_orientation() -> Result<(), &'static str> {
+    const UP: u32 = 0x0800;
+    const LEFT: u32 = 0x0100;
+    let tilted = Scan::Sample {
+        pointing: false,
+        g: Some([-1.0, 0.0, 0.0]),
+    };
+    let pointing = Scan::Sample {
+        pointing: true,
+        g: Some([-1.0, 0.0, 0.0]),
+    };
+    let mut orientation = Orientation::NEW;
+    for _ in 0..9 {
+        orientation.apply(tilted, true, &mut RawWpadTransitions::default());
+    }
+    if orientation.sideways {
+        return Err("rotation before ten idle tilt samples");
+    }
+    orientation.apply(tilted, true, &mut RawWpadTransitions::default());
+    let mut disabled = RawWpadTransitions {
+        down: UP,
+        held: UP,
+        ..Default::default()
+    };
+    let mut enabled = disabled;
+    orientation.apply(tilted, false, &mut disabled);
+    orientation.apply(tilted, true, &mut enabled);
+    if (disabled.down, disabled.held) != (UP, UP) || (enabled.down, enabled.held) != (LEFT, LEFT) {
+        return Err("setting gate or tilt press");
+    }
+    for _ in 0..35 {
+        let mut held = RawWpadTransitions {
+            held: UP,
+            ..Default::default()
+        };
+        orientation.apply(pointing, true, &mut held);
+        if held.held != LEFT {
+            return Err("pose remapped a held direction");
+        }
+    }
+    let mut release = RawWpadTransitions {
+        up: UP,
+        ..Default::default()
+    };
+    orientation.apply(pointing, true, &mut release);
+    for _ in 0..29 {
+        orientation.apply(pointing, true, &mut RawWpadTransitions::default());
+    }
+    if release.up != LEFT || !orientation.sideways {
+        return Err("release mapping or early return to upright");
+    }
+    orientation.apply(pointing, true, &mut RawWpadTransitions::default());
+    if orientation.sideways {
+        return Err("pointing did not restore upright after 30 idle samples");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::Input;
     use crate::platform::input::{Extension, RawWpadTransitions, inputs, map_input_masks};
+
+    #[test]
+    fn acceptance_samples_match_the_reborn_sideways_state_machine() {
+        assert_eq!(verify_sideways_orientation(), Ok(()));
+    }
 
     const TILTED: Scan = Scan::Sample {
         pointing: false,

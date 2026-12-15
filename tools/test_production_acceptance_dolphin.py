@@ -108,6 +108,17 @@ GRAPHICS_MARKERS = {
 }
 CONSOLE_MARKERS = {
     **GRAPHICS_MARKERS,
+    'fat-storage-api': (
+        'PASS FAT catalog adapter directory lifecycle, bounded reads and app scan',
+    ),
+    'catalog': ('PASS catalog visible ordering by name, date, custom and filter',),
+    'app-controller': (
+        'PASS browser API list and grid indices, layout, exact page slices and endpoints',
+        'PASS browser API Reborn edge vectors with opt-in ragged page transitions',
+    ),
+    'remote-input-api': (
+        'PASS remote input Sideways pose vote and logical press, hold and release',
+    ),
     'device-availability-api': ('PASS device preference preserves saved selection',),
     'metadata-settings': ('PASS metadata-settings direct Reborn fields',),
     'settings-state': (
