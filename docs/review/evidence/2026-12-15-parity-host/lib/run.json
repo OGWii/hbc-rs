@@ -1,0 +1,281 @@
+{
+  "artifact_sha256": "31206a61d62599fac39581cf91eac2e2f9b0915f100104295c8d7d68c09b8d0a",
+  "build_id": "cargo-test:lib:31206a61d62599fa",
+  "checks": {
+    "app::tests::dragging_detail_memo_scrolls_by_pointer_delta_and_stops_on_release": {
+      "HBC-API-APP-POINTER-FRAME-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "home_overlay_app::tests::hbc_input_keeps_first_mapped_press_and_suppresses_held_home": {
+      "HBC-API-APP-OVERLAY-INPUT-FRAME-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "metadata::tests::parses_app_metadata_entities_dates_arguments_and_flags": {
+      "HBC-API-DATE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "metadata::tests::settings_numbers_match_reborn_atoi_prefix_rules": {
+      "HBC-API-SETTINGS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "metadata::tests::settings_rejects_overlong_legacy_identity_instead_of_saving_its_prefix": {
+      "HBC-API-SETTINGS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "metadata::tests::theme_fonts_merge_per_target_and_colors_use_atoi": {
+      "HBC-API-THEME-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "metadata::tests::update_date_matches_reborn_unsigned_scan_rules": {
+      "HBC-API-UPDATE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "png::tests::decodes_adam7_single_pixel_and_rejects_truncated_or_bad_crc_data": {
+      "HBC-API-PNG-DECODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "reborn_keys::tests::closed_overlay_discards_keys_until_one_home": {
+      "HBC-API-HBCK-HOME-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "reborn_keys::tests::hbck_header_checks_length_without_changing_other_bytes": {
+      "HBC-API-HBCK-LENGTH-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "reborn_keys::tests::overlay_keys_are_spaced_by_twelve_frames": {
+      "HBC-API-HBCK-PACE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "reborn_keys::tests::queue_filters_preserves_order_and_limits_capacity": {
+      "HBC-API-HBCK-NEW-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-HBCK-PUSH-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "reborn_keys::tests::queue_preserves_order_when_writes_wrap_around_the_buffer": {
+      "HBC-API-HBCK-POP-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "render::tests::browser_avatar_uses_reborn_anchor_and_turns_toward_the_list": {
+      "HBC-UI-AVATAR-LAYOUT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::blocked_settings_persistence_does_not_overwrite_unreadable_data": {
+      "HBC-API-EXT-RUNTIME-SETTINGS-PERSISTENCE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-SAVE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::catalog_refresh_reconciles_selection_before_settings_sync": {
+      "HBC-API-RUNTIME-CATALOG-REPLACE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-NEW-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-GET-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::exit_preserves_unreadable_settings_without_blocking_launch": {
+      "HBC-API-RUNTIME-SETTINGS-EXIT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::exit_returns_write_failure_and_retries_dirty_settings": {
+      "HBC-API-RUNTIME-SETTINGS-EXIT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::settings_load_and_frame_updates_keep_sort_and_selection_persistent": {
+      "HBC-API-RUNTIME-SETTINGS-LOAD-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::load_errors_do_not_write_defaults_and_initial_save_errors_fail": {
+      "HBC-API-SETTINGS-INIT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::missing_settings_are_created_and_reload_from_the_encoded_bytes": {
+      "HBC-API-SETTINGS-INIT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::save_if_dirty_skips_clean_values_and_marks_only_successful_saves": {
+      "HBC-API-SETTINGS-STATE-SAVE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::save_keeps_enabled_reborn_settings_without_changing_legacy_defaults": {
+      "HBC-SETTINGS-REBORN-FIELDS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::settings_codec_rejects_invalid_utf8_and_oversized_xml": {
+      "HBC-API-SETTINGS-DECODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::settings_defaults_match_hbc_and_dirty_state_is_coalesced": {
+      "HBC-API-SETTINGS-STATE-CURRENT-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-STATE-DIRTY-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-STATE-MARK-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-STATE-MUT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::settings_keeps_full_app_identity_without_writing_a_legacy_alias": {
+      "HBC-API-SETTINGS-DECODE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-ENCODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::settings_xml_round_trips_and_escapes_selected_app": {
+      "HBC-API-SETTINGS-DECODE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-ENCODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::bounded_zlib_decode_requires_exact_advertised_output_size": {
+      "HBC-API-WIILOAD-BODY-DECODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::client_deadline_is_absolute_and_handles_timebase_wrap": {
+      "HBC-API-WIILOAD-DEADLINE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::decodes_big_endian_header_and_accepts_minimum_version": {
+      "HBC-API-WIILOAD-BODY-LEN-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-WIILOAD-COMPRESSED-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-WIILOAD-HEADER-DECODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::install_progress_percentage_is_bounded_and_handles_empty_totals": {
+      "HBC-API-WIILOAD-PROGRESS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::ios_accept_would_block_code_is_recognized_separately_from_net_init_eagain": {
+      "HBC-API-WIILOAD-EAGAIN-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::maps_receiver_status_and_gecko_readiness_to_indicators": {
+      "HBC-API-WIILOAD-INDICATOR-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::network_indicator_blinks_every_twenty_frames_while_starting": {
+      "HBC-API-WIILOAD-INDICATOR-TIMING-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::peer_filter_accepts_only_the_local_ipv4_slash_16": {
+      "HBC-API-WIILOAD-SUBNET-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::rejects_bad_magic_length_version_and_wire_bounds": {
+      "HBC-API-WIILOAD-HEADER-DECODE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-WIILOAD-HEADER-VALIDATE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::validates_body_length_and_splits_arguments_after_data": {
+      "HBC-API-WIILOAD-BODY-DECODE-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "da88c64ca0011919a1785f104d98a1099d02eb934f1d8896dbed0c603e5ef198",
+  "run_id": "b0daf6dd-9c2d-4f63-83e2-f4df2f4471bb",
+  "schema": "hbc-parity-v1"
+}

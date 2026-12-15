@@ -13,10 +13,19 @@ order of the remaining changes. See the
 [browser and upload test results](../DEVELOPMENT_RESULTS.md#browser-and-upload-checks-2026-12-11)
 for the limits of the host and Dolphin checks.
 
+## Parity checkpoint
+
+The HOME and settings acceptance fixtures now match current production
+contracts in host tests. Three separate PowerPC builds link. The earlier
+22/24 Dolphin result remains historical and failed overall. It does not
+verify the new binaries or installed OHBC. Do not use the macOS GUI for
+unattended replays that must preserve the operator's focus. An approved
+compatible background runner is still required.
+
 ## Reborn parity source baseline
 
 The current source reference is the local
-`/Volumes/SSD/WiiDev/C-sources/hbc-reborn` tree at commit
+`C-sources/hbc-reborn` tree at commit
 `b6d3535` (HBC 1.16.1). Earlier comparisons used `90025e8`; they do not
 establish parity with the newer release. The untracked
 `channel/channelapp/config.h.before-debug` file and stashed local changes are

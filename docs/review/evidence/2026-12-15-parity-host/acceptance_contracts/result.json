@@ -1,0 +1,51 @@
+{
+  "artifact_sha256": "3731ed31537b51308d18a8d50189ed60c2d009ddadd507a1f9e67f2e7a7ff6a1",
+  "build_id": "cargo-test:acceptance_contracts:3731ed31537b5130",
+  "cases": [
+    {
+      "case": "configured_hbc_has_a_distinct_scan_button",
+      "libtest": "test configured_hbc_has_a_distinct_scan_button ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "generic_overlay_pairs_only_when_enabled_and_restores_controller_focus_on_back",
+      "libtest": "test generic_overlay_pairs_only_when_enabled_and_restores_controller_focus_on_back ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "legacy_paths_are_read_as_text_but_not_saved_as_app_directories",
+      "libtest": "test legacy_paths_are_read_as_text_but_not_saved_as_app_directories ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "reborn_browser_options_and_escaped_selection_survive_save_and_reload",
+      "libtest": "test reborn_browser_options_and_escaped_selection_survive_save_and_reload ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings_fixture_saves_exact_bytes_and_reloads_the_selected_directory",
+      "libtest": "test settings_fixture_saves_exact_bytes_and_reloads_the_selected_directory ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-15T21:15:21.869910+00:00",
+  "platform": "host",
+  "run_id": "ed79cda5-e43c-46bb-b745-ec5fb1c77e93",
+  "sdk_digest": "ac41e50f92e3c95c23feff19e1925364cfc6604f6117c43ed242d2534d53e933",
+  "sdk_revision": "04f822a4f888770839d2d90a467c8ca15321a42c",
+  "source_digest": "7d900eb434afa5ad79bc9cb1d0dae7a947288167e26dfc6374defe683a82f7db",
+  "source_revision": "e6ad8b6b355618304c8dd4d6e423c9bed4aca247",
+  "success": true
+}

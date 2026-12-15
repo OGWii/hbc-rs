@@ -951,3 +951,46 @@ A Rust reference can link an HBC export to its implementation with
 All 454 rows and the generated parity report passed. The parity and API
 reader suites passed 23 tests. This check does not refresh the separate
 rustdoc inventory or establish runtime behavior.
+
+## Reborn parity continuation, 2026-12-15 UTC
+
+The HBC development branch is `parity-audit`. The reference is C Reborn
+`b6d3535c8d98a2ec9aad5c66926db688ca6c0595`. The matching sibling
+SDK is `04f822a4f888770839d2d90a467c8ca15321a42c`, unchanged by this work.
+
+- The host regressions corrected a stale controller label and an application
+  selection fixture that supplied a DOL path where Reborn saves a folder name.
+  The codec retains enabled Reborn settings across save and reload. This
+  does not enable automatic reload, the progress arc or sideways remotes.
+- Source commit `e6ad8b6` passed 793 Rust host tests (one Wii resource test
+  ignored). Normal, debugger-network and emulator-acceptance PowerPC
+  release ELF/DOL builds passed. They were not run or installed.
+- The reviewed installed title matched all content lengths and digests,
+  including the packaged debug boot content. Historical startup, handoff,
+  and child scanout logs do not prove a return or a second boot. The prior
+  24-case Dolphin run remains 22 pass and 2 fail, not current.
+- The retained-only OHBC receipt reported 9 passed, 20 blocked, 2 skipped,
+  and one failed settings change. It did not qualify an installed release.
+  The original failure evidence was not replaced. See the
+  [qualification guide](docs/ohbc-qualification.md).
+- The tools now block unattended GUI launches instead of taking focus and
+  check startup, input and persistence as separate requirements. This Mac
+  has no verified NoGUI runner. No Dolphin or Wii run, title installation,
+  NAND change, or security-policy change was performed in this follow-up.
+- The corrected harness and retained verifier commits `deaa973` and
+  `a8e5354` passed the host Python suite and were pushed to `parity-audit`.
+  No change was made to the remote default branch.
+- Final verification: 214 Python tests; 476 ledger contracts and eight
+  parity reports validated. The ledger retains 51 current named host
+  and regression contracts and zero current Dolphin passes. Historic
+  failures and revision differences remain in the evidence index.
+- The inventory resolves 768 default and 26 feature-gated public APIs,
+  and 537 SDK API identities. Only 10 SDK entries have current host
+  evidence. The C source inventory assigns 1,637 definitions to scoped
+  owners and identifies 105 tied only to open or blocked contracts.
+  A source disposition or SDK reference does not prove parity.
+- Host Clippy completed with repository warnings. The stricter workspace
+  formatting check remains open across the HBC and SDK checkouts.
+- Workspace-wide format checking reports existing formatting differences
+  in untouched HBC and SDK files. Scoped new settings/fixture/test files
+  and the submitted diff passed; no bulk format rewrite was performed.

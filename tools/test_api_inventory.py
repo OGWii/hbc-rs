@@ -19,6 +19,32 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(api_inventory.collect(self.document, self.ledger)[0]['status'], 'partial')
         self.assertEqual(api_inventory.collect(self.document, [])[0]['status'], 'unverified')
 
+    def test_target_build_alone_is_not_behavior_evidence(self):
+        row = self.ledger[0]
+        del row['verification']
+        row.update(ppc_compile='pass', ppc_link='pass', host='pending', dolphin='pending')
+        api = api_inventory.collect(self.document, self.ledger)[0]
+        self.assertEqual(api['status'], 'unverified')
+        self.assertEqual(api['verification'], 'target_checked')
+        row['host'] = 'pass'
+        self.assertEqual(api_inventory.collect(self.document, self.ledger)[0]['verification'], 'host_tested')
+        row.update(host='pending', wii='pass')
+        self.assertEqual(api_inventory.collect(self.document, self.ledger)[0]['verification'], 'wii_tested')
+        row.update(wii='pending', c_rust_compare='pass')
+        self.assertEqual(api_inventory.collect(self.document, self.ledger)[0]['verification'], 'compared')
+
+    def test_summary_can_validate_serialized_public_api_inventory(self):
+        apis = api_inventory.collect(self._module_doc(), [], external_docs={'ogc_home_overlay': self._ext_overlay_doc()})
+        ledger = [{'id': 'HBC-API-OVERLAY-01',
+                   'rust_ref': 'crates/services/ogc-home-overlay/src/menu.rs#OverlayControl::request'},
+                  {'id': 'HBC-API-STALE-01', 'rust_ref': 'src/theme.rs#pub fn stale'}]
+        mapped, _, errors = api_inventory.map_api_evidence(apis, ledger)
+        self.assertEqual(mapped, {'hbc_rs::home::OverlayControl::request': [ledger[0]]})
+        self.assertEqual(next(row for row in apis if row['api'].endswith('load_from_nand'))['def_source'],
+                         'src/theme_sub.rs')
+        self.assertEqual(len(errors), 1)
+        self.assertIn('HBC-API-STALE-01', errors[0])
+
     def test_forwarded_method_preserves_public_owner(self):
         candidates = {("src/menu.rs", "request"): [
             {"api": "hbc_rs::menu::OpenSignal::request"},
@@ -139,6 +165,198 @@ class InventoryTests(unittest.TestCase):
         self.ledger[0]['rust_ref'] = 'src/metadata.rs#pub fn missing'
         with self.assertRaises(ValueError):
             api_inventory.collect(self.document, self.ledger)
+
+    def _module_doc(self):
+        return {
+            'format_version': 61,
+            'root': 0,
+            'paths': {},
+            'external_crates': {'1': {'name': 'ogc_home_overlay'}},
+            'index': {
+                '0': {'id': 0, 'crate_id': 0, 'name': 'hbc_rs', 'visibility': 'public',
+                      'inner': {'module': {'items': [10, 20, 30, 40]}}},
+                '10': {'id': 10, 'crate_id': 0, 'name': 'theme', 'visibility': 'public',
+                       'inner': {'module': {'items': [11, 12]}}},
+                '11': {'id': 11, 'crate_id': 0, 'name': 'hidden_sub', 'visibility': 'default',
+                       'inner': {'module': {'items': [13]}}},
+                '12': {'id': 12, 'crate_id': 0, 'name': 'load_from_nand', 'visibility': 'public',
+                       'span': {'filename': 'src/theme.rs', 'begin': [5, 1]},
+                       'inner': {'use': {'source': 'theme::hidden_sub::load', 'name': 'load_from_nand', 'id': 13, 'is_glob': False}}},
+                '13': {'id': 13, 'crate_id': 0, 'name': 'load', 'visibility': 'public',
+                       'span': {'filename': 'src/theme_sub.rs', 'begin': [12, 1]},
+                       'inner': {'function': {'header': {'is_const': True, 'is_unsafe': True},
+                                              'generics': {'params': [{'name': 'T'}]}}}},
+                '20': {'id': 20, 'crate_id': 0, 'name': 'home', 'visibility': 'public',
+                       'inner': {'module': {'items': [21]}}},
+                '21': {'id': 21, 'crate_id': 0, 'name': '', 'visibility': 'public',
+                       'span': {'filename': 'src/home_overlay.rs', 'begin': [3, 1]},
+                       'inner': {'use': {'source': 'ogc_home_overlay::menu', 'name': '', 'id': 99, 'is_glob': True}}},
+                '30': {'id': 30, 'crate_id': 0, 'name': 'video', 'visibility': 'public',
+                       'inner': {'module': {'items': [31]}}},
+                '31': {'id': 31, 'crate_id': 0, 'name': 'wait_for_scanout', 'visibility': 'public',
+                       'span': {'filename': 'src/platform/video.rs', 'begin': [40, 1]},
+                       'inner': {'function': {}}},
+                '40': {'id': 40, 'crate_id': 0, 'name': 'video_probe', 'visibility': 'public',
+                       'inner': {'module': {'items': [41]}}},
+                '41': {'id': 41, 'crate_id': 0, 'name': 'run', 'visibility': 'public',
+                       'span': {'filename': 'src/platform/video_probe.rs', 'begin': [10, 1]},
+                       'inner': {'function': {}}},
+            },
+        }
+
+    def _ext_overlay_doc(self):
+        return {
+            'format_version': 61,
+            'root': 0,
+            'paths': {},
+            'index': {
+                '0': {'id': 0, 'crate_id': 0, 'name': 'ogc_home_overlay', 'visibility': 'public',
+                      'inner': {'module': {'items': [1]}}},
+                '1': {'id': 1, 'crate_id': 0, 'name': 'menu', 'visibility': 'public',
+                      'inner': {'module': {'items': [2, 3, 4, 5]}}},
+                '2': {'id': 2, 'crate_id': 0, 'name': 'OpenSignal', 'visibility': 'public',
+                      'inner': {'struct': {}}},
+                '3': {'id': 3, 'crate_id': 0, 'name': 'OverlayControl', 'visibility': 'public',
+                      'inner': {'struct': {}}},
+                '4': {'id': 4, 'crate_id': 0, 'visibility': 'default',
+                      'inner': {'impl': {'for': {'resolved_path': {'id': 2}}, 'items': [6]}}},
+                '5': {'id': 5, 'crate_id': 0, 'visibility': 'default',
+                      'inner': {'impl': {'for': {'resolved_path': {'id': 3}}, 'items': [7]}}},
+                '6': {'id': 6, 'crate_id': 0, 'name': 'request', 'visibility': 'public',
+                      'span': {'filename': '../libogc-rs/crates/services/ogc-home-overlay/src/menu.rs', 'begin': [18, 1]},
+                      'inner': {'function': {}}},
+                '7': {'id': 7, 'crate_id': 0, 'name': 'request', 'visibility': 'public',
+                      'span': {'filename': '../libogc-rs/crates/services/ogc-home-overlay/src/menu.rs', 'begin': [42, 1]},
+                      'inner': {'function': {}}},
+            },
+        }
+
+    def test_walk_handles_external_reexports_aliases_generics_segments_and_features(self):
+        doc = self._module_doc()
+        fdoc = self._module_doc()
+        fdoc['index']['0']['inner']['module']['items'].append(50)
+        fdoc['index']['50'] = {
+            'id': 50, 'crate_id': 0, 'name': 'diag_only', 'visibility': 'public',
+            'span': {'filename': 'src/acceptance.rs', 'begin': [9, 1]},
+            'inner': {'function': {}},
+        }
+        ledger = [
+            {'id': 'HBC-API-OPEN-SIGNAL-01', 'rust_ref': 'src/home_overlay.rs#OpenSignal::request',
+             'coverage': 'partial', 'host': 'pass'},
+            {'id': 'HBC-API-EXT-VIDEO-01', 'c_ref': 'scope:video ext; api_prefix=hbc_rs::video::'},
+        ]
+        rows = api_inventory.collect(
+            doc, ledger, external_docs={'ogc_home_overlay': self._ext_overlay_doc()}, feature_document=fdoc
+        )
+        by_api = {r['api']: r for r in rows}
+        # Local alias re-exported under new public name; private module path not leaked
+        self.assertIn('hbc_rs::theme::load_from_nand', by_api)
+        self.assertNotIn('hbc_rs::theme::hidden_sub::load', by_api)
+        self.assertIn('pub const unsafe fn load_from_nand<T>', by_api['hbc_rs::theme::load_from_nand']['signature'])
+        # External SDK re-exports preserve both colliding methods and SDK origin
+        self.assertEqual(by_api['hbc_rs::home::OpenSignal::request']['status'], 'partial')
+        self.assertEqual(by_api['hbc_rs::home::OverlayControl::request']['status'], 'unverified')
+        self.assertTrue(by_api['hbc_rs::home::OpenSignal::request']['origin'].startswith('sdk:crates/services/ogc-home-overlay/'))
+        # Segment boundary api_prefix prevents hbc_rs::video:: from tagging hbc_rs::video_probe::run
+        self.assertEqual(by_api['hbc_rs::video::wait_for_scanout']['status'], 'extension')
+        self.assertEqual(by_api['hbc_rs::video_probe::run']['status'], 'unverified')
+        # Feature-gated separation
+        self.assertEqual(by_api['hbc_rs::diag_only']['scope'], 'feature-gated')
+        self.assertEqual(by_api['hbc_rs::video::wait_for_scanout']['scope'], 'default')
+
+    def test_collect_accumulates_multiple_stale_api_errors_in_one_run(self):
+        doc = self._module_doc()
+        ledger = [
+            {'id': 'HBC-API-STALE-1', 'rust_ref': 'src/platform/video.rs#VideoSystem::wait_vsync', 'coverage': 'partial'},
+            {'id': 'HBC-API-EXT-MISSING', 'c_ref': 'scope:missing; api_prefix=hbc_rs::nope::'},
+        ]
+        with self.assertRaises(ValueError) as ctx:
+            api_inventory.collect(doc, ledger, external_docs={'ogc_home_overlay': self._ext_overlay_doc()})
+        msg = str(ctx.exception)
+        self.assertIn('HBC-API-STALE-1', msg)
+        self.assertIn('HBC-API-EXT-MISSING', msg)
+
+    def test_mir_matches_methods_aliases_trait_calls_and_callbacks_not_type_mentions(self):
+        direct = [
+            "ogc_net::Socket::<'_>::poll::<core::option::Option<u8>>",
+            "ogc_net::accept",
+            "<Local as ogc_net::Callback>::done",
+            "<ogc_net::Socket as core::ops::BitOr>::bitor",
+            "core::option::Option::<ogc_net::Socket>::unwrap",
+            "<ogc_net::Socket as LocalTrait>::read",
+        ]
+        lines = ["fn serve(_1: u8) -> () {\n"]
+        for i, value in enumerate(direct):
+            lines += [f"  // + span: src/main.rs:{8+i}:7: {8+i}:24\n",
+                      f"  // + const_: Const {{ ty: fn() {{{value}}}, val: Value({value}) }}\n"]
+        refs = list(api_inventory.sdk_mir_references(lines, {"ogc_net"}))
+        self.assertEqual(refs, [
+            ("ogc_net::Socket::poll", "serve", "src/main.rs:8"),
+            ("ogc_net::accept", "serve", "src/main.rs:9"),
+            ("ogc_net::Callback::done", "serve", "src/main.rs:10"),
+            ("ogc_net::<Socket as BitOr>::bitor", "serve", "src/main.rs:11"),
+        ])
+
+    def test_mir_requires_local_source_span(self):
+        with self.assertRaisesRegex(ValueError, "missing HBC call site"):
+            list(api_inventory.sdk_mir_references(
+                ["fn boot() {", "// + const_: Const { ty: fn(), val: Value(ogc_a::init) }"], {"ogc_a"}
+            ))
+
+    def test_sdk_facades_resolve_the_owner_and_reject_ambiguous_globs(self):
+        target = ("ogc-io-sys", "ogc_io_sys::_open", "sdk:crates/io/src/lib.rs:20")
+        public = {"ogc_io_sys::_open": target}
+        forwards = {("ogc_io", "_open"): {("open", "ogc_io_sys::_open")}}
+        self.assertEqual(api_inventory._resolve_sdk_api("ogc_io::_open", public, forwards),
+                         ("ogc_io::open", target))
+        public["other::_open"] = ("other", "other::_open", "sdk:crates/other/src/lib.rs:5")
+        with self.assertRaisesRegex(ValueError, "unresolved SDK API"):
+            api_inventory._resolve_sdk_api("ogc_io::_open", public, {
+                ("ogc_io", "*"): {("*", "ogc_io_sys"), ("*", "other")}})
+
+    def test_inventory_folds_exports_without_borrowing_stale_probe_or_compilation(self):
+        location = "sdk:crates/services/ogc-home-overlay/src/menu.rs:18"
+        owner = ("ogc-home-overlay", "ogc_home_overlay::OpenSignal::request", location)
+        calls = {owner[1]: {("default", "main", "src/main.rs:13"),
+                           ("acceptance", "acceptance::verify", "src/acceptance.rs:26")}}
+        exports = [{"api": "hbc_rs::home::OpenSignal::request", "source": "src/home.rs",
+                    "line": "8", "origin": location}]
+        ledger = [{"id": "HBC-API-REQUEST-01", "rust_ref": "src/home.rs#OpenSignal::request",
+                   "ppc_compile": "pass", "host": "pending", "dolphin": "pending",
+                   "evidence": "historical:old-result.json#test"}]
+        definitions = ({owner[1]: owner}, {(location, "request"): owner}, {})
+        stale = {(owner[0], location[:-2]+"21", "request"): {
+            "verification_evidence": "host-test:src/other.rs::test_case calls request"}}
+        rows = api_inventory._sdk_rows(calls, definitions, exports, ledger, stale, {}, {},
+                                       {"acceptance::verify": "overlay-open"})
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["status"], "referenced")
+        self.assertEqual(rows[0]["host_tests"], "none")
+        self.assertIn("SDK line differs", rows[0]["remaining_gap"])
+        self.assertEqual(rows[0]["dolphin_probes"], "hbc:src/acceptance.rs:26#overlay-open")
+        self.assertEqual(rows[0]["dolphin_evidence"], "none")
+        self.assertEqual(rows[0]["host_evidence"], "none")
+        self.assertIn("src/home.rs:8", rows[0]["hbc_exports"])
+
+    def test_hardware_case_needs_a_matching_dolphin_runner(self):
+        record = {"verification_evidence": "hardware-probe:probes/ipc.rs::open_file calls open",
+                  "probe_coverage": "ipc"}
+        runners = {"ipc": {"dolphin_runner": "ipc", "source": "probes/other.rs"}}
+        host, dolphin, hardware = api_inventory._sdk_cases(record, runners)
+        self.assertFalse(host | dolphin)
+        self.assertEqual(hardware, {"sdk:probes/ipc.rs::open_file"})
+        runners["ipc"]["source"] = "probes/ipc.rs"
+        self.assertEqual(api_inventory._sdk_cases(record, runners)[1], {"sdk:ipc#probes/ipc.rs::open_file"})
+
+    def test_sdk_module_cycle_terminates_and_preserves_aliases(self):
+        doc = self._ext_overlay_doc()
+        doc['index']['1']['inner']['module']['items'].append(20)
+        doc['index']['20'] = {
+            'id': 20, 'crate_id': 0, 'name': None, 'visibility': 'public',
+            'inner': {'use': {'source': 'crate', 'name': 'again', 'id': 0, 'is_glob': False}},
+        }
+        functions = api_inventory.public_functions(doc, sdk_root=True)
+        self.assertEqual(len(functions), 2)
 
 
 if __name__ == '__main__':

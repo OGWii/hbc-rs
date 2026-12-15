@@ -12,6 +12,16 @@ the operation. Keep extra Rust features, including the controller dashboard,
 network editor and scanner, and diagnostics. Where a feature shares a button
 or protocol with Reborn, test both behaviors.
 
+## Current qualification order
+
+| Priority | Owner and remaining gap | Acceptance |
+| --- | --- | --- |
+| P0 | Dolphin tools: qualify a nonactivating runner. Installed OHBC has incomplete startup, calibrated pointer, launch/return and persistence evidence. | Separate normal and diagnostic artifact hashes; observe both named acceptance cases and the complete two-process installed sequence with clean cleanup. |
+| P1 | Application and comparison tools: qualify equivalent C and Rust startup, browser, HOME, settings and handoff scenarios. | Independent isolated profiles, matched inputs and display mode, reviewed screenshots and side effects. Do not promote historical runs to the new build. |
+| P2 | Settings, controller and network owners: preserved C settings values do not activate the remaining progress arc, remotes option or network reload behavior. Developer protocol gaps are separate. | Named host regressions and approved emulator scenarios per behavior, without changing existing Rust controls or network safety. |
+| P3 | SDK and C inventory owners: review the unresolved calls, conditionals and behavior contracts. | Exact source anchors and named evidence for each supported behavior, without inferring a case from a crate name. |
+| P4 | Hardware and release: actual Wii and installed-channel sign-off. | Separate approval, verified recovery and the project hardware procedure after disposable qualification. |
+
 ## First priority when the Wii SD card is available
 
 - Copy the staged Priiloader 0.10.0 app and the two packages from the

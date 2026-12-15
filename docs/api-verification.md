@@ -3,10 +3,12 @@
 The [generated API inventory](generated/api-inventory.csv) lists the public
 functions and public trait methods in the default-feature `hbc-rs` library for
 the Wii target. The [summary](generated/api-status.md) reports the evidence
-state for each entry. It does not include binary-only entry points or APIs that
-appear only with optional features. The inventory generator rejects an unknown
-rustdoc JSON format and checks that every `HBC-API-*` ledger reference resolves
-to one public API.
+state for each entry. Optional-feature APIs are reported separately. The
+[SDK call inventory](generated/sdk-api-status.md) also identifies covered
+binary configurations and call sites; those are not public library exports.
+The generator rejects an unknown rustdoc JSON format and checks that every
+`HBC-API-*` ledger reference resolves to one public API. A source link or
+compiler-resolved caller does not prove that a test executed the function.
 
 Generate or check the inventory with:
 

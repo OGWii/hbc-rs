@@ -1,0 +1,173 @@
+{
+  "schema": "hbc-rs historical acceptance summary",
+  "platform": "dolphin",
+  "original_report_sha256": "befaeb80a7ea9489ef3668af87f91c02993e67ffa5b9e10439a149edfeeb25ef",
+  "original_manifest_sha256": "ccf9f22edf8d4c02b161a84ef684cd98002a4a5dbe731cc1c77565d7e57c2fe1",
+  "source_revision": "a2aea634fafffcc5a87082fa0534f6ed671dddcb",
+  "sdk_revision": "04f822a4f888770839d2d90a467c8ca15321a42c",
+  "source_digest": "b92893c9b47d0697ea9168c28b1911cfa8ff7d5455f818e4482a93ebf4baafe5",
+  "sdk_digest": "3ab7fcd69fec50219bf1d02f091990cb68f91bdd4c4f15b7b164f11162d9b6cc",
+  "source_changes_present": true,
+  "sdk_changes_present": false,
+  "build_id": "emulator-acceptance release",
+  "dol_sha256": "dde632f995f0da9ad84cd9662b49b695e4aeabd9a6a329a2a62c3d05e7744c98",
+  "dol_bytes": 3864480,
+  "cleanup": "Not separately recorded by the earlier runner. Do not infer a clean exit.",
+  "scope": "Historical cases, not current passes. No physical Wii, installed channel or release verification. Observations describe the assertion order from the old acceptance source, not a subcase trace.",
+  "success": false,
+  "cases": [
+    {
+      "case": "launch-dol",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "launch-elf",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "catalog",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "metadata-date",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "metadata-update",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "metadata-settings",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "metadata-theme",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "metadata-app",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "localization-api",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "overlay-control-api",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "home-overlay-app-api",
+      "success": false,
+      "result": 4294967290,
+      "observations": {
+        "HBC-API-APP-OVERLAY-STATE-01": "Closed default and programmatic open passed before -6. Recovery after failure was not reached.",
+        "HBC-API-APP-OVERLAY-CAPABILITIES-GET-01": "Default and configured capabilities passed before -6.",
+        "HBC-API-APP-OVERLAY-COUNT-01": "The five strip items passed before -6. The Exit count was not reached.",
+        "HBC-API-APP-OVERLAY-ENABLED-01": "Strip availability passed before -6. The remote availability check follows the label mismatch.",
+        "HBC-API-APP-OVERLAY-PAGE-01": "The default Strip page passed. WiiMote is in the failing guard. Exit was not reached.",
+        "HBC-API-APP-OVERLAY-CONFIRM-STATE-01": "The empty pending state passed. Restart confirmation was not reached.",
+        "HBC-API-APP-OVERLAY-SELECTION-01": "Initial Exit selection passed. The failing navigation guard has no independent trace. Return focus was not reached.",
+        "HBC-API-APP-OVERLAY-CAPABILITIES-01": "Setting and reading capabilities passed. Remote action dispatch was not reached.",
+        "HBC-API-APP-OVERLAY-CUSTOM-SLOTS-01": "Slot setup, the default Shot label and invalid index rejection passed before -6.",
+        "HBC-API-APP-OVERLAY-OPEN-01": "Opening and duplicate-open rejection passed before -6.",
+        "HBC-API-APP-OVERLAY-LABEL-01": "Strip and custom labels passed. The remote guard expected Find remotes; the generic SDK label is Pair Controllers.",
+        "HBC-API-APP-OVERLAY-TICK-01": "Navigation is inside the failed guard. FindRemotes dispatch and Back focus restoration were not reached.",
+        "HBC-API-APP-OVERLAY-INPUT-FRAME-01": "Right input starts the -6 guard. This result does not identify each short-circuit operand.",
+        "HBC-API-APP-OVERLAY-DRAW-LABELS-01": "The HOME and Quick Save text callbacks passed before -6.",
+        "HBC-API-APP-OVERLAY-DRAW-01": "Panel pixels and short-buffer rejection passed before -6.",
+        "HBC-API-APP-OVERLAY-RECTS-01": "The rectangle count check passed before -6.",
+        "HBC-API-APP-OVERLAY-COMPLETE-01": "The remote and restart completion checks follow the label mismatch. Neither was reached."
+      }
+    },
+    {
+      "case": "wiiload-header",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "wiiload-policy",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "wiiload-zip",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "wiiload-controller",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "settings-state",
+      "success": false,
+      "result": 4294967295,
+      "observations": {
+        "HBC-API-SETTINGS-STATE-CURRENT-01": "Not reached. The encoder comparison short-circuits the settings case before this check.",
+        "HBC-API-SETTINGS-STATE-MUT-01": "Not reached. The encoder comparison short-circuits the settings case before this check.",
+        "HBC-API-SETTINGS-STATE-DIRTY-01": "Not reached. The encoder comparison short-circuits the settings case before this check.",
+        "HBC-API-SETTINGS-STATE-MARK-01": "Not reached. The encoder comparison short-circuits the settings case before this check.",
+        "HBC-API-SETTINGS-STATE-SAVE-01": "Not reached. The encoder comparison short-circuits the settings case before this check.",
+        "HBC-API-SETTINGS-STATE-LOAD-01": "Not reached. The encoder comparison short-circuits the settings case before this check.",
+        "HBC-API-SETTINGS-ENCODE-01": "Fixture mismatch: the old expected XML used an executable path. The encoder accepts a folder name and omits the invalid path.",
+        "HBC-API-SETTINGS-DECODE-01": "Not reached. The encoder comparison short-circuits the settings case before this check.",
+        "HBC-API-SETTINGS-INIT-01": "Not reached. The encoder comparison short-circuits the settings case before this check.",
+        "HBC-API-RUNTIME-NEW-01": "Not reached. The encoder comparison short-circuits the settings case before this check.",
+        "HBC-API-RUNTIME-CATALOG-GET-01": "Not reached. The encoder comparison short-circuits the settings case before this check.",
+        "HBC-API-RUNTIME-SETTINGS-LOAD-01": "Not reached. The encoder comparison short-circuits the settings case before this check."
+      }
+    },
+    {
+      "case": "font-api",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "render-hit-test",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "app-deletion",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "input-policy",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "input-mapping",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "storage-volumes",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "device-availability-api",
+      "success": true,
+      "result": 0
+    },
+    {
+      "case": "executable-loading-api",
+      "success": true,
+      "result": 0
+    }
+  ]
+}
