@@ -21,6 +21,22 @@ def pinned(reborn: Path, name: str) -> str:
     return subprocess.check_output(["git", "-C", str(reborn), "show", path], text=True)
 
 
+def pinned_config(reborn: Path) -> str:
+    """Read channel configuration defines from the same pin as C sources."""
+    return subprocess.check_output(
+        ["git", "-C", str(reborn), "show", f"{parity.REBORN_REVISION}:channel/channelapp/config.h"],
+        text=True,
+    )
+
+
+def between(text: str, start: str, stop: str) -> str:
+    """Keep one C fragment from its unique anchor up to its next delimiter."""
+    if text.count(start) != 1:
+        raise ValueError(f"Expected one C anchor: {start}")
+    begin = text.index(start)
+    return text[begin:text.index(stop, begin)]
+
+
 def function(source: str, signature: str) -> str:
     """Extract one pinned top-level definition with its closing brace in column 1."""
     starts = [i for i, line in enumerate(source.splitlines()) if line.startswith(signature)]

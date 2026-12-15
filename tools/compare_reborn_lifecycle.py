@@ -40,48 +40,38 @@ def fixtures() -> dict[str, tuple[str, ...]]:
     }
 
 
-def between(text: str, start: str, stop: str) -> str:
-    if text.count(start) != 1:
-        raise ValueError(f"Expected one C anchor: {start}")
-    begin = text.index(start)
-    return text[begin:text.index(stop, begin)]
-
-
 def c_driver(reborn: Path) -> str:
     main = rc.pinned(reborn, "main.c")
     title = rc.pinned(reborn, "title.c")
-    config = subprocess.check_output(
-        ["git", "-C", str(reborn), "show", f"{parity.REBORN_REVISION}:channel/channelapp/config.h"],
-        text=True,
-    )
+    config = rc.pinned_config(reborn)
     # Keep the real callbacks, HOME cases, startup decision and final dispatch.
     # Only the low-memory address, logging and OS calls have host substitutes.
-    callbacks = between(main, "static void reset_cb(", "void config_language(")
-    home = between(main, "case HOME_SYSTEM_MENU:", "case HOME_NETWORK:")
-    dispatch = between(main, 'if (shutdown) {', "\n}")
-    predicate = between(main, "if (title_get_id() != MY_TITLEID", ") {")
+    callbacks = rc.between(main, "static void reset_cb(", "void config_language(")
+    home = rc.between(main, "case HOME_SYSTEM_MENU:", "case HOME_NETWORK:")
+    dispatch = rc.between(main, 'if (shutdown) {', "\n}")
+    predicate = rc.between(main, "if (title_get_id() != MY_TITLEID", ") {")
     address = "(void *) 0x80001804"
     if predicate.count(address) != 1:
         raise ValueError("Expected one caller signature read")
     return "\n".join([
         C_HEADER,
-        between(config, "#define MY_TITLEID ", "\n"),
-        between(config, "#define STUB_MAGIC ", "\n"),
-        between(title, "static u64 title_id =", "\n"),
+        rc.between(config, "#define MY_TITLEID ", "\n"),
+        rc.between(config, "#define STUB_MAGIC ", "\n"),
+        rc.between(title, "static u64 title_id =", "\n"),
         rc.function(title, "u64 title_get_id(void)"),
-        between(main, "static volatile bool should_exit;", "\n"),
-        between(main, "static volatile bool shutdown;", "\n"),
-        between(main, "static bool restart;", "\n"),
+        rc.between(main, "static volatile bool should_exit;", "\n"),
+        rc.between(main, "static volatile bool shutdown;", "\n"),
+        rc.between(main, "static bool restart;", "\n"),
         callbacks,
         "static char destination(void) { if (!main_exit_asked()) return '-';",
         dispatch, "}",
         "static char scenario(const char *s, bool deferred) {",
-        between(main, "should_exit = false;", "#ifdef GDBSTUB"),
+        rc.between(main, "should_exit = false;", "#ifdef GDBSTUB"),
         "if (deferred) switch (*s++) {", home, "case '-': break; default: abort(); }",
         C_SEQUENCE,
         "static void target(const char *s) {",
         C_TARGET, predicate.replace(address, "signature") + ') { puts("P"); return; }',
-        between(main, "*conf_title_id = title_get_id();", "DCFlushRange(conf_magic, 16);"),
+        rc.between(main, "*conf_title_id = title_get_id();", "DCFlushRange(conf_magic, 16);"),
         'printf("I:%016llx:%016llx\\n", *conf_title_id, *conf_magic);', "}",
         C_MAIN,
     ])

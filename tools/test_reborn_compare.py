@@ -63,3 +63,16 @@ class ComparisonTests(unittest.TestCase):
         for invalid in ["", "int f(void);\n", source + source, source[:-2]]:
             with self.subTest(source=invalid), self.assertRaises(ValueError):
                 rc.function(invalid, "int f(")
+
+    def test_statement_extraction_requires_one_start_and_a_following_stop(self):
+        self.assertEqual(rc.between("end begin statement; end later end", "begin", "end"),
+                         "begin statement; ")
+        for raw in ("end", "end begin", "begin end begin", "begin end begin end"):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                rc.between(raw, "begin", "end")
+
+    def test_config_is_taken_from_the_same_pin_as_source(self):
+        with patch.object(rc.subprocess, "check_output", return_value="#define VALUE 1") as read:
+            self.assertEqual(rc.pinned_config(self.output), "#define VALUE 1")
+            self.assertEqual(read.call_args.args[0][-1],
+                             f"{rc.parity.REBORN_REVISION}:channel/channelapp/config.h")
