@@ -673,12 +673,11 @@ impl Language {
         } else {
             format!("{} KB", required_bytes / 1024)
         };
-        let mut message = format!(
-            "{}\n{} {}",
-            self.text("Extract the received ZIP file?"),
-            size,
-            self.text("of free space are required.")
-        );
+        // Reborn translates the complete prompt. Some catalogs put the size
+        // inside the sentence, and Japanese does not add a space after it.
+        let mut message = self
+            .text("Extract the received ZIP file?\n%s of free space are required.")
+            .replace("%s", &size);
         if overwrite {
             message.push_str("\n\n");
             message.push_str(
@@ -775,6 +774,19 @@ mod tests {
         assert!(overwrite.contains("1.00 MB"));
         assert!(overwrite.contains("'demo'"));
         assert!(overwrite.contains("überschrieben"));
+    }
+
+    #[test]
+    fn received_zip_confirmation_uses_whole_reborn_messages() {
+        // The space required can appear anywhere in the translated sentence.
+        assert_eq!(
+            Language::French.received_zip_confirmation("demo", 1_024_000, false),
+            "Decompression du fichier ZIP reçu?\nUn espace libre de 0.98 MB est nécessaire."
+        );
+        assert_eq!(
+            Language::Japanese.received_zip_confirmation("日本語 %s", 2048, true),
+            "受信されたZIPファイルを解凍しますか。\n2 KBの空き領域が必要になります。\n\n警告: 「日本語 %s」の中のファイルはすべて上書きされます。"
+        );
     }
 
     #[test]
