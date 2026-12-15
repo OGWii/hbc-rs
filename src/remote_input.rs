@@ -154,6 +154,7 @@ pub struct RemoteState {
     held: Vec<Input>,
     screenshot_held: bool,
     pointer_confirm_held: bool,
+    pointer_confirm_blocked: bool,
 }
 impl RemoteState {
     fn merge(&mut self, now_ms: u64, frame: &mut InputFrame) {
@@ -162,11 +163,24 @@ impl RemoteState {
         }) {
             self.active = None;
         }
-        let remote = self
+        let mut remote = self
             .active
             .map_or_else(InputFrame::default, |(command, _)| {
                 crate::platform::input::remote_frame(&command)
             });
+        let native_pointer_active =
+            frame.pointer.is_some() && (frame.pointer_pressed || frame.pointer_held);
+        let remote_confirm = remote.held.contains(&Input::Confirm);
+        if !remote_confirm {
+            self.pointer_confirm_blocked = false;
+        } else if native_pointer_active && remote.pointer.is_some() {
+            // Do not hand an already-held A press from a real IR gesture
+            // to a different position when the native controller lets go.
+            self.pointer_confirm_blocked = true;
+        }
+        if self.pointer_confirm_blocked {
+            remote.held.retain(|&input| input != Input::Confirm);
+        }
         for input in &remote.held {
             if !self.held.contains(input)
                 && !frame.held.contains(input)
@@ -187,15 +201,17 @@ impl RemoteState {
             .pressed
             .retain(|input| !self.held.contains(input) || !remote.held.contains(input));
         frame.released.retain(|input| !remote.held.contains(input));
-        if let Some(pointer) = remote.pointer {
+        let remote_pointer_down = remote.pointer.is_some() && remote_confirm;
+        if !native_pointer_active
+            && !self.pointer_confirm_blocked
+            && let Some(pointer) = remote.pointer
+        {
+            // A position and its press state always come from the same source.
             frame.pointer = Some(pointer);
-            let remote_pointer_down = remote.held.contains(&Input::Confirm);
-            frame.pointer_pressed |= remote_pointer_down && !self.pointer_confirm_held;
-            frame.pointer_held |= remote_pointer_down;
-            self.pointer_confirm_held = remote_pointer_down;
-        } else {
-            self.pointer_confirm_held = false;
+            frame.pointer_pressed = remote_pointer_down && !self.pointer_confirm_held;
+            frame.pointer_held = remote_pointer_down;
         }
+        self.pointer_confirm_held = remote_pointer_down;
         frame.screenshot_requested |= remote.screenshot_requested && !self.screenshot_held;
         frame.stick_scroll_pixels = frame
             .stick_scroll_pixels
@@ -359,6 +375,95 @@ mod tests {
         assert_eq!(local.pointer, Some(PointerPosition { x: 50, y: 60 }));
         assert_eq!(mailbox.completion(), APPLIED);
     }
+    fn virtual_point(press: bool, has_position: bool) -> Command {
+        let mut bytes = packet();
+        bytes[7] = u8::from(has_position);
+        bytes[11] = if press { 8 } else { 0 };
+        if has_position {
+            bytes[14..16].copy_from_slice(&455i16.to_be_bytes());
+            bytes[16..18].copy_from_slice(&201i16.to_be_bytes());
+        }
+        Command::decode(&bytes).unwrap()
+    }
+
+    fn physical_point(pressed: bool) -> InputFrame {
+        InputFrame {
+            pressed: pressed.then_some(Input::Confirm).into_iter().collect(),
+            held: alloc::vec![Input::Confirm],
+            pointer: Some(PointerPosition { x: 20, y: 30 }),
+            pointer_pressed: pressed,
+            pointer_held: true,
+            ..InputFrame::default()
+        }
+    }
+
+    #[test]
+    fn virtual_hover_cannot_retarget_a_native_point_and_confirm() {
+        let mailbox = Mailbox::new();
+        let mut state = RemoteState::default();
+        mailbox.submit(virtual_point(false, true), 0).unwrap();
+        let mut local = physical_point(true);
+        mailbox.consume(&mut state, 0, &mut local);
+        assert_eq!(local.pointer, Some(PointerPosition { x: 20, y: 30 }));
+        assert!(local.pointer_pressed && local.pointer_held);
+        assert_eq!(local.pressed, [Input::Confirm]);
+
+        let mut held = physical_point(false);
+        mailbox.consume(&mut state, 1, &mut held);
+        assert_eq!(held.pointer, Some(PointerPosition { x: 20, y: 30 }));
+        assert!(!held.pointer_pressed && held.pointer_held);
+
+        let hovered = frame(&mailbox, &mut state, 2);
+        assert_eq!(hovered.pointer, Some(PointerPosition { x: 455, y: 201 }));
+        assert!(!hovered.pointer_pressed && !hovered.pointer_held);
+    }
+
+    #[test]
+    fn simultaneous_virtual_pointer_press_waits_for_a_real_release_and_repress() {
+        let mailbox = Mailbox::new();
+        let mut state = RemoteState::default();
+        mailbox.submit(virtual_point(true, true), 100).unwrap();
+        let mut local = physical_point(true);
+        mailbox.consume(&mut state, 100, &mut local);
+        assert_eq!(mailbox.completion(), APPLIED);
+        assert_eq!(local.pointer, Some(PointerPosition { x: 20, y: 30 }));
+        assert!(local.pointer_pressed && local.pointer_held);
+
+        for now in 101..103 {
+            let blocked = frame(&mailbox, &mut state, now);
+            assert!(blocked.pointer.is_none());
+            assert!(!blocked.pointer_pressed && !blocked.pointer_held);
+            assert!(blocked.held.is_empty());
+            assert!(blocked.pressed.is_empty());
+        }
+        // Dropping the virtual coordinates without letting go of A is not
+        // a release or a new navigation action.
+        mailbox.submit(virtual_point(true, false), 103).unwrap();
+        let blocked = frame(&mailbox, &mut state, 103);
+        assert!(blocked.pressed.is_empty() && blocked.held.is_empty());
+        mailbox.submit(virtual_point(true, true), 104).unwrap();
+        let blocked = frame(&mailbox, &mut state, 104);
+        assert!(!blocked.pointer_pressed && !blocked.pointer_held);
+
+        for (time, clear_by_expiry) in [(105, false), (240, true)] {
+            if !clear_by_expiry {
+                mailbox.submit(virtual_point(false, true), time).unwrap();
+            }
+            let cleared = frame(&mailbox, &mut state, time);
+            assert!(!cleared.pointer_pressed && !cleared.pointer_held);
+            mailbox.submit(virtual_point(true, true), time + 1).unwrap();
+            let new_press = frame(&mailbox, &mut state, time + 1);
+            assert_eq!(new_press.pointer, Some(PointerPosition { x: 455, y: 201 }));
+            assert!(new_press.pointer_pressed && new_press.pointer_held);
+            assert_eq!(new_press.pressed, [Input::Confirm]);
+            let mut local = physical_point(true);
+            mailbox.consume(&mut state, time + 2, &mut local);
+            assert_eq!(local.pointer, Some(PointerPosition { x: 20, y: 30 }));
+            assert!(local.pointer_pressed && local.pointer_held);
+            assert_eq!(local.pressed, [Input::Confirm]);
+        }
+    }
+
     #[test]
     fn controller_families_use_real_hbc_button_mappings() {
         for (kind, mask, expected) in [
@@ -424,7 +529,7 @@ mod tests {
         assert_eq!(released.stick_scroll_pixels, 0);
     }
     #[test]
-    fn pointer_press_has_its_own_edge_and_merges_local_pointer_state() {
+    fn pointer_press_has_its_own_edge_while_logical_confirm_is_held() {
         let mailbox = Mailbox::new();
         let mut state = RemoteState::default();
         let mut logical_confirm = packet();
@@ -441,8 +546,6 @@ mod tests {
             .submit(Command::decode(&pointer_confirm).unwrap(), 20)
             .unwrap();
         let mut local = InputFrame {
-            pointer_pressed: true,
-            pointer_held: true,
             pointer: Some(PointerPosition { x: 5, y: 6 }),
             ..InputFrame::default()
         };
@@ -451,6 +554,9 @@ mod tests {
         assert!(local.pointer_held);
         assert_eq!(local.pointer, Some(PointerPosition { x: 20, y: 30 }));
         assert!(local.pressed.is_empty());
+        let held = frame(&mailbox, &mut state, 21);
+        assert!(!held.pointer_pressed && held.pointer_held);
+        assert_eq!(held.pointer, local.pointer);
     }
     #[test]
     fn remote_hold_suppresses_duplicate_local_edges_until_release() {
