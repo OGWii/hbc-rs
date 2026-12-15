@@ -3,6 +3,7 @@
 use alloc::vec::Vec;
 
 use crate::{
+    font::{LineCursor, line_characters},
     platform::{
         theme::ThemeTextures,
         video::{VideoError, VideoSystem},
@@ -39,7 +40,7 @@ pub fn measure_text(theme: &ThemeTextures, run: &crate::render::TextRun) -> f32 
         Some(face) if face.horizontal_line_metrics(run.size).is_some() => {
             face.measure_width(&run.value, run.size)
         }
-        _ => run.value.chars().count() as f32 * 6.0,
+        _ => line_characters(&run.value).count() as f32 * 6.0,
     };
     width * run.scale
 }
@@ -462,25 +463,32 @@ unsafe fn draw_contents<'a>(
             video.draw_texture(texture, bounds.x, bounds.y, bounds.width, bounds.height)?;
         }
     }
-    for run in &frame.text_runs {
+    for (index, run) in frame.text_runs.iter().enumerate() {
+        let limit = frame.line_width(index);
         let requested_face = requested_font(theme, run);
         let Some(requested_face) = requested_face else {
-            unsafe { draw_fallback_text(video, frame, run, &info)? };
+            unsafe { draw_fallback_text(video, frame, run, &info, limit)? };
             continue;
         };
         let file = requested_face.borrow().file.clone();
         let mut face = requested_face.borrow_mut();
         let Some((ascent, _, _)) = face.horizontal_line_metrics(run.size) else {
-            unsafe { draw_fallback_text(video, frame, run, &info)? };
+            unsafe { draw_fallback_text(video, frame, run, &info, limit)? };
             continue;
         };
-        let mut cursor_x = if run.center_align {
-            run.x - face.measure_width(&run.value, run.size) * run.scale / 2.0
-        } else if run.right_align {
-            run.x - face.measure_width(&run.value, run.size) * run.scale
+        let (end, width) = if let Some(limit) = limit {
+            face.fit_line(&run.value, run.size, limit / run.scale)
         } else {
-            run.x
+            let width = if run.center_align || run.right_align {
+                face.measure_width(&run.value, run.size)
+            } else {
+                0.0
+            };
+            (run.value.len(), width)
         };
+        let origin = aligned_text_x(run, width * run.scale);
+        let mut cursor_x = origin;
+        let mut measured = LineCursor::default();
         let baseline = run.y
             + if run.center_cap_height {
                 face.cap_height(run.size) / 2.0
@@ -488,8 +496,12 @@ unsafe fn draw_contents<'a>(
                 ascent
             } * run.scale;
         let mut previous_character = None;
-        for character in run.value.chars() {
-            if let Some(previous) = previous_character {
+        let mut first_ink = true;
+        let mut left_bearing = 0.0;
+        for (_, character) in line_characters(&run.value).take_while(|&(byte, _)| byte <= end) {
+            if limit.is_some() {
+                cursor_x = origin + measured.place(&face, character, run.size).x * run.scale;
+            } else if let Some(previous) = previous_character {
                 cursor_x += face
                     .horizontal_kern(previous, character, run.size)
                     .unwrap_or(0.0)
@@ -499,6 +511,11 @@ unsafe fn draw_contents<'a>(
                 .rasterize(character, run.size)
                 .map_err(VideoError::Font)?;
             if glyph.width != 0 && glyph.height != 0 {
+                if limit.is_some() && first_ink && !run.center_align && !run.right_align {
+                    // Match Reborn's first visible glyph on a left-aligned line.
+                    left_bearing = glyph.xmin.max(0) as f32 * run.scale;
+                }
+                first_ink = false;
                 let mut textures = theme.font_textures.borrow_mut();
                 let cached = textures.iter().position(|item| {
                     item.file.eq_ignore_ascii_case(&file)
@@ -541,7 +558,7 @@ unsafe fn draw_contents<'a>(
                     textures.len() - 1
                 };
                 let texture = &textures[cached].texture;
-                let x = cursor_x + glyph.xmin as f32 * run.scale;
+                let x = cursor_x - left_bearing + glyph.xmin as f32 * run.scale;
                 let y = baseline - (glyph.ymin + i32::from(glyph.height)) as f32 * run.scale;
                 if let Some(bounds) = map_rect(
                     crate::render::Rect {
@@ -566,11 +583,23 @@ unsafe fn draw_contents<'a>(
                     }
                 }
             }
-            cursor_x += glyph.advance_width * run.scale;
-            previous_character = Some(character);
+            if limit.is_none() {
+                cursor_x += glyph.advance_width * run.scale;
+                previous_character = Some(character);
+            }
         }
     }
     Ok(())
+}
+
+fn aligned_text_x(run: &crate::render::TextRun, width: f32) -> f32 {
+    if run.center_align {
+        run.x - width / 2.0
+    } else if run.right_align {
+        run.x - width
+    } else {
+        run.x
+    }
 }
 
 unsafe fn draw_fallback_text(
@@ -578,21 +607,21 @@ unsafe fn draw_fallback_text(
     frame: &Frame,
     run: &crate::render::TextRun,
     info: &crate::platform::video::FramebufferInfo,
+    limit: Option<f32>,
 ) -> Result<(), VideoError> {
-    let mut x = if run.center_align {
-        run.x - run.value.chars().count() as f32 * 3.0 * run.scale
-    } else if run.right_align {
-        run.x - run.value.chars().count() as f32 * 6.0 * run.scale
-    } else {
-        run.x
-    };
+    let advance = 6.0 * run.scale;
+    let limit = limit.map_or(usize::MAX, |width| (width / advance) as usize);
+    let mut x = aligned_text_x(
+        run,
+        line_characters(&run.value).take(limit).count() as f32 * advance,
+    );
     let top = run.y
         - if run.center_cap_height {
             3.5 * run.scale
         } else {
             0.0
         };
-    for character in run.value.chars() {
+    for (_, character) in line_characters(&run.value).take(limit) {
         for (row, bits) in crate::render::glyph_rows(character).into_iter().enumerate() {
             let mut column = 0;
             while column < 5 {
@@ -627,7 +656,7 @@ unsafe fn draw_fallback_text(
                 }
             }
         }
-        x += 6.0 * run.scale;
+        x += advance;
     }
     Ok(())
 }

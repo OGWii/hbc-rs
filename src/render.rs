@@ -107,6 +107,8 @@ pub struct Frame {
     /// Decorative bubbles from the animated HBC background.
     pub bubbles: Vec<BackgroundBubble>,
     pub text_runs: Vec<TextRun>,
+    // Only measured labels have entries. Keep them in text-run order.
+    line_widths: Vec<(usize, f32)>,
     logical_width: u16,
     text_scale: f32,
     text_color: Option<Color>,
@@ -935,9 +937,13 @@ impl Frame {
         )
             -> Result<crate::text_layout::MemoLayout, crate::font::FontError>,
     ) -> Result<Option<(usize, u16)>, crate::font::FontError> {
+        if !self.text_runs.iter().any(|run| run.memo.is_some()) {
+            return Ok(None);
+        }
         let mut resolved = Vec::new();
+        let mut widths = Vec::with_capacity(self.line_widths.len());
         let mut bounds = None;
-        for run in &self.text_runs {
+        for (index, run) in self.text_runs.iter().enumerate() {
             if let Some(spec) = run.memo {
                 let memo = layout(run, spec)?;
                 bounds = Some((memo.max_scroll, memo.line_height as u16));
@@ -954,10 +960,14 @@ impl Frame {
                     resolved.push(line_run);
                 }
             } else {
+                if let Some(width) = self.line_width(index) {
+                    widths.push((resolved.len(), width));
+                }
                 resolved.push(run.clone());
             }
         }
         self.text_runs = resolved;
+        self.line_widths = widths;
         Ok(bounds)
     }
 
@@ -1480,6 +1490,41 @@ impl Frame {
                 }
             }
             cursor_x += 6.0 * scale;
+        }
+    }
+
+    pub(crate) fn line_width(&self, index: usize) -> Option<f32> {
+        let position = self
+            .line_widths
+            .binary_search_by_key(&index, |&(index, _)| index)
+            .ok()?;
+        Some(self.line_widths[position].1)
+    }
+
+    fn bounded_text(&mut self, x: f32, y: f32, value: &str, color: Color, width: f32) {
+        if !width.is_finite() || width <= 0.0 || value.is_empty() {
+            return;
+        }
+        let index = self.text_runs.len();
+        // Prevent a very large metadata field from allocating its full size on
+        // every frame. The renderer still fits normal labels by glyph geometry.
+        let mut end = value.len().min(4096);
+        while !value.is_char_boundary(end) {
+            end -= 1;
+        }
+        let max_chars = if self.text_file.is_none() {
+            let scale = if self.text_scale == 0.0 {
+                1.0
+            } else {
+                self.text_scale
+            };
+            (width / (6.0 * scale)) as usize
+        } else {
+            usize::MAX
+        };
+        self.text(x, y, &value[..end], 1.0, color, max_chars);
+        if self.text_runs.len() > index {
+            self.line_widths.push((index, width));
         }
     }
 
@@ -2026,11 +2071,9 @@ pub fn browser_frame_with_mii_resources<'a>(
                     continue;
                 }
                 let (text_x, name_y, description_y, text_width) =
-                    (x + 156.0, y + 8.0, y + 36.0, cell_w - 168.0);
+                    (x + 156.0, y + 8.0, y + 36.0, cell_w - 156.0 - 16.0);
                 frame.set_text_style(theme_text_style(theme, "appname", text_color));
-                let max_chars =
-                    ((text_width - badge_width).max(6.0) / (6.0 * frame.text_scale)) as usize;
-                frame.text(text_x, name_y, name, 1.0, text_color, max_chars);
+                frame.bounded_text(text_x, name_y, name, text_color, text_width - badge_width);
                 let description = app
                     .metadata
                     .as_ref()
@@ -2038,15 +2081,7 @@ pub fn browser_frame_with_mii_resources<'a>(
                     .unwrap_or_else(|| tr("<no description>"));
                 if !description.is_empty() {
                     frame.set_text_style(theme_text_style(theme, "appdesc", text_color));
-                    let desc_chars = (text_width.max(6.0) / (6.0 * frame.text_scale)) as usize;
-                    frame.text(
-                        text_x,
-                        description_y,
-                        description,
-                        1.0,
-                        text_color,
-                        desc_chars,
-                    );
+                    frame.bounded_text(text_x, description_y, description, text_color, text_width);
                 }
             }
             if controller.screen == Screen::Browser && controller.can_choose_mii() {
@@ -4014,6 +4049,63 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn browser_passes_complete_caption_to_measured_layout() {
+        let mut entry = app("NoIconOld");
+        entry.metadata = Some(crate::metadata::AppMetadata {
+            name: Some(String::from("No Icon Old")),
+            short_description: Some(String::from("App without icon.png")),
+            ..Default::default()
+        });
+        let catalog = [entry];
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let frame = browser_frame_with_viewport(&AppController::new(), &catalog, None, width);
+            let index = frame
+                .text_runs
+                .iter()
+                .position(|run| run.value == "App without icon.png")
+                .unwrap_or_else(|| {
+                    panic!("the 20-character caption fits the production font at {width}")
+                });
+            assert_eq!(frame.line_width(index), Some(260.0));
+        }
+    }
+
+    #[test]
+    fn measured_label_widths_follow_memo_expansion_and_bound_large_inputs() {
+        let mut frame = Frame::default();
+        frame.set_text_style(theme_text_style(None, "label", Color::rgb(0, 0, 0)));
+        frame.text_wrapped_scrolled(
+            (0.0, 0.0),
+            "first last",
+            1.0,
+            Color::rgb(0, 0, 0),
+            (4, 3, 0),
+            MemoAlign::Left,
+        );
+        // The safety ceiling lands within a multibyte scalar. It must not
+        // split the character or get confused with the much narrower line.
+        let text = "a".repeat(4095) + "é" + &"b".repeat(4096);
+        frame.bounded_text(8.0, 64.0, &text, Color::rgb(0, 0, 0), 260.0);
+        assert_eq!(frame.line_width(0), None);
+        assert_eq!(frame.line_width(1), Some(260.0));
+        assert_eq!(frame.text_runs[1].value, "a".repeat(4095));
+        frame
+            .resolve_memos(|_, _| {
+                Ok(crate::text_layout::MemoLayout {
+                    lines: vec![String::from("first"), String::from("last")],
+                    max_scroll: 0,
+                    line_height: 10.0,
+                })
+            })
+            .unwrap();
+        assert_eq!(frame.text_runs.len(), 3);
+        assert_eq!(frame.line_width(0), None);
+        assert_eq!(frame.line_width(1), None);
+        assert_eq!(frame.line_width(2), Some(260.0));
+        assert_eq!(frame.text_runs[2].value, "a".repeat(4095));
     }
 
     #[test]

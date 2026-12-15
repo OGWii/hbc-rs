@@ -35,6 +35,60 @@ pub struct ThemeFontFace {
     cache: Vec<CachedGlyph>,
 }
 
+#[derive(Default)]
+pub(crate) struct LineCursor {
+    x: f32,
+    advance: f32,
+    previous: Option<char>,
+}
+
+pub(crate) struct GlyphPlacement {
+    pub(crate) x: f32,
+    right: f32,
+}
+
+impl LineCursor {
+    pub(crate) fn place(
+        &mut self,
+        face: &ThemeFontFace,
+        character: char,
+        pixel_size: u16,
+    ) -> GlyphPlacement {
+        if let Some(previous) = self.previous {
+            let kern = face
+                .horizontal_kern(previous, character, pixel_size)
+                .unwrap_or(0.0);
+            self.x += libm::floorf(self.advance + kern + 0.5);
+        }
+        let glyph = face.font.metrics(character, f32::from(pixel_size));
+        // Reborn rounds the FreeType 26.6 advance before placing the next glyph.
+        let advance_26_6 = libm::floorf(glyph.advance_width * 64.0 + 0.5);
+        self.advance = libm::floorf((advance_26_6 + 32.0) / 64.0);
+        self.previous = Some(character);
+        GlyphPlacement {
+            x: self.x,
+            right: self.x + self.advance.max(glyph.xmin as f32 + glyph.width as f32),
+        }
+    }
+
+    fn width(&self) -> f32 {
+        self.x + self.advance
+    }
+}
+
+/// Keep byte boundaries and apply Reborn's single-line treatment of CR and LF.
+pub(crate) fn line_characters(value: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    value.char_indices().filter_map(move |(start, character)| {
+        let end = start + character.len_utf8();
+        match character {
+            '\r' => None,
+            '\n' if end == value.len() => None,
+            '\n' => Some((end, ' ')),
+            character => Some((end, character)),
+        }
+    })
+}
+
 impl ThemeFontFace {
     pub fn parse(file: String, bytes: Vec<u8>) -> Result<Self, FontError> {
         let font =
@@ -90,34 +144,25 @@ impl ThemeFontFace {
     }
 
     pub fn measure_width(&self, value: &str, pixel_size: u16) -> f32 {
-        let mut width = 0.0;
-        let mut pending_advance = 0.0;
-        let mut previous = None;
-        let mut characters = value.chars().peekable();
-        while let Some(mut character) = characters.next() {
-            if character == '\n' {
-                if characters.peek().is_some() {
-                    character = ' ';
-                } else {
-                    continue;
-                }
-            }
-            if character == '\r' {
-                continue;
-            }
-            if let Some(left) = previous {
-                pending_advance += self
-                    .horizontal_kern(left, character, pixel_size)
-                    .unwrap_or(0.0);
-                width += libm::floorf(pending_advance + 0.5);
-            }
-            let glyph = self.font.metrics(character, f32::from(pixel_size));
-            // FreeType scales advances to 26.6 units before pixel alignment.
-            let advance_26_6 = libm::floorf(glyph.advance_width * 64.0 + 0.5);
-            pending_advance = libm::floorf((advance_26_6 + 32.0) / 64.0);
-            previous = Some(character);
+        let mut cursor = LineCursor::default();
+        for (_, character) in line_characters(value) {
+            cursor.place(self, character, pixel_size);
         }
-        width + libm::floorf(pending_advance + 0.5)
+        cursor.width()
+    }
+
+    /// Return the byte end and advance of the prefix whose glyphs fit the line.
+    /// Do not submit a partial glyph to the graphic system.
+    pub(crate) fn fit_line(&self, value: &str, pixel_size: u16, width: f32) -> (usize, f32) {
+        let mut cursor = LineCursor::default();
+        let mut fitted = (0, 0.0);
+        for (end, character) in line_characters(value) {
+            if cursor.place(self, character, pixel_size).right > width {
+                break;
+            }
+            fitted = (end, cursor.width());
+        }
+        fitted
     }
 
     pub fn layout_memo(
@@ -281,6 +326,37 @@ mod tests {
         let mut face = ThemeFontFace::parse("droid.ttf".into(), DROID_REGULAR.to_vec()).unwrap();
         assert_eq!(face.rasterize('A', 0).err(), Some(FontError::InvalidSize));
         assert_eq!(face.rasterize('A', 129).err(), Some(FontError::InvalidSize));
+    }
+
+    #[test]
+    fn single_line_fits_reborn_metrics_without_cutting_utf8_glyphs() {
+        let bold = ThemeFontFace::parse(
+            "droidbold.ttf".into(),
+            include_bytes!("../assets/droidbold.ttf").to_vec(),
+        )
+        .unwrap();
+        // The full advances are from the pinned Reborn C font_get_string_width
+        // using the identical Droid Bold face. C admits a last glyph whose pen
+        // starts inside the row. Rust also requires the whole glyph to fit.
+        for (text, limit, prefix, advance) in [
+            ("App without icon.png", 260.0, "App without icon.png", 167.0),
+            ("¡Súper aplicación!", 260.0, "¡Súper aplicación!", 137.0),
+            ("<sin descripción>", 260.0, "<sin descripción>", 135.0),
+            ("A\rV\nCafé", 260.0, "A\rV\nCafé", 58.0),
+            ("Café au lait", 28.0, "Caf", 25.0),
+            ("Café au lait", 39.0, "Café ", 38.0),
+            ("WWW", 18.0, "W", 15.0),
+            ("iii", 18.0, "iii", 15.0),
+            ("AVAV", 0.0, "", 0.0),
+        ] {
+            let (end, width) = bold.fit_line(text, 16, limit);
+            assert_eq!((&text[..end], width), (prefix, advance), "{limit}px");
+        }
+        let mut cursor = LineCursor::default();
+        let origins: Vec<_> = line_characters("i\ri\ni\n")
+            .map(|(_, character)| (character, cursor.place(&bold, character, 16).x))
+            .collect();
+        assert_eq!(origins, [('i', 0.0), ('i', 5.0), (' ', 10.0), ('i', 14.0)]);
     }
 
     #[test]
