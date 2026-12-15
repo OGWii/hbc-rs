@@ -180,3 +180,48 @@ fn empty_hit_targets_cannot_shadow_visible_actions() {
     assert_eq!(frame.hit_test(10.0, 48.0), None);
     assert_eq!(frame.hit_test(38.0, 20.0), None);
 }
+
+#[test]
+fn reborn_hit_grid() {
+    use hbc_rs::{
+        app::PointerTarget,
+        render::{Frame, Rect},
+    };
+    let mut frame = Frame::default();
+    for (index, line) in include_str!("fixtures/reborn-hit-rects.tsv")
+        .lines()
+        .enumerate()
+    {
+        let values: Vec<i16> = line
+            .split_ascii_whitespace()
+            .map(|part| part.parse().unwrap())
+            .collect();
+        let &[memo, x, y, width, height, memo_top] = values.as_slice() else {
+            panic!("expected six fixture columns");
+        };
+        frame.hit_target(
+            PointerTarget::App(index),
+            Rect {
+                x: f32::from(x),
+                y: f32::from(if memo == 1 { memo_top } else { y }),
+                width: f32::from(width),
+                height: f32::from(height),
+            },
+        );
+    }
+    assert_eq!(frame.hit_test(5.0, 22.0), Some(PointerTarget::App(2)));
+    assert_eq!(frame.hit_test(10.0, 23.0), Some(PointerTarget::App(2)));
+    assert_eq!(frame.hit_test(20.0, 10.0), Some(PointerTarget::App(1)));
+    assert_eq!(frame.hit_test(40.0, 40.0), Some(PointerTarget::App(0)));
+    assert_eq!(frame.hit_test(-2.0, -3.0), Some(PointerTarget::App(5)));
+    for y in -4..49 {
+        for x in -3..45 {
+            let index = match frame.hit_test(x as f32, y as f32) {
+                Some(PointerTarget::App(index)) => index as i16,
+                None => -1,
+                _ => unreachable!(),
+            };
+            println!("HIT {x} {y} {index}");
+        }
+    }
+}
