@@ -47,6 +47,14 @@ def compare_frames(c, rust, width, height, output, stem):
     for raw in (c, rust):
         summarize_yuyv_luma(raw, width, height)
     left, right = (yuyv_rgb(raw, width, height) for raw in (c, rust))
+    return compare_rgb_frames(left, right, width, height, output, stem)
+
+
+def compare_rgb_frames(left, right, width, height, output, stem):
+    """Compare equally sized, packed RGB captures. Do not rescale, mask or convert them."""
+    if (type(width) is not int or type(height) is not int or width <= 0 or height <= 0
+            or len(left) != width * height * 3 or len(right) != len(left)):
+        raise ValueError('Expected two complete RGB frames with the same dimensions')
     stride = width * 3
     pair = b''.join(left[i:i + stride] + right[i:i + stride] for i in range(0, len(left), stride))
     delta = bytes(abs(a - b) for a, b in zip(left, right, strict=True))

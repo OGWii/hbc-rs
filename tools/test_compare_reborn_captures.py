@@ -44,6 +44,28 @@ class FrameComparisonTests(unittest.TestCase):
             self.assertEqual(pair[19:22], b'\xff\xff\xff')
             self.assertEqual(pair[38:56], pair[56:74])
 
+    def test_native_rgb_comparison_preserves_exact_odd_width_rows_without_yuv(self):
+        left = bytes((5, 11, 17, 21, 31, 41, 23, 27, 89))
+        right = bytes((5, 11, 17, 21, 21, 41, 23, 27, 89))
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            report = compare.compare_rgb_frames(left, right, 3, 1, output, 'native')
+            self.assertEqual(report['changed_pixels'], 1)
+            self.assertEqual(report['changed_bounds_xywh'], [1, 0, 1, 1])
+            self.assertEqual(report['max_channel_delta'], 10)
+            self.assertAlmostEqual(report['normalized_mean_absolute_error'], 10 / (255 * 9))
+            self.assertEqual(png_rows(output / 'native-pair.png'), b'\0' + left + right)
+            self.assertEqual(png_rows(output / 'native-difference.png'), bytes(5) + b'\x0a' + bytes(4))
+
+    def test_native_rgb_rejects_padding_truncation_and_invalid_dimensions_before_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for left, right, width, height in (
+                    (bytes(7), bytes(6), 2, 1), (bytes(6), bytes(5), 2, 1),
+                    (b'', b'', 0, 0), (bytes(6), bytes(6), -2, -1), (bytes(6), bytes(6), 2, True)):
+                with self.subTest(width=width, height=height), self.assertRaises(ValueError):
+                    compare.compare_rgb_frames(left, right, width, height, Path(tmp), 'invalid')
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_color_only_change_counts_both_pixels_with_shared_chroma(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = frame()
