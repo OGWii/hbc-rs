@@ -3553,6 +3553,7 @@ fn run_home_overlay(
     };
 
     input::stop_pointer_rumble();
+    let mut home_input = input::HomeInput::default();
     // The browser will not request icons while HOME owns the display. Let an
     // outstanding optional read stop cooperatively before Shot needs the SD.
     startup.cancel_icon_load();
@@ -3688,7 +3689,8 @@ fn run_home_overlay(
             }
             // The browser stays paused. The Wiiload worker independently
             // services the connection and queues payloads for the browser.
-            let (mut frame, snapshot) = input::scan_with_snapshot()
+            let (mut frame, snapshot) = home_input
+                .scan()
                 .map_err(|error| format!("HOME controller scan failed: {error:?}."))?;
             if closing.is_none() {
                 wiiload::merge_remote_input(remote, &mut frame);
@@ -3848,7 +3850,7 @@ fn run_home_overlay(
                             f32::from(point.y),
                         )
                     })
-                } else if frame.pressed.contains(&Input::Confirm) && frame.pointer.is_none() {
+                } else if frame.pressed.contains(&Input::Confirm) {
                     Some(remote_details_focus)
                 } else {
                     None

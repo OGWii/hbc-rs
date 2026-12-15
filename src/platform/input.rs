@@ -481,6 +481,15 @@ pub fn logical_pointer_position(ir_x: f32, ir_y: f32) -> Option<PointerPosition>
 }
 
 #[cfg(any(target_arch = "powerpc", test))]
+fn valid_ir_position(valid: bool, x: f32, y: f32) -> Option<PointerPosition> {
+    if valid {
+        logical_pointer_position(x, y)
+    } else {
+        None
+    }
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
 fn pointer_confirm_pressed(owner_present: bool, pressed: Buttons) -> bool {
     owner_present && pressed.0 & Buttons::CONFIRM != 0
 }
@@ -500,6 +509,40 @@ struct RawWpadTransitions {
     down: u32,
     held: u32,
     up: u32,
+}
+
+/// One open HOME visit. A button press by a pointing Remote can move ownership
+/// here without also changing the browser's pointer owner.
+#[cfg(any(target_arch = "powerpc", test))]
+#[derive(Default)]
+pub struct HomeInput {
+    owner: Option<usize>,
+    last_remote: Option<usize>,
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+impl HomeInput {
+    fn choose_pointer(
+        &mut self,
+        valid: &[bool; 4],
+        wpad: &[RawWpadTransitions; 4],
+    ) -> Option<usize> {
+        // Reborn scans in channel order. The last pressing Remote can claim
+        // the pointer when it starts pointing. A quiet channel cannot claim it.
+        if let Some(channel) = wpad.iter().rposition(|sample| sample.down != 0) {
+            self.last_remote = Some(channel);
+        }
+        self.owner = self.last_remote.filter(|&channel| valid[channel]).or_else(|| {
+            select_pointer_owner(valid, self.owner.map_or(-1, |channel| channel as i32))
+        });
+        self.owner
+    }
+
+    /// Scan the existing input manager once, with HOME's own pointer policy.
+    #[cfg(target_arch = "powerpc")]
+    pub fn scan(&mut self) -> Result<(InputFrame, ControllerSnapshot), InputScanError> {
+        scan_context(Some(self))
+    }
 }
 
 #[cfg(any(target_arch = "powerpc", test))]
@@ -706,11 +749,33 @@ fn map_input_masks(
         if pointer_owner.is_some_and(|owner| owner != channel) {
             continue;
         }
-        map_wpad_buttons(transitions.extension, transitions.up, &mut mapped.up);
-        map_wpad_buttons(transitions.extension, transitions.down, &mut mapped.down);
-        map_wpad_buttons(transitions.extension, transitions.held, &mut mapped.held);
+        map_wpad_transitions(transitions, &mut mapped);
     }
     mapped
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+fn map_wpad_transitions(sample: RawWpadTransitions, mapped: &mut MappedInput) {
+    map_wpad_buttons(sample.extension, sample.up, &mut mapped.up);
+    map_wpad_buttons(sample.extension, sample.down, &mut mapped.down);
+    map_wpad_buttons(sample.extension, sample.held, &mut mapped.held);
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+fn merge_home_nonowners(
+    wpad: [RawWpadTransitions; 4],
+    pointer_owner: Option<usize>,
+    mapped: &mut MappedInput,
+) {
+    let Some(owner) = pointer_owner else {
+        // Without a pointer, the native map already includes every Remote.
+        return;
+    };
+    for (channel, sample) in wpad.into_iter().enumerate() {
+        if channel != owner {
+            map_wpad_transitions(sample, mapped);
+        }
+    }
 }
 
 fn map_normalized_directions(mask: u32, out: &mut Buttons) {
@@ -1196,6 +1261,13 @@ pub fn scan() -> Result<InputFrame, InputScanError> {
 
 #[cfg(target_arch = "powerpc")]
 pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputScanError> {
+    scan_context(None)
+}
+
+#[cfg(target_arch = "powerpc")]
+fn scan_context(
+    home: Option<&mut HomeInput>,
+) -> Result<(InputFrame, ControllerSnapshot), InputScanError> {
     use wpad_sys as wpad;
 
     diagnostic_scan_mark("WPAD SCAN START");
@@ -1244,7 +1316,7 @@ pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputSca
     // controller manager records the source error, as C HBC does.
     diagnostic_scan_mark("WPAD ERROR DONE");
 
-    let mut ir_valid = [false; 4];
+    let mut pointer_samples = [None; 4];
     for (channel, sample) in raw.wpad_data.iter().enumerate() {
         diagnostic_scan_mark(match channel {
             0 => "WPAD PROBE 0 START",
@@ -1255,17 +1327,37 @@ pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputSca
         if let Some(sample) =
             sample.filter(|sample| sample.err == wpad::WPAD_ERR_NONE && sample.data_present != 0)
         {
-            ir_valid[channel] = sample.ir.valid != 0;
+            pointer_samples[channel] = valid_ir_position(sample.ir.valid != 0, sample.ir.x, sample.ir.y);
         }
     }
-    let owner = select_pointer_owner(&ir_valid, POINTER_OWNER.load(Ordering::Acquire));
-    POINTER_OWNER.store(
-        owner.map_or(-1, |channel| channel as i32),
-        Ordering::Release,
-    );
-
-    let mut pointer = None;
-    let mut pointer_pressed = false;
+    let valid = pointer_samples.map(|point| point.is_some());
+    let sideways_enabled = SIDEWAYS_REMOTES.load(Ordering::Relaxed);
+    // SAFETY: The same main thread owns initialization and both scan loops.
+    let orientations = unsafe { &mut *core::ptr::addr_of_mut!(REMOTE_ORIENTATIONS) };
+    let mut wpad_transitions = [RawWpadTransitions::default(); 4];
+    for (channel, transitions) in wpad_transitions.iter_mut().enumerate() {
+        transitions.extension = extension_from_raw_type(raw.wpad_extension_type[channel]);
+        transitions.down = raw.wpad_buttons_down[channel];
+        transitions.held = raw.wpad_buttons_held[channel];
+        transitions.up = raw.wpad_buttons_up[channel];
+        orientations[channel].apply(
+            sideways::Scan::from_wpad(channel, raw.wpad_data[channel].as_ref()),
+            sideways_enabled,
+            transitions,
+        );
+    }
+    let home_open = home.is_some();
+    let owner = if let Some(home) = home {
+        home.choose_pointer(&valid, &wpad_transitions)
+    } else {
+        let owner = select_pointer_owner(&valid, POINTER_OWNER.load(Ordering::Acquire));
+        POINTER_OWNER.store(
+            owner.map_or(-1, |channel| channel as i32),
+            Ordering::Release,
+        );
+        owner
+    };
+    let pointer = owner.and_then(|channel| pointer_samples[channel]);
     let pad_valid = core::array::from_fn(|channel| {
         raw.pad_status[channel].err == ogc_input::PAD_ERR_NONE as i8
     });
@@ -1282,21 +1374,6 @@ pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputSca
             stick_scroll += extension_stick_y(state);
         }
     }
-    let sideways_enabled = SIDEWAYS_REMOTES.load(Ordering::Relaxed);
-    // SAFETY: The same main thread owns initialization and both scan loops.
-    let orientations = unsafe { &mut *core::ptr::addr_of_mut!(REMOTE_ORIENTATIONS) };
-    let mut wpad_transitions = [RawWpadTransitions::default(); 4];
-    for (channel, transitions) in wpad_transitions.iter_mut().enumerate() {
-        transitions.extension = extension_from_raw_type(raw.wpad_extension_type[channel]);
-        transitions.down = raw.wpad_buttons_down[channel];
-        transitions.held = raw.wpad_buttons_held[channel];
-        transitions.up = raw.wpad_buttons_up[channel];
-        orientations[channel].apply(
-            sideways::Scan::from_wpad(channel, raw.wpad_data[channel].as_ref()),
-            sideways_enabled,
-            transitions,
-        );
-    }
     let mut mapped = map_input_masks(
         raw.pad_buttons_down,
         raw.pad_buttons_held,
@@ -1305,9 +1382,13 @@ pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputSca
         owner,
         pad_valid,
     );
-    // Only the PAD and WPAD input path can click an active Wii Remote pointer.
-    // A Joy-Con or other HID confirms the focused item, not the IR position.
-    let (pointer_down, pointer_held_buttons) = (mapped.down, mapped.held);
+    // Only native PAD or the pointer's own Wii Remote can click it. HOME
+    // also accepts menu keys from other Remotes, but not a pointer click.
+    let pointer_pressed = pointer_confirm_pressed(pointer.is_some(), mapped.down);
+    let pointer_held = pointer_confirm_held(pointer.is_some(), mapped.held);
+    if home_open {
+        merge_home_nonowners(wpad_transitions, owner, &mut mapped);
+    }
     // SAFETY: HBC scans on one main thread and owns this mapper for its life.
     let (additional_scroll, stick_navigation) =
         map_additional_controllers(&raw.snapshot, &mut mapped, unsafe {
@@ -1315,15 +1396,6 @@ pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputSca
         })?;
     stick_scroll += additional_scroll;
     let stick_scroll = scroll_pixels(stick_scroll);
-    if let Some(owner) = owner
-        && let Some(state) = raw.wpad_data[owner]
-            .as_ref()
-            .filter(|state| state.err == wpad::WPAD_ERR_NONE && state.data_present != 0)
-    {
-        pointer = logical_pointer_position(state.ir.x, state.ir.y);
-        pointer_pressed = pointer_confirm_pressed(true, pointer_down);
-    }
-    let pointer_held = pointer_confirm_held(owner.is_some(), pointer_held_buttons);
     // Keyboard confirmation goes through local key navigation, never a
     // synthetic click from whatever Wii Remote happens to own the pointer.
     let keyboard =
@@ -2028,6 +2100,70 @@ mod tests {
         assert_eq!(owner.down.0 & Buttons::BACK, 0);
         assert!(owner.up.0 & Buttons::CONFIRM != 0);
         assert_eq!(owner.up.0 & Buttons::BROWSE_MODE, 0);
+    }
+
+    #[test]
+    fn home_pointer_follows_last_pressing_pointing_remote_but_browser_keeps_its_owner() {
+        let mut home = HomeInput::default();
+        let mut valid = [true, true, false, false];
+        let mut remotes = [RawWpadTransitions::default(); 4];
+        assert_eq!(home.choose_pointer(&valid, &remotes), Some(0));
+        remotes[1].down = 0x0800;
+        assert_eq!(home.choose_pointer(&valid, &remotes), Some(1));
+        assert_eq!(select_pointer_owner(&valid, 0), Some(0)); // Browser stays with Remote 0.
+        remotes[1].down = 0;
+        remotes[2].down = 0x0200;
+        assert_eq!(home.choose_pointer(&valid, &remotes), Some(1));
+        valid[2] = true; // The last pressing remote becomes able to point.
+        remotes[2].down = 0;
+        assert_eq!(home.choose_pointer(&valid, &remotes), Some(2));
+        valid[2] = false;
+        assert_eq!(home.choose_pointer(&valid, &remotes), Some(0));
+        assert_eq!(home.choose_pointer(&[false; 4], &remotes), None);
+        assert_eq!(HomeInput::default().choose_pointer(&valid, &remotes), Some(0));
+    }
+
+    #[test]
+    fn home_mixes_nonpointer_actions_without_synthesizing_pointer_clicks() {
+        let remotes = [
+            RawWpadTransitions { down: 0x0100, held: 0x0100, ..Default::default() },
+            RawWpadTransitions { down: 0x0008, held: 0x0008, ..Default::default() },
+            RawWpadTransitions { up: 0x0400, ..Default::default() },
+            RawWpadTransitions::default(),
+        ];
+        let mut local = map_input_masks([0, 0, 0x0200, 0], [0; 4], [0; 4], remotes, Some(0), [true; 4]);
+        assert_eq!(inputs(local.down), [Input::Left, Input::Back]);
+        let pointer_down = local.down;
+        let pointer_held = local.held;
+        merge_home_nonowners(remotes, Some(0), &mut local);
+        assert_eq!(inputs(local.down), [Input::Left, Input::Confirm, Input::Back]);
+        assert_eq!(inputs(local.held), [Input::Left, Input::Confirm]);
+        assert_eq!(inputs(local.up), [Input::Down]);
+        assert!(!pointer_confirm_pressed(true, pointer_down));
+        assert!(!pointer_confirm_held(true, pointer_held));
+        merge_home_nonowners(remotes, None, &mut local); // All are already mapped without a pointer.
+        assert_eq!(inputs(local.down), [Input::Left, Input::Confirm, Input::Back]);
+    }
+
+    #[test]
+    fn nonfinite_ir_cannot_own_a_pointer_or_consume_other_remotes() {
+        let samples = [
+            valid_ir_position(true, f32::INFINITY, 64.0),
+            valid_ir_position(true, 916.0, 544.0),
+            valid_ir_position(false, 384.0, 304.0),
+            valid_ir_position(true, 52.0, 64.0),
+        ];
+        assert_eq!(samples, [
+            None,
+            Some(PointerPosition { x: 852, y: 480 }),
+            None,
+            Some(PointerPosition { x: -12, y: 0 }),
+        ]);
+        let valid = samples.map(|sample| sample.is_some());
+        let mut home = HomeInput::default();
+        let remotes = [RawWpadTransitions::default(); 4];
+        assert_eq!(select_pointer_owner(&valid, 0), Some(1));
+        assert_eq!(home.choose_pointer(&valid, &remotes), Some(1));
     }
 
     #[test]

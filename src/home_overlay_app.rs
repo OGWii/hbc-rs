@@ -22,9 +22,25 @@ pub fn menu_keys(pressed: &[crate::app::Input]) -> impl Iterator<Item = Key> + C
 
 /// Map HBC input edges to the backend-independent SDK frame.
 pub fn overlay_input(frame: &crate::platform::input::InputFrame) -> OverlayInput {
+    use crate::app::Input;
+
+    // Reborn treats HOME, Back and Confirm before navigation. Do not use
+    // the order that independent input sources happened to be scanned.
+    let key = [
+        Input::Home,
+        Input::Back,
+        Input::Confirm,
+        Input::Up,
+        Input::Down,
+        Input::Left,
+        Input::Right,
+    ]
+    .into_iter()
+    .find(|input| frame.pressed.contains(input))
+    .and_then(key_from_input);
     OverlayInput::from_edges(
-        frame.pressed.iter().copied().map(key_from_input),
-        frame.held.contains(&crate::app::Input::Home),
+        (!frame.pressed.is_empty()).then_some(key),
+        frame.held.contains(&Input::Home),
         frame.pointer.map(|point| PointerPosition { x: point.x, y: point.y }),
     )
 }
@@ -33,6 +49,29 @@ pub fn overlay_input(frame: &crate::platform::input::InputFrame) -> OverlayInput
 mod tests {
     use super::*;
     use crate::{app::Input, platform::input::InputFrame};
+
+    #[test]
+    fn simultaneous_home_and_back_take_priority_over_a_direction_or_confirm() {
+        let mut menu = AppHomeOverlay::default();
+        menu.configure_hbc(false);
+        menu.open_programmatically().unwrap();
+        menu.tick(None, false).unwrap(); // Release the key that opened the overlay.
+        let frame = InputFrame {
+            pressed: alloc::vec![Input::Up, Input::Confirm, Input::Back, Input::Home],
+            ..InputFrame::default()
+        };
+        assert_eq!(menu.tick_input_frame(&overlay_input(&frame)), Ok(FrameAction::None));
+        assert!(!menu.is_open());
+
+        menu.open_programmatically().unwrap();
+        menu.tick(None, false).unwrap();
+        let frame = InputFrame {
+            pressed: alloc::vec![Input::Down, Input::Confirm, Input::Back],
+            ..InputFrame::default()
+        };
+        assert_eq!(menu.tick_input_frame(&overlay_input(&frame)), Ok(FrameAction::None));
+        assert!(!menu.is_open());
+    }
 
     #[test]
     fn hbc_input_keeps_first_mapped_press_and_suppresses_held_home() {
