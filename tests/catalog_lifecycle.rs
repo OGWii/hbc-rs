@@ -190,6 +190,36 @@ fn late_probe_revokes_armed_confirmation_on_missing_media() {
 }
 
 #[test]
+fn reborn_lowercase_saved_folder_restores_the_real_entry_without_a_write() {
+    use hbc_rs::settings::decode_settings_xml;
+
+    let xml = b"<?xml version=\"1.0\"?><hbc><device>0</device><app_sel>wiixplorer</app_sel></hbc>";
+    let mut catalog: Vec<_> = (0..7).map(|i| app(&format!("App{i}"))).collect();
+    catalog.insert(1, app("WiiXplorer"));
+    let mut rt = AppRuntime::new(catalog);
+    rt.set_active_device(Some(0));
+    rt.load_settings(decode_settings_xml(xml).unwrap());
+    assert!(rt.update(&InputFrame::default()).is_empty());
+    let ui = rt.controller();
+    assert_eq!(ui.selected_app.as_deref(), Some("WiiXplorer"));
+    assert_eq!((ui.selected_index(), ui.page_start()), (7, 5));
+    assert_eq!(ui.visible_page(rt.catalog())[2].directory, "WiiXplorer");
+    assert_eq!(
+        rt.settings().current().selected_app.as_deref(),
+        Some("wiixplorer")
+    );
+    assert!(!rt.settings().is_dirty());
+    assert_eq!(
+        rt.save_settings_if_dirty::<()>(|_| panic!("must not rewrite for case alone")),
+        Ok(false)
+    );
+    assert!(press(&mut rt, Input::Confirm).is_empty());
+    assert_eq!(rt.controller().screen, Screen::AppDetails);
+    assert_eq!(press(&mut rt, Input::Confirm), [Action::LaunchSelected]);
+    assert_eq!(rt.controller().selected_app.as_deref(), Some("WiiXplorer"));
+}
+
+#[test]
 fn refresh_preserves_folder_case_but_not_a_previous_decision() {
     let mut ui = armed().controller().clone();
     ui.reconcile_catalog(&[app("AAA"), app("AlPhA")]);

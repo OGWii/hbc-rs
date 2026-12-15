@@ -570,7 +570,13 @@ impl AppRuntime {
             self.defer_selection();
         }
         if let Some(saved) = self.deferred_selection.take() {
-            if complete || self.catalog.entries().iter().any(|app| app.directory == saved.directory) {
+            if complete
+                || self
+                    .controller
+                    .ordered_apps(self.catalog.view())
+                    .find_folder(&saved.directory)
+                    .is_some()
+            {
                 self.controller.selected_app = Some(saved.directory);
             } else {
                 self.deferred_selection = Some(saved);
@@ -868,10 +874,19 @@ impl AppRuntime {
 
     fn sync_selected_app(&mut self) {
         let current = self.settings.current_mut();
-        let selection = self.deferred_selection.as_ref()
+        let selection = self
+            .deferred_selection
+            .as_ref()
             .map(|saved| &saved.directory)
             .or(self.controller.selected_app.as_ref());
-        if current.selected_app.as_ref() != selection {
+        // A saved lowercase Reborn name can refer to a mixed-case folder.
+        // Do not rewrite the settings just to change that spelling.
+        let same_folder = match (current.selected_app.as_ref(), selection) {
+            (Some(saved), Some(selected)) => saved.eq_ignore_ascii_case(selected),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_folder {
             current.selected_app = selection.cloned();
         }
     }
@@ -2340,6 +2355,27 @@ mod tests {
         runtime.replace_after_delete(vec![]);
         runtime.update(&idle);
         assert_eq!(runtime.settings().current().selected_app, None);
+    }
+
+    #[test]
+    fn partial_catalog_can_restore_a_lowercase_reborn_selection() {
+        let mut runtime = AppRuntime::default();
+        runtime.load_startup_settings(UserSettings {
+            selected_app: Some("myapp".into()),
+            ..Default::default()
+        });
+        runtime.apply_catalog_scan(CatalogScan {
+            entries: vec![app("First"), app("MyApp")],
+            complete: false,
+        });
+        assert_eq!(runtime.controller().selected_app.as_deref(), Some("MyApp"));
+        assert!(runtime.update(&InputFrame::default()).is_empty());
+        assert!(!runtime.settings().is_dirty());
+        assert_eq!(
+            runtime.settings().current().selected_app.as_deref(),
+            Some("myapp")
+        );
+        assert!(runtime.deferred_selection.is_none());
     }
 
     #[test]
