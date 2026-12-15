@@ -56,10 +56,8 @@ def verify_installed_hbc_stub(actual, code, title):
     return actual[HBC_STUB_CONFIG_OFFSET:].hex()
 
 
-def installed_title(profile, title):
-    """Validate a title already present in a disposable NAND copy. No install."""
-    import hashlib
-    import struct
+def installed_metadata(profile, title):
+    """Read TMD structure only. This does not establish signature trust."""
     if len(title) != 16 or any(c not in '0123456789abcdef' for c in title):
         raise ValueError('Use a 16-digit lowercase hexadecimal title ID')
     content = profile / 'Wii/title' / title[:8] / title[8:] / 'content'
@@ -67,23 +65,45 @@ def installed_title(profile, title):
     payload = {0x10000: 0x240, 0x10001: 0x140, 0x10002: 0x80}.get(int.from_bytes(tmd[:4], 'big'))
     if payload is None or len(tmd) < payload + 0xa4 or tmd[payload + 0x4c:payload + 0x54].hex() != title:
         raise ValueError('Invalid installed-title TMD')
-    count, boot = struct.unpack_from('>HH', tmd, payload + 0x9e)
+    version, count, boot = unpack_from('>HHH', tmd, payload + 0x9c)
     if not count or len(tmd) != payload + 0xa4 + count * 36:
         raise ValueError('Invalid installed-title content table')
-    if not (profile / 'Wii/ticket' / title[:8] / (title[8:] + '.tik')).is_file():
+    records = [unpack_from('>IHHQ20s', tmd, payload + 0xa4 + index * 36) for index in range(count)]
+    if len({record[0] for record in records}) != count or len({record[1] for record in records}) != count:
+        raise ValueError('Invalid installed-title duplicate content ID or index')
+    if not any(record[1] == boot for record in records):
+        raise ValueError('Installed-title boot content is absent')
+    return {'ios_title': tmd[payload + 0x44:payload + 0x4c].hex(), 'version': version,
+            'content_count': count, 'boot': boot}, records
+
+
+def installed_title(profile, title, *, verify_all=False):
+    """Check the boot content, or all local contents for an OHBC qualification."""
+    import hashlib
+    metadata, records = installed_metadata(profile, title)
+    ticket = profile / 'Wii/ticket' / title[:8] / (title[8:] + '.tik')
+    if not ticket.is_file() or not ticket.stat().st_size:
         raise ValueError('Installed title has no ticket')
-    for index in range(count):
-        offset = payload + 0xa4 + index * 36
-        cid, number, kind, size = struct.unpack_from('>IHHQ', tmd, offset)
-        if number != boot:
+    content = profile / 'Wii/title' / title[:8] / title[8:] / 'content'
+    result = {'title': title}
+    for cid, number, kind, size, digest in records:
+        if number != metadata['boot'] and not verify_all:
             continue
-        dol = (content / f'{cid:08x}.app').read_bytes()
-        if len(dol) != size or hashlib.sha1(dol).digest() != tmd[offset + 16:offset + 36]:
-            raise ValueError('Installed boot content does not match the TMD')
-        entry, first = dol_entry_offset(dol)
-        return {'title': title, 'entry': entry, 'entry_bytes': dol[first:first + 32].hex(),
-                'boot_sha256': hashlib.sha256(dol).hexdigest()}
-    raise ValueError('Installed-title boot content is absent')
+        if verify_all and kind != 1:
+            raise ValueError(f'Expected local OHBC content {cid:08x}, got type {kind:#x}')
+        path = content / f'{cid:08x}.app'
+        if path.is_symlink() or path.stat().st_size != size:
+            raise ValueError(f'Installed content {cid:08x} has the wrong type or size')
+        data = path.read_bytes()
+        if len(data) != size or hashlib.sha1(data).digest() != digest:
+            raise ValueError(f'Installed content {cid:08x} does not match the TMD')
+        if number == metadata['boot']:
+            entry, first = dol_entry_offset(data)
+            result.update(entry=entry, entry_bytes=data[first:first + 32].hex(),
+                          boot_sha256=hashlib.sha256(data).hexdigest())
+    if verify_all:
+        result.update(metadata)
+    return result
 
 
 def copy_private_tree(source, destination):
