@@ -6,6 +6,7 @@ use alloc::{vec, vec::Vec};
 
 mod fixtures;
 mod loader_poll;
+mod remote_input_fixture;
 mod retained_diagnostics;
 
 use fixtures::expected_settings;
@@ -4726,16 +4727,24 @@ fn remote_input_api() -> i32 {
     wiimote.buttons = 0;
     wiimote.pointer = None;
     wiimote.scroll = 0;
-    wiimote.sticks = [0, 16_384, 8193, 0];
     wiimote.kind = 8;
-    let right_joycon = remote_frame(&wiimote);
-    if right_joycon.held != [Input::Right]
-        || right_joycon.stick_navigation != [Input::Right]
-        || right_joycon.stick_scroll_pixels != 0
-        || right_joycon.pointer.is_some()
-    {
-        ogc_system::report(format_args!("FAIL remote input Right Joy-Con mapping\n"));
-        return -2;
+    for (sticks, direction, scroll) in remote_input_fixture::RIGHT_JOYCON_STICKS {
+        wiimote.sticks = sticks;
+        let right_joycon = remote_frame(&wiimote);
+        if right_joycon.held != [direction]
+            || right_joycon.stick_navigation != [direction]
+            || right_joycon.stick_scroll_pixels != scroll
+            || right_joycon.pointer.is_some()
+            || right_joycon.screenshot_requested
+        {
+            ogc_system::report(format_args!(
+                "FAIL remote input Right Joy-Con mapping sticks={sticks:?} expected={direction:?} held={:?} navigation={:?} scroll={}\n",
+                right_joycon.held,
+                right_joycon.stick_navigation,
+                right_joycon.stick_scroll_pixels,
+            ));
+            return -2;
+        }
     }
 
     ogc_system::report(format_args!(
