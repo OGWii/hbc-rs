@@ -136,6 +136,61 @@ class InstalledFlowTests(unittest.TestCase):
                 debug.memory.side_effect = [code, argv]
                 flow.verify_loaded_entry(debug, payload, 0, 0x80004000)
 
+    def test_return_dispatch_must_be_unique_and_in_the_sdk_exit_symbol(self):
+        code = b'\0' * 16 + flow.RETURN_BRANCH + b'\0' * 12
+        self.assertEqual(flow.return_dispatch_address(code, 0x80001000), 0x8000101c)
+        for invalid in (b'', b'\0' * 32, flow.RETURN_BRANCH * 2, b'\0' + flow.RETURN_BRANCH):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'return branch'):
+                flow.return_dispatch_address(invalid, 0x80001000)
+
+    def test_dispatch_observation_records_real_ctr_and_pinned_stub_without_a_write(self):
+        debug = Mock()
+        debug.stopped_at.return_value = 'T0540:80006ebc;01:817fffb0;'
+        debug.command.return_value = '80001800'
+        debug.memory.return_value = flow.RETURN_BRANCH
+        with patch.object(flow, 'read_hbc_stub', return_value=b'candidate'), \
+                patch.object(flow, 'verify_installed_hbc_stub', return_value='stub identity'):
+            result = flow.observe_dispatch(debug, 0x80006ebc, b'expected', 5)
+        self.assertEqual(result['ctr'], '80001800')
+        self.assertEqual(result['stub_config'], 'stub identity')
+        debug.command.assert_called_once_with('p44', require_reply=True)
+        debug.write.assert_not_called()
+        debug.breakpoint.assert_called_with(0x80006ebc, False)
+
+    def test_wrong_ctr_does_not_prove_a_stub_dispatch(self):
+        debug = Mock()
+        debug.command.return_value = '80001810'
+        debug.memory.return_value = flow.RETURN_BRANCH
+        with self.assertRaisesRegex(RuntimeError, 'branch target'):
+            flow.observe_dispatch(debug, 0x80006ebc, b'', 5)
+
+    def test_watch_disconnect_records_a_natural_exit_without_forcing_return(self):
+        debug = Mock()
+        process = Mock()
+        process.wait.return_value = 0
+        debug.stopped_at.side_effect = RuntimeError('Emulator debugger closed')
+        record = {}
+        with self.assertRaisesRegex(RuntimeError, 'stub entry'):
+            flow.watch_return_breakpoint(debug, process, record, 'stub entry', 0x80001800, 10)
+        self.assertEqual(record['early_stop']['exit_code'], 0)
+        self.assertEqual(record['early_stop']['next_breakpoint'], '80001800')
+        process.wait.assert_called_once_with(timeout=5)
+        process.terminate.assert_not_called()
+        debug.write.assert_not_called()
+
+    def test_return_observation_rejects_signal_or_unrelated_process_failure(self):
+        console = b'[OSREPORT]: HBC_RETURN_PROBE: requesting HBC return\n[CORE]: Wii FS Cleanup: complete\n'
+        result = {'child': {'dispatch': {'ctr': '80001800'},
+                            'early_stop': {'stage': 'stub entry', 'exit_code': 0}},
+                  'dolphin_exit_code': 0}
+        self.assertTrue(flow.record_early_stop(console, result))
+        for bad in (console + b'A signal was received.', console[::-1],
+                    b'Wii FS Cleanup: complete\n', console + b'IOCTL_ES_LAUNCH 000100014f484243 '):
+            with self.subTest(bad=bad):
+                self.assertFalse(flow.record_early_stop(bad, result))
+        result['dolphin_exit_code'] = -9
+        self.assertFalse(flow.record_early_stop(console, result))
+
     def test_uncertain_parent_handoff_sends_no_retry_or_release(self):
         debug = Mock()
         debug.names = {flow.PARENT_LOAD: 0x80010000}

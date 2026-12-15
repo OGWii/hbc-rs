@@ -1074,6 +1074,7 @@ def run_channel(args, result, normal_launch, network_test):
                     shutil.copy2(log_path, args.output / 'dolphin.log')
                     if args.verify_child_return:
                         flow.preserve_partial(log_path.read_text(errors='replace'), result)
+                        flow.record_early_stop(console.read_bytes(), result)
                     if args.storage_dol and not args.ui_acceptance and 'launch_log_checks' not in result:
                         # Preserve independent child evidence even when input,
                         # screenshots or session synchronization failed.

@@ -22,6 +22,8 @@ PARENT_LOAD = '<hbc_rs::platform::startup::WiiStartup>::begin_selected_executabl
 XFB = 'ogc_video::LAST_NEXT_FRAMEBUFFER'
 POINTER_OWNER = 'hbc_rs::platform::input::POINTER_OWNER'
 EXIT = 'ogc_system_sys::sys_exit_to_loader'
+# The pinned SDK loads the standard return address, writes CTR, then branches.
+RETURN_BRANCH = bytes.fromhex('3d808000 618c1800 7d8903a6 4e800420')
 PROBE_EVENTS = {
     'local_launch': 'name=local_launch_queued ',
     'validated': 'HBC: selected executable read and validated',
@@ -69,6 +71,13 @@ def preserve_partial(text, result):
             result['success'] = False
 
 
+def return_dispatch_address(code, start):
+    match = code.find(RETURN_BRANCH)
+    if match < 0 or match % 4 or code.find(RETURN_BRANCH, match + 1) >= 0:
+        raise ValueError('Need one aligned return branch in the SDK exit symbol')
+    return start + match + len(RETURN_BRANCH) - 4
+
+
 def validate_probe(args, result, names, ambiguous):
     if result['elf_sha256'] != SNAPSHOT_ELF:
         raise Blocked('No verified UI snapshot layout for this diagnostic ELF')
@@ -96,17 +105,28 @@ def validate_probe(args, result, names, ambiguous):
         raise ValueError('Use the matching normal SDK return probe, ELF and manifest')
     entry, offset = dol_entry_offset(payload, 256)
     symbols = {}
-    for line in subprocess.check_output([args.nm, '-C', str(elf)], text=True).splitlines():
-        fields = line.split(maxsplit=2)
-        if len(fields) == 3 and fields[1] in ('t', 'T') and fields[2] in ('_start', 'main', EXIT):
-            if fields[2] in symbols:
-                raise ValueError('Ambiguous child symbols')
-            symbols[fields[2]] = int(fields[0], 16)
-    if len(symbols) != 3 or symbols['_start'] != entry:
+    exit_size = 0
+    for line in subprocess.check_output([args.nm, '-SC', str(elf)], text=True).splitlines():
+        fields = line.split(maxsplit=3)
+        if len(fields) < 3 or fields[-2] not in ('t', 'T') or fields[-1] not in ('_start', 'main', EXIT):
+            continue
+        symbol = fields[-1]
+        if symbol in symbols:
+            raise ValueError('Ambiguous child symbols')
+        symbols[symbol] = int(fields[0], 16)
+        if symbol == EXIT and len(fields) == 4:
+            exit_size = int(fields[1], 16)
+    if len(symbols) != 3 or symbols['_start'] != entry or not 16 <= exit_size <= 4096:
         raise ValueError('The child entry and ELF disagree')
+    relative_exit = symbols[EXIT] - entry
+    if relative_exit < 0:
+        raise ValueError('The SDK exit is outside the probe entry text section')
+    dol_entry_offset(payload, max(256, relative_exit + exit_size))
+    dispatch = return_dispatch_address(payload[offset + relative_exit:offset + relative_exit + exit_size],
+                                       symbols[EXIT])
     result['child'] = {'identity': expected, 'child_frame': 'not drawn by the SDK return probe',
                        'usable_return': False, 'frames': [], 'buttons': []}
-    return payload, symbols, offset
+    return payload, symbols, offset, dispatch
 
 
 def configure_fixture(profile, probe):
@@ -260,9 +280,57 @@ def verify_loaded_entry(debug, payload, offset, address):
     return {'path': argv[:-2].decode('ascii'), 'verified_bytes': len(expected)}
 
 
+def observe_dispatch(debug, address, stub, timeout):
+    """Observe the real SDK exit branch with no guest memory or PC changes."""
+    debug.breakpoint(address)
+    debug.send('c')
+    stop = debug.stopped_at(address, timeout)
+    debug.breakpoint(address, False)
+    ctr = int(debug.command('p44', require_reply=True), 16)
+    code = debug.memory(address - len(RETURN_BRANCH) + 4, len(RETURN_BRANCH))
+    if ctr != HBC_STUB_ADDRESS or code != RETURN_BRANCH:
+        raise RuntimeError('The branch target or code does not match the SDK reload path')
+    config = verify_installed_hbc_stub(read_hbc_stub(debug), stub, OHBC_TITLE)
+    return {'stop': stop, 'ctr': f'{ctr:08x}', 'stub_config': config}
+
+
+def watch_return_breakpoint(debug, process, record, stage, address, timeout):
+    debug.breakpoint(address)
+    debug.send('c')
+    try:
+        stop = debug.stopped_at(address, timeout)
+    except (RuntimeError, OSError) as error:
+        # GDB can close before the emulator finishes its own cleanup.
+        try:
+            code = process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            raise error
+        record['early_stop'] = {'stage': stage, 'next_breakpoint': f'{address:08x}',
+                                'exit_code': code, 'debugger_error': str(error)}
+        raise RuntimeError(f'Dolphin exited before the {stage} breakpoint') from error
+    debug.breakpoint(address, False)
+    return stop
+
+
+def record_early_stop(console, result):
+    """Report a stock emulator stop separately from an actual guest stub or title return."""
+    record = result['child']
+    _, _, after = console.partition(PROBE_EVENTS['exit_requested'].encode('ascii'))
+    natural = (record.get('dispatch', {}).get('ctr') == f'{HBC_STUB_ADDRESS:08x}'
+               and record.get('early_stop', {}).get('stage') in ('stub entry', 'stub body')
+               and record['early_stop']['exit_code'] == result['dolphin_exit_code'] == 0
+               and b'[CORE]: Wii FS Cleanup:' in after
+               and b'A signal was received.' not in console
+               and RETURN_EVENTS['request'].encode('ascii') not in after
+               and RETURN_EVENTS['context'].encode('ascii') not in after
+               and 'cleanup_error' not in result)
+    record['emulator_stopped_before_return'] = natural
+    return natural
+
+
 def run(debug, fd, log, probe, args, result, process):
     record = result['child']
-    payload, symbols, offset = probe
+    payload, symbols, offset, dispatch = probe
     timeout = args.startup_timeout
     state = navigate(debug, fd, record, args)
     record['parent_navigation'] = True
@@ -289,11 +357,10 @@ def run(debug, fd, log, probe, args, result, process):
     record['exit_status'] = int(debug.command('p3'), 16)
     if record['exit_status'] != 0:
         raise RuntimeError('Child exit requested a nonzero status')
-    debug.breakpoint(HBC_STUB_ADDRESS)
-    debug.send('c')
-    record['stub_entry'] = debug.stopped_at(HBC_STUB_ADDRESS, timeout)
-    debug.breakpoint(HBC_STUB_ADDRESS, False)
     stub = (Path(__file__).resolve().parents[1] / 'assets/return_stub.bin').read_bytes()
+    record['dispatch'] = observe_dispatch(debug, dispatch, stub, timeout)
+    record['stub_entry'] = watch_return_breakpoint(debug, process, record, 'stub entry',
+                                                  HBC_STUB_ADDRESS, timeout)
     record['stub_config'] = verify_installed_hbc_stub(read_hbc_stub(debug), stub, OHBC_TITLE)
     # The stock emulator can intercept entry and stop without executing even
     # the first guest branch. Observe its destination. Never advance the PC.
@@ -301,19 +368,7 @@ def run(debug, fd, log, probe, args, result, process):
     if branch is None:
         raise RuntimeError('The expected stub has no recognized guest branch')
     body = HBC_STUB_ADDRESS + branch
-    debug.breakpoint(body)
-    debug.send('c')
-    try:
-        record['stub_body'] = debug.stopped_at(body, timeout)
-    except (RuntimeError, OSError) as error:
-        # A normal stock HBReload can close the debugger while Dolphin is
-        # still cleaning up. Do not mistake that for a guest title return.
-        try:
-            record['exit_before_host_signal'] = process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            raise error
-        raise RuntimeError('Dolphin exited before the guest return-stub body') from error
-    debug.breakpoint(body, False)
+    record['stub_body'] = watch_return_breakpoint(debug, process, record, 'stub body', body, timeout)
     debug.send('c')
     deadline = time.monotonic() + timeout
     while RETURN_EVENTS['fade'] not in log.read_text(errors='replace').partition(PROBE_EVENTS['exit_requested'])[2]:
