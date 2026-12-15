@@ -108,6 +108,14 @@ GRAPHICS_MARKERS = {
 }
 CONSOLE_MARKERS = {
     **GRAPHICS_MARKERS,
+    'font-api': (
+        'PASS font API Reborn pixel spacing',
+        'PASS font API metrics, glyphs and memo layout',
+    ),
+    'runtime-pointer-api': (
+        'PASS runtime browser step precedes click only when due',
+        'PASS runtime pointer focus, activation and frame ordering',
+    ),
     'lifecycle-api': (
         'PASS lifecycle deferred restart survives reset',
         'PASS lifecycle requests, debugger defaults, callbacks and cleanup ordering',

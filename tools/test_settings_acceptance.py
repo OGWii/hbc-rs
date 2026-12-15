@@ -12,7 +12,7 @@ class SettingsAcceptanceTests(unittest.TestCase):
     def test_expanded_cases_need_their_actual_guest_markers(self):
         for case in (
             "browser-description-fallback", "wiiload-transfer-caption",
-            "catalog-reconcile-api", "lifecycle-api",
+            "catalog-reconcile-api", "lifecycle-api", "font-api", "runtime-pointer-api",
         ):
             with self.subTest(case=case):
                 self.assertIn(case, acceptance.expected_case_names(acceptance.CASES))
