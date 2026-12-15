@@ -1825,11 +1825,12 @@ const PANEL: Color = Color::rgb(29, 44, 61);
 const ROW: Color = Color::rgb(37, 54, 72);
 const ACCENT: Color = Color::rgb(63, 155, 211);
 const MUTED: Color = Color::rgb(87, 111, 132);
+// Reborn config.h DIALOG_MASK_COLOR. Dim the subview, not the dialog.
 const MODAL_SHADE: Color = Color {
-    red: 0,
-    green: 0,
-    blue: 0,
-    alpha: 176,
+    red: 16,
+    green: 16,
+    blue: 16,
+    alpha: 160,
 };
 
 /// Build a 640x480 logical browser frame from the current navigation state.
@@ -5215,6 +5216,56 @@ mod tests {
                     "{character} {left}..{right}"
                 );
                 catalog[0].metadata.as_mut().unwrap().name = old;
+            }
+        }
+    }
+
+    #[test]
+    fn standard_modal_views_keep_reborn_mask_separate_from_the_browser() {
+        let catalog = [app("one")];
+        let mut controller = AppController::new();
+        controller.selected_app = Some(String::from("one"));
+        let expected = Color {
+            red: 16,
+            green: 16,
+            blue: 16,
+            alpha: 160,
+        };
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            controller.screen = Screen::Browser;
+            let browser = browser_frame_with_viewport(&controller, &catalog, None, width);
+            assert!(!browser.fills.iter().any(|fill| fill.color == expected));
+            for screen in [Screen::AppDetails, Screen::Options, Screen::DeleteConfirm] {
+                controller.screen = screen;
+                let modal = browser_frame_with_viewport(&controller, &catalog, None, width);
+                let mask = modal
+                    .fills
+                    .iter()
+                    .position(|fill| fill.color == expected)
+                    .unwrap_or_else(|| panic!("missing pinned Reborn mask in {screen:?}"));
+                assert_eq!(
+                    modal.fills[mask].bounds,
+                    rect(0.0, 0.0, f32::from(width), 480.0)
+                );
+                let mask_step = modal
+                    .commands
+                    .iter()
+                    .position(|command| *command == FrameCommand::Fill(mask))
+                    .unwrap();
+                let first_dialog = modal
+                    .commands
+                    .iter()
+                    .position(|command| {
+                        matches!(
+                            command,
+                            FrameCommand::ThemeArt {
+                                art: ThemeArt::Dialog,
+                                ..
+                            }
+                        )
+                    })
+                    .unwrap();
+                assert!(mask_step < first_dialog, "do not tint the dialog itself");
             }
         }
     }
