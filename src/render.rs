@@ -2509,7 +2509,14 @@ pub fn browser_frame_with_mii_resources<'a>(
             let extra = f32::from(logical_width - LOGICAL_WIDTH);
             rect(24.0 - extra / 2.0, 28.0, 592.0 + extra, 388.0)
         } else {
-            rect(60, 44, 520, 360)
+            let y = if controller.screen == Screen::AppDetails {
+                // Reborn's dialog_fade leaves dialog_app at y=47 after
+                // the last of 15 entrance frames, not its initial y=44.
+                47
+            } else {
+                44
+            };
+            rect(60, y, 520, 360)
         };
         frame.theme_art(dialog_bounds, ThemeArt::Dialog, false);
         if controller.screen == Screen::Options {
@@ -2865,6 +2872,9 @@ pub fn browser_frame_with_mii_resources<'a>(
                 64,
             );
         } else if controller.screen == Screen::AppDetails {
+            let button_width = 132.0;
+            let button_height = 48.0;
+            let button_y = dialog_bounds.bottom() - button_height - 16.0;
             if let Some(app) = controller
                 .selected_app
                 .as_deref()
@@ -2930,7 +2940,7 @@ pub fn browser_frame_with_mii_resources<'a>(
                 // Match dialog_app and widget_memo_deco: the memo is below
                 // the 48px icon, with two 8px arrows and their 8px gaps.
                 let memo_top = dialog_bounds.y + 48.0 + 48.0 + 8.0;
-                let memo_bottom = dialog_bounds.bottom() - 48.0 - 16.0 - 8.0;
+                let memo_bottom = button_y - 8.0;
                 let memo = rect(
                     dialog_bounds.x + 32.0,
                     memo_top,
@@ -2970,8 +2980,12 @@ pub fn browser_frame_with_mii_resources<'a>(
                 .map_or(tr("Load"), |_| tr("Apply"));
             // Reborn uses FONT_BUTTON for every detail action, regardless of focus.
             frame.set_text_style(theme_text_style(theme, "button", REBORN_TEXT));
-            for (index, action) in [8usize, 9, 10].iter().enumerate() {
-                let bounds = rect(91.0 + index as f32 * 163.0, 340.0, 132, 48);
+            let actions = [8usize, 9, 10];
+            let button_gap = (dialog_bounds.width - actions.len() as f32 * button_width)
+                / (actions.len() + 1) as f32;
+            for (index, action) in actions.iter().enumerate() {
+                let x = dialog_bounds.x + button_gap + index as f32 * (button_width + button_gap);
+                let bounds = rect(x, button_y, button_width, button_height);
                 frame.theme_art(
                     bounds,
                     ThemeArt::Button(ButtonSize::Tiny),
@@ -4972,6 +4986,90 @@ mod tests {
     }
 
     #[test]
+    fn app_details_layout_matches_last_reborn_fade_frame() {
+        let mut entry = app("Details");
+        entry.has_icon = true;
+        entry.metadata = Some(crate::metadata::AppMetadata {
+            name: Some(String::from("Detail title")),
+            version: Some(String::from("1.2")),
+            author: Some(String::from("Reborn")),
+            long_description: Some(String::from("Detail memo")),
+            ..Default::default()
+        });
+        let catalog = [entry];
+        let mut controller = AppController::new();
+        controller.handle(crate::app::Input::Confirm, &catalog);
+        assert_eq!(controller.screen, Screen::AppDetails);
+        assert_eq!(controller.detail_focus(), 9);
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let frame = browser_frame_with_viewport(&controller, &catalog, None, width);
+            let shift = f32::from(width - LOGICAL_WIDTH) / 2.0;
+            let panel = frame
+                .commands
+                .iter()
+                .find_map(|command| match command {
+                    FrameCommand::ThemeArt {
+                        art: ThemeArt::Dialog,
+                        bounds,
+                        ..
+                    } => Some(*bounds),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(panel, rect(60.0 + shift, 47, 520, 360), "{width}");
+            assert!(frame.commands.iter().any(|command| matches!(
+                command,
+                FrameCommand::Icon { catalog_index: 0, bounds }
+                    if *bounds == rect(92.0 + shift, 95, 128, 48)
+            )));
+            for (label, x, y) in [
+                ("Detail title", 320.0, 63.0),
+                ("Version: 1.2", 236.0, 119.0),
+                ("Author: Reborn", 236.0, 119.0),
+                ("Detail memo", 92.0, 167.0),
+                ("Load", 320.0, 367.0),
+            ] {
+                let run = frame
+                    .text_runs
+                    .iter()
+                    .find(|run| run.value == label)
+                    .unwrap();
+                assert_eq!((run.x, run.y), (x + shift, y), "{width} {label}");
+                if label == "Detail memo" {
+                    let memo = run.memo.unwrap();
+                    assert_eq!((memo.width, memo.height), (456.0, 152.0));
+                }
+            }
+            let load = rect(254.0 + shift, 343, 132, 48);
+            assert!(frame.commands.iter().any(|command| matches!(
+                command,
+                FrameCommand::ThemeArt {
+                    art: ThemeArt::Button(ButtonSize::Tiny),
+                    focused: true,
+                    bounds,
+                    ..
+                } if *bounds == load
+            )));
+            assert!(frame.hit_targets.contains(&HitTarget {
+                target: PointerTarget::Detail(9),
+                bounds: load,
+            }));
+            assert!(frame.hit_targets.contains(&HitTarget {
+                target: PointerTarget::DetailMemo,
+                bounds: rect(88.0 + shift, 147, 464, 184),
+            }));
+            assert_ne!(
+                frame.hit_test(320.0 + shift, 342.0),
+                Some(PointerTarget::Detail(9))
+            );
+            assert_eq!(
+                frame.hit_test(320.0 + shift, 367.0),
+                Some(PointerTarget::Detail(9))
+            );
+        }
+    }
+
+    #[test]
     fn app_details_uses_reborn_title_and_localized_label_anchors() {
         use crate::localization::Language;
 
@@ -5004,9 +5102,9 @@ mod tests {
                 // both aspect settings. The version baseline is above the
                 // shared Y anchor; the author baseline is below it.
                 for (label, x, y, line_width, centered, size, baseline_y) in [
-                    ("No Icon Old", 320.0, 60.0, 456.0, true, 20, 79.0),
-                    (version, 236.0, 116.0, 320.0, false, 16, 112.0),
-                    (author, 236.0, 116.0, 320.0, false, 16, 131.0),
+                    ("No Icon Old", 320.0, 63.0, 456.0, true, 20, 82.0),
+                    (version, 236.0, 119.0, 320.0, false, 16, 115.0),
+                    (author, 236.0, 119.0, 320.0, false, 16, 134.0),
                 ] {
                     let (index, run) = frame
                         .text_runs
@@ -5076,8 +5174,8 @@ mod tests {
             assert_eq!(memo[0].value, "Row 1");
             assert_eq!(memo[7].value, "Row 8");
             let shift = f32::from(width - LOGICAL_WIDTH) / 2.0;
-            assert_eq!((memo[0].x, memo[0].y), (92.0 + shift, 164.0));
-            assert_eq!(memo[7].y + 19.0, 316.0);
+            assert_eq!((memo[0].x, memo[0].y), (92.0 + shift, 167.0));
+            assert_eq!(memo[7].y + 19.0, 319.0);
         }
     }
 
@@ -5177,25 +5275,25 @@ mod tests {
                 &mut face,
                 &details,
                 "Áj App",
-                rect(92.0 + shift, 60, 456, 32),
+                rect(92.0 + shift, 63, 456, 32),
             );
             check(
                 &mut face,
                 &details,
                 "Version: 1.2",
-                rect(236.0 + shift, 92, 320, 24),
+                rect(236.0 + shift, 95, 320, 24),
             );
             check(
                 &mut face,
                 &details,
                 "Author: Parité Test",
-                rect(236.0 + shift, 116, 320, 24),
+                rect(236.0 + shift, 119, 320, 24),
             );
             check(
                 &mut face,
                 &details,
                 "Delete",
-                rect(107.0 + shift, 348, 100, 32),
+                rect(107.0 + shift, 351, 100, 32),
             );
 
             // A negative bearing alone can escape a full-width title even
@@ -5298,7 +5396,7 @@ mod tests {
             .unwrap();
         assert_eq!(scroll, 0);
         assert!(!description.center_align);
-        assert_eq!((description.x, description.y), (92.0, 221.0));
+        assert_eq!((description.x, description.y), (92.0, 224.0));
     }
 
     #[test]
