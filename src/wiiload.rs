@@ -191,7 +191,10 @@ pub(crate) fn fit_transfer_line(
         b'g' | b'G' => progress.sending,
         _ => return None,
     };
-    let name: String = progress.name.chars().take(63).collect();
+    // A validated path can occupy 255 bytes; decoding invalid input lossily
+    // can use up to three UTF-8 bytes for each invalid byte.
+    const MAX_NAME_BYTES: usize = (crate::devfile::PATH_CAPACITY - 1) * 3;
+    let name = &progress.name[..progress.name.floor_char_boundary(MAX_NAME_BYTES)];
     // Keep the same filename window while the total becomes available.
     let reserve = if circle { "" } else { "  100%" };
     let percent = if circle || progress.total == 0 {
@@ -225,40 +228,29 @@ pub(crate) fn fit_transfer_line(
         line.truncate(end);
         accepted
     };
-    let boundaries: Vec<usize> = name
+    let room = name
         .char_indices()
-        .map(|(index, _)| index)
-        .chain(core::iter::once(name.len()))
-        .collect();
-    let count = boundaries.len() - 1;
-    let room = (0..count)
         .rev()
-        .find(|&size| measure_window(&name[..boundaries[size]], ""))
+        .map(|(index, _)| index)
+        .find(|&end| measure_window(&name[..end], ""))
         .unwrap_or(0);
     let ring;
     let (window, ellipsis) = match progress.style {
-        RebornTransferStyle::Truncate => (&name[..boundaries[room]], "..."),
+        RebornTransferStyle::Truncate => (&name[..room], "..."),
         RebornTransferStyle::Scroll => {
-            // The repeated name provides the window on either side of the gap.
+            // Reborn advances by bytes, then rounds back to a character.
             ring = format!("{name}   {name}");
-            let offset =
-                (progress.elapsed_ms.saturating_sub(HOLD_MS) / STEP_MS) as usize % (count + 3);
-            let start = ring
-                .char_indices()
-                .nth(offset)
-                .map_or(0, |(index, _)| index);
-            let window = &ring[start..];
-            let end = window
-                .char_indices()
-                .nth(room)
-                .map_or(window.len(), |(index, _)| index);
-            (&window[..end], "")
+            let offset = (progress.elapsed_ms.saturating_sub(HOLD_MS) / STEP_MS) as usize
+                % (name.len() + 3);
+            let tail = &ring[ring.floor_char_boundary(offset)..];
+            (&tail[..tail.floor_char_boundary(room)], "")
         }
         RebornTransferStyle::Bounce | RebornTransferStyle::None => {
-            let span = boundaries
-                .iter()
-                .position(|&start| measure_window(&name[start..], ""))
-                .unwrap_or(count);
+            let span = name
+                .char_indices()
+                .map(|(index, _)| index)
+                .find(|&start| measure_window(&name[start..], ""))
+                .unwrap_or(name.len());
             let travel = span as u32 * STEP_MS;
             let phase = progress.elapsed_ms % (2 * (HOLD_MS + travel));
             let offset = if phase < HOLD_MS + travel {
@@ -266,12 +258,13 @@ pub(crate) fn fit_transfer_line(
             } else {
                 span - (phase.saturating_sub(2 * HOLD_MS + travel) / STEP_MS) as usize
             };
+            let tail = &name[name.floor_char_boundary(offset)..];
             let end = if offset == span {
-                count
+                tail.len()
             } else {
-                (offset + room).min(count)
+                tail.floor_char_boundary(room)
             };
-            (&name[boundaries[offset]..boundaries[end]], "")
+            (&tail[..end], "")
         }
     };
     let matched = core::iter::once(window.len())
@@ -1624,6 +1617,50 @@ mod tests {
         assert!(truncated.message.ends_with("..."));
         assert!(truncated.split_percent);
         assert_eq!(truncated.percent, "  50%");
+    }
+
+    #[test]
+    fn transfer_bounce_reaches_the_end_of_a_long_valid_name() {
+        let name = alloc::format!("game/{}終.bin", "x".repeat(220));
+        assert!(name.len() < crate::devfile::PATH_CAPACITY);
+        let line = reborn_transfer_line(
+            RebornTransferProgress {
+                operation: b'g',
+                name: &name,
+                completed: 1,
+                total: 2,
+                style: RebornTransferStyle::Bounce,
+                elapsed_ms: 31_000,
+                receiving: "Receiving",
+                sending: "Sending",
+            },
+            |text| text.chars().count() <= 24,
+        ).unwrap();
+        assert!(line.message.ends_with("終.bin"), "{line:?}");
+        assert_eq!(line.percent, "  50%");
+    }
+
+    #[test]
+    fn transfer_scroll_starts_at_a_complete_character_on_each_c_byte_tick() {
+        let caption = |elapsed_ms| reborn_transfer_line(
+            RebornTransferProgress {
+                operation: b'g',
+                name: "é名A123456789",
+                completed: 1,
+                total: 2,
+                style: RebornTransferStyle::Scroll,
+                elapsed_ms,
+                receiving: "Receiving",
+                sending: "Sending",
+            },
+            |text| text.chars().count() <= 19,
+        ).unwrap().message;
+        assert!(caption(1000).starts_with("Sending é名A"));
+        assert_eq!(caption(1000), caption(1133));
+        assert!(caption(1266).starts_with("Sending 名A"));
+        assert_eq!(caption(1266), caption(1399));
+        assert_eq!(caption(1266), caption(1532));
+        assert!(caption(1665).starts_with("Sending A"));
     }
 
     #[test]
