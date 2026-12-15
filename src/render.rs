@@ -107,8 +107,8 @@ pub struct Frame {
     /// Decorative bubbles from the animated HBC background.
     pub bubbles: Vec<BackgroundBubble>,
     pub text_runs: Vec<TextRun>,
-    // Only measured labels have entries. Keep them in text-run order.
-    line_layouts: Vec<(usize, LineLayout)>,
+    // Match policies by label identity, not mutable public text-run indexes.
+    line_layouts: Vec<LineEntry>,
     logical_width: u16,
     text_scale: f32,
     text_color: Option<Color>,
@@ -442,12 +442,99 @@ pub(crate) enum LineBaseline {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LineLayout {
     pub(crate) width: f32,
+    pub(crate) height: f32,
     pub(crate) baseline: LineBaseline,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LineEntry {
+    x: f32,
+    y: f32,
+    content: u32,
+    layout: LineLayout,
+}
+
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) struct MeasuredLabel {
+    pub(crate) end: usize,
+    pub(crate) size: u16,
+    pub(crate) x: f32,
+    pub(crate) baseline: f32,
+}
+
 impl LineLayout {
-    const fn new(width: f32, baseline: LineBaseline) -> Self {
-        Self { width, baseline }
+    const fn new(width: f32, height: f32, baseline: LineBaseline) -> Self {
+        Self {
+            width,
+            height,
+            baseline,
+        }
+    }
+
+    #[cfg(any(test, target_arch = "powerpc"))]
+    pub(crate) fn fit(
+        self,
+        run: &TextRun,
+        face: &crate::font::ThemeFontFace,
+    ) -> Option<MeasuredLabel> {
+        if !run.scale.is_finite() || run.scale <= 0.0 {
+            return None;
+        }
+        let mut size = run.size;
+        let height = self.height / run.scale;
+        while size != 0 {
+            let (ascent, descent, _) = face.horizontal_line_metrics(size)?;
+            let font_height = libm::ceilf(ascent) - libm::floorf(descent);
+            if font_height > height {
+                size = ((f32::from(size) * height / font_height) as u16).min(size - 1);
+                continue;
+            }
+            let line = face.fit_line(&run.value, size, self.width / run.scale);
+            let advance = line.advance * run.scale;
+            let (left, mut x) = if run.center_align {
+                (run.x - self.width / 2.0, run.x - advance / 2.0)
+            } else if run.right_align {
+                (run.x - self.width, run.x - advance)
+            } else {
+                // Reborn aligns the first visible glyph rather than a
+                // positive leading bearing on a left-aligned caption.
+                (run.x, run.x - line.first_ink_left.max(0.0) * run.scale)
+            };
+            let offset = if run.center_cap_height {
+                face.cap_height(size) / 2.0
+            } else {
+                self.baseline_offset(ascent, descent)
+            };
+            let mut baseline = run.y + offset * run.scale;
+            if let Some(ink) = line.ink {
+                let ink_height = ink.bottom - ink.top;
+                if ink_height > height {
+                    size = ((f32::from(size) * height / ink_height) as u16).min(size - 1);
+                    continue;
+                }
+                let top = if run.center_cap_height {
+                    run.y - self.height / 2.0
+                } else {
+                    match self.baseline {
+                        LineBaseline::Ascender => run.y,
+                        LineBaseline::Descender => run.y - self.height,
+                    }
+                };
+                let min_x = left - ink.left * run.scale;
+                let max_x = left + self.width - ink.right * run.scale;
+                x = x.clamp(min_x, max_x.max(min_x));
+                let min_baseline = top - ink.top * run.scale;
+                let max_baseline = top + self.height - ink.bottom * run.scale;
+                baseline = baseline.clamp(min_baseline, max_baseline.max(min_baseline));
+            }
+            return Some(MeasuredLabel {
+                end: line.end,
+                size,
+                x,
+                baseline,
+            });
+        }
+        None
     }
 
     #[cfg(any(test, target_arch = "powerpc"))]
@@ -982,9 +1069,8 @@ impl Frame {
             return Ok(None);
         }
         let mut resolved = Vec::new();
-        let mut lines = Vec::with_capacity(self.line_layouts.len());
         let mut bounds = None;
-        for (index, run) in self.text_runs.iter().enumerate() {
+        for run in &self.text_runs {
             if let Some(spec) = run.memo {
                 let memo = layout(run, spec)?;
                 bounds = Some((memo.max_scroll, memo.line_height as u16));
@@ -1001,14 +1087,10 @@ impl Frame {
                     resolved.push(line_run);
                 }
             } else {
-                if let Some(layout) = self.line_layout(index) {
-                    lines.push((resolved.len(), layout));
-                }
                 resolved.push(run.clone());
             }
         }
         self.text_runs = resolved;
-        self.line_layouts = lines;
         Ok(bounds)
     }
 
@@ -1130,6 +1212,9 @@ impl Frame {
         }
         for text in &mut self.text_runs {
             text.x += offset;
+        }
+        for entry in &mut self.line_layouts {
+            entry.x += offset;
         }
         for hit in &mut self.hit_targets {
             match hit.target {
@@ -1535,11 +1620,20 @@ impl Frame {
     }
 
     pub(crate) fn line_layout(&self, index: usize) -> Option<LineLayout> {
-        let position = self
+        let run = self.text_runs.get(index)?;
+        let candidates = self
             .line_layouts
-            .binary_search_by_key(&index, |&(index, _)| index)
-            .ok()?;
-        Some(self.line_layouts[position].1)
+            .iter()
+            .filter(|entry| entry.x == run.x && entry.y == run.y);
+        let mut content = None;
+        for entry in candidates {
+            if *content.get_or_insert_with(|| crc32fast::hash(run.value.as_bytes()))
+                == entry.content
+            {
+                return Some(entry.layout);
+            }
+        }
+        None
     }
 
     #[cfg(test)]
@@ -1549,7 +1643,12 @@ impl Frame {
 
     fn bounded_text(&mut self, x: f32, y: f32, value: &str, color: Color, layout: LineLayout) {
         let width = layout.width;
-        if !width.is_finite() || width <= 0.0 || value.is_empty() {
+        if !width.is_finite()
+            || width <= 0.0
+            || !layout.height.is_finite()
+            || layout.height <= 0.0
+            || value.is_empty()
+        {
             return;
         }
         let index = self.text_runs.len();
@@ -1567,8 +1666,13 @@ impl Frame {
             usize::MAX
         };
         self.text(x, y, value, 1.0, color, max_chars);
-        if self.text_runs.len() > index {
-            self.line_layouts.push((index, layout));
+        if let Some(run) = self.text_runs.get(index) {
+            self.line_layouts.push(LineEntry {
+                x: run.x,
+                y: run.y,
+                content: crc32fast::hash(run.value.as_bytes()),
+                layout,
+            });
         }
     }
 
@@ -2168,7 +2272,7 @@ pub fn browser_frame_with_mii_resources<'a>(
                     y + 8.0,
                     name,
                     REBORN_TEXT,
-                    LineLayout::new(text_width - badge_width, LineBaseline::Ascender),
+                    LineLayout::new(text_width - badge_width, 24.0, LineBaseline::Ascender),
                 );
                 let description = app
                     .metadata
@@ -2182,7 +2286,7 @@ pub fn browser_frame_with_mii_resources<'a>(
                         y + 54.0,
                         description,
                         REBORN_TEXT,
-                        LineLayout::new(text_width, LineBaseline::Descender),
+                        LineLayout::new(text_width, 22.0, LineBaseline::Descender),
                     );
                 }
             }
@@ -2777,7 +2881,7 @@ pub fn browser_frame_with_mii_resources<'a>(
                     dialog_bounds.y + 16.0,
                     name,
                     REBORN_TEXT,
-                    LineLayout::new(dialog_bounds.width - 64.0, LineBaseline::Ascender),
+                    LineLayout::new(dialog_bounds.width - 64.0, 32.0, LineBaseline::Ascender),
                 );
                 if let Some(run) = frame.text_runs.get_mut(title_index) {
                     run.center_align = true;
@@ -2812,7 +2916,7 @@ pub fn browser_frame_with_mii_resources<'a>(
                                 dialog_bounds.y + 72.0,
                                 &detail_label(tr(template), value),
                                 REBORN_TEXT,
-                                LineLayout::new(dialog_bounds.width - 72.0 - 128.0, baseline),
+                                LineLayout::new(dialog_bounds.width - 72.0 - 128.0, 24.0, baseline),
                             );
                         }
                     }
@@ -2864,17 +2968,30 @@ pub fn browser_frame_with_mii_resources<'a>(
                 .filter(|app| app.kind == crate::catalog::AppKind::Theme)
                 .map_or(tr("Load"), |_| tr("Apply"));
             // Reborn uses FONT_BUTTON for every detail action, regardless of focus.
-            frame.focused_button_style = theme_text_style(theme, "button", REBORN_TEXT);
-            frame.unfocused_button_style = frame.focused_button_style.clone();
+            frame.set_text_style(theme_text_style(theme, "button", REBORN_TEXT));
             for (index, action) in [8usize, 9, 10].iter().enumerate() {
-                let bounds = frame.button(
-                    91.0 + index as f32 * 163.0,
-                    340.0,
-                    ButtonSize::Tiny,
+                let bounds = rect(91.0 + index as f32 * 163.0, 340.0, 132, 48);
+                frame.theme_art(
+                    bounds,
+                    ThemeArt::Button(ButtonSize::Tiny),
                     controller.detail_focus() == *action,
+                );
+                let text_index = frame.text_runs.len();
+                frame.bounded_text(
+                    bounds.x + bounds.width / 2.0,
+                    bounds.y + bounds.height / 2.0,
                     [tr("Delete"), load_label, tr("Back")][index],
                     REBORN_TEXT,
+                    LineLayout::new(
+                        bounds.width - 32.0,
+                        bounds.height - 16.0,
+                        LineBaseline::Ascender,
+                    ),
                 );
+                if let Some(label) = frame.text_runs.get_mut(text_index) {
+                    label.center_align = true;
+                    label.center_cap_height = true;
+                }
                 frame.hit_target(PointerTarget::Detail(*action), bounds);
             }
         } else if controller.screen == Screen::DeleteConfirm {
@@ -4242,6 +4359,49 @@ mod tests {
     }
 
     #[test]
+    fn measured_sidecars_track_public_text_reordering() {
+        let mut entry = app("Audit");
+        entry.metadata = Some(crate::metadata::AppMetadata {
+            short_description: Some(String::from("Measured subtitle")),
+            ..Default::default()
+        });
+        let controller = AppController::new();
+        let catalog = [entry];
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let mut frame = browser_frame_with_viewport(&controller, &catalog, None, width);
+            let title = frame
+                .text_runs
+                .iter()
+                .position(|run| run.value == "Audit")
+                .unwrap();
+            let subtitle = frame
+                .text_runs
+                .iter()
+                .position(|run| run.value == "Measured subtitle")
+                .unwrap();
+            assert_eq!(
+                frame.line_layout(title).unwrap().baseline,
+                LineBaseline::Ascender
+            );
+            assert_eq!(
+                frame.line_layout(subtitle).unwrap().baseline,
+                LineBaseline::Descender
+            );
+            frame.text_runs.swap(title, subtitle);
+            assert_eq!(
+                frame.line_layout(title).unwrap().baseline,
+                LineBaseline::Descender
+            );
+            assert_eq!(
+                frame.line_layout(subtitle).unwrap().baseline,
+                LineBaseline::Ascender
+            );
+            let cloned = frame.clone();
+            assert_eq!(cloned.line_layout(title), frame.line_layout(title));
+        }
+    }
+
+    #[test]
     fn measured_label_widths_follow_memo_expansion_and_bound_large_inputs() {
         let mut frame = Frame::default();
         frame.set_text_style(theme_text_style(None, "label", Color::rgb(0, 0, 0)));
@@ -4261,7 +4421,7 @@ mod tests {
             64.0,
             &text,
             Color::rgb(0, 0, 0),
-            LineLayout::new(260.0, LineBaseline::Ascender),
+            LineLayout::new(260.0, 24.0, LineBaseline::Ascender),
         );
         assert_eq!(frame.line_width(0), None);
         assert_eq!(frame.line_width(1), Some(260.0));
@@ -4917,6 +5077,145 @@ mod tests {
             let shift = f32::from(width - LOGICAL_WIDTH) / 2.0;
             assert_eq!((memo[0].x, memo[0].y), (92.0 + shift, 164.0));
             assert_eq!(memo[7].y + 19.0, 316.0);
+        }
+    }
+
+    fn raster_label_bounds(
+        frame: &Frame,
+        caption: &str,
+        face: &mut crate::font::ThemeFontFace,
+    ) -> (f32, f32, f32, f32, u16) {
+        let (index, run) = frame
+            .text_runs
+            .iter()
+            .enumerate()
+            .find(|(_, run)| run.value == caption)
+            .unwrap();
+        let placement = frame.line_layout(index).unwrap().fit(run, face).unwrap();
+        let mut bounds = (
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        );
+        let mut pen = crate::font::LineCursor::default();
+        for (_, character) in crate::font::line_characters(&run.value)
+            .take_while(|&(offset, _)| offset <= placement.end)
+        {
+            let origin = placement.x + pen.place(face, character, placement.size).x * run.scale;
+            let glyph = face.rasterize(character, placement.size).unwrap();
+            if glyph.width == 0 || glyph.height == 0 {
+                continue;
+            }
+            let left = origin + glyph.xmin as f32 * run.scale;
+            let top =
+                placement.baseline - (glyph.ymin + i32::from(glyph.height)) as f32 * run.scale;
+            bounds.0 = bounds.0.min(left);
+            bounds.1 = bounds.1.min(top);
+            bounds.2 = bounds.2.max(left + f32::from(glyph.width) * run.scale);
+            bounds.3 = bounds.3.max(top + f32::from(glyph.height) * run.scale);
+        }
+        assert!(
+            bounds.0 < bounds.2 && bounds.1 < bounds.3,
+            "empty {caption:?}"
+        );
+        (bounds.0, bounds.1, bounds.2, bounds.3, placement.size)
+    }
+
+    #[test]
+    fn actual_title_and_caption_ink_stays_in_constrained_slots() {
+        let mut face = crate::font::ThemeFontFace::parse(
+            String::from("droidbold.ttf"),
+            include_bytes!("../assets/droidbold.ttf").to_vec(),
+        )
+        .unwrap();
+        let mut entry = app("Audit");
+        entry.metadata = Some(crate::metadata::AppMetadata {
+            name: Some(String::from("Áj App")),
+            author: Some(String::from("Parité Test")),
+            version: Some(String::from("1.2")),
+            short_description: Some(String::from("App without icon.png")),
+            ..Default::default()
+        });
+        let mut catalog = [entry];
+        let theme = crate::metadata::parse_theme_xml(
+            r#"<theme><font target="appname,appdesc,dlgtitle,label,button"><size>128</size></font></theme>"#,
+        ).unwrap();
+        let check = |face: &mut crate::font::ThemeFontFace, frame: &Frame, caption, slot: Rect| {
+            let (left, top, right, bottom, size) = raster_label_bounds(frame, caption, face);
+            assert!(size < 128, "{caption:?}: huge theme must fit");
+            assert!(
+                left >= slot.x - 0.001
+                    && top >= slot.y - 0.001
+                    && right <= slot.right() + 0.001
+                    && bottom <= slot.bottom() + 0.001,
+                "{caption:?}: {left},{top}–{right},{bottom} outside {slot:?}"
+            );
+        };
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let shift = f32::from(width - LOGICAL_WIDTH) / 2.0;
+            let mut controller = AppController::new();
+            let browser = browser_frame_with_viewport(&controller, &catalog, Some(&theme), width);
+            check(
+                &mut face,
+                &browser,
+                "Áj App",
+                rect(260.0 + shift, 72, 260, 24),
+            );
+            check(
+                &mut face,
+                &browser,
+                "App without icon.png",
+                rect(260.0 + shift, 96, 260, 22),
+            );
+
+            controller.screen = Screen::AppDetails;
+            controller.selected_app = Some(String::from("Audit"));
+            let details = browser_frame_with_viewport(&controller, &catalog, Some(&theme), width);
+            check(
+                &mut face,
+                &details,
+                "Áj App",
+                rect(92.0 + shift, 60, 456, 32),
+            );
+            check(
+                &mut face,
+                &details,
+                "Version: 1.2",
+                rect(236.0 + shift, 92, 320, 24),
+            );
+            check(
+                &mut face,
+                &details,
+                "Author: Parité Test",
+                rect(236.0 + shift, 116, 320, 24),
+            );
+            check(
+                &mut face,
+                &details,
+                "Delete",
+                rect(107.0 + shift, 348, 100, 32),
+            );
+
+            // A negative bearing alone can escape a full-width title even
+            // when the advance (not its ink) is inside the original limit.
+            for (character, count) in [('j', 76), ('J', 65)] {
+                let title: String = core::iter::repeat_n(character, count).collect();
+                let old = catalog[0]
+                    .metadata
+                    .as_mut()
+                    .unwrap()
+                    .name
+                    .replace(title.clone());
+                let frame = browser_frame_with_viewport(&controller, &catalog, None, width);
+                let (left, _, right, _, size) = raster_label_bounds(&frame, &title, &mut face);
+                assert_eq!(size, 20);
+                assert!(
+                    left >= 92.0 + shift && right <= 548.0 + shift,
+                    "{character} {left}..{right}"
+                );
+                catalog[0].metadata.as_mut().unwrap().name = old;
+            }
         }
     }
 

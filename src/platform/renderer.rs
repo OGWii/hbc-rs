@@ -466,7 +466,6 @@ unsafe fn draw_contents<'a>(
     }
     for (index, run) in frame.text_runs.iter().enumerate() {
         let layout = frame.line_layout(index);
-        let limit = layout.map(|limit| limit.width);
         let requested_face = requested_font(theme, run);
         let Some(requested_face) = requested_face else {
             unsafe { draw_fallback_text(video, frame, run, &info, layout)? };
@@ -474,57 +473,52 @@ unsafe fn draw_contents<'a>(
         };
         let file = requested_face.borrow().file.clone();
         let mut face = requested_face.borrow_mut();
-        let Some((ascent, descent, _)) = face.horizontal_line_metrics(run.size) else {
+        let Some((ascent, _, _)) = face.horizontal_line_metrics(run.size) else {
             unsafe { draw_fallback_text(video, frame, run, &info, layout)? };
             continue;
         };
-        let (end, width) = if let Some(limit) = limit {
-            face.fit_line(&run.value, run.size, limit / run.scale)
+        let (end, size, origin, baseline) = if let Some(layout) = layout {
+            let Some(placed) = layout.fit(run, &face) else {
+                continue;
+            };
+            (placed.end, placed.size, placed.x, placed.baseline)
         } else {
             let width = if run.center_align || run.right_align {
                 face.measure_width(&run.value, run.size)
             } else {
                 0.0
             };
-            (run.value.len(), width)
-        };
-        let origin = aligned_text_x(run, width * run.scale);
-        let mut cursor_x = origin;
-        let mut measured = LineCursor::default();
-        let baseline = run.y
-            + if run.center_cap_height {
+            let offset = if run.center_cap_height {
                 face.cap_height(run.size) / 2.0
-            } else if let Some(layout) = layout {
-                layout.baseline_offset(ascent, descent)
             } else {
                 ascent
-            } * run.scale;
+            };
+            (
+                run.value.len(),
+                run.size,
+                aligned_text_x(run, width * run.scale),
+                run.y + offset * run.scale,
+            )
+        };
+        let mut cursor_x = origin;
+        let mut measured = LineCursor::default();
         let mut previous_character = None;
-        let mut first_ink = true;
-        let mut left_bearing = 0.0;
         for (_, character) in line_characters(&run.value).take_while(|&(byte, _)| byte <= end) {
-            if limit.is_some() {
-                cursor_x = origin + measured.place(&face, character, run.size).x * run.scale;
+            if layout.is_some() {
+                cursor_x = origin + measured.place(&face, character, size).x * run.scale;
             } else if let Some(previous) = previous_character {
                 cursor_x += face
                     .horizontal_kern(previous, character, run.size)
                     .unwrap_or(0.0)
                     * run.scale;
             }
-            let glyph = face
-                .rasterize(character, run.size)
-                .map_err(VideoError::Font)?;
+            let glyph = face.rasterize(character, size).map_err(VideoError::Font)?;
             if glyph.width != 0 && glyph.height != 0 {
-                if limit.is_some() && first_ink && !run.center_align && !run.right_align {
-                    // Match Reborn's first visible glyph on a left-aligned line.
-                    left_bearing = glyph.xmin.max(0) as f32 * run.scale;
-                }
-                first_ink = false;
                 let mut textures = theme.font_textures.borrow_mut();
                 let cached = textures.iter().position(|item| {
                     item.file.eq_ignore_ascii_case(&file)
                         && item.character == character
-                        && item.size == run.size
+                        && item.size == size
                         && item.color == run.color
                 });
                 let cached = if let Some(index) = cached {
@@ -555,14 +549,14 @@ unsafe fn draw_contents<'a>(
                     textures.push(super::theme::CachedFontTexture {
                         file: file.clone(),
                         character,
-                        size: run.size,
+                        size,
                         color: run.color,
                         texture,
                     });
                     textures.len() - 1
                 };
                 let texture = &textures[cached].texture;
-                let x = cursor_x - left_bearing + glyph.xmin as f32 * run.scale;
+                let x = cursor_x + glyph.xmin as f32 * run.scale;
                 let y = baseline - (glyph.ymin + i32::from(glyph.height)) as f32 * run.scale;
                 if let Some(bounds) = map_rect(
                     crate::render::Rect {
@@ -587,7 +581,7 @@ unsafe fn draw_contents<'a>(
                     }
                 }
             }
-            if limit.is_none() {
+            if layout.is_none() {
                 cursor_x += glyph.advance_width * run.scale;
                 previous_character = Some(character);
             }

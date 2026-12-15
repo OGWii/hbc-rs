@@ -44,7 +44,34 @@ pub(crate) struct LineCursor {
 
 pub(crate) struct GlyphPlacement {
     pub(crate) x: f32,
-    right: f32,
+    ink: Option<InkBounds>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct InkBounds {
+    pub(crate) left: f32,
+    pub(crate) top: f32,
+    pub(crate) right: f32,
+    pub(crate) bottom: f32,
+}
+
+impl InkBounds {
+    fn union(self, other: Self) -> Self {
+        Self {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FittedLine {
+    pub(crate) end: usize,
+    pub(crate) advance: f32,
+    pub(crate) ink: Option<InkBounds>,
+    pub(crate) first_ink_left: f32,
 }
 
 impl LineCursor {
@@ -67,7 +94,16 @@ impl LineCursor {
         self.previous = Some(character);
         GlyphPlacement {
             x: self.x,
-            right: self.x + self.advance.max(glyph.xmin as f32 + glyph.width as f32),
+            ink: (glyph.width != 0 && glyph.height != 0).then(|| {
+                let left = self.x + glyph.xmin as f32;
+                let bottom = -(glyph.ymin as f32);
+                InkBounds {
+                    left,
+                    top: bottom - glyph.height as f32,
+                    right: left + glyph.width as f32,
+                    bottom,
+                }
+            }),
         }
     }
 
@@ -151,16 +187,31 @@ impl ThemeFontFace {
         cursor.width()
     }
 
-    /// Return the byte end and advance of the prefix whose glyphs fit the line.
-    /// Do not submit a partial glyph to the graphic system.
-    pub(crate) fn fit_line(&self, value: &str, pixel_size: u16, width: f32) -> (usize, f32) {
+    /// Keep only whole glyphs. Both the advance and ink must fit, including
+    /// ink which extends to the left of the glyph origin.
+    #[cfg(any(test, target_arch = "powerpc"))]
+    pub(crate) fn fit_line(&self, value: &str, pixel_size: u16, width: f32) -> FittedLine {
         let mut cursor = LineCursor::default();
-        let mut fitted = (0, 0.0);
+        let mut fitted = FittedLine::default();
         for (end, character) in line_characters(value) {
-            if cursor.place(self, character, pixel_size).right > width {
+            let placed = cursor.place(self, character, pixel_size);
+            let ink = match (fitted.ink, placed.ink) {
+                (Some(left), Some(right)) => Some(left.union(right)),
+                (left, right) => left.or(right),
+            };
+            let advance = cursor.width();
+            let span = ink.map_or(advance, |ink| ink.right.max(advance) - ink.left.min(0.0));
+            if span > width {
                 break;
             }
-            fitted = (end, cursor.width());
+            if fitted.ink.is_none()
+                && let Some(ink) = placed.ink
+            {
+                fitted.first_ink_left = ink.left;
+            }
+            fitted.end = end;
+            fitted.advance = advance;
+            fitted.ink = ink;
         }
         fitted
     }
@@ -349,8 +400,12 @@ mod tests {
             ("iii", 18.0, "iii", 15.0),
             ("AVAV", 0.0, "", 0.0),
         ] {
-            let (end, width) = bold.fit_line(text, 16, limit);
-            assert_eq!((&text[..end], width), (prefix, advance), "{limit}px");
+            let fit = bold.fit_line(text, 16, limit);
+            assert_eq!(
+                (&text[..fit.end], fit.advance),
+                (prefix, advance),
+                "{limit}px"
+            );
         }
         let mut cursor = LineCursor::default();
         let origins: Vec<_> = line_characters("i\ri\ni\n")
