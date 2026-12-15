@@ -7,6 +7,7 @@ import unittest
 import zlib
 
 import compare_reborn_captures as compare
+import reborn_sd_fixtures as fixtures
 
 
 def sha(data):
@@ -129,6 +130,54 @@ class RetainedCaptureTests(unittest.TestCase):
         self.assertEqual(case['frames']['home']['measurement']['changed_pixels'], 0)
         self.assertIsNone(case['frames']['home']['measurement']['changed_bounds_xywh'])
         self.assertEqual(len(list(self.output.glob('*-pair.png'))), 4)
+
+    def bind_declared_fixtures(self):
+        # Supply synthetic observations independently of the fixture recipe.
+        for scenario, trace in (
+                ('empty-sd', ['browser:empty']),
+                ('populated-sd', ['browser:NoIconOld', 'press:A', 'app_details:NoIconOld', 'press:B',
+                                  'browser:NoIconOld', 'press:HOME', 'home:strip'])):
+            root = self.root / scenario
+            fixtures.create_pair(root, scenario)
+            for run in self.runs:
+                if run['scenario'] != scenario:
+                    continue
+                run.update(fixtures.bind_run(root / run['kind'], scenario, trace))
+                if run['kind'] == 'rust' and run['populated_sd']:
+                    for stage in ('status_settled', 'browser', 'details'):
+                        run[stage]['ui_snapshot']['selected_app'] = {'directory': 'NoIconOld', 'name': 'No Icon Old'}
+
+    def test_declared_fixture_matches_loaded_metadata_not_the_legacy_fallback(self):
+        self.bind_declared_fixtures()
+        result = self.review()
+        self.assertEqual(result['state'], 'measured')
+        self.assertEqual(result['scenarios']['populated-sd']['fixture_schema'], fixtures.SCHEMA)
+        self.assertNotIn('success', result)
+
+    def test_matching_wrong_trace_or_metadata_must_not_qualify(self):
+        self.bind_declared_fixtures()
+        for run in self.runs:
+            if run['scenario'] == 'empty-sd':
+                run['observed_actions'] = ['browser:wrong']
+        self.runs[-1]['details']['ui_snapshot']['selected_app']['name'] = 'NoIconOld'
+        self.runs[-1]['browser']['ui_snapshot']['selected_app']['directory'] = 'BrokenMeta'
+        cases = self.review()['scenarios']
+        self.assertIn('c: incorrect fixture or action trace', cases['empty-sd']['blocked_by'])
+        self.assertIn('rust: incorrect fixture or action trace', cases['empty-sd']['blocked_by'])
+        for stage in ('browser', 'details'):
+            self.assertNotIn('measurement', cases['populated-sd']['frames'][stage])
+
+    def test_matching_hash_alone_cannot_downgrade_a_declared_fixture(self):
+        self.bind_declared_fixtures()
+        for run in self.runs:
+            if run['scenario'] == 'empty-sd':
+                del run['fixture_schema'], run['observed_actions']
+            else:
+                run['actions_sha256'] = sha(b'unrelated but identical')
+        result = self.review()
+        for case in result['scenarios'].values():
+            self.assertIn('rust: incorrect fixture or action trace', case['blocked_by'])
+            self.assertNotIn('measurement', case['frames']['browser'])
 
     def test_legacy_command_error_and_missing_rust_pixels_block_even_after_success(self):
         run = self.runs[-1]

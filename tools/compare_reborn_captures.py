@@ -14,6 +14,9 @@ and frames[stage]
 review or an independent guest event to identify the C screen. Record Rust
 run[stage].ui_snapshot from hbc-control.py screen. Use C HBCB for browser
 A/B, not HBCK (HOME overlay). Keep raw HBCP bytes on BOTH sides.
+For new SD trees, include the fields returned by reborn_sd_fixtures.bind_run.
+The verifier checks the declared metadata selection and actual action trace.
+Legacy captures use the original BrokenMeta selection and remain separate.
 
 Exit 0: all four image pairs measured; 1: incomplete; 2: invalid inputs.
 A measurement is neither a parity verdict nor new emulator execution.
@@ -25,6 +28,7 @@ from pathlib import Path
 import re
 import sys
 
+import reborn_sd_fixtures as fixtures
 from test_channel_wad_dolphin import load_control
 from xfb_capture import summarize_yuyv_luma, write_rgb_png, yuyv_rgb
 
@@ -124,7 +128,7 @@ def observe(run, count, control, blockers):
     return result
 
 
-def check_rust_stage(run, stage, count, control, blockers):
+def check_rust_stage(run, stage, selection, control, blockers):
     record = run.get(stage, {})
     if 'ui_snapshot_error' in record:
         blockers.append('rust: snapshot command failed')
@@ -136,9 +140,9 @@ def check_rust_stage(run, stage, count, control, blockers):
         return
     if snapshot['screen'] != SCREENS[stage]:
         blockers.append('rust: unexpected snapshot screen')
-    focus = {'browser': 'Selected app' if count else None, 'details': 'Load', 'home': 'Exit'}
-    directory = 'BrokenMeta' if count and stage != 'home' else None
-    if (snapshot['focus'] != focus[stage] or (snapshot['selected_app'] or {}).get('directory') != directory
+    focus = {'browser': 'Selected app' if selection else None, 'details': 'Load', 'home': 'Exit'}
+    expected_app = None if stage == 'home' else selection
+    if (snapshot['focus'] != focus[stage] or snapshot['selected_app'] != expected_app
             or (stage == 'home' and snapshot['view'] != 'strip')):
         blockers.append('rust: incorrect selection or focus')
 
@@ -191,11 +195,27 @@ def review(capture, output, images):
                 blockers.append(f'{key}: missing or different')
             else:
                 case[key] = digest
+        recipe = fixtures.describe(scenario)
+        declared = (case.get('fixture_sha256') == recipe['fixture_sha256']
+                    or any('fixture_schema' in run or 'observed_actions' in run for run in (c, rust)))
+        selection = {'name': 'BrokenMeta', 'directory': 'BrokenMeta'} if count else None
+        if declared:
+            selection = recipe.get('expected_selection')
+            for run in (c, rust):
+                try:
+                    fixtures.check_run(run)
+                except ValueError:
+                    blockers.append(f"{run['kind']}: incorrect fixture or action trace")
+            if not blockers:
+                case['fixture_schema'] = fixtures.SCHEMA
         if c.get('viewport') not in ([640, 480], [852, 480]) or c['viewport'] != rust.get('viewport'):
             blockers.append('logical viewport: missing or different')
         for kind in KINDS:
             _, run, result_hash = records[scenario, kind]
             observed = observe(run, count, control, blockers)
+            if (declared and kind == 'rust' and 'browser_snapshot' in observed
+                    and observed['browser_snapshot']['selected_app'] != selection):
+                blockers.append('rust: unexpected initial fixture selection')
             observations[kind] = dict(observed, result_sha256=result_hash, image_sha256=run['image_sha256'])
         case['differences'] = {
             key: {kind: observations[kind][key] for kind in KINDS}
@@ -205,7 +225,7 @@ def review(capture, output, images):
         for stage in SCREENS if count else ('browser',):
             result = {'blocked_by': []}
             case['frames'][stage] = result
-            check_rust_stage(rust, stage, count, control, result['blocked_by'])
+            check_rust_stage(rust, stage, selection, control, result['blocked_by'])
             left, right = (read_frame(*records[scenario, kind][:2], stage, result) for kind in KINDS)
             if left and right and result['c']['size'] != result['rust']['size']:
                 result['blocked_by'].append('different XFB dimensions')
