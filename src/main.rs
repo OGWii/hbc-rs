@@ -570,7 +570,7 @@ fn run_hbc(
     };
     let mut init_duration_ms = None;
     let mut frames_since_storage_scan = 0u8;
-    let mut pending_zip: Option<(Vec<u8>, String)> = None;
+    let mut pending_zip: Option<(Vec<u8>, String, hbc_rs::wiiload_zip::ZipInstallTarget)> = None;
     // Remember the exact selection: a scan can reconcile to a different app.
     let mut queued_executable = None::<QueuedLocalLaunch>;
     let mut installing_upload: Option<String> = None;
@@ -2032,8 +2032,8 @@ fn run_hbc(
                 }
             }
             if action == hbc_rs::app::Action::AcceptWiiloadZip {
-                if let Some((bytes, directory)) = pending_zip.take() {
-                    installing_upload = start_wiiload_install(&mut startup, bytes, directory);
+                if let Some((bytes, directory, target)) = pending_zip.take() {
+                    installing_upload = start_wiiload_install(&mut startup, bytes, directory, Some(target));
                 }
                 continue;
             }
@@ -2337,10 +2337,10 @@ fn run_hbc(
                                 && metadata.install_without_asking()
                         }) {
                             installing_upload =
-                                start_wiiload_install(&mut startup, bytes, directory);
+                                start_wiiload_install(&mut startup, bytes, directory, None);
                         } else {
-                            match startup.received_zip_destination_exists(&directory) {
-                                Ok(overwrite) => {
+                            match startup.received_zip_confirmation_target(&directory) {
+                                Ok(target) => {
                                     let language = hbc_rs::localization::Language::from_console(
                                         ogc_conf::get_language(),
                                         startup.runtime().theme(),
@@ -2348,9 +2348,9 @@ fn run_hbc(
                                     let confirmation = language.received_zip_confirmation(
                                         &directory,
                                         extraction.total_bytes(),
-                                        overwrite,
+                                        target.overwrites_existing(),
                                     );
-                                    pending_zip = Some((bytes, directory));
+                                    pending_zip = Some((bytes, directory, target));
                                     startup
                                         .runtime_mut()
                                         .request_timed_wiiload_zip_confirmation(
@@ -3032,12 +3032,22 @@ fn start_wiiload_install(
     startup: &mut hbc_rs::platform::startup::WiiStartup,
     bytes: Vec<u8>,
     directory: String,
+    target: Option<hbc_rs::wiiload_zip::ZipInstallTarget>,
 ) -> Option<String> {
-    match startup.start_received_zip(bytes) {
+    let result = if let Some(target) = target {
+        startup.start_confirmed_received_zip(bytes, target)
+    } else {
+        startup.start_received_zip(bytes)
+    };
+    match result {
         Ok(()) => Some(directory),
         Err(error) => {
             ogc_system::report(format_args!("HBC: received app ZIP failed: {error:?}\n"));
-            let message = "Could not install the received app ZIP.";
+            let message = if error == hbc_rs::platform::startup::StartupError::ZipDestinationChanged {
+                "The storage target changed. Send the app ZIP again."
+            } else {
+                "Could not install the received app ZIP."
+            };
             hbc_rs::platform::wiiload::record_upload_result("error", Some("extract"), message);
             startup
                 .runtime_mut()

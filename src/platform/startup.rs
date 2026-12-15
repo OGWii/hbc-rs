@@ -297,6 +297,7 @@ struct ZipInstallRequest {
     kind: crate::wiiload_zip::WiiloadZipKind,
     plan: crate::management::ExtractionPlan,
     badges_enabled: bool,
+    media_generation: u32,
     mount_gate: super::storage::DevfileMountGuard<'static>,
 }
 
@@ -420,6 +421,7 @@ fn install_received_app(
     kind: crate::wiiload_zip::WiiloadZipKind,
     plan: &crate::management::ExtractionPlan,
     archive: &crate::archive::ZipArchive,
+    generation: u32,
 ) -> Result<InstalledApp, ZipInstallError> {
     use crate::management::{
         AppInstallPaths, DirectoryCommitError, ExtractionOperation, ManagementError,
@@ -427,9 +429,7 @@ fn install_received_app(
     };
     use crate::wiiload_zip::WiiloadZipKind;
 
-    let generation = storage
-        .app_install_media_generation()
-        .map_err(ZipInstallError::Storage)?;
+    check_app_install_media(storage, generation).map_err(ZipInstallError::Storage)?;
     let paths = AppInstallPaths::new(directory)
         .map_err(|_| ZipInstallError::Storage(StorageError::InvalidPath))?;
     let AppInstallPaths {
@@ -677,6 +677,7 @@ unsafe extern "C" fn zip_install_entry(_argument: *mut c_void) -> *mut c_void {
         kind,
         plan,
         badges_enabled,
+        media_generation,
         mount_gate,
     } = unsafe { addr_of_mut!(ZIP_INSTALL_REQUEST).read().assume_init_read() };
     let result = crate::archive::ZipArchive::parse_limited(
@@ -685,7 +686,7 @@ unsafe extern "C" fn zip_install_entry(_argument: *mut c_void) -> *mut c_void {
     )
     .map_err(ZipInstallError::Archive)
     .and_then(|archive| {
-        install_received_app(&mut storage, &bytes, &directory, kind, &plan, &archive)
+        install_received_app(&mut storage, &bytes, &directory, kind, &plan, &archive, media_generation)
     });
     let (catalog, cleanup_error) = match result {
         Ok(result) => (Ok(result.catalog), result.cleanup_error),
@@ -932,6 +933,8 @@ pub struct WiiStartup {
     runtime: AppRuntime,
     volume: Option<Volume>,
     storage: Option<FatStorage>,
+    // A new SDK registration can start with the old media generation.
+    mount_epoch: u64,
     icons: IconCache<crate::png::GxRgba8Texture>,
     icon_thread: WorkerSlot<ogc_lwp::ThreadHandle>,
     icon_generation: u32,
@@ -1242,6 +1245,23 @@ fn read_icon(
 impl WiiStartup {
     /// Start a validated Wiiload app install on a worker, or apply a theme ZIP.
     pub fn start_received_zip(&mut self, bytes: Vec<u8>) -> Result<(), StartupError> {
+        self.start_received_zip_at(bytes, None)
+    }
+
+    /// Start only if the app still targets the medium and folder shown in the prompt.
+    pub fn start_confirmed_received_zip(
+        &mut self,
+        bytes: Vec<u8>,
+        expected: crate::wiiload_zip::ZipInstallTarget,
+    ) -> Result<(), StartupError> {
+        self.start_received_zip_at(bytes, Some(expected))
+    }
+
+    fn start_received_zip_at(
+        &mut self,
+        bytes: Vec<u8>,
+        expected: Option<crate::wiiload_zip::ZipInstallTarget>,
+    ) -> Result<(), StartupError> {
         if self.executable_load_pending() {
             return Err(StartupError::ExecutableLoadPending);
         }
@@ -1254,6 +1274,9 @@ impl WiiStartup {
             crate::wiiload_zip::WiiloadZipError::InvalidApp => StartupError::NotExecutable,
         })? {
             WiiloadZipClassification::Theme { package } => {
+                if expected.is_some() {
+                    return Err(StartupError::ZipDestinationChanged);
+                }
                 let theme = self.prepare_theme_replacement(package, &bytes)?;
                 self.apply_theme(theme);
             }
@@ -1276,6 +1299,19 @@ impl WiiStartup {
                     .require_writable().map_err(StartupError::Storage)?;
                 let mount_gate = super::wiiload::try_reserve_devfile_gate()
                     .ok_or(StartupError::StorageScanPending)?;
+                let media_generation = if let Some(expected) = expected {
+                    let (current, generation) = self.zip_install_target(&directory)?;
+                    if expected != current {
+                        return Err(StartupError::ZipDestinationChanged);
+                    }
+                    generation
+                } else {
+                    self.storage
+                        .as_ref()
+                        .ok_or(StartupError::NoStorage)?
+                        .app_install_media_generation()
+                        .map_err(StartupError::Storage)?
+                };
                 let storage = self.storage.take().ok_or(StartupError::NoStorage)?;
                 let request = ZipInstallRequest {
                     storage,
@@ -1284,6 +1320,7 @@ impl WiiStartup {
                     kind,
                     plan: extraction,
                     badges_enabled: self.runtime.controller().app_badges_enabled(),
+                    media_generation,
                     mount_gate,
                 };
                 ZIP_INSTALL_PROGRESS_BYTES.store(0, Ordering::Relaxed);
@@ -1453,6 +1490,7 @@ impl WiiStartup {
             native_mii: None,
             scan_thread: WorkerSlot::new(None),
             scan_requested_volume: None,
+            mount_epoch: 0,
             scan_devfile_gate: None,
             theme_job: None,
             storage_failure_notice: super::storage::StorageFailureNotice::default(),
@@ -1600,6 +1638,33 @@ impl WiiStartup {
     /// Return the mount prefix for the volume that supplied the current catalog.
     pub fn storage_prefix(&self) -> Option<&'static str> {
         self.storage.as_ref().map(FatStorage::prefix)
+    }
+
+    /// Record the medium and replacement state for a pending install prompt.
+    pub fn received_zip_confirmation_target(
+        &self,
+        directory: &str,
+    ) -> Result<crate::wiiload_zip::ZipInstallTarget, StartupError> {
+        let _mount_gate = super::wiiload::try_reserve_devfile_gate()
+            .ok_or(StartupError::StorageScanPending)?;
+        self.zip_install_target(directory).map(|(target, _)| target)
+    }
+
+    fn zip_install_target(
+        &self,
+        directory: &str,
+    ) -> Result<(crate::wiiload_zip::ZipInstallTarget, u32), StartupError> {
+        let volume = self.volume.ok_or(StartupError::NoStorage)?;
+        let storage = self.storage.as_ref().ok_or(StartupError::NoStorage)?;
+        let generation = storage.app_install_media_generation().map_err(StartupError::Storage)?;
+        let overwrites = self.received_zip_destination_exists(directory)?;
+        check_app_install_media(storage, generation).map_err(StartupError::Storage)?;
+        Ok((
+            crate::wiiload_zip::ZipInstallTarget::new(
+                volume, self.mount_epoch, generation, directory, overwrites,
+            ),
+            generation,
+        ))
     }
 
     /// Check whether a received app ZIP would replace an existing app folder.
@@ -1863,8 +1928,7 @@ impl WiiStartup {
         let removed_volume = super::storage::storage_removed_during_scan(
             self.volume, requested_volume, result.volume,
         );
-        self.volume = result.volume;
-        self.storage = result.storage;
+        self.apply_storage_mount(result.volume, result.storage);
         self.runtime
             .set_active_device(self.volume.map(Volume::settings_index));
         self.runtime.apply_catalog_scan(result.catalog);
@@ -2631,8 +2695,7 @@ impl WiiStartup {
         }
         if self.storage.is_some() {
             FatStorage::shutdown_all().map_err(StartupError::Storage)?;
-            self.storage = None;
-            self.volume = None;
+            self.apply_storage_mount(None, None);
         }
         let scan = mount_preferred_volume(
             wanted.settings_index(),
@@ -2645,8 +2708,7 @@ impl WiiStartup {
                 ogc_system::report(format_args!("HBC: {volume:?} mount failed: {error:?}\n"));
             }
         }
-        self.volume = scan.volume;
-        self.storage = scan.storage;
+        self.apply_storage_mount(scan.volume, scan.storage);
         self.runtime
             .set_active_device(scan.volume.map(Volume::settings_index));
         self.runtime.apply_catalog_scan(scan.catalog);
@@ -2695,9 +2757,14 @@ impl WiiStartup {
             |name| self.record_badge_launch(name),
             || FatStorage::shutdown_all().map_err(StartupError::Storage),
         )?;
-        self.storage = None;
-        self.volume = None;
+        self.apply_storage_mount(None, None);
         Ok(())
+    }
+
+    fn apply_storage_mount(&mut self, volume: Option<Volume>, storage: Option<FatStorage>) {
+        self.mount_epoch = self.mount_epoch.wrapping_add(1);
+        self.volume = volume;
+        self.storage = storage;
     }
 }
 
@@ -2748,6 +2815,7 @@ pub enum StartupError {
     MissingExecutable,
     NotExecutable,
     TooLarge,
+    ZipDestinationChanged,
     Storage(StorageError),
     DeviceProbe { volume: Volume, error: StorageError },
     ScanWorker(i32),

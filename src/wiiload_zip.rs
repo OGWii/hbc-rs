@@ -17,6 +17,40 @@ pub enum WiiloadZipKind {
     Theme,
 }
 
+/// State of the destination at the time the app install prompt is shown.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ZipInstallTarget {
+    volume: crate::platform::storage::Volume,
+    mount_epoch: u64,
+    media_generation: u32,
+    directory: String,
+    replace_existing: bool,
+}
+
+impl ZipInstallTarget {
+    #[cfg(any(test, target_arch = "powerpc"))]
+    pub(crate) fn new(
+        volume: crate::platform::storage::Volume,
+        mount_epoch: u64,
+    media_generation: u32,
+        directory: &str,
+        replace_existing: bool,
+    ) -> Self {
+        Self {
+            volume,
+            mount_epoch,
+            media_generation,
+            directory: directory.into(),
+            replace_existing,
+        }
+    }
+
+    /// Return true if the approved destination already contains an app folder.
+    pub fn overwrites_existing(&self) -> bool {
+        self.replace_existing
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WiiloadZipClassification {
     App {
@@ -145,6 +179,24 @@ fn classify_app(data: &[u8]) -> Result<WiiloadZipClassification, WiiloadZipError
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn install_consent_rejects_a_replacement_mount_target_or_overwrite_state() {
+        use crate::platform::storage::Volume;
+        let approved = super::ZipInstallTarget::new(Volume::Sd, 4, 7, "Demo", false);
+        let same = super::ZipInstallTarget::new(Volume::Sd, 4, 7, "Demo", false);
+        assert_eq!(approved, same);
+        assert!(!approved.overwrites_existing());
+        for changed in [
+            super::ZipInstallTarget::new(Volume::Usb, 4, 7, "Demo", false),
+            super::ZipInstallTarget::new(Volume::Sd, 4, 8, "Demo", false),
+            super::ZipInstallTarget::new(Volume::Sd, 5, 7, "Demo", false),
+            super::ZipInstallTarget::new(Volume::Sd, 4, 7, "Other", false),
+            super::ZipInstallTarget::new(Volume::Sd, 4, 7, "Demo", true),
+        ] {
+            assert_ne!(approved, changed);
+        }
+    }
+
     use super::*;
 
     use crate::test_support::zip;
