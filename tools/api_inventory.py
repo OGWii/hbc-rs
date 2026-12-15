@@ -1053,12 +1053,13 @@ def _mir_symbol(value: str, crates: set[str]) -> str | None:
     return "".join(path).replace("::::", "::").removesuffix("::")
 
 
-def sdk_mir_references(lines, crates: set[str]):
+def sdk_mir_references(lines, crates: set[str], sdk_aliases: frozenset[str] = frozenset()):
     """Read function operands, including method syntax, aliases and callbacks.
 
-    The operand spans come from the compiler. No name is inferred from a
-    textual import, a test module or a method with the same final component.
+    The compiler can print a callee through an HBC re-export. Accept that
+    spelling only when the exact path has an SDK owner in rustdoc.
     """
+    operand_crates = crates | {"hbc_rs"} if sdk_aliases else crates
     caller = span = ""
     for line in lines:
         if line.startswith(("fn ", "static ", "const ")):
@@ -1073,8 +1074,8 @@ def sdk_mir_references(lines, crates: set[str]):
             value = value.rstrip()
             if "fn(" not in ty or not value.endswith(") }"):
                 continue
-            symbol = _mir_symbol(value[:-3], crates)
-            if symbol is None:
+            symbol = _mir_symbol(value[:-3], operand_crates)
+            if symbol is None or (symbol.startswith("hbc_rs::") and symbol not in sdk_aliases):
                 continue
             location = re.match(r"(src/[^:]+\.rs:\d+):", span)
             if not location or not caller:
@@ -1082,12 +1083,12 @@ def sdk_mir_references(lines, crates: set[str]):
             yield symbol, caller, location.group(1)
 
 
-def _compiler_references(command: list[str], env: dict[str, str], crates: set[str]):
+def _compiler_references(command: list[str], env: dict[str, str], crates: set[str], sdk_aliases: frozenset[str]):
     # MIR text can be larger than 100 MiB. Only retain the resolved calls.
     with subprocess.Popen(
         [*command, "--", *MIR_FLAGS], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True,
     ) as process:
-        refs = set(sdk_mir_references(process.stdout, crates))
+        refs = set(sdk_mir_references(process.stdout, crates, sdk_aliases))
         if process.wait() != 0:
             raise subprocess.CalledProcessError(process.returncode, command)
     if not refs:
@@ -1095,7 +1096,7 @@ def _compiler_references(command: list[str], env: dict[str, str], crates: set[st
     return refs
 
 
-def _collect_references(env, crates):
+def _collect_references(env, crates, sdk_aliases):
     calls = defaultdict(set)
     for group, features in SDK_FEATURE_GROUPS.items():
         targets = [("--lib",), ("--bin", "hbc-rs")]
@@ -1104,13 +1105,13 @@ def _collect_references(env, crates):
         flags = ["--features", features] if features else []
         for target in targets:
             cmd = [*_cargo_target("rustc"), "--profile", "check", *flags, *target]
-            for symbol, caller, location in _compiler_references(cmd, env, crates):
+            for symbol, caller, location in _compiler_references(cmd, env, crates, sdk_aliases):
                 scope = "acceptance" if location.startswith(("src/acceptance", "src/bin/emulator_acceptance")) else group
                 calls[symbol].add((scope, caller, location))
     # Collect host test names separately. Compiling a test is not a pass.
     host = ["rustup", "run", "nightly", "cargo", "rustc", "--offline", "--locked", "--profile", "test", "--lib"]
     host_env = dict(env, CARGO_PROFILE_TEST_DEBUG="0", CARGO_INCREMENTAL="0")
-    for symbol, caller, location in _compiler_references(host, host_env, crates):
+    for symbol, caller, location in _compiler_references(host, host_env, crates, sdk_aliases):
         if re.search(r"(?:^|::)\w*tests?::", caller):
             calls[symbol].add(("host-test", caller, location))
     fixture = "src/platform/storage.rs"
@@ -1171,6 +1172,25 @@ def _sdk_definitions(documents):
             else:
                 forwards[ident, "*"].add(("*", path))
     return {api: by_origin[key] for api, key in by_name.items()}, by_origin, forwards
+
+
+def _sdk_reexport_owners(apis, by_origin):
+    """Bind an exact HBC export path to its SDK source definition."""
+    owners = {}
+    local = {api["api"] for api in apis if api["origin"] == "local"}
+    for api in apis:
+        origin = api["origin"]
+        if not origin.startswith("sdk:"):
+            continue
+        name = api["api"]
+        key = origin, name.rsplit("::", 1)[-1]
+        if key not in by_origin:
+            raise ValueError(f"{name}: no SDK definition for {key}")
+        owner = by_origin[key]
+        if name in local or (name in owners and owners[name] != owner):
+            raise ValueError(f"{name}: ambiguous SDK re-export")
+        owners[name] = owner
+    return owners
 
 
 def _resolve_sdk_api(symbol, by_name, forwards):
@@ -1303,8 +1323,8 @@ def _joined(items):
     return ";".join(sorted(set(items))) or "none"
 
 
-def _sdk_rows(calls, definitions, apis, ledger, inventory, runners, headers, cases):
-    by_name, by_origin, forwards = definitions
+def _sdk_rows(calls, definitions, apis, ledger, inventory, runners, headers, cases, *, export_owners):
+    by_name, _, forwards = definitions
     bindings = defaultdict(set)
     aliases = defaultdict(set)
     exports = defaultdict(set)
@@ -1313,16 +1333,17 @@ def _sdk_rows(calls, definitions, apis, ledger, inventory, runners, headers, cas
     if errors:
         raise ValueError("\n".join(errors))
     for symbol, uses in calls.items():
-        public, owner = _resolve_sdk_api(symbol, by_name, forwards)
+        if symbol in export_owners:
+            owner = export_owners[symbol]
+            public = owner[1]
+        else:
+            public, owner = _resolve_sdk_api(symbol, by_name, forwards)
         bindings[owner].update(uses)
         aliases[owner].add(public)
     for api in apis:
-        if not api["origin"].startswith("sdk:"):
+        owner = export_owners.get(api["api"])
+        if owner is None:
             continue
-        key = api["origin"], api["api"].rsplit("::", 1)[-1]
-        if key not in by_origin:
-            raise ValueError(f"{api['api']}: no SDK definition for {key}")
-        owner = by_origin[key]
         exports[owner].add(f"{api['source']}:{api['line']}#{api['api']}")
         contracts[owner].extend(by_api.get(api["api"], []))
         aliases[owner].add(owner[1])
@@ -1439,13 +1460,14 @@ def build_sdk_inventory(apis, ledger):
     """Bind compiler-resolved HBC operands to the SDK inventory at API granularity."""
     env = _cargo_env()
     packages = _discover_sdk_crate_packages()
-    calls = _collect_references(env, {ident for ident, _, _ in packages})
-    _sdk_adapters(calls)
     definitions = _sdk_definitions(_sdk_documents(env, packages))
+    export_owners = _sdk_reexport_owners(apis, definitions[1])
+    calls = _collect_references(env, {ident for ident, _, _ in packages}, frozenset(export_owners))
+    _sdk_adapters(calls)
     probes = _csv_file(SDK_ROOT / "config/probe-coverage.csv")
     rows = _sdk_rows(
         calls, definitions, apis, ledger, _sdk_inventory_evidence(),
-        {row["probe"]: row for row in probes}, _c_headers(), _hbc_cases(),
+        {row["probe"]: row for row in probes}, _c_headers(), _hbc_cases(), export_owners=export_owners,
     )
     rows.extend(_non_callable_dependencies(packages, rows))
     return sorted(rows, key=lambda r: (r["sdk_crate"], r["sdk_symbol"]))

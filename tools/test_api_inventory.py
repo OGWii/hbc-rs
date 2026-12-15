@@ -297,6 +297,69 @@ class InventoryTests(unittest.TestCase):
             ("ogc_net::<Socket as BitOr>::bitor", "serve", "src/main.rs:11"),
         ])
 
+    def test_mir_resolves_frozen_reborn_menu_reexports_not_same_named_locals(self):
+        updates = (
+            "hbc_rs::wireless_settings::Menu::update_with_sideways::<"
+            "core::iter::FilterMap<core::iter::Copied<core::slice::Iter<'_, hbc_rs::app::Input>>, "
+            "fn(hbc_rs::app::Input) -> core::option::Option<ogc_home_overlay::Key> "
+            "{hbc_rs::home_overlay_app::key_from_input}>>"
+        )
+        cases = [
+            ("hbc_rs::wireless_settings::Menu::rows_with_sideways", 4004),
+            (updates, 4010),
+            ("hbc_rs::other::Menu::rows_with_sideways", 4011),
+            ("hbc_rs::wireless_settings::Menu::other::<" + updates + ">", 4012),
+            ("hbc_rs::wireless_settings::Menu::rows_with_sideways_helper", 4013),
+        ]
+        lines = ["fn run_home_overlay::{closure#4}() -> () {"]
+        for operand, line in cases:
+            lines.extend([
+                f" // + span: src/main.rs:{line}:7: {line}:24",
+                f" // + const_: Const {{ ty: fn() {{{operand}}}, val: Value({operand}) }}",
+            ])
+        overlay = "ogc_home_overlay::wireless_settings::Menu::"
+        rustdoc = []
+        owners = {}
+        for name, line in [("rows_with_sideways", 142), ("update_with_sideways", 174)]:
+            origin = f"sdk:crates/services/ogc-home-overlay/src/wireless_settings.rs:{line}"
+            rustdoc.append({"api": "hbc_rs::wireless_settings::Menu::" + name,
+                            "origin": origin, "source": "src/lib.rs", "line": "8"})
+            owners[origin, name] = ("ogc-home-overlay", overlay + name, origin)
+        aliases = api_inventory._sdk_reexport_owners(rustdoc, owners)
+        calls = {
+            symbol: {("default", caller, location)}
+            for symbol, caller, location in api_inventory.sdk_mir_references(
+                lines, {"ogc_home_overlay"}, frozenset(aliases)
+            )
+        }
+        rows = api_inventory._sdk_rows(calls, ({}, owners, {}), rustdoc, [], {}, {}, {}, {},
+                                       export_owners=aliases)
+        self.assertEqual({row["implementation_symbol"]: row["hbc_callers"] for row in rows}, {
+            overlay + "rows_with_sideways": "src/main.rs:4004#run_home_overlay::{closure#4}",
+            overlay + "update_with_sideways": "src/main.rs:4010#run_home_overlay::{closure#4}",
+        })
+        for row in rows:
+            self.assertEqual(row["status"], "referenced")
+            self.assertEqual(row["host_evidence"], "none")
+            self.assertEqual(row["dolphin_evidence"], "none")
+
+    def test_mir_reexport_owners_require_exact_rustdoc_definition(self):
+        alias = "hbc_rs::wireless_settings::Menu::rows"
+        one = "sdk:crates/one/src/menu.rs:18"
+        two = "sdk:crates/two/src/menu.rs:18"
+        owner = ("one", "one::Menu::rows", one)
+        same_name = ("two", "two::Menu::rows", two)
+        owners = {(one, "rows"): owner, (two, "rows"): same_name}
+        local = {"api": "hbc_rs::other::Menu::rows", "origin": "local"}
+        export = {"api": alias, "origin": one}
+        self.assertEqual(api_inventory._sdk_reexport_owners([export, local], owners), {alias: owner})
+        with self.assertRaisesRegex(ValueError, "no SDK definition"):
+            api_inventory._sdk_reexport_owners([export], {(two, "rows"): same_name})
+        with self.assertRaisesRegex(ValueError, "ambiguous SDK re-export"):
+            api_inventory._sdk_reexport_owners([export, dict(export, origin=two)], owners)
+        with self.assertRaisesRegex(ValueError, "ambiguous SDK re-export"):
+            api_inventory._sdk_reexport_owners([export, dict(export, origin="local")], owners)
+
     def test_mir_requires_local_source_span(self):
         with self.assertRaisesRegex(ValueError, "missing HBC call site"):
             list(api_inventory.sdk_mir_references(
@@ -328,7 +391,8 @@ class InventoryTests(unittest.TestCase):
         stale = {(owner[0], location[:-2]+"21", "request"): {
             "verification_evidence": "host-test:src/other.rs::test_case calls request"}}
         rows = api_inventory._sdk_rows(calls, definitions, exports, ledger, stale, {}, {},
-                                       {"acceptance::verify": "overlay-open"})
+                                       {"acceptance::verify": "overlay-open"},
+                                       export_owners={exports[0]["api"]: owner})
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["status"], "referenced")
         self.assertEqual(rows[0]["host_tests"], "none")
