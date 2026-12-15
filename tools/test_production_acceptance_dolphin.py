@@ -19,6 +19,8 @@ from dolphin_test_support import (
     verified_artifact, write_dolphin_config,
 )
 
+from prepare_staged_install_fixture import prepare_staged_install_fixture
+
 REPO = Path(__file__).resolve().parents[1]
 TEMP_ROOT = Path('/Volumes/SSD/WiiDev/tmp/hbc-production-acceptance')
 EXPECTED_XML = (REPO / 'tests/fixtures/acceptance-settings.xml').read_bytes()
@@ -31,6 +33,7 @@ CASES = (
     'settings',
     'theme-storage-api',
     'fat-storage-api',
+    'staged-app-install-api',
     'wii-startup-theme-api',
     'wii-startup-dol-load-api',
     'playtime-reset-api',
@@ -90,7 +93,9 @@ CASES = (
     'render-hit-test',
     'disc-stop',
 )
-SD_CASES = frozenset(('fat-storage-api', 'wii-startup-theme-api', 'wii-startup-dol-load-api'))
+SD_CASES = frozenset((
+    'fat-storage-api', 'staged-app-install-api', 'wii-startup-theme-api', 'wii-startup-dol-load-api',
+))
 GRAPHICS_MARKERS = {
     'video-platform-api': (
         'PASS video, HOME overlay GX chrome, screenshot PNG, EFB capture and presentation',
@@ -104,6 +109,14 @@ CONSOLE_MARKERS = {
     **GRAPHICS_MARKERS,
     'browser-description-fallback': ('PASS browser description in English and Spanish',),
     'wiiload-transfer-caption': ('PASS validated transfer path and full UTF-8 caption',),
+    'staged-app-install-api': (
+        'PASS staged app install preserved data and updated catalog',
+        'PASS staged app install repaired a catalog mismatch',
+        'PASS staged app install kept the earlier recovery backup',
+        'PASS staged app install persisted across an SD remount',
+        'PASS staged app install refused a damaged archive before commit',
+        'PASS staged app install rejected stale consent after an SD remount',
+    ),
 }
 SETTINGS_CASES = (
     'settings-direct', 'settings-save', 'settings-load', 'settings-load-recovery',
@@ -381,6 +394,8 @@ def configure_profile(profile):
 def prepare_sd_fixture(profile, case):
     if case not in SD_CASES:
         raise ValueError(f'No SD fixture for {case}')
+    if case == 'staged-app-install-api':
+        return prepare_staged_install_fixture(profile)
     if case == 'fat-storage-api':
         sd_fixture = profile / 'Load/WiiSDSync/acceptance'
         sd_fixture.mkdir(parents=True)
@@ -457,8 +472,10 @@ def run_requested_cases(args, names, profile, command, requested, results):
                     fresh = Path(directory)
                     (fresh / 'Wii').mkdir()
                     configure_profile(fresh)
-                    prepare_sd_fixture(fresh, case)
+                    fixture = prepare_sd_fixture(fresh, case)
                     run(case, active_profile=fresh)
+                    if fixture is not None:
+                        results[-1]['sd_fixture'] = fixture
             elif case == 'settings':
                 run_settings_cases(profile, run, results)
             else:

@@ -8,6 +8,7 @@ mod fixtures;
 mod remote_input_fixture;
 mod loader_poll;
 mod retained_diagnostics;
+mod storage_install;
 
 use fixtures::expected_settings;
 
@@ -173,6 +174,9 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
     }
     if case == b"fat-storage-api" {
         return fat_storage_api();
+    }
+    if case == b"staged-app-install-api" {
+        return storage_install::run();
     }
     if case == b"wii-startup-theme-api" {
         return wii_startup_theme_api();

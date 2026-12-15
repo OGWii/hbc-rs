@@ -53,8 +53,21 @@ class AcceptanceResultChecks(unittest.TestCase):
         markers = acceptance.GRAPHICS_MARKERS[result["case"]]
         acceptance.check_console_result(("[OSREPORT]: " + markers[-1]).encode(), result)
         self.assertFalse(result["success"])
-        self.assertEqual(result["missing_guest_markers"], [markers[0]])
+        self.assertEqual(result["missing_guest_markers"], list(markers[:-1]))
         result = {"case": "renderer-draw-frame-api", "success": True, "result": 0}
         acceptance.check_console_result(
             "\n".join("[OSREPORT]: " + marker for marker in markers).encode(), result)
         self.assertTrue(result["success"])
+
+    def test_staged_install_requires_each_guest_transfer_and_storage_witness(self):
+        case = "staged-app-install-api"
+        markers = acceptance.CONSOLE_MARKERS[case]
+        self.assertEqual(len(markers), 6)
+        for missing in markers:
+            with self.subTest(missing=missing):
+                result = {"case": case, "success": True, "result": 0}
+                acceptance.check_console_result(
+                    "\n".join("[OSREPORT]: " + marker for marker in markers
+                              if marker != missing).encode(), result)
+                self.assertFalse(result["success"])
+                self.assertEqual(result["missing_guest_markers"], [missing])
