@@ -12,7 +12,7 @@ does not select the normal Dolphin NAND.
 
 See the [NoGUI build and qualification guide](dolphin-nogui.md). The
 direct-DOL runner uses the same admission check. Use `--all` for its complete
-66-case plan, or `--cases home-overlay-app-api settings-state` for the two
+plan (the Phase 2 baseline had 66 cases), or `--cases home-overlay-app-api settings-state` for the two
 previous failures. NAND-backed cases require an explicit disposable `--nand`.
 The settings group expands to six independently recorded guest cases.
 SD tests use separate profiles. The runner never selects the normal NAND.

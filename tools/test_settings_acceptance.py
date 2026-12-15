@@ -9,6 +9,21 @@ import test_production_acceptance_dolphin as acceptance
 
 
 class SettingsAcceptanceTests(unittest.TestCase):
+    def test_expanded_cases_need_their_actual_guest_markers(self):
+        for case in ("browser-description-fallback", "wiiload-transfer-caption"):
+            with self.subTest(case=case):
+                self.assertIn(case, acceptance.expected_case_names(acceptance.CASES))
+                report = {"case": case, "result": 0, "success": True}
+                acceptance.check_console_result(b"", report)
+                self.assertFalse(report["success"])
+                self.assertIn("missing_guest_markers", report)
+                report = {"case": case, "result": 0, "success": True}
+                console = "\n".join(
+                    "[OSREPORT]: " + marker for marker in acceptance.CONSOLE_MARKERS[case]
+                ).encode("utf-8")
+                acceptance.check_console_result(console, report)
+                self.assertTrue(report["success"])
+
     def test_gui_is_refused_before_artifact_or_profile_access(self):
         import contextlib
         import io

@@ -46,6 +46,8 @@ CASES = (
     'render-frame-api',
     'video-platform-api',
     'renderer-draw-frame-api',
+    'browser-description-fallback',
+    'wiiload-transfer-caption',
     'wii-startup-state-api',
     'background-animation-api',
     'wiiload-state-api',
@@ -98,6 +100,11 @@ GRAPHICS_MARKERS = {
         'PASS production GX frame and known background EFB pixel',
     ),
 }
+CONSOLE_MARKERS = {
+    **GRAPHICS_MARKERS,
+    'browser-description-fallback': ('PASS browser description in English and Spanish',),
+    'wiiload-transfer-caption': ('PASS validated transfer path and full UTF-8 caption',),
+}
 SETTINGS_CASES = (
     'settings-direct', 'settings-save', 'settings-load', 'settings-load-recovery',
     'settings-banner-error', 'settings-banner-retry',
@@ -144,10 +151,10 @@ def check_console_result(console, result):
         result.update(success=False, guest_failure=failure)
         result.setdefault('error', 'Guest reported a failed assertion')
     elif result['success']:
-        required = GRAPHICS_MARKERS.get(result.get('case'), ())
+        required = CONSOLE_MARKERS.get(result.get('case'), ())
         missing = [marker for marker in required if marker not in messages]
         if missing:
-            result.update(success=False, error='Missing required guest graphics result',
+            result.update(success=False, error='Missing required guest result marker',
                           missing_guest_markers=missing)
 
 

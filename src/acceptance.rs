@@ -156,6 +156,12 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
     if case == b"video-platform-api" {
         return video_platform_api();
     }
+    if case == b"browser-description-fallback" {
+        return browser_description_fallback();
+    }
+    if case == b"wiiload-transfer-caption" {
+        return wiiload_transfer_caption();
+    }
     if case == b"renderer-draw-frame-api" {
         return renderer_draw_frame_api();
     }
@@ -2002,6 +2008,81 @@ fn text_layout_api() -> i32 {
     ogc_system::report(format_args!(
         "PASS text layout measurement, wrapping and scroll boundaries\n"
     ));
+    0
+}
+
+fn browser_description_fallback() -> i32 {
+    use crate::{
+        app::AppController,
+        catalog::{AppEntry, AppKind},
+        localization::Language,
+        render::browser_frame_with_language,
+    };
+
+    let catalog = [AppEntry {
+        directory: String::from("Phase3NoMeta"),
+        kind: AppKind::Dol,
+        size: 1,
+        has_icon: false,
+        metadata: None,
+    }];
+    let controller = AppController::new();
+    for width in [640, 852] {
+        for (language, expected) in [
+            (Language::English, "<no description>"),
+            (Language::Spanish, "<sin descripción>"),
+        ] {
+            let frame = browser_frame_with_language(&controller, &catalog, None, width, language);
+            let caption_count = frame.text_runs.iter().filter(|run| run.value == expected).count();
+            let has_name = frame.text_runs.iter().any(|run| run.value == "Phase3NoMeta");
+            if !has_name || caption_count != 1 {
+                ogc_system::report(format_args!("FAIL browser description on viewport {width}\n"));
+                return -1;
+            }
+        }
+    }
+    ogc_system::report(format_args!("PASS browser description in English and Spanish\n"));
+    0
+}
+
+fn wiiload_transfer_caption() -> i32 {
+    use crate::{
+        devfile::{transfer_display_name, validate_path},
+        wiiload::{RebornTransferProgress, RebornTransferStyle, reborn_transfer_line},
+    };
+
+    let cases: &[(&[u8], &str)] = &[
+        (b"sd:/APPS/test/data/file.bin", "test/data/file.bin"),
+        (b"usb2:/saves/test/file.bin", "test/file.bin"),
+        ("sd:/café.bin".as_bytes(), "café.bin"),
+    ];
+    for &(input, expected) in cases {
+        let Ok(path) = validate_path(input) else { return -1 };
+        if transfer_display_name(path.bytes) != expected.as_bytes() {
+            return -2;
+        }
+    }
+    let path = alloc::format!("sd:/apps/probe/{}終.bin", "x".repeat(217));
+    let Ok(path) = validate_path(path.as_bytes()) else { return -3 };
+    let Ok(name) = core::str::from_utf8(transfer_display_name(path.bytes)) else { return -4 };
+    let line = reborn_transfer_line(
+        RebornTransferProgress {
+            operation: b'g',
+            name,
+            completed: 1,
+            total: 2,
+            style: RebornTransferStyle::Bounce,
+            elapsed_ms: 31_000,
+            receiving: "Receiving",
+            sending: "Sending",
+        },
+        |text| text.chars().count() <= 24,
+    );
+    if !line.is_some_and(|line| line.message.ends_with("終.bin") && line.percent == "  50%") {
+        ogc_system::report(format_args!("FAIL full UTF-8 transfer caption\n"));
+        return -5;
+    }
+    ogc_system::report(format_args!("PASS validated transfer path and full UTF-8 caption\n"));
     0
 }
 
