@@ -178,3 +178,33 @@ class AcceptanceReportTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "Unix debugger socket"):
             LocalDebuggerEndpoint(Path("/var/test") / ("é" * 55))
+
+
+    def test_installed_title_option_must_be_advertised_by_the_headless_executable(self):
+        import subprocess
+        import tempfile
+        from unittest.mock import patch
+        from dolphin_test_support import Blocked, unattended_command
+
+        controls = "--platform headless --config --user --exec"
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "dolphin-emu-nogui"
+            binary.touch(mode=0o700)
+            with patch("dolphin_test_support.subprocess.run") as run:
+                run.return_value = subprocess.CompletedProcess([], 0, controls)
+                self.assertEqual(unattended_command(binary, screenshots=False)[1:], ["-p", "headless"])
+                with self.assertRaisesRegex(Blocked, "installed NAND title launch"):
+                    unattended_command(binary, screenshots=False, nand_title=True)
+                run.return_value.stdout += " --nand_title"
+                self.assertEqual(unattended_command(binary, screenshots=False, nand_title=True)[1:],
+                                 ["-p", "headless"])
+
+
+    def test_a_success_flag_is_not_a_substitute_for_the_guest_result(self):
+        result = {"case": "settings-state", "success": True, "started": True}
+
+        self.assertFalse(acceptance.case_summary(("settings-state",), [result])["success"])
+        result["result"] = False
+        self.assertFalse(acceptance.case_summary(("settings-state",), [result])["success"])
+        result["result"] = 0
+        self.assertTrue(acceptance.case_summary(("settings-state",), [result])["success"])

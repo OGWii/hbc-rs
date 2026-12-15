@@ -15,7 +15,7 @@ class Blocked(RuntimeError):
     """The required test capability is unavailable. No process was started."""
 
 
-def unattended_command(binary, *, screenshots):
+def unattended_command(binary, *, screenshots, nand_title=False):
     if screenshots:
         raise Blocked('This mode requires Dolphin GUI screenshot hotkeys; no unattended capture backend')
     if not binary:
@@ -33,6 +33,8 @@ def unattended_command(binary, *, screenshots):
     if (not all(option in help_text for option in ('--platform', '--config', '--user', '--exec'))
             or not re.search(r'\bheadless\b', help_text, re.I)):
         raise Blocked('Dolphin NoGUI did not advertise headless, config, user and exec controls')
+    if nand_title and not re.search(r'--nand_title\b', help_text):
+        raise Blocked('Dolphin NoGUI did not advertise installed NAND title launch')
     return [str(path), '-p', 'headless']
 
 

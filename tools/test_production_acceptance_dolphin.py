@@ -102,7 +102,8 @@ def case_summary(expected, results):
     expected = list(expected)
     executed = [result['case'] for result in results if result.get('started', True)]
     complete = bool(expected) and executed == expected
-    passed = sum(result['success'] is True and 'cleanup_error' not in result
+    passed = sum(result['success'] is True and type(result.get('result')) is int
+                 and result['result'] == 0 and 'cleanup_error' not in result
                  for result in results if result.get('started', True))
     blocked = [name for name in expected if name not in executed]
     return {
@@ -122,12 +123,16 @@ def run_case(dol, names, profile, output, case, port, command):
     connection = None
     process = None
     endpoint = LocalDebuggerEndpoint(profile, port)
+    guest_log = profile / 'Logs/dolphin.log'
+    guest_offset = guest_log.stat().st_size if guest_log.is_file() else 0
     with (output / result['log']).open('w') as log:
         try:
             endpoint.require_unused()
             process = subprocess.Popen([
                 *command, '-u', str(profile), '-e', str(dol), '-C', endpoint.config,
                 '-C', 'Dolphin.Core.CPUThread=False', '-C', 'Dolphin.Core.PauseOnPanic=False',
+                '-C', 'Dolphin.Interface.DebugModeEnabled=True',
+                '-C', 'Dolphin.DSP.Backend=No Audio Output',
             ], stdin=subprocess.DEVNULL, stdout=log, stderr=log)
             result.update(started=True, process_id=process.pid)
             deadline = time.monotonic() + 20
@@ -197,6 +202,9 @@ def run_case(dol, names, profile, output, case, port, command):
                 try:
                     result['exit_status'] = process.wait(timeout=5)
                     result['cleanup'] = 'terminated' if running else 'process_exited'
+                    if result['exit_status'] != 0:
+                        result['success'] = False
+                        result['cleanup_error'] = f"Dolphin exit code {result['exit_status']}"
                 except subprocess.TimeoutExpired:
                     process.kill()
                     result['exit_status'] = process.wait(timeout=5)
@@ -208,6 +216,13 @@ def run_case(dol, names, profile, output, case, port, command):
                 except OSError as error:
                     result['success'] = False
                     result.setdefault('cleanup_error', f'Cannot remove debugger socket: {error}')
+    if guest_log.is_file():
+        with guest_log.open('rb') as source:
+            source.seek(guest_offset)
+            guest = source.read()
+        if guest:
+            result['guest_log'] = case + '.guest.log'
+            (output / result['guest_log']).write_bytes(guest)
     print(json.dumps(result), flush=True)
     return result
 
@@ -246,6 +261,8 @@ def main():
     selection.add_argument('--cases', nargs='+', choices=CASES,
                            help='Run only the named cases (default: launch-dol launch-elf settings).')
     selection.add_argument('--all', action='store_true', help='Run the complete acceptance plan.')
+    parser.add_argument('--graphics-backend',
+                        help='Select a verified NoGUI graphics backend (for example, Metal).')
     parser.add_argument('--work-dir', type=Path, default=TEMP_ROOT,
                         help='Directory for isolated disposable emulator profiles.')
     parser.add_argument('--sdk-root', type=Path, default=Path(__file__).resolve().parents[2] / 'libogc-rs')
@@ -262,6 +279,8 @@ def main():
     binary = Path(command[0])
     if args.dolphin_arch:
         command = ['/usr/bin/arch', f'-{args.dolphin_arch}', *command]
+    if args.graphics_backend:
+        command += ['-C', f'Dolphin.Core.GFXBackend={args.graphics_backend}']
     needs_nand = any(case in ('settings', 'theme-storage-api', 'playtime-reset-api')
                      for case in requested)
     if needs_nand and not args.nand:
@@ -281,11 +300,10 @@ def main():
         (profile / 'Wii').mkdir()
     config = profile / 'Config'
     config.mkdir()
-    if any(case in ('fat-storage-api', 'wii-startup-theme-api', 'wii-startup-dol-load-api') for case in requested):
-        (config / 'Logger.ini').write_text(
-            '[Options]\nWriteToFile=True\nVerbosity=4\n'
-            '[Logs]\nOSREPORT=True\nCORE=True\nBOOT=True\nIOS_ES=True\n'
-            'IOS_NET=True\n', encoding='utf-8')
+    (config / 'Logger.ini').write_text(
+        '[Options]\nWriteToFile=True\nVerbosity=4\n'
+        '[Logs]\nOSREPORT=True\nCORE=True\nBOOT=True\nIOS_ES=True\n'
+        'IOS_NET=True\nVideo=True\n', encoding='utf-8')
     sd_fixture = None
     theme_fixture = None
     if 'fat-storage-api' in requested:
@@ -335,6 +353,7 @@ def main():
         'emulator_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
         'emulator_executable': str(binary),
         'dolphin_arch': args.dolphin_arch or 'native',
+        'graphics_backend': args.graphics_backend or 'emulator default',
         'profile': str(profile),
         'sd_fixture': str(sd_fixture) if sd_fixture else None,
         'theme_fixture': str(theme_fixture) if theme_fixture else None,
