@@ -630,6 +630,40 @@ mod device_selection_tests {
     }
 
     #[test]
+    fn priority_matches_reborn_first_available_device_for_every_preference() {
+        // The literal indices follow appentry.c's order. Failed requested
+        // mounts can be retried by Reborn; they cannot win a stable scan.
+        for preference in [-2, -1, 0, 1, 2, 3, 4, 5] {
+            for available in 0u8..32 {
+                let enabled = |index: i32| (available & (1u8 << index)) != 0;
+                let expected = if (0..5).contains(&preference) && enabled(preference) {
+                    Some(preference)
+                } else {
+                    (0..5).find(|&index| enabled(index))
+                };
+                let observed = device_scan_order(preference)
+                    .into_iter()
+                    .map(Volume::settings_index)
+                    .find(|&index| enabled(index));
+                assert_eq!(
+                    observed, expected,
+                    "preference={preference}, connected={available:05b}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn catalog_treats_directory_candidates_as_zero_length_without_falling_through() {
+        // An exFAT directory stores a nonzero length. The catalog still has
+        // to reject it as an executable or icon without mistaking it for absent.
+        assert_eq!(super::catalog_path_size(Some((4096, true))), Some(0));
+        assert_eq!(super::catalog_path_size(Some((123, false))), Some(123));
+        assert_eq!(super::catalog_path_size(Some((0, false))), Some(0));
+        assert_eq!(super::catalog_path_size(None), None);
+    }
+
+    #[test]
     fn preferred_storage_is_scanned_before_the_other_devices() {
         assert_eq!(
             device_scan_order(2),
@@ -1306,11 +1340,34 @@ impl FatStorage {
         archive: &crate::archive::ZipArchive,
         plan: &crate::management::ExtractionPlan,
         destination: &str,
-        mut progress: F,
+        progress: F,
     ) -> Result<(), StorageError>
     where
         F: FnMut(u64, u64),
     {
+        self.extract_archive_at(archive_bytes, archive, plan, destination, false, progress)
+    }
+
+    pub(super) fn extract_new_app_files(
+        &self,
+        archive_bytes: &[u8],
+        archive: &crate::archive::ZipArchive,
+        plan: &crate::management::ExtractionPlan,
+        destination: &str,
+        progress: impl FnMut(u64, u64),
+    ) -> Result<(), StorageError> {
+        self.extract_archive_at(archive_bytes, archive, plan, destination, true, progress)
+    }
+
+    fn extract_archive_at(
+        &self,
+        archive_bytes: &[u8],
+        archive: &crate::archive::ZipArchive,
+        plan: &crate::management::ExtractionPlan,
+        destination: &str,
+        new_only: bool,
+        mut progress: impl FnMut(u64, u64),
+    ) -> Result<(), StorageError> {
         self.require_writable()?;
         crate::archive::validate_archive_path(destination)
             .map_err(|_| StorageError::InvalidPath)?;
@@ -1321,7 +1378,11 @@ impl FatStorage {
             match operation {
                 crate::management::ExtractionOperation::CreateDirectory { path } => {
                     let relative = join_safe_path(destination, path)?;
-                    self.ensure_directory(&relative)?;
+                    if new_only {
+                        self.create_app_stage_directory(&relative)?;
+                    } else {
+                        self.ensure_directory(&relative)?;
+                    }
                 }
                 crate::management::ExtractionOperation::WriteFile {
                     path,
@@ -1340,21 +1401,119 @@ impl FatStorage {
                     }
                     let relative = join_safe_path(destination, path)?;
                     let full = self.full_path(&relative)?;
-                    let mut file =
-                        ogc_fat::FatFile::create_truncate(&full).map_err(StorageError::Fat)?;
-                    let mut offset = 0;
-                    while offset < bytes.len() {
-                        let written = file.write(&bytes[offset..]).map_err(StorageError::Fat)?;
-                        if written == 0 {
-                            return Err(StorageError::WriteZero);
-                        }
-                        offset += written;
-                        completed_bytes = completed_bytes.saturating_add(written as u64);
-                        progress(completed_bytes, total_bytes);
+                    let mut file = if new_only {
+                        ogc_fat::FatFile::create_new(&full)
+                    } else {
+                        ogc_fat::FatFile::create_truncate(&full)
                     }
-                    file.flush().map_err(StorageError::Fat)?;
+                    .map_err(StorageError::Fat)?;
+                    let operation = (|| {
+                        let mut remaining = bytes.as_slice();
+                        while !remaining.is_empty() {
+                            let written =
+                                file.write_checked(remaining).map_err(StorageError::Fat)?;
+                            if written == 0 || written > remaining.len() {
+                                return Err(StorageError::WriteZero);
+                            }
+                            remaining = &remaining[written..];
+                            completed_bytes += written as u64;
+                            progress(completed_bytes, total_bytes);
+                        }
+                        Ok(())
+                    })();
+                    operation.and(file.close().map_err(StorageError::Fat))?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    pub(super) fn create_app_stage_directory(&self, path: &str) -> Result<(), StorageError> {
+        self.require_writable()?;
+        ogc_fat::create_directory(&self.full_path(path)?).map_err(StorageError::Fat)
+    }
+
+    /// A stored mount generation plus the worker's mount gate binds the
+    /// transaction to the current registered medium until the worker joins.
+    pub(super) fn app_install_media_generation(&self) -> Result<u32, StorageError> {
+        self.require_writable()?;
+        let name = unmount_name(self.prefix).ok_or(StorageError::InvalidPath)?;
+        if !ogc_fat::is_mounted(name) {
+            return Err(StorageError::Fat(ogc_fat::FatError::MediaRemoved));
+        }
+        ogc_fat::media_generation(name).ok_or(StorageError::Fat(ogc_fat::FatError::MediaRemoved))
+    }
+
+    /// Plan the old paths before opening any staged output.
+    pub(super) fn plan_app_overlay(
+        &self,
+        target: &str,
+        incoming: &crate::management::ExtractionPlan,
+    ) -> Result<crate::management::AppOverlayPlan, StorageError> {
+        let limits = crate::management::ExtractionLimits::default();
+        let assets = self.collect_app_tree(target, limits.max_entries)?;
+        crate::management::plan_app_overlay(assets, incoming, limits)
+            .map_err(StorageError::Management)
+    }
+
+    /// Copy only paths absent from the archive. New-only creation prevents a
+    /// FAT short-name alias from overwriting a different staged entry.
+    pub(super) fn copy_app_overlay(
+        &self,
+        target: &str,
+        stage: &str,
+        retained: &[crate::management::AppTreeEntry],
+    ) -> Result<(), StorageError> {
+        self.require_writable()?;
+        let mut buffer = Vec::new();
+        if retained
+            .iter()
+            .any(|entry| entry.size.is_some_and(|size| size != 0))
+        {
+            const COPY_BUFFER_BYTES: usize = 8 * 1024;
+            buffer
+                .try_reserve_exact(COPY_BUFFER_BYTES)
+                .map_err(|_| StorageError::Allocation)?;
+            buffer.resize(COPY_BUFFER_BYTES, 0);
+        }
+        for entry in retained {
+            let destination = join_safe_path(stage, &entry.path)?;
+            if let Some(size) = entry.size {
+                let source = self.full_path(&join_safe_path(target, &entry.path)?)?;
+                let destination = self.full_path(&destination)?;
+                let mut input = ogc_fat::FatFile::open(&source).map_err(StorageError::Fat)?;
+                if u64::from(input.len()) != size {
+                    input.close().map_err(StorageError::Fat)?;
+                    return Err(StorageError::Fat(ogc_fat::FatError::Io));
+                }
+                let mut output =
+                    ogc_fat::FatFile::create_new(&destination).map_err(StorageError::Fat)?;
+                let operation = crate::management::copy_app_bytes(
+                    size,
+                    &mut buffer,
+                    |bytes| input.read(bytes),
+                    |bytes| output.write_checked(bytes),
+                    ogc_fat::FatError::Io,
+                );
+                operation
+                    .and(input.close())
+                    .and(output.close())
+                    .map_err(StorageError::Fat)?;
+            } else {
+                self.create_app_stage_directory(&destination)?;
+            }
+        }
+        // Apply read-only attributes only after all descendants exist.
+        for entry in retained.iter().rev() {
+            let source = self.full_path(&join_safe_path(target, &entry.path)?)?;
+            let destination = self.full_path(&join_safe_path(stage, &entry.path)?)?;
+            let times = ogc_fat::get_times(&source).map_err(StorageError::Fat)?;
+            if times.accessed.is_some() || times.modified.is_some() {
+                ogc_fat::set_times(&destination, times.accessed, times.modified)
+                    .map_err(StorageError::Fat)?;
+            }
+            let attributes = ogc_fat::get_attributes(&source).map_err(StorageError::Fat)?;
+            ogc_fat::set_attributes(&destination, attributes).map_err(StorageError::Fat)?;
         }
         Ok(())
     }
@@ -1373,69 +1532,76 @@ impl FatStorage {
 
     pub fn remove_directory_tree(&self, path: &str) -> Result<(), StorageError> {
         self.require_writable()?;
-        crate::archive::validate_archive_path(path).map_err(|_| StorageError::InvalidPath)?;
-        let mut remaining_entries = MAX_RECOVERY_DIRECTORY_ENTRIES * 4;
-        let mut deletion_plan = Vec::new();
-        self.collect_tree(path, 0, &mut remaining_entries, &mut deletion_plan)?;
-        for (child, is_directory) in deletion_plan {
-            let full_child = self.full_path(&child)?;
-            if is_directory {
-                ogc_fat::remove_directory(&full_child).map_err(StorageError::Fat)?;
+        let deletion_plan = self.collect_app_tree(path, MAX_RECOVERY_DIRECTORY_ENTRIES * 4)?;
+        // The scanner lists a directory before any of its descendants.
+        for entry in deletion_plan.into_iter().rev() {
+            let full = self.full_path(&join_safe_path(path, &entry.path)?)?;
+            if entry.size.is_none() {
+                ogc_fat::remove_directory(&full).map_err(StorageError::Fat)?;
             } else {
-                ogc_fat::remove_file(&full_child).map_err(StorageError::Fat)?;
+                ogc_fat::remove_file(&full).map_err(StorageError::Fat)?;
             }
         }
         let full = self.full_path(path)?;
         ogc_fat::remove_directory(&full).map_err(StorageError::Fat)
     }
 
-    fn collect_tree(
+    fn collect_app_tree(
         &self,
-        path: &str,
-        depth: usize,
-        remaining_entries: &mut usize,
-        deletion_plan: &mut Vec<(String, bool)>,
-    ) -> Result<(), StorageError> {
-        const MAX_DELETE_DEPTH: usize = 64;
-        if depth > MAX_DELETE_DEPTH {
-            return Err(StorageError::DeleteDepth);
-        }
-        let full = self.full_path(path)?;
-        let mut directory = ogc_fat::FatDirectory::open(&full).map_err(StorageError::Fat)?;
-        let mut children = alloc::vec::Vec::new();
-        while let Some(entry) = directory.next_entry().map_err(StorageError::Fat)? {
-            let name = alloc::string::String::from_utf8_lossy(&entry.name).into_owned();
-            if name == "." || name == ".." {
-                continue;
-            }
-            crate::archive::validate_archive_path(&name).map_err(|_| StorageError::InvalidPath)?;
-            if *remaining_entries == 0 {
-                return Err(StorageError::DeleteEntryLimit);
-            }
-            *remaining_entries -= 1;
-            children
-                .try_reserve(1)
-                .map_err(|_| StorageError::Allocation)?;
-            children.push((name, entry.is_directory));
-        }
-        drop(directory);
-
-        for (name, is_directory) in children {
-            let child = join_safe_path(path, &name)?;
-            if is_directory {
-                self.collect_tree(&child, depth + 1, remaining_entries, deletion_plan)?;
-                deletion_plan
+        root: &str,
+        max_entries: usize,
+    ) -> Result<Vec<crate::management::AppTreeEntry>, StorageError> {
+        use crate::management::AppTreeEntry;
+        const MAX_TREE_DEPTH: usize = 64;
+        let mut entries: Vec<AppTreeEntry> = Vec::new();
+        let mut queue: Vec<(usize, usize)> = Vec::new();
+        let mut next = Some((String::from(root), None, 0));
+        while let Some((full, relative, depth)) = next.take() {
+            let mut dir =
+                ogc_fat::FatDirectory::open(&self.full_path(&full)?).map_err(StorageError::Fat)?;
+            while let Some(entry) = dir.next_entry().map_err(StorageError::Fat)? {
+                let name =
+                    core::str::from_utf8(&entry.name).map_err(|_| StorageError::InvalidPath)?;
+                if matches!(name, "." | "..") {
+                    continue;
+                }
+                if name.contains('/') || name.ends_with(['.', ' ']) {
+                    return Err(StorageError::InvalidPath);
+                }
+                crate::archive::validate_archive_path(name)
+                    .map_err(|_| StorageError::InvalidPath)?;
+                if entries.len() == max_entries {
+                    return Err(StorageError::DeleteEntryLimit);
+                }
+                let path = match relative.as_deref() {
+                    Some(parent) => join_safe_path(parent, name)?,
+                    None => String::from(name),
+                };
+                if entry.is_directory {
+                    if depth == MAX_TREE_DEPTH {
+                        return Err(StorageError::DeleteDepth);
+                    }
+                    queue.try_reserve(1).map_err(|_| StorageError::Allocation)?;
+                    queue.push((entries.len(), depth + 1));
+                }
+                entries
                     .try_reserve(1)
                     .map_err(|_| StorageError::Allocation)?;
-                deletion_plan.push((child, true));
-            } else {
-                deletion_plan
-                    .try_reserve(1)
-                    .map_err(|_| StorageError::Allocation)?;
-                deletion_plan.push((child, false));
+                entries.push(AppTreeEntry {
+                    path,
+                    size: (!entry.is_directory).then_some(u64::from(entry.size)),
+                });
+            }
+            if let Some((index, depth)) = queue.pop() {
+                let relative = &entries[index].path;
+                next = Some((
+                    join_safe_path(root, relative)?,
+                    Some(relative.clone()),
+                    depth,
+                ));
             }
         }
-        Ok(())
+        Ok(entries)
     }
 
     pub(super) fn full_path(&self, path: &str) -> Result<CString, StorageError> {
@@ -1462,6 +1628,13 @@ fn join_safe_path(parent: &str, child: &str) -> Result<String, StorageError> {
     Ok(joined)
 }
 
+// Keep an existing non-file distinct from an absent candidate. Reborn's
+// FAT directories have a zero file size; an exFAT directory has a stream.
+#[cfg(any(test, target_arch = "powerpc"))]
+fn catalog_path_size(metadata: Option<(u64, bool)>) -> Option<u64> {
+    metadata.map(|(size, is_directory)| if is_directory { 0 } else { size })
+}
+
 #[cfg(target_arch = "powerpc")]
 impl CatalogStorage for FatStorage {
     type Error = StorageError;
@@ -1480,8 +1653,7 @@ impl CatalogStorage for FatStorage {
     }
 
     fn file_size(&mut self, path: &str) -> Result<Option<u64>, Self::Error> {
-        // FAT intentionally returns its original stat size for directories.
-        Ok(self.metadata(path)?.map(|(size, _)| size))
+        Ok(catalog_path_size(self.metadata(path)?))
     }
 
     fn read_file(&mut self, path: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, Self::Error> {

@@ -104,6 +104,22 @@ pub(crate) struct CatalogScan {
     pub(crate) complete: bool,
 }
 
+#[cfg(any(target_arch = "powerpc", test))]
+impl CatalogScan {
+    /// Verify the installed artifact by its FAT directory identity. A
+    /// bounded scan may confirm a visible entry, but not an absent one.
+    pub(crate) fn confirms_install(&self, directory: &str, kind: AppKind, size: u64) -> bool {
+        let mut candidates = self
+            .entries
+            .iter()
+            .filter(|entry| entry.directory.eq_ignore_ascii_case(directory));
+        candidates
+            .next()
+            .is_some_and(|entry| entry.kind == kind && entry.size == size)
+            && candidates.next().is_none()
+    }
+}
+
 /// Read app folders below `apps_root` and create catalog entries.
 ///
 /// Missing or invalid optional metadata and icons do not hide a valid app.
@@ -467,6 +483,25 @@ fn reborn_strcasecmp_byte(byte: u8) -> u8 {
 mod tests {
     use super::*;
     use alloc::{collections::BTreeMap, vec, vec::Vec};
+
+    #[test]
+    fn install_verification_requires_one_catalog_entry_with_the_expected_artifact() {
+        // A truncated catalog may verify a positively observed entry, but
+        // absence cannot establish that the new app is usable.
+        let mut result = CatalogScan {
+            entries: vec![app("RebornDemo", Some("Demo"), None, false)],
+            complete: false,
+        };
+        assert!(result.confirms_install("reborndemo", AppKind::Elf, 1));
+        assert!(!result.confirms_install("missing", AppKind::Elf, 1));
+        assert!(!result.confirms_install("RebornDemo", AppKind::Elf, 2));
+        assert!(!result.confirms_install("RebornDemo", AppKind::Dol, 1));
+        result.entries.push(app("REbornDEMO", None, None, true));
+        assert!(!result.confirms_install("reborndemo", AppKind::Elf, 1));
+        result.complete = true;
+        result.entries.clear();
+        assert!(!result.confirms_install("reborndemo", AppKind::Elf, 1));
+    }
 
     #[test]
     fn cached_orders_match_stable_reference_and_keep_original_icon_indices() {

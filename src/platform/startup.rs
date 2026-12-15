@@ -297,6 +297,7 @@ struct ZipInstallRequest {
     kind: crate::wiiload_zip::WiiloadZipKind,
     plan: crate::management::ExtractionPlan,
     badges_enabled: bool,
+    mount_gate: super::storage::DevfileMountGuard<'static>,
 }
 
 struct ZipInstallResult {
@@ -304,6 +305,7 @@ struct ZipInstallResult {
     catalog: Result<CatalogScan, ZipInstallError>,
     app_badges: Badges,
     cleanup_error: Option<StorageError>,
+    _mount_gate: super::storage::DevfileMountGuard<'static>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -330,6 +332,9 @@ impl ZipInstallError {
         match self {
             Self::Archive(error) => {
                 format!("The received ZIP archive failed validation: {error:?}.")
+            }
+            Self::Storage(StorageError::Management(crate::management::ManagementError::UnresolvedInstallBackup)) => {
+                String::from("An earlier app backup still exists. Keep it or recover its files before updating this app.")
             }
             Self::Storage(error) => {
                 format!("Could not write the received app files: {error:?}.")
@@ -382,17 +387,28 @@ struct InstalledApp {
     cleanup_error: Option<StorageError>,
 }
 
+fn check_app_install_media(storage: &FatStorage, generation: u32) -> Result<(), StorageError> {
+    if storage.app_install_media_generation()? != generation {
+        return Err(StorageError::Fat(ogc_fat::FatError::MediaRemoved));
+    }
+    Ok(())
+}
+
 fn fail_stage_install(
     storage: &FatStorage,
     stage: &str,
+    generation: u32,
     operation: StorageError,
 ) -> ZipInstallError {
-    match storage.path_exists(stage) {
-        Ok(true) => match storage.remove_directory_tree(stage) {
-            Ok(()) => ZipInstallError::Storage(operation),
-            Err(cleanup) => ZipInstallError::StorageCleanup { operation, cleanup },
-        },
-        Ok(false) => ZipInstallError::Storage(operation),
+    let cleanup = check_app_install_media(storage, generation).and_then(|()| {
+        if storage.path_exists(stage)? {
+            storage.remove_directory_tree(stage)
+        } else {
+            Ok(())
+        }
+    });
+    match cleanup {
+        Ok(()) => ZipInstallError::Storage(operation),
         Err(cleanup) => ZipInstallError::StorageCleanup { operation, cleanup },
     }
 }
@@ -405,124 +421,153 @@ fn install_received_app(
     plan: &crate::management::ExtractionPlan,
     archive: &crate::archive::ZipArchive,
 ) -> Result<InstalledApp, ZipInstallError> {
-    storage
-        .ensure_directory("apps")
+    use crate::management::{
+        AppInstallPaths, DirectoryCommitError, ExtractionOperation, ManagementError,
+        StagedInstallError, finish_staged_install,
+    };
+    use crate::wiiload_zip::WiiloadZipKind;
+
+    let generation = storage
+        .app_install_media_generation()
         .map_err(ZipInstallError::Storage)?;
-    let crate::management::AppInstallPaths {
+    let paths = AppInstallPaths::new(directory)
+        .map_err(|_| ZipInstallError::Storage(StorageError::InvalidPath))?;
+    let AppInstallPaths {
         target,
         stage,
         backup,
-    } = crate::management::AppInstallPaths::new(directory)
-        .map_err(|_| ZipInstallError::Storage(StorageError::InvalidPath))?;
-
-    recover_app_install(storage, &target, &stage, &backup, false)?;
+    } = &paths;
+    let (kind, executable, limit) = match kind {
+        WiiloadZipKind::Elf => (AppKind::Elf, "boot.elf", EXECUTABLE_SIZE_LIMIT),
+        WiiloadZipKind::Dol => (AppKind::Dol, "boot.dol", EXECUTABLE_SIZE_LIMIT),
+        WiiloadZipKind::Theme => (
+            AppKind::Theme,
+            "theme.zip",
+            THEME_SIZE_LIMIT.min(EXECUTABLE_SIZE_LIMIT),
+        ),
+    };
+    let expected_size = plan
+        .operations()
+        .iter()
+        .find_map(|operation| match operation {
+            ExtractionOperation::WriteFile { path, size, .. }
+                if path.eq_ignore_ascii_case(executable) && (1..=limit).contains(size) =>
+            {
+                Some(*size)
+            }
+            _ => None,
+        })
+        .ok_or(ZipInstallError::Storage(StorageError::InvalidPath))?;
     storage
-        .ensure_directory(&stage)
+        .ensure_directory("apps")
         .map_err(ZipInstallError::Storage)?;
-    if let Err(operation) =
-        storage.extract_archive_with_progress(bytes, archive, plan, &stage, |completed, total| {
+    recover_app_install(storage, target, stage, backup)?;
+    check_app_install_media(storage, generation).map_err(ZipInstallError::Storage)?;
+    if storage
+        .path_exists(backup)
+        .map_err(ZipInstallError::Storage)?
+    {
+        // This may contain the only copy of earlier data. Do not reuse it.
+        return Err(ZipInstallError::Storage(StorageError::Management(
+            ManagementError::UnresolvedInstallBackup,
+        )));
+    }
+    let had_previous = storage
+        .path_exists(target)
+        .map_err(ZipInstallError::Storage)?;
+    let overlay = if had_previous {
+        if !storage
+            .path_is_directory(target)
+            .map_err(ZipInstallError::Storage)?
+        {
+            return Err(ZipInstallError::Storage(StorageError::InvalidPath));
+        }
+        Some(
+            storage
+                .plan_app_overlay(target, plan)
+                .map_err(ZipInstallError::Storage)?,
+        )
+    } else {
+        None
+    };
+    storage
+        .create_app_stage_directory(stage)
+        .map_err(ZipInstallError::Storage)?;
+    let extraction = overlay.as_ref().map_or(plan, |overlay| &overlay.extraction);
+    let result = storage
+        .extract_new_app_files(bytes, archive, extraction, stage, |completed, total| {
             ZIP_INSTALL_TOTAL_BYTES.store(total.min(u32::MAX as u64) as u32, Ordering::Relaxed);
             ZIP_INSTALL_PROGRESS_BYTES
                 .store(completed.min(u32::MAX as u64) as u32, Ordering::Release);
         })
-    {
-        return match storage.remove_directory_tree(&stage) {
-            Ok(()) => Err(ZipInstallError::Storage(operation)),
-            Err(cleanup) => Err(ZipInstallError::StorageCleanup { operation, cleanup }),
-        };
+        .and_then(|()| {
+            if let Some(overlay) = &overlay {
+                storage.copy_app_overlay(target, stage, &overlay.retained)?;
+            }
+            let executable_path = format!("{stage}/{executable}");
+            if storage.file_size(&executable_path)? != Some(expected_size) {
+                return Err(StorageError::Management(
+                    ManagementError::InstalledAppUnverified,
+                ));
+            }
+            Ok(())
+        });
+    if let Err(operation) = result {
+        return Err(fail_stage_install(storage, stage, generation, operation));
     }
 
-    let executable = match kind {
-        crate::wiiload_zip::WiiloadZipKind::Elf => "boot.elf",
-        crate::wiiload_zip::WiiloadZipKind::Dol => "boot.dol",
-        crate::wiiload_zip::WiiloadZipKind::Theme => "theme.zip",
-    };
-    let executable_path = alloc::format!("{stage}/{executable}");
-    let executable_size = match storage.file_size(&executable_path) {
-        Ok(size) => size,
-        Err(operation) => return Err(fail_stage_install(storage, &stage, operation)),
-    }
-    .filter(|size| {
-        *size > 0
-            && *size <= EXECUTABLE_SIZE_LIMIT
-            && (kind != crate::wiiload_zip::WiiloadZipKind::Theme || *size <= THEME_SIZE_LIMIT)
-    });
-    if executable_size.is_none() {
-        return Err(fail_stage_install(
-            storage,
-            &stage,
-            StorageError::InvalidPath,
-        ));
-    }
-
-    let had_previous = match storage.path_exists(&target) {
-        Ok(exists) => exists,
-        Err(operation) => return Err(fail_stage_install(storage, &stage, operation)),
-    };
-    if had_previous {
-        let target_is_directory = match storage.path_is_directory(&target) {
-            Ok(is_directory) => is_directory,
-            Err(operation) => return Err(fail_stage_install(storage, &stage, operation)),
-        };
-        if !target_is_directory {
-            return Err(fail_stage_install(
-                storage,
-                &stage,
-                StorageError::InvalidPath,
-            ));
-        }
-    }
-
-    match crate::management::commit_staged_directory(
+    let (catalog, cleanup_error) = finish_staged_install(
+        storage,
+        &paths,
         had_previous,
-        &target,
-        &stage,
-        &backup,
-        |old, new| storage.rename_path(old, new),
-    ) {
-        Ok(()) => {}
-        Err(crate::management::DirectoryCommitError::Install(operation)) => {
-            return Err(fail_stage_install(storage, &stage, operation));
+        |storage, from, to| {
+            check_app_install_media(storage, generation)?;
+            storage.rename_path(from, to)
+        },
+        |storage, path| {
+            check_app_install_media(storage, generation)?;
+            storage.remove_directory_tree(path)
+        },
+        |storage| {
+            check_app_install_media(storage, generation)
+                .map_err(crate::catalog::ScanError::AppDirectory)?;
+            let catalog = scan_apps_and_record_duration(
+                storage,
+                "apps",
+                EXECUTABLE_SIZE_LIMIT,
+                THEME_SIZE_LIMIT,
+            )?;
+            if !catalog.confirms_install(directory, kind, expected_size) {
+                return Err(crate::catalog::ScanError::Storage {
+                    path: target.clone(),
+                    source: StorageError::Management(ManagementError::InstalledAppUnverified),
+                });
+            }
+            Ok(catalog)
+        },
+    )
+    .map_err(|error| match error {
+        StagedInstallError::Commit(DirectoryCommitError::Install(operation)) => {
+            fail_stage_install(storage, stage, generation, operation)
         }
-        Err(crate::management::DirectoryCommitError::Restore { install, restore }) => {
-            return Err(ZipInstallError::StorageRollback {
+        StagedInstallError::Commit(DirectoryCommitError::Restore { install, restore }) => {
+            ZipInstallError::StorageRollback {
                 operation: install,
                 rollback: restore,
-            });
+            }
         }
-    }
-
-    let catalog = match scan_apps_and_record_duration(
-        storage,
-        "apps",
-        EXECUTABLE_SIZE_LIMIT,
-        THEME_SIZE_LIMIT,
-    ) {
-        Ok(catalog) => catalog,
-        Err(operation) => {
-            let rollback = crate::management::rollback_staged_directory(
-                had_previous,
-                &target,
-                &stage,
-                &backup,
-                |old, new| storage.rename_path(old, new),
-            )
-            .and_then(|()| storage.remove_directory_tree(&stage));
-            return match rollback {
-                Ok(()) => Err(ZipInstallError::CatalogRefresh(operation)),
-                Err(rollback) => Err(ZipInstallError::CatalogRollback {
-                    operation,
-                    rollback,
-                }),
-            };
-        }
-    };
-
-    let cleanup_error = if had_previous {
-        storage.remove_directory_tree(&backup).err()
-    } else {
-        None
-    };
+        StagedInstallError::Verify {
+            operation,
+            rollback: None,
+        } => ZipInstallError::CatalogRefresh(operation),
+        StagedInstallError::Verify {
+            operation,
+            rollback: Some(rollback),
+        } => ZipInstallError::CatalogRollback {
+            operation,
+            rollback,
+        },
+    })?;
     Ok(InstalledApp {
         catalog,
         cleanup_error,
@@ -534,7 +579,6 @@ fn recover_app_install(
     target: &str,
     stage: &str,
     backup: &str,
-    preserve_valid_backup: bool,
 ) -> Result<(), ZipInstallError> {
     let target_exists = storage
         .path_exists(target)
@@ -565,13 +609,7 @@ fn recover_app_install(
         let valid_target = storage.path_is_directory(target).map_err(ZipInstallError::Storage)?
             && crate::catalog::probe_app_binary(storage, target, EXECUTABLE_SIZE_LIMIT, THEME_SIZE_LIMIT)
                 .map_err(ZipInstallError::CatalogRefresh)?.is_some();
-        if valid_target {
-            if !preserve_valid_backup {
-                storage
-                    .remove_directory_tree(backup)
-                    .map_err(ZipInstallError::Storage)?;
-            }
-        } else {
+        if !valid_target {
             if stage_exists {
                 storage
                     .remove_directory_tree(stage)
@@ -617,7 +655,7 @@ fn recover_app_install_artifacts(storage: &mut FatStorage) -> Result<(), ZipInst
     for directory in directories {
         let paths = crate::management::AppInstallPaths::new(&directory)
             .map_err(|_| ZipInstallError::Storage(StorageError::InvalidPath))?;
-        recover_app_install(storage, &paths.target, &paths.stage, &paths.backup, true)?;
+        recover_app_install(storage, &paths.target, &paths.stage, &paths.backup)?;
     }
     Ok(())
 }
@@ -639,6 +677,7 @@ unsafe extern "C" fn zip_install_entry(_argument: *mut c_void) -> *mut c_void {
         kind,
         plan,
         badges_enabled,
+        mount_gate,
     } = unsafe { addr_of_mut!(ZIP_INSTALL_REQUEST).read().assume_init_read() };
     let result = crate::archive::ZipArchive::parse_limited(
         &bytes,
@@ -661,6 +700,7 @@ unsafe extern "C" fn zip_install_entry(_argument: *mut c_void) -> *mut c_void {
         catalog,
         app_badges,
         cleanup_error,
+        _mount_gate: mount_gate,
     };
     unsafe { addr_of_mut!(ZIP_INSTALL_RESULT).write(MaybeUninit::new(result)) };
     ZIP_INSTALL_STATE.store(ZIP_INSTALL_READY, Ordering::Release);
@@ -1234,6 +1274,8 @@ impl WiiStartup {
                 }
                 self.storage.as_ref().ok_or(StartupError::NoStorage)?
                     .require_writable().map_err(StartupError::Storage)?;
+                let mount_gate = super::wiiload::try_reserve_devfile_gate()
+                    .ok_or(StartupError::StorageScanPending)?;
                 let storage = self.storage.take().ok_or(StartupError::NoStorage)?;
                 let request = ZipInstallRequest {
                     storage,
@@ -1242,6 +1284,7 @@ impl WiiStartup {
                     kind,
                     plan: extraction,
                     badges_enabled: self.runtime.controller().app_badges_enabled(),
+                    mount_gate,
                 };
                 ZIP_INSTALL_PROGRESS_BYTES.store(0, Ordering::Relaxed);
                 ZIP_INSTALL_TOTAL_BYTES.store(

@@ -114,6 +114,8 @@ pub enum ManagementError {
     FileTooLarge,
     TotalOutputTooLarge,
     SizeOverflow,
+    InstalledAppUnverified,
+    UnresolvedInstallBackup,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -158,6 +160,90 @@ pub fn rollback_staged_directory<E>(
     Ok(())
 }
 
+#[cfg(any(target_arch = "powerpc", test))]
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum StagedInstallError<E, V> {
+    Commit(DirectoryCommitError<E>),
+    Verify { operation: V, rollback: Option<E> },
+}
+
+/// Keep the old folder until a fresh scan verifies the new folder. Leave
+/// the backup in place if any restore operation cannot finish.
+#[cfg(any(target_arch = "powerpc", test))]
+pub(crate) fn finish_staged_install<S, C, E, V>(
+    storage: &mut S,
+    paths: &AppInstallPaths,
+    had_previous: bool,
+    mut rename: impl FnMut(&mut S, &str, &str) -> Result<(), E>,
+    mut remove: impl FnMut(&mut S, &str) -> Result<(), E>,
+    verify: impl FnOnce(&mut S) -> Result<C, V>,
+) -> Result<(C, Option<E>), StagedInstallError<E, V>> {
+    let AppInstallPaths {
+        target,
+        stage,
+        backup,
+    } = paths;
+    commit_staged_directory(had_previous, target, stage, backup, |old, new| {
+        rename(storage, old, new)
+    })
+    .map_err(StagedInstallError::Commit)?;
+    match verify(storage) {
+        Ok(catalog) => {
+            let cleanup = if had_previous {
+                remove(storage, backup).err()
+            } else {
+                None
+            };
+            Ok((catalog, cleanup))
+        }
+        Err(operation) => {
+            let rollback =
+                rollback_staged_directory(had_previous, target, stage, backup, |old, new| {
+                    rename(storage, old, new)
+                })
+                .and_then(|()| remove(storage, stage))
+                .err();
+            Err(StagedInstallError::Verify {
+                operation,
+                rollback,
+            })
+        }
+    }
+}
+
+/// Transfer exactly the observed file length using one bounded I/O buffer.
+/// A short step is valid; a zero or out-of-range result is not.
+#[cfg(any(target_arch = "powerpc", test))]
+pub(crate) fn copy_app_bytes<E: Copy>(
+    size: u64,
+    buffer: &mut [u8],
+    mut read: impl FnMut(&mut [u8]) -> Result<usize, E>,
+    mut write: impl FnMut(&[u8]) -> Result<usize, E>,
+    invalid_io: E,
+) -> Result<(), E> {
+    let mut remaining = size;
+    while remaining != 0 {
+        let available = remaining.min(buffer.len() as u64) as usize;
+        if available == 0 {
+            return Err(invalid_io);
+        }
+        let count = read(&mut buffer[..available])?;
+        if count == 0 || count > available {
+            return Err(invalid_io);
+        }
+        let mut pending = &buffer[..count];
+        while !pending.is_empty() {
+            let written = write(pending)?;
+            if written == 0 || written > pending.len() {
+                return Err(invalid_io);
+            }
+            pending = &pending[written..];
+        }
+        remaining -= count as u64;
+    }
+    Ok(())
+}
+
 /// A validated immediate child of the HBC apps directory for recursive removal.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AppDeletionPlan {
@@ -194,6 +280,106 @@ enum NodeKind {
 struct Node {
     kind: NodeKind,
     explicit: bool,
+}
+
+/// A path under the old app root. A directory has no file size.
+#[cfg(any(target_arch = "powerpc", test))]
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct AppTreeEntry {
+    pub(crate) path: String,
+    pub(crate) size: Option<u64>,
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+#[derive(Debug)]
+pub(crate) struct AppOverlayPlan {
+    pub(crate) retained: Vec<AppTreeEntry>,
+    pub(crate) extraction: ExtractionPlan,
+}
+
+/// Keep paths the received app does not write. Keep traversing prior
+/// directories even if the archive writes a different file inside them.
+#[cfg(any(target_arch = "powerpc", test))]
+pub(crate) fn plan_app_overlay(
+    previous: Vec<AppTreeEntry>,
+    incoming: &ExtractionPlan,
+    limits: ExtractionLimits,
+) -> Result<AppOverlayPlan, ManagementError> {
+    if previous.len() > limits.max_entries {
+        return Err(ManagementError::TooManyEntries);
+    }
+    let fold = |path: &str| path.to_ascii_lowercase();
+    let incoming_paths: BTreeMap<_, _> = incoming
+        .operations()
+        .iter()
+        .map(|operation| match operation {
+            ExtractionOperation::CreateDirectory { path } => (fold(path), None),
+            ExtractionOperation::WriteFile { path, size, .. } => (fold(path), Some(*size)),
+        })
+        .collect();
+    let mut names = BTreeMap::new();
+    let mut paths = alloc::collections::BTreeSet::new();
+    let mut ignore_empty_updates = alloc::collections::BTreeSet::new();
+    let mut retained = Vec::new();
+    let mut bytes = 0u64;
+    for entry in previous {
+        if entry.path.ends_with('/') {
+            return Err(ManagementError::UnsafePath(
+                ArchivePathError::InvalidComponent,
+            ));
+        }
+        validate_archive_path(&entry.path).map_err(ManagementError::UnsafePath)?;
+        validate_fat_name_aliases(&entry.path, &mut names)?;
+        let path = fold(&entry.path);
+        if !paths.insert(path.clone()) {
+            return Err(ManagementError::DuplicatePath);
+        }
+        match incoming_paths.get(&path) {
+            Some(Some(0)) => {
+                // Reborn does not truncate an existing file for an empty
+                // archive member. Keep Rust's empty-file support for new paths.
+                ignore_empty_updates.insert(path);
+            }
+            Some(incoming_size) => {
+                if entry.size.is_some() != incoming_size.is_some() {
+                    return Err(ManagementError::PathCollision);
+                }
+                continue;
+            }
+            None => {}
+        }
+        if let Some(size) = entry.size {
+            if size > limits.max_file_bytes {
+                return Err(ManagementError::FileTooLarge);
+            }
+            bytes = bytes
+                .checked_add(size)
+                .ok_or(ManagementError::SizeOverflow)?;
+            if bytes > limits.max_total_bytes {
+                return Err(ManagementError::TotalOutputTooLarge);
+            }
+        }
+        retained.push(entry);
+    }
+    let extraction = ExtractionPlan::from_operations(
+        incoming
+            .operations()
+            .iter()
+            .filter(|operation| {
+                !matches!(
+                    operation,
+                    ExtractionOperation::WriteFile { path, size: 0, .. }
+                        if ignore_empty_updates.contains(&fold(path))
+                )
+            })
+            .cloned()
+            .collect(),
+        incoming.total_bytes(),
+    );
+    Ok(AppOverlayPlan {
+        retained,
+        extraction,
+    })
 }
 
 /// Build a safe extraction plan for an app or theme archive.
@@ -410,6 +596,267 @@ mod tests {
 
     fn archive(entries: &[ZipEntry]) -> ZipArchive {
         ZipArchive::from_entries_for_test(entries.to_vec())
+    }
+
+    fn retained(path: &str, size: Option<u64>) -> AppTreeEntry {
+        AppTreeEntry {
+            path: path.into(),
+            size,
+        }
+    }
+
+    #[test]
+    fn app_overlay_preserves_unmentioned_files_folders_and_ignored_empty_updates() {
+        let old = vec![
+            retained("boot.dol", Some(20)),
+            retained("assets", None),
+            retained("assets/config.ini", Some(4)),
+            retained("assets/scores.dat", Some(6)),
+            retained("assets/shared.txt", Some(10)),
+            retained("empty", None),
+            retained("old-icon.png", Some(99)),
+        ];
+        let incoming = plan_extraction(
+            &archive(&[
+                entry("BOOT.DOL", false, 40),
+                entry("assets/shared.txt", false, 5),
+                entry("assets/scores.dat", false, 0),
+                entry("assets/new.txt", false, 2),
+            ]),
+            ExtractionLimits::default(),
+        )
+        .unwrap();
+        let plan = plan_app_overlay(old, &incoming, ExtractionLimits::default()).unwrap();
+        assert_eq!(
+            plan.retained,
+            [
+                retained("assets/config.ini", Some(4)),
+                retained("assets/scores.dat", Some(6)),
+                retained("empty", None),
+                retained("old-icon.png", Some(99)),
+            ]
+        );
+        assert_eq!(plan.extraction.total_bytes(), 47);
+        assert!(!plan.extraction.operations().iter().any(|op| matches!(
+            op, ExtractionOperation::WriteFile { path, .. } if path=="assets/scores.dat"
+        )));
+    }
+
+    #[test]
+    fn app_overlay_rejects_type_collisions_and_ambiguous_existing_paths() {
+        let incoming = plan_extraction(
+            &archive(&[
+                entry("assets/new.txt", false, 1),
+                entry("boot.dol", false, 1),
+            ]),
+            ExtractionLimits::default(),
+        )
+        .unwrap();
+        for (tree, wanted) in [
+            (
+                vec![retained("assets", Some(1))],
+                ManagementError::PathCollision,
+            ),
+            (
+                vec![retained("BOOT.DOL", None)],
+                ManagementError::PathCollision,
+            ),
+            (
+                vec![retained("user", Some(1)), retained("User", Some(1))],
+                ManagementError::PathCollision,
+            ),
+            (
+                vec![retained("bad./item", Some(1))],
+                ManagementError::UnsafePath(ArchivePathError::InvalidComponent),
+            ),
+            (
+                vec![retained("../escape", Some(1))],
+                ManagementError::UnsafePath(ArchivePathError::InvalidComponent),
+            ),
+        ] {
+            assert_eq!(
+                plan_app_overlay(tree, &incoming, ExtractionLimits::default()).unwrap_err(),
+                wanted
+            );
+        }
+    }
+
+    #[test]
+    fn app_overlay_has_a_separate_limit_for_the_bytes_that_need_copying() {
+        let incoming = plan_extraction(
+            &archive(&[entry("boot.dol", false, 7)]),
+            ExtractionLimits::default(),
+        )
+        .unwrap();
+        let limits = ExtractionLimits {
+            max_entries: 2,
+            max_file_bytes: 6,
+            max_total_bytes: 8,
+        };
+        // A large replaced binary needs no copy budget.
+        let overlay = plan_app_overlay(
+            vec![retained("boot.dol", Some(100)), retained("cfg", Some(6))],
+            &incoming,
+            limits,
+        )
+        .unwrap();
+        assert_eq!(overlay.retained, [retained("cfg", Some(6))]);
+        for (tree, error) in [
+            (
+                vec![retained("cfg", Some(7))],
+                ManagementError::FileTooLarge,
+            ),
+            (
+                vec![retained("cfg", Some(4)), retained("save", Some(5))],
+                ManagementError::TotalOutputTooLarge,
+            ),
+            (
+                vec![
+                    retained("cfg", None),
+                    retained("save", None),
+                    retained("media", None),
+                ],
+                ManagementError::TooManyEntries,
+            ),
+        ] {
+            assert_eq!(
+                plan_app_overlay(tree, &incoming, limits).unwrap_err(),
+                error
+            );
+        }
+    }
+
+    #[test]
+    fn staged_copy_reports_short_io_and_preserves_unrelated_bytes() {
+        let original = b"old unique config";
+        let mut source = original.as_slice();
+        let mut output = Vec::new();
+        let mut buffer = [0; 4];
+        copy_app_bytes(
+            original.len() as u64,
+            &mut buffer,
+            |out| {
+                let count = out.len().min(source.len()).min(2);
+                out[..count].copy_from_slice(&source[..count]);
+                source = &source[count..];
+                Ok(count)
+            },
+            |input| {
+                output.push(input[0]);
+                Ok(1)
+            },
+            "short I/O",
+        )
+        .unwrap();
+        assert_eq!(output, original);
+        assert!(source.is_empty());
+
+        for (read, write, result) in [
+            (Ok(0), Ok(1), Err("short I/O")),
+            (Ok(5), Ok(1), Err("short I/O")),
+            (Ok(1), Ok(0), Err("short I/O")),
+            (Ok(1), Ok(2), Err("short I/O")),
+            (Err("media removed"), Ok(1), Err("media removed")),
+            (Ok(1), Err("disk full"), Err("disk full")),
+        ] {
+            assert_eq!(
+                copy_app_bytes(4, &mut buffer, |_| read, |_| write, "short I/O"),
+                result
+            );
+        }
+        assert_eq!(
+            copy_app_bytes(
+                0,
+                &mut [],
+                |_| panic!("empty read"),
+                |_| panic!("empty write"),
+                "short I/O"
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn staged_commit_does_not_discard_old_app_until_catalog_identifies_replacement() {
+        let paths = AppInstallPaths::new("demo").unwrap();
+        type Files = BTreeMap<String, Vec<u8>>;
+        let rename = |fs: &mut Files, from: &str, to: &str| {
+            assert!(!fs.contains_key(to));
+            let data = fs.remove(from).ok_or("missing source")?;
+            fs.insert(to.into(), data);
+            Ok::<(), &str>(())
+        };
+        for (verify_catalog, expected) in [(false, b"old+data"), (true, b"new+data")] {
+            let mut fs = Files::from([
+                (paths.target.clone(), b"old+data".to_vec()),
+                (paths.stage.clone(), b"new+data".to_vec()),
+                ("apps/unrelated".into(), b"outside".to_vec()),
+            ]);
+            let result = finish_staged_install(
+                &mut fs,
+                &paths,
+                true,
+                rename,
+                |fs, path| {
+                    fs.remove(path).ok_or("missing cleanup target")?;
+                    Ok(())
+                },
+                |fs| {
+                    assert_eq!(fs[&paths.backup], b"old+data");
+                    assert_eq!(fs[&paths.target], b"new+data");
+                    verify_catalog.then_some("verified").ok_or("not in catalog")
+                },
+            );
+            assert_eq!(
+                result,
+                if verify_catalog {
+                    Ok(("verified", None))
+                } else {
+                    Err(StagedInstallError::Verify {
+                        operation: "not in catalog",
+                        rollback: None,
+                    })
+                }
+            );
+            assert_eq!(fs[&paths.target], expected);
+            assert_eq!(fs["apps/unrelated"], b"outside");
+            assert!(!fs.contains_key(&paths.stage));
+            assert!(!fs.contains_key(&paths.backup));
+        }
+    }
+
+    #[test]
+    fn failed_verification_and_failed_restore_leave_the_only_old_copy_in_backup() {
+        let paths = AppInstallPaths::new("demo").unwrap();
+        let mut fs = BTreeMap::from([
+            (paths.target.clone(), b"old payload".to_vec()),
+            (paths.stage.clone(), b"new payload".to_vec()),
+        ]);
+        let result = finish_staged_install(
+            &mut fs,
+            &paths,
+            true,
+            |fs, from, to| {
+                if from == paths.backup {
+                    return Err("media removed");
+                }
+                assert!(!fs.contains_key(to));
+                let value = fs.remove(from).expect("existing rename source");
+                fs.insert(to.into(), value);
+                Ok(())
+            },
+            |_, _| panic!("must not remove the only old copy"),
+            |_| Err::<(), _>("unverified catalog"),
+        );
+        assert_eq!(
+            result,
+            Err(StagedInstallError::Verify {
+                operation: "unverified catalog",
+                rollback: Some("media removed"),
+            })
+        );
+        assert_eq!(fs[&paths.backup], b"old payload");
+        assert_eq!(fs[&paths.stage], b"new payload");
     }
 
     #[test]
