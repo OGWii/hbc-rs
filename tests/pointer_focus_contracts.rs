@@ -151,3 +151,32 @@ fn a_blank_ir_click_stops_an_upload_countdown_without_accepting() {
         );
     }
 }
+
+#[test]
+fn empty_hit_targets_cannot_shadow_visible_actions() {
+    use hbc_rs::{
+        app::PointerTarget,
+        render::{Frame, Rect},
+    };
+
+    let mut frame = Frame::default();
+    for (target, width, height) in [
+        (PointerTarget::App(1), 20.0, 20.0),
+        (PointerTarget::Menu(9), 0.0, 30.0),
+        (PointerTarget::Menu(10), 30.0, 0.0),
+    ] {
+        frame.hit_target(
+            target,
+            Rect {
+                x: 10.0,
+                y: 20.0,
+                width,
+                height,
+            },
+        );
+    }
+    assert_eq!(frame.hit_test(10.0, 27.0), Some(PointerTarget::App(1)));
+    assert_eq!(frame.hit_test(17.0, 20.0), Some(PointerTarget::App(1)));
+    assert_eq!(frame.hit_test(10.0, 48.0), None);
+    assert_eq!(frame.hit_test(38.0, 20.0), None);
+}

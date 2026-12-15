@@ -1008,6 +1008,15 @@ fn render_hit_test() -> i32 {
             height: 40.0,
         },
     );
+    frame.hit_target(
+        PointerTarget::Menu(2),
+        Rect {
+            x: 20.0,
+            y: 30.0,
+            width: 0.0,
+            height: 30.0,
+        },
+    );
     if frame.hit_test(20.0, 30.0) != Some(PointerTarget::Menu(1))
         || frame.hit_test(50.0, 70.0) != Some(PointerTarget::Menu(1))
         || frame.hit_test(50.1, 70.0).is_some()

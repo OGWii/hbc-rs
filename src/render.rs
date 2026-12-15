@@ -1115,10 +1115,18 @@ impl Frame {
             return None;
         }
         self.hit_targets.iter().rev().find_map(|hit| {
-            (x >= hit.bounds.x
-                && y >= hit.bounds.y
-                && x <= hit.bounds.right()
-                && y <= hit.bounds.bottom())
+            let bounds = hit.bounds;
+            let right = bounds.right();
+            let bottom = bounds.bottom();
+            // Reborn ignores widgets with no area, even at an inclusive edge.
+            (bounds.width > 0.0
+                && bounds.height > 0.0
+                && right.is_finite()
+                && bottom.is_finite()
+                && x >= bounds.x
+                && y >= bounds.y
+                && x <= right
+                && y <= bottom)
             .then_some(hit.target)
         })
     }
