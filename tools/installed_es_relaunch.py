@@ -25,11 +25,11 @@ HANDOFF_TEXT = b'INFO IPC relaunch handoff begins'
 RETURN_CODE = 'hbc_rs::platform::return_stub::initialize'
 RETURN_PROOF_BYTES = 64
 APP = 'ES relaunch probe'
-PROBE_REQUEST = '[OSREPORT]: IPC_RELAUNCH source api=rust mode=foreground title=' + flow.OHBC_TITLE
+PROBE_REQUEST = flow.EXPLICIT_PROBE + 'source api=rust mode=foreground title=' + flow.OHBC_TITLE
 ES_REQUEST = flow.RETURN_EVENTS['request']
 TITLE_CONTEXT = flow.RETURN_EVENTS['context']
-CONTEXT_PATTERN = re.compile(r'LaunchPPCTitle: Title context changed: ([0-9a-f]{16})\b')
-IOS58 = 'Starting IOS 000000010000003a'
+CONTEXT_PATTERN = re.compile(re.escape(flow.TITLE_CHANGE) + r'([0-9a-f]{16})\b')
+IOS58 = flow.RETURN_EVENTS['ios58']
 HANDOFF = {key: flow.PROBE_EVENTS[key] for key in (
     'local_launch', 'validated', 'receiver_stopped', 'transfer', 'ios_policy', 'runtime_shutdown')}
 DESTINATION = {key: flow.RETURN_EVENTS[key] for key in ('render_loop', 'scanout', 'fade')}

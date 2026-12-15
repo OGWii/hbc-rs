@@ -154,7 +154,7 @@ class InstalledFlowTests(unittest.TestCase):
         debug.memory.return_value = b'\0' * 296
         with patch.object(flow.time, 'sleep'), patch.object(flow, 'pause_ui'), \
                 patch.object(flow.os, 'write') as send, self.assertRaises(ValueError):
-            flow.frame(debug, {}, Mock(), 'browser', 0)
+            flow.frame(debug, {}, Mock(), 'browser')
         send.assert_not_called()
         debug.send.assert_called_once_with('c')
 
@@ -221,7 +221,10 @@ class InstalledFlowTests(unittest.TestCase):
                   'dolphin_exit_code': 0}
         self.assertTrue(flow.record_early_stop(console, result))
         for bad in (console + b'A signal was received.', console[::-1],
-                    b'Wii FS Cleanup: complete\n', console + b'IOCTL_ES_LAUNCH 000100014f484243 '):
+                    b'Wii FS Cleanup: complete\n', console + b'IOCTL_ES_LAUNCH 000100014f484243 ',
+                    console + b'IOCTL_ES_LAUNCH 000100014c554c5a ', console + console,
+                    console + b'LaunchPPCTitle: Title context changed: 000100014c554c5a',
+                    console + b'[OSREPORT]: IPC_RELAUNCH source api=rust'):
             with self.subTest(bad=bad):
                 self.assertFalse(flow.record_early_stop(bad, result))
         result['dolphin_exit_code'] = -9
@@ -257,10 +260,37 @@ class InstalledFlowTests(unittest.TestCase):
                 flow.probe_events(malformed)
 
     def test_return_requires_the_child_request_then_title_selection_and_rendering(self):
-        launch = '\n'.join(flow.PROBE_EVENTS.values())
-        returned = '\n'.join(flow.RETURN_EVENTS.values())
+        ios = 'Starting IOS 000000010000003a'
+        context = flow.RETURN_EVENTS['context']
+        launch = '\n'.join([ios, context, *flow.PROBE_EVENTS.values()])
+        after = list(flow.RETURN_EVENTS.values())
+        self.assertEqual(after[1], ios)
+        returned = '\n'.join(after)
         self.assertEqual(flow.resumed_events(launch + '\n' + returned), list(flow.RETURN_EVENTS))
-        for invalid in (returned + launch, launch + returned.replace('4f484243', '4c554c5a'),
-                        launch + returned.splitlines()[0], launch + returned + returned):
-            with self.assertRaises(RuntimeError):
+        wrong = context.replace('4f484243', '4c554c5a')
+        for invalid in (returned + launch, launch + returned.replace(context, wrong),
+                        launch + after[0], launch + returned + returned,
+                        launch.replace(context, wrong) + returned,
+                        launch.replace(ios, '') + returned, launch + returned.replace(ios, ''),
+                        launch + returned.replace(ios, ios + '\nStarting IOS 0000000100000050'),
+                        launch + returned.replace(ios, wrong + '\n' + ios),
+                        launch + 'IOCTL_ES_LAUNCH 000100014c554c5a ' + returned,
+                        launch + '[OSREPORT]: IPC_RELAUNCH source api=rust' + returned,
+                        launch + returned + '\n' + wrong):
+            with self.subTest(tail=invalid[-300:]), self.assertRaises(RuntimeError):
                 flow.resumed_events(invalid)
+
+    def test_session_loss_or_change_stops_before_the_next_input(self):
+        previous = {'presented_ms': 100, 'session': 123}
+        for token in (0, 124):
+            debug = Mock(names={flow.PREFIX + 'UI_SNAPSHOT': 0x80050000})
+            debug.number.return_value = token
+            current = {'presented_ms': 101, 'screen': 'options'}
+            with self.subTest(token=token), patch.object(flow.time, 'sleep'), \
+                    patch.object(flow, 'pause_ui'), patch.object(flow, 'capture') as capture, \
+                    patch.object(flow, 'decode_snapshot', return_value=current), \
+                    patch.object(flow.os, 'write') as send, self.assertRaisesRegex(RuntimeError, 'session'):
+                flow.frame(debug, {'frames': [previous]}, Mock(), 'options', previous)
+            capture.assert_not_called()
+            send.assert_not_called()
+            debug.send.assert_called_once_with('c')

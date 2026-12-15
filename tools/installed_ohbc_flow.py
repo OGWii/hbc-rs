@@ -8,7 +8,8 @@ import time
 from dolphin_capture_config import configure_capture_profile
 from dolphin_test_support import (Blocked, HBC_STUB_ADDRESS, dol_entry_offset, hbc_stub_branch_offset,
                                   read_hbc_stub, verify_installed_hbc_stub)
-from test_channel_wad_dolphin import OHBC_TITLE, draw_milestone, require_order, require_sd_selection
+from test_channel_wad_dolphin import (OHBC_TITLE, draw_milestone, require_order, require_sd_selection,
+                                       verify_title_context)
 from xfb_capture import summarize_yuyv_luma, write_yuyv_png
 
 
@@ -44,9 +45,13 @@ PROBE_EVENTS = {
     'initialized': '[OSREPORT]: HBC_RETURN_PROBE: system init complete',
     'exit_requested': '[OSREPORT]: HBC_RETURN_PROBE: requesting HBC return',
 }
+ES_LAUNCH = 'IOCTL_ES_LAUNCH '
+TITLE_CHANGE = 'LaunchPPCTitle: Title context changed: '
+EXPLICIT_PROBE = '[OSREPORT]: IPC_RELAUNCH '
 RETURN_EVENTS = {
-    'request': f'IOCTL_ES_LAUNCH {OHBC_TITLE} ',
-    'context': f'LaunchPPCTitle: Title context changed: {OHBC_TITLE}',
+    'request': f'{ES_LAUNCH}{OHBC_TITLE} ',
+    'ios58': 'Starting IOS 000000010000003a',
+    'context': TITLE_CHANGE + OHBC_TITLE,
     'render_loop': 'HBC: startup complete; entering render loop',
     'scanout': 'name=startup_scanout retrace=observed',
     'fade': 'name=display_fade direction=in state=complete',
@@ -65,7 +70,13 @@ def probe_events(text):
 
 def resumed_events(text):
     probe_events(text)
+    initial, _, _ = text.partition(PROBE_EVENTS['local_launch'])
     _, _, resumed = text.partition(PROBE_EVENTS['exit_requested'])
+    # Reject an unrelated title or explicit relaunch even when OHBC later appears.
+    if EXPLICIT_PROBE in text or text.count(ES_LAUNCH) != 1 or text.count(TITLE_CHANGE) != 2:
+        raise RuntimeError('Expected one ordinary child return to the original OHBC')
+    verify_title_context(initial)
+    verify_title_context(resumed)
     return once(resumed, RETURN_EVENTS)
 
 
@@ -256,7 +267,7 @@ def pause_ui(debug):
     return {'pc': pc, 'stop': stop}
 
 
-def frame(debug, record, args, screen, previous):
+def frame(debug, record, args, screen, previous=None):
     time.sleep(.4)
     pause = pause_ui(debug)
     try:
@@ -266,7 +277,10 @@ def frame(debug, record, args, screen, previous):
         frames = record['frames']
         frames.append(state)
         state['session'] = debug.number(PREFIX + 'CONTROL_SESSION')
-        check_frame(state, screen, previous, record.get('fixture', {}).get('name', RETURN_APP))
+        if not state['session'] or (previous and state['session'] != previous['session']):
+            raise RuntimeError('Missing or changed session during OHBC navigation')
+        check_frame(state, screen, previous['presented_ms'] if previous else 0,
+                    record.get('fixture', {}).get('name', RETURN_APP))
         state['pointer'] = require_pad_only(debug.number(POINTER_OWNER), '')
         state['capture'] = capture(debug, args.output / f'{len(frames):02}-{screen}.png')
         return state
@@ -282,7 +296,7 @@ def press_frame(debug, fd, record, args, previous, button, target):
     debug.send('c')
     time.sleep(.15)
     send(fd, button, 'RELEASE')
-    return frame(debug, record, args, target, previous['presented_ms'])
+    return frame(debug, record, args, target, previous)
 
 
 def browse_options(debug, fd, record, args, state):
@@ -293,7 +307,7 @@ def browse_options(debug, fd, record, args, state):
 
 def navigate(debug, fd, record, args):
     """From the running browser, exercise Options/Back, then pause in the browser."""
-    return browse_options(debug, fd, record, args, frame(debug, record, args, 'browser', 0))
+    return browse_options(debug, fd, record, args, frame(debug, record, args, 'browser'))
 
 
 def select_load(debug, fd, log, record, args, state, *, start_offset=0):
@@ -344,7 +358,7 @@ def check_recovery_frames(frames):
 def run_load_error(debug, fd, log, args, result, process):
     """Require a real parser failure, a rendered notice, and useful input after B."""
     record = result['load_error']
-    state = frame(debug, record, args, 'browser', 0)
+    state = frame(debug, record, args, 'browser')
     details = select_load(debug, fd, log, record, args, state)
     debug.send('c')
     deadline = time.monotonic() + args.startup_timeout
@@ -355,7 +369,7 @@ def run_load_error(debug, fd, log, args, result, process):
             raise TimeoutError('No exact parser failure for the invalid DOL')
         time.sleep(.1)
     record['ordered_guest_events'] = load_error_events(log.read_text(errors='replace'))
-    notice = frame(debug, record, args, 'notice', details['presented_ms'])
+    notice = frame(debug, record, args, 'notice', details)
     state = press_frame(debug, fd, record, args, notice, 'B', 'browser')
     state = browse_options(debug, fd, record, args, state)
     try:
@@ -413,14 +427,17 @@ def watch_return_breakpoint(debug, process, record, stage, address, timeout):
 def record_early_stop(console, result):
     """Report a stock emulator stop separately from an actual guest stub or title return."""
     record = result['child']
-    _, _, after = console.partition(PROBE_EVENTS['exit_requested'].encode('ascii'))
+    request = PROBE_EVENTS['exit_requested'].encode('ascii')
+    _, _, after = console.partition(request)
     natural = (record.get('dispatch', {}).get('ctr') == f'{HBC_STUB_ADDRESS:08x}'
                and record.get('early_stop', {}).get('stage') in ('stub entry', 'stub body')
                and record['early_stop']['exit_code'] == result['dolphin_exit_code'] == 0
                and b'[CORE]: Wii FS Cleanup:' in after
                and b'A signal was received.' not in console
-               and RETURN_EVENTS['request'].encode('ascii') not in after
-               and RETURN_EVENTS['context'].encode('ascii') not in after
+               and console.count(request) == 1
+               and EXPLICIT_PROBE.encode('ascii') not in console
+               and ES_LAUNCH.encode('ascii') not in after
+               and TITLE_CHANGE.encode('ascii') not in after
                and 'cleanup_error' not in result)
     record['emulator_stopped_before_return'] = natural
     return natural
@@ -465,7 +482,9 @@ def run(debug, fd, log, probe, args, result, process, *, stub):
         time.sleep(.1)
     resumed_events(log.read_text(errors='replace'))
     returned = navigate(debug, fd, record, args)
-    if not returned['session'] or returned['session'] == state['session']:
-        raise RuntimeError('Expected a new OHBC session')
-    record['usable_return'] = True
-    debug.send('c')
+    try:
+        if not returned['session'] or returned['session'] == state['session']:
+            raise RuntimeError('Expected a new OHBC session')
+        record['usable_return'] = True
+    finally:
+        debug.send('c')

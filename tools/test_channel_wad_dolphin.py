@@ -1134,7 +1134,8 @@ def run_channel(args, result, normal_launch, network_test):
                     result['protected_preserved'] = result['protected_after'] == result['protected_before']
                     if not result['protected_preserved']:
                         cleanup_error(result, 'A protected title, ticket or shared content changed')
-                needs_power = args.verify_power_shutdown or args.verify_load_error or args.verify_es_relaunch
+                needs_power = (args.verify_power_shutdown or args.verify_load_error or args.verify_es_relaunch
+                               or result.get('child', {}).get('usable_return') is True)
                 if needs_power and result.get('video_startup_order'):
                     power = verify_dolphin_power_shutdown(
                         console.read_bytes(), result['dolphin_exit_code'], 'cleanup_error' in result)
