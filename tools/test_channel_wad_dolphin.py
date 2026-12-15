@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Boot a prepared WAD in a disposable Dolphin NAND and check production startup."""
 import argparse
+from contextlib import redirect_stderr
 import hashlib
 import importlib.util
+import io
 import json
 import os
+import re
+import sys
 from pathlib import Path
 import shutil
 import socket
@@ -16,6 +20,188 @@ from dolphin_test_support import (
     verify_installed_hbc_stub, write_dolphin_config,
 )
 from video_startup_probe import verify_dolphin_power_shutdown, wait_for_video_boot
+
+
+class Blocked(RuntimeError):
+    """The required test capability is unavailable. No process was started."""
+
+
+def unattended_command(binary, *, screenshots):
+    if screenshots:
+        raise Blocked('This mode requires Dolphin GUI screenshot hotkeys; no unattended capture backend')
+    if not binary:
+        raise Blocked('No Dolphin NoGUI executable selected; the GUI cannot preserve focus')
+    path = Path(binary).resolve()
+    if (path.name != 'dolphin-emu-nogui' or not path.is_file() or not os.access(path, os.X_OK)
+            or any(part.endswith('.app') for part in path.parts)):
+        raise Blocked('Expected an executable dolphin-emu-nogui outside any GUI bundle')
+    try:
+        help_text = subprocess.run([str(path), '--help'], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   check=True, timeout=5, text=True).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        raise Blocked(f'Unable to verify Dolphin NoGUI: {error}') from error
+    if (not all(option in help_text for option in ('--platform', '--config', '--user', '--exec'))
+            or not re.search(r'\bheadless\b', help_text, re.I)):
+        raise Blocked('Dolphin NoGUI did not advertise headless, config, user and exec controls')
+    return [str(path), '-p', 'headless']
+
+
+def draw_milestone(names):
+    """Resolve one production renderer, not a helper or a hard-coded closure ID."""
+    base = 'hbc_rs::platform::renderer::draw_frame'
+    candidates = [name for name in names if name == base
+                  or re.fullmatch(re.escape(base) + r'::<[^<>]+>', name)]
+    if len(candidates) != 1:
+        raise RuntimeError(f'Expected one {base} code symbol in the matching ELF: {candidates}')
+    return candidates[0]
+
+
+def startup_milestones(names, *, recovery, video):
+    milestones = ['_start', 'main']
+    if video:
+        milestones = ['_start', '_start_rust', 'main', 'ogc_system::init',
+                      'ogc_system::pre_main', 'ogc_ios_sys::_ios_initialize_subsystems',
+                      'hbc_rs::run_hbc', 'ogc_video::init',
+                      'hbc_rs::platform::return_stub::initialize', 'ogc_gx::init']
+    if not recovery:
+        milestones.append(draw_milestone(names))
+    missing = [name for name in milestones if name not in names]
+    if missing:
+        raise RuntimeError(f'Missing startup code symbols in matching ELF: {missing}')
+    return milestones
+
+
+def require_order(text, markers):
+    """A later event cannot satisfy a condition from an earlier phase."""
+    remaining = text
+    for name, marker in markers.items():
+        _, found, remaining = remaining.partition(marker)
+        if not found:
+            raise RuntimeError(f'No ordered evidence for {name}: {marker}')
+    return list(markers)
+
+
+def check_first_frame(text):
+    if 'HBC: IOS pre-main incomplete:' in text:
+        raise RuntimeError('IOS pre-main was incomplete')
+    return require_order(text, {
+        'gx_scene_complete': 'HBC: first GX scene drawing complete',
+        'xfb_copied': 'HBC: first scene rendered and copied to XFB',
+        'scanout': 'HBC_UI_EVENT v=1 name=startup_scanout retrace=observed',
+    })
+
+
+def verify_package_file(path, files):
+    expected = files[path.name]
+    if (path.is_symlink() or not path.is_file() or path.stat().st_size != expected['size']
+            or hashlib.sha256(path.read_bytes()).hexdigest() != expected['sha256']):
+        raise RuntimeError(f'Package identity mismatch: {path.name}')
+
+
+def load_control():
+    spec = importlib.util.spec_from_file_location('hbc_control', Path(__file__).with_name('hbc-control.py'))
+    control = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(control)
+    return control
+
+
+def wait_for_screen(control, host, name, timeout, *, before_launch=None):
+    """Poll the read-only, validated last-presented frame, not the last command."""
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        if before_launch and 'name=local_launch_queued ' in before_launch.read_text(errors='replace'):
+            raise RuntimeError('Unexpected launch before confirmation of the SD details screen')
+        try:
+            last = control.query_info(host, 4299, 1, screen=True)
+            if last['screen'] == name:
+                return last
+        except (OSError, ValueError) as error:
+            last = str(error)
+        time.sleep(.1)
+    raise TimeoutError(f'No fresh {name} frame; last observation: {last}')
+
+
+def require_sd_selection(snapshot, screen):
+    focus = {'browser': 'Selected app', 'app_details': 'Load'}[screen]
+    selected = snapshot.get('selected_app') or {}
+    if (snapshot.get('screen') != screen or snapshot.get('focus') != focus
+            or selected.get('directory') != 'selfload'):
+        raise RuntimeError(f'Unexpected SD app or focus, refusing to confirm: {snapshot}')
+
+
+def send_logical(control, host, name, result, *, handoff=False):
+    record = {'button': name, 'press': 'unconfirmed', 'release': 'not-sent'}
+    result.setdefault('inputs', []).append(record)
+
+    def send(phase, arguments):
+        record[phase] = 'unconfirmed'
+        errors = io.StringIO()
+        with redirect_stderr(errors):
+            code = control.input_sender(host, 4299, ['--kind', 'logical', *arguments])
+        if code != 0:
+            reason = errors.getvalue().strip() or f'input client exited {code}'
+            record[f'{phase}_error'] = reason
+            raise RuntimeError(f'HBC did not confirm the {name} {phase}: {reason}')
+        record[phase] = 'applied'
+
+    send('press', ['--hold-ms', '100', name])
+    if handoff:
+        # RemoteState expires the hold. A release can race receiver shutdown
+        # or reach a different program. Never retry a launch across sessions.
+        record['release'] = 'bounded-hold'
+        return
+    time.sleep(0.15)
+    send('release', ['--release'])
+
+
+def wait_for_fade(log_path, timeout, *, after_count=0):
+    # HBC can report Listening before it starts consuming controller input.
+    from test_hbc_ui_dolphin import wait_for_events
+    event, _ = wait_for_events(
+        log_path, lambda item: item['name'] == 'display_fade' and
+        item.get('direction') == 'in' and item.get('state') == 'complete',
+        timeout, 'fade-in completion before input', after_count=after_count)
+    return event
+
+
+def verify_browser_input(control, args, result, log_path):
+    result['fade_in'] = wait_for_fade(log_path, args.startup_timeout)
+    result['browser_ready'] = wait_for_screen(control, args.host, 'browser', args.startup_timeout)
+    status = control.query_info(args.host, 4299, 2)
+    if status.get('ios') != 58:
+        raise RuntimeError('The installed OHBC session did not report IOS58')
+    result['ios'] = {'version': status['ios'], 'revision': status.get('ios_revision')}
+    send_logical(control, args.host, '1', result)
+    result['first_usable_input'] = wait_for_screen(control, args.host, 'options', args.startup_timeout)
+    send_logical(control, args.host, 'b', result)
+    result['browser_restored'] = wait_for_screen(control, args.host, 'browser', args.startup_timeout)
+
+
+def cleanup_error(result, reason):
+    result['success'] = False
+    result.setdefault('cleanup_errors', []).append(str(reason))
+    result['cleanup_error'] = '; '.join(result['cleanup_errors'])
+
+
+def stop_dolphin(process, result):
+    """Keep process cleanup independent of the guest operation's result."""
+    try:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                cleanup_error(result, 'Dolphin required forced termination')
+                process.kill()
+                process.wait(timeout=5)
+        if process.returncode != 0 and 'cleanup_error' not in result:
+            cleanup_error(result, f'Dolphin exited with status {process.returncode}')
+    except (OSError, subprocess.SubprocessError, KeyboardInterrupt) as error:
+        cleanup_error(result, f'Dolphin cleanup failed: {type(error).__name__}: {error}')
+    finally:
+        result['dolphin_exit_code'] = process.returncode
 
 
 def tap(fd, button):
@@ -81,10 +267,23 @@ def validate_self_load_protocol(parent_reply, child_reply, upload, expected_dol_
 
 
 def validate_storage_launch_log(text, no_ios_reload):
-    checks = validate_self_load_log(text)
-    before, _, handoff = text.partition('HBC: transferring executable control')
+    if text.count('HBC: transferring executable control') != 1:
+        raise RuntimeError('Expected exactly one SD application handoff')
+    ordered = require_order(text, {
+        'parent_startup_complete': 'HBC: startup complete; entering render loop',
+        'local_launch_requested': 'name=local_launch_queued ',
+        'selected_app_validated': 'HBC: selected executable read and validated',
+        'parent_receiver_stopped': 'HBC: Application cleanup: NetworkReceiver',
+        'transfer_control': 'HBC: transferring executable control',
+        'parent_shutdown': 'HBC: launch runtime shutdown complete',
+        'child_startup_complete': 'HBC: startup complete; entering render loop',
+        'child_scanout': 'name=startup_scanout retrace=observed',
+        'child_listener_listening': 'HBC: Wiiload receiver state changed to Listening',
+    })
+    checks = dict.fromkeys(ordered, True)
+    _, _, handoff = text.partition('HBC: transferring executable control')
     expected = f'HBC: launch IOS policy: reload={str(not no_ios_reload).lower()}, ahb_access=false'
-    if expected not in handoff or 'HBC: selected executable read and validated' not in before:
+    if expected not in handoff:
         raise RuntimeError('SD launch did not prove the expected metadata policy')
     actual_launches = handoff.count('Launching title 000000010000003a...')
     if actual_launches != (0 if no_ios_reload else 1):
@@ -109,9 +308,7 @@ def installed_return_checks(text, upload, child_sha, title):
 
 def self_load(args, result, profile, hotkey_fd, ui_remote_fd, process, started):
     """Measure startup and the real Wiiload or SD application launch path."""
-    spec = importlib.util.spec_from_file_location('hbc_control', Path(__file__).with_name('hbc-control.py'))
-    control = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(control)
+    control = load_control()
     result['screenshots'] = []
 
     def screenshot(stage):
@@ -170,25 +367,23 @@ def self_load(args, result, profile, hotkey_fd, ui_remote_fd, process, started):
             if time.monotonic() >= deadline or process.poll() is not None:
                 raise TimeoutError('The real SD catalog did not contain the test app')
             time.sleep(0.25)
-        input_spec = importlib.util.spec_from_file_location('hbc_input', Path(__file__).with_name('hbc-input.py'))
-        inputs = importlib.util.module_from_spec(input_spec)
-        input_spec.loader.exec_module(inputs)
-
-        def button(name):
-            if inputs.main(['--wii', args.host, '--kind', 'logical', '--hold-ms', '100', name]) != 0:
-                raise RuntimeError(f'HBC did not apply the {name} input')
-            time.sleep(0.15)
-            if inputs.main(['--wii', args.host, '--kind', 'logical', '--release']) != 0:
-                raise RuntimeError('HBC did not apply the input release')
-
-        button('a')  # Open details. Initial focus is Back.
-        button('left')  # Select Load.
+        result['fade_in'] = wait_for_fade(log_path, args.startup_timeout)
+        browser = wait_for_screen(control, args.host, 'browser', args.startup_timeout)
+        result['sd_browser'] = browser
+        require_sd_selection(browser, 'browser')
+        # Bound even the first A. If it triggers an unexpected handoff, do not
+        # deliver a release to the child or send another confirmation.
+        send_logical(control, args.host, 'a', result, handoff=True)
+        # AppController opens details on Load (9). Left selects Delete (8).
+        details = wait_for_screen(control, args.host, 'app_details', args.startup_timeout,
+                                  before_launch=log_path)
+        result['sd_app_details'] = details
+        require_sd_selection(details, 'app_details')
         screenshot('sd-app-details')
+        require_sd_selection(control.query_info(args.host, 4299, 1, screen=True), 'app_details')
         launch_started = time.monotonic()
-        # The final A can close the receiver before its completion response is
-        # delivered. Send once, record that error, and require child evidence.
         try:
-            button('a')
+            send_logical(control, args.host, 'a', result, handoff=True)
         except (OSError, RuntimeError) as error:
             result['launch_input_reply_error'] = str(error)
         wait_ready('dol_startup_from_sd', launch_started, first_session)
@@ -203,8 +398,12 @@ def self_load(args, result, profile, hotkey_fd, ui_remote_fd, process, started):
                 if time.monotonic() >= deadline or process.poll() is not None:
                     raise TimeoutError('Child SD scan did not finish before Options capture')
                 time.sleep(0.25)
-            button('1')
-            time.sleep(3)
+            from test_hbc_ui_dolphin import parse_events
+            events = parse_events(log_path.read_text(errors='replace'))
+            scanout = max(i for i, event in enumerate(events) if event['name'] == 'startup_scanout')
+            result['child_fade_in'] = wait_for_fade(log_path, args.startup_timeout, after_count=scanout)
+            send_logical(control, args.host, '1', result)
+            result['child_options'] = wait_for_screen(control, args.host, 'options', args.startup_timeout)
             screenshot('child-storage-options')
             required_screens.add('child-storage-options')
         if not required_screens.issubset({shot['stage'] for shot in result['screenshots']}):
@@ -274,8 +473,14 @@ def main():
     parser.add_argument('--elf', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--nand', type=Path,
-                        help='Source NAND to copy into the disposable Dolphin profile')
-    parser.add_argument('--host', help='Mac address used to check HBC Wiiload after Priiloader return')
+                        help='Disposable NAND source. Required before running Dolphin')
+    parser.add_argument('--host', help='Local IP for Wiiload or browser input verification')
+    backend = parser.add_mutually_exclusive_group()
+    backend.add_argument('--dolphin', type=Path, help='Dolphin NoGUI binary; defaults to DOLPHIN_NOGUI or PATH')
+    backend.add_argument('--attended-gui', type=Path,
+                         help='Interactive terminal only: explicitly open this GUI for screenshot tests')
+    parser.add_argument('--nm', default=shutil.which('powerpc-eabi-nm') or
+                        '/opt/devkitpro/devkitPPC/bin/powerpc-eabi-nm')
     parser.add_argument('--priiloader-recovery', action='store_true',
                         help='Wait for SYS_RETURNTOMENU and verify Priiloader starts installed HBC')
     parser.add_argument('--recovery-timeout', type=int, default=100,
@@ -323,40 +528,76 @@ def main():
     if not 10 <= args.recovery_timeout <= 300:
         parser.error('--recovery-timeout must be from 10 to 300 seconds')
     args.output.mkdir(parents=True, exist_ok=False)
-    result = {'success': False, 'wad_sha256': hashlib.sha256(args.wad.read_bytes()).hexdigest(),
-              'elf_sha256': hashlib.sha256(args.elf.read_bytes()).hexdigest(),
-              'physical_wii_tested': False, 'milestones': []}
+    result = {'success': False, 'physical_wii_tested': False, 'milestones': []}
+    try:
+        run_channel(args, result, normal_launch, network_test)
+    except Blocked as error:
+        result.update(success=False, state='blocked', error=str(error))
+    except (Exception, KeyboardInterrupt) as error:
+        reason = f'{type(error).__name__}: {error}'
+        if 'error' in result or result['success']:
+            cleanup_error(result, reason)
+        else:
+            result['error'] = reason
+        result['success'] = False
+    finally:
+        (args.output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+    print(json.dumps(result, indent=2), flush=True)
+    return 0 if result['success'] else 1
+
+
+def run_channel(args, result, normal_launch, network_test):
+    result['wad_sha256'] = hashlib.sha256(args.wad.read_bytes()).hexdigest()
+    result['elf_sha256'] = hashlib.sha256(args.elf.read_bytes()).hexdigest()
     if args.return_test_dol:
         result['return_dol_sha256'] = hashlib.sha256(args.return_test_dol.read_bytes()).hexdigest()
     selected_dol = args.self_load_dol or args.storage_dol
     if normal_launch or args.verify_video_startup_order:
         manifest = json.loads((args.wad.parent / 'manifest.json').read_text())
         for path in filter(None, (args.wad, args.elf, selected_dol)):
-            expected = manifest['files'][path.name]
-            if path.stat().st_size != expected['size'] or hashlib.sha256(path.read_bytes()).hexdigest() != expected['sha256']:
-                raise RuntimeError(f'Package identity mismatch: {path.name}')
+            verify_package_file(path, manifest['files'])
         if manifest['features'] != ['debugger-network']:
             raise RuntimeError('Use the matching normal debugger-network channel package')
         if selected_dol is not None:
             result['dol_sha256'] = manifest['files'][selected_dol.name]['sha256']
         result['build_manifest'] = manifest
-    names = {}
-    for line in subprocess.check_output(['/opt/devkitpro/devkitPPC/bin/powerpc-eabi-nm', '-C', str(args.elf)], text=True).splitlines():
-        fields = line.split(maxsplit=2)
-        if len(fields) == 3:
-            names[fields[2]] = int(fields[0], 16)
+    if args.verify_video_startup_order and not args.host:
+        raise Blocked('Installed startup requires --host for browser and first-input checks')
+    if args.attended_gui:
+        if not sys.stdin.isatty():
+            raise Blocked('The GUI requires an attended terminal')
+        dolphin = [str(args.attended_gui.resolve(strict=True)), '-b' if normal_launch else '-d']
+        result['backend'] = 'attended-gui'
+    else:
+        binary = args.dolphin or os.getenv('DOLPHIN_NOGUI') or shutil.which('dolphin-emu-nogui')
+        dolphin = unattended_command(binary, screenshots=network_test)
+        result['backend'] = 'headless'
+    if not normal_launch:
+        names = {}
+        ambiguous = set()
+        for line in subprocess.check_output([args.nm, '-C', str(args.elf)], text=True).splitlines():
+            fields = line.split(maxsplit=2)
+            if len(fields) == 3 and fields[1] in ('T', 't'):
+                name, address = fields[2], int(fields[0], 16)
+                if names.setdefault(name, address) != address:
+                    ambiguous.add(name)
+        milestones = startup_milestones(names, recovery=args.priiloader_recovery,
+                                        video=args.verify_video_startup_order)
+        if ambiguous.intersection(milestones):
+            raise RuntimeError(f'Ambiguous startup symbols: {sorted(ambiguous.intersection(milestones))}')
     process = None
     connection = None
     hotkey_fd = None
     ui_remote_fd = None
-    source_nand = (args.nand.resolve(strict=True) if args.nand else
-                   Path.home() / 'Library/Application Support/Dolphin/Wii')
+    if not args.nand:
+        raise Blocked('Supply --nand explicitly; the normal Dolphin NAND is not a test fixture')
+    source_nand = args.nand.resolve(strict=True)
     if not source_nand.is_dir():
         raise RuntimeError(f'Source NAND is absent: {source_nand}')
     for relative in ('shared2/sys/SYSCONF', 'shared2/sys/net/02/config.dat'):
         if not (source_nand / relative).is_file():
             raise RuntimeError(f'Source NAND lacks required file: {relative}')
-    if network_test:
+    if network_test or (args.verify_video_startup_order and args.host):
         # Refuse to run when the destination address is not this Mac or the
         # readiness port is already owned by another process.
         addresses = subprocess.check_output(['/sbin/ifconfig'], text=True)
@@ -427,19 +668,25 @@ def main():
             pipe = pipes / 'priiloader-return'
             os.mkfifo(pipe, 0o600)
             hotkey_fd = os.open(pipe, os.O_RDWR | os.O_NONBLOCK)
-        with (args.output / 'dolphin.log').open('w') as log:
+        # Preserve host signals separately. Guest logs do not include them.
+        console = args.output / 'dolphin-stdout.log'
+        log_path = profile / 'Logs/dolphin.log'
+        with console.open('w') as log:
             try:
                 if normal_launch:
                     started = time.monotonic()
-                    process = subprocess.Popen(['/Applications/Dolphin.app/Contents/MacOS/Dolphin',
-                                                '-b', '-u', str(profile), '-e', str(args.wad.resolve())],
+                    process = subprocess.Popen([*dolphin, '-u', str(profile), '-e', str(args.wad.resolve())],
                                                stdout=log, stderr=log)
                     self_load(args, result, profile, hotkey_fd, ui_remote_fd,
                               process, started)
                     result['success'] = True
                 else:
                     port = 55287
-                    process = subprocess.Popen(['/Applications/Dolphin.app/Contents/MacOS/Dolphin', '-d', '-u', str(profile), '-e', str(args.wad.resolve()), '-C', f'Dolphin.General.GDBPort={port}', '-C', 'Dolphin.Core.CPUThread=False', '-C', 'Dolphin.Core.PauseOnPanic=False'], stdout=log, stderr=log)
+                    process = subprocess.Popen([
+                        *dolphin, '-u', str(profile), '-e', str(args.wad.resolve()),
+                        '-C', f'Dolphin.General.GDBPort={port}', '-C', 'Dolphin.Core.CPUThread=False',
+                        '-C', 'Dolphin.Core.PauseOnPanic=False', '-C', 'Dolphin.Interface.DebugModeEnabled=True',
+                    ], stdout=log, stderr=log)
                     deadline = time.monotonic() + 25
                     while time.monotonic() < deadline:
                         try:
@@ -454,9 +701,6 @@ def main():
                     connection.settimeout(.5)
                     debug = Debugger(connection, names)
                     result['initial_stop'] = debug.command('?')
-                    milestones = ['_start', 'main']
-                    if not args.priiloader_recovery:
-                        milestones.append('hbc_rs::platform::renderer::draw_frame')
                     for name in milestones:
                         address = names[name]
                         debug.breakpoint(address)
@@ -465,7 +709,7 @@ def main():
                         debug.breakpoint(address, False)
                         result['milestones'].append({'symbol': name, 'address': f'{address:08x}'})
                         if name == 'main':
-                            child_log_offset = (args.output / 'dolphin.log').stat().st_size
+                            child_log_offset = log_path.stat().st_size if log_path.is_file() else 0
                             initial_stub = read_hbc_stub(debug)
                             (args.output / 'stub-before.bin').write_bytes(initial_stub)
                     expected = (Path(__file__).resolve().parents[1] / 'assets/return_stub.bin').read_bytes()
@@ -486,8 +730,11 @@ def main():
                     if args.verify_video_startup_order:
                         debug.send('c')
                         result['video_startup_order'] = wait_for_video_boot(
-                            args.output / 'dolphin.log', child_log_offset,
-                            args.startup_timeout, title_source='installed')
+                            log_path, child_log_offset, args.startup_timeout, title_source='installed')
+                        guest = log_path.read_bytes()[child_log_offset:].decode(errors='replace')
+                        result['first_frame_order'] = check_first_frame(guest)
+                        verify_browser_input(load_control(), args, result, log_path)
+
                     if args.priiloader_recovery:
                         # The recovery-validation WAD holds before app loading.
                         # Its deadline must return through System Menu so
@@ -511,45 +758,46 @@ def main():
                                 f'Priiloader did not make HBC Wiiload ready: {last_error}'
                             )
                     result['success'] = True
-            except Exception as error:
-                result['error'] = str(error)
+            except (Exception, KeyboardInterrupt) as error:
+                result['error'] = f'{type(error).__name__}: {error}'
+                result['success'] = False
             finally:
                 if hotkey_fd is not None and process is not None and process.poll() is None:
                     try:
                         result['screenshot'] = str(capture_screenshot(
                             hotkey_fd, profile / 'ScreenShots', args.output))
-                    except Exception as error:
-                        result['screenshot_error'] = str(error)
-                if hotkey_fd is not None:
-                    os.close(hotkey_fd)
-                if ui_remote_fd is not None:
-                    os.close(ui_remote_fd)
+                    except (Exception, KeyboardInterrupt) as error:
+                        result['screenshot_error'] = f'{type(error).__name__}: {error}'
+                for fd in (hotkey_fd, ui_remote_fd):
+                    if fd is not None:
+                        try:
+                            os.close(fd)
+                        except (OSError, KeyboardInterrupt) as error:
+                            cleanup_error(result, f'Pipe close: {error}')
                 if connection is not None:
-                    connection.close()
-                if process is not None:
-                    process.terminate()
                     try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait(timeout=5)
-                        result['success'] = False
-                        result['cleanup_error'] = 'Dolphin required forced termination'
-                    result['dolphin_exit_code'] = process.returncode
+                        connection.close()
+                    except (OSError, KeyboardInterrupt) as error:
+                        cleanup_error(result, f'Debugger close: {error}')
+                if process is not None:
+                    stop_dolphin(process, result)
                 if args.verify_power_shutdown and result.get('video_startup_order'):
                     power = verify_dolphin_power_shutdown(
-                        (args.output / 'dolphin.log').read_bytes(), result['dolphin_exit_code'],
-                        'cleanup_error' in result)
+                        console.read_bytes(), result['dolphin_exit_code'], 'cleanup_error' in result)
                     result['power_shutdown'] = power
                     if not (power['success'] and power['application_power_request']):
                         result['success'] = False
-                        result['error'] = 'Installed guest did not verify the power callback and shutdown'
-                log_path = profile / 'Logs/dolphin.log'
+                        result.setdefault('error', 'Installed guest did not verify the power callback and shutdown')
                 if log_path.is_file():
                     shutil.copy2(log_path, args.output / 'dolphin.log')
-    (args.output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
-    print(json.dumps(result, indent=2), flush=True)
-    return 0 if result['success'] else 1
+                    if args.storage_dol and not args.ui_acceptance and 'launch_log_checks' not in result:
+                        # Preserve independent child evidence even when input,
+                        # screenshots or session synchronization failed.
+                        try:
+                            result['launch_log_checks'] = validate_storage_launch_log(
+                                log_path.read_text(errors='replace'), args.no_ios_reload)
+                        except RuntimeError as error:
+                            result['launch_log_error'] = str(error)
 
 
 if __name__ == '__main__':

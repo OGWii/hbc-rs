@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Prepare and verify HBC UI actions through Dolphin's emulated Wii Remote."""
 import configparser
+import math
 import os
 import struct
 import tempfile
@@ -203,6 +204,16 @@ def pointer_axis_delta(matrix, dx, dy):
             (a * dy - c * dx) / determinant)
 
 
+def viewport_targets(width, height):
+    """Follow all four edges, then return to the actual viewport center."""
+    if width not in (640, 852) or height != 480:
+        raise RuntimeError(f'Unexpected HBC viewport: {width}x{height}')
+    left, top, right, bottom = 2, 2, width - 3, height - 3
+    cx, cy = width // 2, height // 2
+    return [(right, bottom), (cx, bottom), (left, bottom), (left, cy),
+            (left, top), (cx, top), (right, top), (right, cy), (cx, cy)]
+
+
 class PointerDriver:
     """Position the real guest pointer using observed coordinates as feedback."""
 
@@ -220,30 +231,53 @@ class PointerDriver:
                        (vertical[1] - center[1]) / 0.05)
         pointer_axis_delta(self.matrix, 1, 1)
 
-    def position(self):
-        events = parse_events(self.log_path.read_text(errors='replace'))
-        positions = [event for event in events if event['name'] == 'pointer_position']
+    def positions(self):
+        # The guest emits only changes. Ignore a partial line while Dolphin writes.
+        text = self.log_path.read_bytes().rpartition(b'\n')[0].decode(errors='replace')
+        return [event for event in parse_events(text) if event['name'] == 'pointer_position']
+
+    def position(self, positions=None):
+        if positions is None:
+            positions = self.positions()
         if not positions or positions[-1].get('valid') != '1':
             raise RuntimeError(f'Guest pointer is not visible at Pipe axes {self.axes}')
         return int(positions[-1]['x']), int(positions[-1]['y'])
 
     def measure(self, x, y):
+        before = len(self.positions())
         self.remote.axes(x, y)
-        self.axes = (x, y)
+        self.axes = (round(x, 4), round(y, 4))
         time.sleep(0.25)
-        return self.position()
+        positions = self.positions()
+        if self.remote.result is not None:
+            self.remote.result.setdefault('pointer_samples', []).append({
+                'axes': self.axes, 'changes': positions[before:],
+                'last': positions[-1] if positions else None,
+            })
+        return self.position(positions)
 
     def move_to(self, x, y):
-        for _ in range(12):
-            actual_x, actual_y = self.position()
-            dx, dy = x - actual_x, y - actual_y
+        # A corner-to-corner sweep alone can need ceil(1/.08) commands.
+        # Keep four correction opportunities and check the final measurement.
+        max_step = 0.08
+        budget = math.ceil(1 / max_step) + 4
+        actual = self.position()
+        trace = {'target': [x, y], 'observations': [actual], 'reached': False}
+        if self.remote.result is not None:
+            self.remote.result.setdefault('pointer_moves', []).append(trace)
+        for attempt in range(budget + 1):
+            dx, dy = x - actual[0], y - actual[1]
             if abs(dx) <= 4 and abs(dy) <= 4:
-                return actual_x, actual_y
+                trace['reached'] = True
+                return actual
+            if attempt == budget:
+                break
             ax, ay = pointer_axis_delta(self.matrix, dx, dy)
-            step = max(1, abs(ax) / 0.08, abs(ay) / 0.08)
-            self.measure(max(0, min(1, self.axes[0] + ax / step)),
-                         max(0, min(1, self.axes[1] + ay / step)))
-        raise RuntimeError(f'Guest pointer did not reach {x},{y}; actual={self.position()}')
+            step = max(1, abs(ax) / max_step, abs(ay) / max_step)
+            actual = self.measure(max(0, min(1, self.axes[0] + ax / step)),
+                                  max(0, min(1, self.axes[1] + ay / step)))
+            trace['observations'].append(actual)
+        raise RuntimeError(f'Guest pointer did not reach {x},{y}; actual={actual}')
 
 
 def wait_for_events(log_path, predicate, timeout, description, after_count=0):
@@ -314,7 +348,7 @@ class RemotePipeTests(unittest.TestCase):
             os.close(reader)
 
     def test_guest_bluetooth_failure_is_reported_before_pointer_timeout(self):
-        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1]) as directory:
+        with tempfile.TemporaryDirectory() as directory:
             log_path = Path(directory) / 'dolphin.log'
             log_path.write_text(
                 'N[OSREPORT]: HBC: Bluetooth startup: BLUETOOTH FAILED\n')
@@ -426,7 +460,8 @@ def run_acceptance(args, result, profile, remote_fd, process, screenshot):
 
     # Verify an actual guest screen-edge click. Pipe axes describe a camera
     # pose, so a clamped axis maximum is not a screen-pixel coordinate.
-    pointer.move_to(width - 3, 477)
+    targets = viewport_targets(width, int(viewport['height']))
+    pointer.move_to(*targets[0])
     edge_before = len(parse_events(log_path.read_text(errors='replace')))
     remote.click()
     edge_event, _ = wait_for_events(
@@ -437,7 +472,8 @@ def run_acceptance(args, result, profile, remote_fd, process, screenshot):
             int(edge_event['x']) < width - 10 or int(edge_event['y']) < 470):
         raise RuntimeError(f'Wii Remote did not reach the clipped screen edge: {edge_event}')
     remote.button('B')
-    pointer.move_to(320, 240)
+    for target in targets[1:]:
+        pointer.move_to(*target)
 
     # Date then Name ensures both settings transitions produce actual orders.
     remote.button('1')
