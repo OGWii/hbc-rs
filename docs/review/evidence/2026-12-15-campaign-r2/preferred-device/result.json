@@ -1,0 +1,30 @@
+{
+  "artifact_sha256": "726513d738ed8acbd78ff467c1c9797e42447065ced9c62561c438a4de9c530f",
+  "build_id": "preferred-device:726513d738ed8acb",
+  "cases": [
+    {
+      "c_artifact_sha256": "1f2d5a0b308fc50af0161c38a966aaa7fde2cc65888424eb2bc6b995faeb465c",
+      "c_output_sha256": "c45b00968fb184ee8b6fb75d7f6e8cf2c12669651b76daa5971cd1b2a3817d9f",
+      "case": "preferred-device",
+      "comparator": "sha256-equal",
+      "differences": [],
+      "input_sha256": "3bc7cb87f26eeeb7e369df1682065f47ef15db6e4f743cfe5bec4d15658dfd20",
+      "pairs": 100,
+      "result": 0,
+      "rust_output_sha256": "c45b00968fb184ee8b6fb75d7f6e8cf2c12669651b76daa5971cd1b2a3817d9f",
+      "success": true
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-15T23:00:00.650813+00:00",
+  "platform": "c_rust",
+  "probe_sha256": "b45abbd5ab96b45fa9e92b4bf191b3d5e27f8369a2459729e2aa9ba14294195e",
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "run_id": "c5338ac6-3737-463b-a233-c9edfba5cc52",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "5ab3d64a8210006aef2d958d769144c50bc67f3f8eab8e8b0094d14f93f869c0",
+  "source_revision": "c71f86f106198198b6043608f8cfa3692cab3b44",
+  "success": true
+}

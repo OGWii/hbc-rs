@@ -323,3 +323,8 @@ where its check observes that exact behavior. The SDK test batch and its
 standalone method tests remain separate from HBC caller receipts. The
 [parity summary](generated/parity-summary.md) lists the current coverage
 without credit from historical passes.
+
+A compiler operand printed through an HBC re-export now resolves only when
+the exact path matches a rustdoc export with a unique SDK definition. A
+same-named local method or a generic argument does not count. This correction
+adds actual source call references, not runtime passes.

@@ -64,3 +64,25 @@ so concurrent edits cannot be included silently.
   The original SDK branch and main were not edited. The opt-in host tests
   and exact C toggle cases do not show physical motion or two-boot persistence
   of this option on a current installed package.
+
+## Second clean checkpoint
+
+HBC `c71f86f` and SDK `ae022325` passed all 69 direct cases again, including
+the expanded Sideways HOME and staged installation checks. The new guard
+rejects a non-executable replacement before changing the prior app.
+The Sideways guest checks the actual SDK menu, HBC setting, and hit
+geometry. It does not demonstrate physical tilt or installed persistence.
+
+At `8f66e83`, paired empty and populated C/Rust profiles passed at both
+logical widths. The settled HOME color agreed with C within one YUYV
+unit per component at the measured icon. Both restored the original icon.
+At `c71f86f`, two fresh populated pairs showed that the settled Details
+title now matches the C vertical extent. The Load label still starts one
+pixel higher. Keep these scoped results separate from pixel equality or
+an installed release result.
+
+The exact archived package replay through `a6af68c` completed two
+explicit ES relaunches. The verifier requires the archived stub to appear
+once in each exact ELF and installed DOL. Both returns ran new HBC code
+and accepted input; guest exit left protected profile hashes unchanged.
+The ordinary stub route remains unverified.

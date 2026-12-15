@@ -1,0 +1,176 @@
+{
+  "artifact_sha256": "cf2d52386116ca178a57dd3b332328750f27db23321bd65eeb2ec896e0ee3bbe",
+  "build_id": "emulator-acceptance:cf2d52386116ca17",
+  "cases": [
+    {
+      "case": "settings-save",
+      "cleanup": "terminated",
+      "console_sha256": "dedcb5c8078e477b611731c4fb0db45a62def220133fe07c5353b733a7b52f8e",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "settings-load",
+      "cleanup": "terminated",
+      "console_sha256": "eb44e90111919c4d753aa0d22ff17ca8b60f33bf10b7a27c776a2641c24d90be",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "staged-app-install-api",
+      "cleanup": "terminated",
+      "console_sha256": "8372da005ca50000bbec3f03b8956db475617245620beaf6818131e0fc1ef3e1",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "wii-startup-dol-load-api",
+      "cleanup": "terminated",
+      "console_sha256": "11131cd5f79775311ab42f2418e65308e4d95f9f2b6c63b5747efe74590065c8",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "playtime-reset-api",
+      "cleanup": "terminated",
+      "console_sha256": "2b1a7d72e3cfea60a3b803149ed76d13412baf798d9e039dfd6d5654ddadc7d9",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "settings-state",
+      "cleanup": "terminated",
+      "console_sha256": "a9ea4df304cf49495768a61277a06552bf1f1d5a0c2ae41d7d28540e3bc5527c",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "text-layout-api",
+      "cleanup": "terminated",
+      "console_sha256": "f1c495443c10082de68d326f87f7f81a727bdcc169ee9a529a9a4fed986c0a21",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "video-platform-api",
+      "cleanup": "terminated",
+      "console_sha256": "77cdf476e73288c6bfb348aa2f321e2158bd962ca9a7782cf793a5d22a9588fa",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "renderer-draw-frame-api",
+      "cleanup": "terminated",
+      "console_sha256": "48b5c9b98141b0fd7684d6f97fae9b54357db3b0f82b7aa16cce34cef8389a88",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "browser-description-fallback",
+      "cleanup": "terminated",
+      "console_sha256": "803b9c27265c789dd45d24a035b503c0cdee27512f68684de62e04e738b3d6bb",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "wiiload-transfer-caption",
+      "cleanup": "terminated",
+      "console_sha256": "45ea5b935a2c666e1a68e48ad50a31153e3036ecf30744818016fe660c148ea8",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "renderer-layout-memos-api",
+      "cleanup": "terminated",
+      "console_sha256": "40cedf6a8dabc2226cbda4448154080c9cc63e70eec36ab4b4b00a3418d82d93",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "lifecycle-api",
+      "cleanup": "terminated",
+      "console_sha256": "2bd81974dab5568bba1a90621ef4c9149cea7e9e6b96a98bed109f9b4a4532e6",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "home-overlay-app-api",
+      "cleanup": "terminated",
+      "console_sha256": "c3534deba0c991c86c3618179f900fe6eb69d1eb1f5edc5869a5f4c64ad71d6d",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "remote-input-api",
+      "cleanup": "terminated",
+      "console_sha256": "b63e20fa0d6b27583cc282ea1ed6e7adbf12a5fbea8ff9283b9a3d0c0cc107ec",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "elf_sha256": "f5dd22d51d4779cb12381cfcae90366de61ec3c6a3b8953ff561463239f45ee7",
+  "emulator_sha256": "473e21311073edacd1b411d874c9a9e62b7a96bb9c2966c0f5e21077206005a8",
+  "executed_at": "2026-12-15T23:02:13+00:00",
+  "physical_wii_tested": false,
+  "platform": "dolphin",
+  "run_id": "d8910846-b1dd-4da7-ab4f-d2b10b74a57c",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "5ab3d64a8210006aef2d958d769144c50bc67f3f8eab8e8b0094d14f93f869c0",
+  "source_revision": "c71f86f106198198b6043608f8cfa3692cab3b44",
+  "success": true,
+  "unfiltered_result_sha256": "84661001f3c7bcd8214680be19d5a5c0f3b4670524c5b2cb91f822af0f7c0846",
+  "verified_plan_counts": {
+    "blocked": 0,
+    "failed": 0,
+    "passed": 69,
+    "skipped": 0
+  }
+}

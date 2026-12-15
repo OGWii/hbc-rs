@@ -8,8 +8,8 @@ Reference: `C-sources/hbc-reborn` at `b6d3535c8d98a2ec9aad5c66926db688ca6c0595`.
 Scope: channel/channelapp/{source,stub,banner}, top-level app headers and sdk/. The lexical scan includes inactive branches, duplicate conditional definitions and numeric slot callbacks. It is not a preprocessed build, a complete call graph or evidence that a behavior works.
 
 - Inspected **78 C files**, **85 headers** (13 with definitions) and **4 assembly files**.
-- Found **1590 C definitions** and **47 header definitions**. Without direct ledger anchors: **1437 C** and **42 header**.
-- **482 ledger rows**, including Rust-only APIs and extensions; **463** implemented or partial, **13** out of scope. These are not counts of distinct C behaviors.
+- Found **1590 C definitions** and **47 header definitions**. Without direct ledger anchors: **1436 C** and **42 header**.
+- **484 ledger rows**, including Rust-only APIs and extensions; **465** implemented or partial, **13** out of scope. These are not counts of distinct C behaviors.
 - **6 open or blocked contracts**: `HBC-DATA-MBOARD-01`, `HBC-DEVNET-HBCB-01`, `HBC-DEVNET-HBCD-01`, `HBC-DEVNET-HBCM-01`, `HBC-DEVNET-HBCR-01`, `HBC-EXCLUDE-01`. A single function can own both implemented and missing contracts.
 - **0 unreviewed definitions**; **0 unreviewed condition tokens**: None.
 
@@ -17,8 +17,8 @@ A disposition identifies what to compare. It never promotes partial coverage, so
 
 | Disposition | Definitions |
 |---|---:|
-| `directly_mapped` | 133 |
-| `covered_by_behavior_contract` | 1139 |
+| `directly_mapped` | 134 |
+| `covered_by_behavior_contract` | 1138 |
 | `shared_rust_implementation` | 9 |
 | `safety_difference` | 11 |
 | `bug_fix` | 1 |
@@ -339,7 +339,6 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 
 | Disposition | Contract / rationale | Definitions |
 |---|---|---|
-| `covered_by_behavior_contract` | `HBC-API-NOTICE-GET-01`, `HBC-API-NOTICE-INPUT-01`, `HBC-API-NOTICE-KIND-01`, `HBC-API-NOTICE-SCROLL-01`, `HBC-API-NOTICE-SCROLL-MAX-01`, `HBC-API-NOTICE-SHOW-01`, `HBC-API-NOTICE-SHOW-KIND-01`, `HBC-API-NOTICE-TICK-01`, `HBC-API-NOTICE-TIMED-01`, `HBC-API-OPTIONS-ACTIVE-SET-01`, `HBC-API-OPTIONS-AVAILABILITY-SET-01`, `HBC-API-OPTIONS-DEVICE-01`, `HBC-API-OPTIONS-DEVICE-STATE-01`, `HBC-API-OPTIONS-FOCUS-01`, `HBC-API-OPTIONS-FRAME-01`, `HBC-API-OPTIONS-PENDING-01`, `HBC-API-OPTIONS-SORT-01`, `HBC-API-RUNTIME-ACTIVE-DEVICE-01`, `HBC-API-RUNTIME-DEVICE-AVAILABILITY-01`, `HBC-API-RUNTIME-NOTICE-KIND-01` (local call) | `dialog_fade:164 ← show_message_timed:449` |
 | `covered_by_behavior_contract` | `HBC-API-NOTICE-GET-01`, `HBC-API-NOTICE-INPUT-01`, `HBC-API-NOTICE-KIND-01`, `HBC-API-NOTICE-SCROLL-01`, `HBC-API-NOTICE-SCROLL-MAX-01`, `HBC-API-NOTICE-SHOW-01`, `HBC-API-NOTICE-SHOW-KIND-01`, `HBC-API-NOTICE-TICK-01`, `HBC-API-NOTICE-TIMED-01`, `HBC-API-RUNTIME-NOTICE-KIND-01` (local call) | `dialog_message:341 ← show_message_timed:449` |
 | `covered_by_behavior_contract` | `HBC-API-OPTIONS-ACTIVE-SET-01`, `HBC-API-OPTIONS-AVAILABILITY-SET-01`, `HBC-API-OPTIONS-DEVICE-01`, `HBC-API-OPTIONS-DEVICE-STATE-01`, `HBC-API-OPTIONS-FOCUS-01`, `HBC-API-OPTIONS-FRAME-01`, `HBC-API-OPTIONS-PENDING-01`, `HBC-API-OPTIONS-SORT-01`, `HBC-API-RUNTIME-ACTIVE-DEVICE-01`, `HBC-API-RUNTIME-DEVICE-AVAILABILITY-01` (local call) | `dlg_middle:579 ← dlg_move_row:585`, `dlg_move_row:585 ← show_options_dialog:701`, `dlg_slot:610 ← show_options_dialog:701`, `dlg_choice_captions:620 ← dlg_sort_captions:629`, `dlg_sort_captions:629 ← show_options_dialog:701`, `dlg_progress_captions:681 ← show_options_dialog:701`, `dlg_edge_captions:689 ← show_options_dialog:701`, `dlg_badge_captions:695 ← show_options_dialog:701` |
 | `covered_by_behavior_contract` | `HBC-UI-02` (local call) | `dialogs_theme_reinit:65 ← dialogs_init:155` |
@@ -351,6 +350,7 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | `directly_mapped` | `HBC-API-RUNTIME-NOTICE-01` (ledger anchor) | `show_message:444` |
 | `directly_mapped` | `HBC-API-RUNTIME-WIILOAD-INSTALL-PROGRESS-SET-01`, `HBC-API-RUNTIME-WIILOAD-PROGRESS-SET-01` (ledger anchor) | `dialog_set_progress:286` |
 | `directly_mapped` | `HBC-UI-02` (ledger anchor) | `dialogs_init:155` |
+| `directly_mapped` | `HBC-UI-DETAILS-SETTLED-01` (ledger anchor) | `dialog_fade:164` |
 
 ### `channel/channelapp/source/discover.c`
 

@@ -8,8 +8,8 @@ Previous values are the 2026-12-15 handoff, before evidence review. They are not
 
 | Metric | Previous | Current |
 |---|---:|---:|
-| Behavior contracts | 476 | 482 |
-| Implemented | 43 | 48 |
+| Behavior contracts | 476 | 484 |
+| Implemented | 43 | 50 |
 | Partial | 412 | 415 |
 | Open | 6 | 4 |
 | Blocked | 2 | 2 |
@@ -26,13 +26,13 @@ Only named, applicable results count. See [the evidence index](parity-evidence.c
 
 | Dimension | Previous pass claims | Current passes | Current failures | Pending |
 |---|---:|---:|---:|---:|
-| host | 434 | 239 | 0 | 231 |
-| ppc_compile | 474 | 76 | 0 | 404 |
-| ppc_link | 474 | 76 | 0 | 404 |
-| dolphin | 399 | 76 | 0 | 392 |
-| c_rust_compare | 6 | 4 | 0 | 463 |
-| wii | 0 | 0 | 0 | 471 |
-| regression | 437 | 239 | 0 | 232 |
+| host | 434 | 241 | 0 | 231 |
+| ppc_compile | 474 | 77 | 0 | 405 |
+| ppc_link | 474 | 77 | 0 | 405 |
+| dolphin | 399 | 77 | 0 | 393 |
+| c_rust_compare | 6 | 4 | 0 | 465 |
+| wii | 0 | 0 | 0 | 473 |
+| regression | 437 | 241 | 0 | 232 |
 
 ## API coverage
 

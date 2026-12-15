@@ -17,7 +17,7 @@ for the limits of the host and Dolphin checks.
 
 The [campaign checkpoint](review/parity-campaign.md) distinguishes direct
 DOL tests, matched C/Rust frames, and archived installed tests. HBC
-`8f66e83` passed 69/69 direct acceptance cases using the verified NoGUI/Metal
+`c71f86f` passed 69/69 direct acceptance cases using the verified NoGUI/Metal
 runner. The historical diagnostic OHBC passed two explicit ES relaunches.
 The ordinary legacy return and the current normal installed WAD remain
 unqualified. Do not use the macOS GUI for unattended tests.

@@ -7,20 +7,20 @@ Implementation coverage, classification, source review and verification are sepa
 See the [evidence index](parity-evidence.csv) for the build, scope, cleanup and retest status of each result.
 Historical results do not count as current passes. Next-step notes can describe earlier runs.
 
-Tracked contracts: **482** — implemented: **48**, partial: **415**, open: **4**, blocked: **2**, out of scope: **13**.
+Tracked contracts: **484** — implemented: **50**, partial: **415**, open: **4**, blocked: **2**, out of scope: **13**.
 
-Behavioral classification: matched: **348**, safety difference: **36**, bug fix: **4**, DRY equivalent: **44**, extension: **20**, unresolved difference: **58**.
+Behavioral classification: matched: **350**, safety difference: **36**, bug fix: **4**, DRY equivalent: **44**, extension: **20**, unresolved difference: **58**.
 
-Source review: **452 reviewed**, **0 pending**, **17 need follow-up**, **13 excluded**.
+Source review: **454 reviewed**, **0 pending**, **17 need follow-up**, **13 excluded**.
 
 Verification dimensions (`pass` / `pending` / `blocked` / `fail` / `not_applicable`):
-- `host`: pass **239** | pending **231** | blocked **0** | fail **0** | n/a **12**
-- `ppc_compile`: pass **76** | pending **404** | blocked **0** | fail **0** | n/a **2**
-- `ppc_link`: pass **76** | pending **404** | blocked **0** | fail **0** | n/a **2**
-- `dolphin`: pass **76** | pending **392** | blocked **0** | fail **0** | n/a **14**
-- `c_rust_compare`: pass **4** | pending **463** | blocked **2** | fail **0** | n/a **13**
-- `wii`: pass **0** | pending **471** | blocked **2** | fail **0** | n/a **9**
-- `regression`: pass **239** | pending **232** | blocked **0** | fail **0** | n/a **11**
+- `host`: pass **241** | pending **231** | blocked **0** | fail **0** | n/a **12**
+- `ppc_compile`: pass **77** | pending **405** | blocked **0** | fail **0** | n/a **2**
+- `ppc_link`: pass **77** | pending **405** | blocked **0** | fail **0** | n/a **2**
+- `dolphin`: pass **77** | pending **393** | blocked **0** | fail **0** | n/a **14**
+- `c_rust_compare`: pass **4** | pending **465** | blocked **2** | fail **0** | n/a **13**
+- `wii`: pass **0** | pending **473** | blocked **2** | fail **0** | n/a **9**
+- `regression`: pass **241** | pending **232** | blocked **0** | fail **0** | n/a **11**
 
 | ID | Subsystem | Area | C reference | Rust reference | Coverage | Classification | Review | Host | PPC | Dolphin | C/Rust | Wii | Regression | Next step |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -505,4 +505,6 @@ Verification dimensions (`pass` / `pending` / `blocked` / `fail` / `not_applicab
 | HBC-UI-TRANSFER-NAME-01 | 08_wiiload_devnet | App-relative transfer footer name | `source/devfile_name.h#devfile_display_name` | `src/devfile.rs#transfer_display_name` | implemented | matched | source_reviewed | pass | pass/pass | pass | pass | pending | pass | Keep UTF-8 truncation safe. Check the actual transition and audio independently. |
 | HBC-UI-HOME-DIM-01 | 10_home_overlay | Dimming behind the HOME strip and drawer | `reborn-sdk:hbc_agent/overlay.c#hbc_agent_home_fb` | `src/render.rs#dim_frozen_home` | implemented | matched | source_reviewed | pass | pending/pending | pending | pending | pending | pass | Compare actual settled framebuffer pairs and document nonidentical chrome. |
 | HBC-UI-ARTWORK-FILTER-01 | 03_graphics_ui | Linear GX filtering for Reborn artwork | `source/gfx.c#gfx_gen_tex` | `src/platform/video.rs#draw_artwork` | implemented | matched | source_reviewed | pending | pass/pass | pass | pending | pending | pending | Keep glyph masks, snapshots and direct texture helpers on their documented sampling. |
-| HBC-STORAGE-ZIP-TRANSACTION-01 | 14_app_management | Wiiload ZIP app update safety | `source/manage.c#manage_extract_zip` | `src/platform/startup.rs#install_received_app` | implemented | safety_difference | source_reviewed | pass | pass/pass | pass | pending | pending | pass | Verify active media replacement on physical hardware only when authorized. |
+| HBC-STORAGE-ZIP-TRANSACTION-01 | 14_app_management | Wiiload ZIP app update safety | `source/manage.c#manage_extract_zip` | `src/platform/startup.rs#install_received_app` | implemented | safety_difference | source_reviewed | pass | pass/pass | pass | pending | pending | pass | The shared loader rejects a non-executable before the staged worker can replace the old app. Use hardware only with authorization for media swaps and power-loss recovery. |
+| HBC-INPUT-SIDEWAYS-HOME-01 | 04_controllers | HOME Sideways Remote control and live setting | `reborn-sdk:hbc_agent/ov_ui.c#ID_SIDEWAYS` | `src/runtime.rs#AppRuntime::toggle_sideways_remotes` | implemented | matched | source_reviewed | pass | pass/pass | pass | pending | pending | pass | The actual PowerPC menu and setting paths have a named test. Qualify physical motion and current installed persistence separately. |
+| HBC-UI-DETAILS-SETTLED-01 | 03_graphics_ui | Settled Details panel, text and hit targets | `reborn:source/dialogs.c#dialog_fade` | `src/render.rs#browser_frame_with_mii_resources` | implemented | matched | source_reviewed | pass | pending/pending | pending | pending | pending | pass | Compare rendered title and Load baselines on both widths. This scope is the settled frame, not the entrance animation. |
