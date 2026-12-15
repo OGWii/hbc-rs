@@ -1,0 +1,11 @@
+--- a/Externals/cpp-optparse/cpp-optparse/OptionParser.cpp
++++ b/Externals/cpp-optparse/cpp-optparse/OptionParser.cpp
+@@ -554,6 +554,8 @@
+   }
+   if (help() != "") {
+     string help_str = (get_default() != "") ? str_replace(help(), "%default", get_default()) : help();
++    if (!choices().empty())
++      str_replace(help_str, "%choices", str_join(", ", choices().begin(), choices().end()));
+     ss << str_format(help_str, opt_width, width, false, indent_first);
+   }
+   return ss.str();
