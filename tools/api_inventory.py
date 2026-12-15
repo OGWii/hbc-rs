@@ -158,6 +158,10 @@ def resolve_api_reference(
     source, separator, symbol = reference.partition("#")
     if not separator:
         raise ValueError(f"{row_id}: API reference must use path#function")
+    # Rustdoc indexes the public HBC path. The SDK anchor identifies the method.
+    _, forwarded, sdk_ref = symbol.partition(parity.SDK_FORWARD)
+    if forwarded:
+        symbol = sdk_ref.partition("#")[2]
     anchor = symbol.removeprefix("pub ").removeprefix("unsafe ").removeprefix("const ")
     owner = None
     if anchor.startswith("fn "):

@@ -19,6 +19,15 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(api_inventory.collect(self.document, self.ledger)[0]['status'], 'partial')
         self.assertEqual(api_inventory.collect(self.document, [])[0]['status'], 'unverified')
 
+    def test_forwarded_method_preserves_public_owner(self):
+        candidates = {("src/menu.rs", "request"): [
+            {"api": "hbc_rs::menu::OpenSignal::request"},
+            {"api": "hbc_rs::menu::OverlayControl::request"},
+        ]}
+        ref = "src/menu.rs#pub use sdk::menu::*; => sdk:menu.rs#OpenSignal::request"
+        result = api_inventory.resolve_api_reference(ref, candidates, "HBC-API-SIGNAL")
+        self.assertEqual(result, candidates[("src/menu.rs", "request")][0])
+
     def test_explicit_rust_extension_is_not_counted_as_unverified(self):
         extension = {
             'id': 'HBC-API-EXT-DATE-01',

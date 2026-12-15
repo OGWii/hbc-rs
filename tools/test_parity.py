@@ -10,6 +10,39 @@ import parity
 
 
 class ReferenceTests(unittest.TestCase):
+    def test_sdk_is_the_cargo_sibling(self):
+        self.assertEqual(parity.SDK_SOURCE, parity.ROOT.parent / "libogc-rs")
+
+    def test_nested_checkout_uses_workspace_c_sources(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            sources = workspace / "C-sources"
+            sources.mkdir()
+            checkout = workspace / "tmp" / "build" / "hbc-rs"
+            self.assertEqual(parity.find_c_sources(checkout), sources)
+
+    def test_forwarded_reference_requires_both_sources(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            sdk = root / "sdk"
+            sdk.mkdir()
+            export = root / "render.rs"
+            owner = sdk / "canvas.rs"
+            export.write_text("pub use canvas::Rect;")
+            owner.write_text("pub struct Rect;")
+            ref = "render.rs#pub use canvas::Rect; => sdk:canvas.rs#pub struct Rect"
+            with patch.multiple(parity, ROOT=root, SDK_SOURCE=sdk):
+                parity.validate_ref(ref, root, root / "ledger", 1)
+                for path in (owner, export):
+                    original = path.read_text()
+                    path.write_text("")
+                    with self.assertRaisesRegex(ValueError, "symbol"):
+                        parity.validate_ref(ref, root, root / "ledger", 1)
+                    path.write_text(original)
+                with self.assertRaisesRegex(ValueError, "invalid source reference"):
+                    parity.validate_ref(ref.replace("canvas.rs", "../render.rs"),
+                                        root, root / "ledger", 1)
+
     def test_reborn_revision_must_match_pin(self):
         with patch.object(parity, 'reborn_revision', return_value='a' * 40):
             parity.validate_reborn_revision('a' * 40)

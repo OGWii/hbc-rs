@@ -15,12 +15,26 @@ from typing import TextIO
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "config" / "parity-ledger.csv"
 REPORT = ROOT / "docs" / "generated" / "parity-status.md"
-C_SOURCE = ROOT / ".." / ".." / "C-sources" / "hbc-reborn" / "channel" / "channelapp"
+
+
+def find_c_sources(root: Path) -> Path:
+    """Use the nearest workspace, including for nested release builds."""
+    for parent in root.parents:
+        sources = parent / "C-sources"
+        if sources.is_dir():
+            return sources
+    # Keep imports usable outside WiiDev. Revision validation reports missing sources.
+    return root.parent.parent / "C-sources"
+
+
+C_SOURCES = find_c_sources(ROOT)
+C_SOURCE = C_SOURCES / "hbc-reborn" / "channel" / "channelapp"
 C_REBORN_SOURCE = C_SOURCE
 REBORN_REVISION = "b6d3535c8d98a2ec9aad5c66926db688ca6c0595"
 C_REBORN_SDK_SOURCE = C_SOURCE.parents[1] / "sdk"
-C_LIBOGC_SOURCE = ROOT / ".." / ".." / "C-sources" / "libogc"
-SDK_SOURCE = ROOT / ".." / ".." / "Devtools" / "libogc-rs"
+C_LIBOGC_SOURCE = C_SOURCES / "libogc"
+SDK_SOURCE = ROOT.parent / "libogc-rs"
+SDK_FORWARD = " => sdk:"
 FIELDS = (
     "id",
     "area",
@@ -120,6 +134,13 @@ def load_rows() -> list[dict[str, str]]:
 
 
 def validate_ref(reference: str, base: Path, ledger: Path, line: int) -> None:
+    if base == ROOT and SDK_FORWARD in reference:
+        export, owner = reference.split(SDK_FORWARD, 1)
+        if export.startswith("sdk:") or SDK_FORWARD in owner:
+            raise ValueError(f"{ledger}:{line}: expected one HBC export and one SDK source")
+        validate_ref(export, ROOT, ledger, line)
+        validate_ref(owner, SDK_SOURCE, ledger, line)
+        return
     if base == C_SOURCE and reference.startswith("scope:") and len(reference) > 6:
         return
     if base == ROOT and reference.startswith("sdk:"):
@@ -141,7 +162,7 @@ def validate_ref(reference: str, base: Path, ledger: Path, line: int) -> None:
     if not separator or not symbol.strip():
         raise ValueError(f"{ledger}:{line}: reference needs path#symbol: {reference}")
     source = path.read_text(encoding="utf-8", errors="replace")
-    qualified_method = symbol.split("::") if base == ROOT else []
+    qualified_method = symbol.split("::") if base in (ROOT, SDK_SOURCE) and " " not in symbol else []
     qualified_found = False
     if len(qualified_method) >= 2:
         owner = "::".join(qualified_method[:-1])

@@ -939,3 +939,15 @@ IOS ES log reports a public-key signature verification failure for each
 attempt. Neither reached content import. This test did not reproduce or
 explain the Wii's `-1022`. The installer binary on the physical Wii was
 not independently matched to the local 1.0.1 build.
+
+## HBC parity validator, 2026-12-15
+
+Checked HBC 4f10c11e81b7ed66f3616ddf725135b45a1ac565 with sibling SDK
+04f822a4f888770839d2d90a467c8ca15321a42c and Reborn b6d3535.
+The working trees had 0 other HBC paths and 0 SDK paths with local changes.
+The validator uses the nearest workspace C-sources and the sibling SDK.
+A Rust reference can link an HBC export to its implementation with
+`path#export => sdk:path#symbol`. Both anchors must exist.
+All 454 rows and the generated parity report passed. The parity and API
+reader suites passed 23 tests. This check does not refresh the separate
+rustdoc inventory or establish runtime behavior.
