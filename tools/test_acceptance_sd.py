@@ -37,3 +37,24 @@ class AcceptanceSdFixtures(unittest.TestCase):
             seeded = acceptance.seed_playtime_fixture(profile)
             self.assertEqual(seeded.read_bytes(), bytes([0x5A] * 128))
             self.assertEqual((data / "other").read_bytes(), b"preserve")
+
+
+class AcceptanceResultChecks(unittest.TestCase):
+    def test_console_guest_failure_overrides_a_zero_register_value(self):
+        console = b"unrelated FAIL output\n10:00 N[OSREPORT]: FAIL exact framebuffer pixel 0000\r\n"
+        result = {"success": True, "result": 0}
+        acceptance.check_console_result(console, result)
+        self.assertEqual(result["result"], 0)
+        self.assertFalse(result["success"])
+        self.assertEqual(result["guest_failure"], "FAIL exact framebuffer pixel 0000")
+
+    def test_graphics_success_needs_the_requested_guest_markers(self):
+        result = {"case": "renderer-draw-frame-api", "success": True, "result": 0}
+        markers = acceptance.GRAPHICS_MARKERS[result["case"]]
+        acceptance.check_console_result(("[OSREPORT]: " + markers[-1]).encode(), result)
+        self.assertFalse(result["success"])
+        self.assertEqual(result["missing_guest_markers"], [markers[0]])
+        result = {"case": "renderer-draw-frame-api", "success": True, "result": 0}
+        acceptance.check_console_result(
+            "\n".join("[OSREPORT]: " + marker for marker in markers).encode(), result)
+        self.assertTrue(result["success"])

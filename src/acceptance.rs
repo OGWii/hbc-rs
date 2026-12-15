@@ -2295,13 +2295,13 @@ fn video_platform_api() -> i32 {
         return -8;
     };
     if pixel != [color.r, color.g, color.b, color.a] {
-        let value = i32::from_be_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]);
         ogc_system::report(format_args!(
             "FAIL video EFB rectangle pixel {:02X}{:02X}{:02X}{:02X}\n",
             pixel[0], pixel[1], pixel[2], pixel[3]
         ));
         video::shutdown();
-        return value;
+        // A black, transparent readback packs to zero, the success code.
+        return -8;
     }
     let texture_offset = (56 * captured.width as usize + 116) * 4;
     if captured.pixels.get(texture_offset..texture_offset + 4) != Some(&texture_color[..]) {
@@ -2427,14 +2427,12 @@ fn renderer_draw_frame_api() -> i32 {
         return -5;
     }
     if actual_pixel != Some(&background_color) {
-        let result = actual_pixel
-            .map(|pixel| i32::from_be_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]))
-            .unwrap_or(-5);
         ogc_system::report(format_args!(
             "FAIL production GX background pixel expected {background_color:?}, actual {actual_pixel:?}\n"
         ));
         video::shutdown();
-        return result;
+        // Return an error even when all four observed channels are zero.
+        return -5;
     }
     // Reborn positions the 24x24 ring at (512,416). Texel (13,3) is
     // opaque in the first quarter and lies above the Percent text.

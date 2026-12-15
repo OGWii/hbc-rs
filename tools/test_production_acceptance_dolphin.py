@@ -13,6 +13,7 @@ import struct
 import subprocess
 import tempfile
 import time
+from dolphin_capture_config import configure_capture_profile
 from dolphin_test_support import (
     Blocked, Debugger, LocalDebuggerEndpoint, copy_private_tree, unattended_command,
     verified_artifact, write_dolphin_config,
@@ -88,6 +89,15 @@ CASES = (
     'disc-stop',
 )
 SD_CASES = frozenset(('fat-storage-api', 'wii-startup-theme-api', 'wii-startup-dol-load-api'))
+GRAPHICS_MARKERS = {
+    'video-platform-api': (
+        'PASS video, HOME overlay GX chrome, screenshot PNG, EFB capture and presentation',
+    ),
+    'renderer-draw-frame-api': (
+        'PASS transfer Percent background, Circle ink and clear center in EFB',
+        'PASS production GX frame and known background EFB pixel',
+    ),
+}
 SETTINGS_CASES = (
     'settings-direct', 'settings-save', 'settings-load', 'settings-load-recovery',
     'settings-banner-error', 'settings-banner-retry',
@@ -126,6 +136,21 @@ def sd_overrides(case):
             '-C', 'Dolphin.Core.WiiSDCardEnableFolderSync=True']
 
 
+def check_console_result(console, result):
+    messages = [line.partition('[OSREPORT]: ')[2].strip()
+                for line in console.decode('utf-8', errors='replace').splitlines()]
+    failure = next((line for line in messages if line.startswith('FAIL ')), None)
+    if failure is not None:
+        result.update(success=False, guest_failure=failure)
+        result.setdefault('error', 'Guest reported a failed assertion')
+    elif result['success']:
+        required = GRAPHICS_MARKERS.get(result.get('case'), ())
+        missing = [marker for marker in required if marker not in messages]
+        if missing:
+            result.update(success=False, error='Missing required guest graphics result',
+                          missing_guest_markers=missing)
+
+
 def run_case(dol, names, profile, output, case, port, command):
     result = {'case': case, 'success': False, 'started': False,
               'timed_out': False, 'cleanup': 'not_started', 'log': case + '.log',
@@ -135,7 +160,9 @@ def run_case(dol, names, profile, output, case, port, command):
     endpoint = LocalDebuggerEndpoint(profile, port)
     guest_log = profile / 'Logs/dolphin.log'
     guest_offset = guest_log.stat().st_size if guest_log.is_file() else 0
-    with (output / result['log']).open('w') as log:
+    console = output / result['log']
+    guest = b''
+    with console.open('w') as log:
         try:
             endpoint.require_unused()
             process = subprocess.Popen([
@@ -233,6 +260,7 @@ def run_case(dol, names, profile, output, case, port, command):
         if guest:
             result['guest_log'] = case + '.guest.log'
             (output / result['guest_log']).write_bytes(guest)
+    check_console_result(console.read_bytes() + b'\n' + guest, result)
     print(json.dumps(result), flush=True)
     return result
 
@@ -309,6 +337,8 @@ def main():
     else:
         (profile / 'Wii').mkdir()
     configure_profile(profile)
+    if any(case in GRAPHICS_MARKERS for case in requested):
+        configure_capture_profile(profile)
     results = []
     report = {
         'schema': 'hbc-rs direct Dolphin production acceptance v2',
