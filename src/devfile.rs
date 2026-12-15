@@ -134,6 +134,32 @@ pub fn strip_directory_slash(path: &[u8]) -> &[u8] {
     }
 }
 
+/// Select the footer caption for a validated device path without copying it.
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) fn transfer_display_name(path: &[u8]) -> &[u8] {
+    const APPS: &[u8] = b"/apps/";
+    if let Some(root) = path.iter().position(|byte| *byte == b':') {
+        let relative = &path[root + 1..];
+        if relative.len() > APPS.len() && relative[..APPS.len()].eq_ignore_ascii_case(APPS) {
+            return &relative[APPS.len()..];
+        }
+    }
+
+    let Some(separator) = path.iter().rposition(|byte| *byte == b'/') else {
+        return path;
+    };
+    let file = &path[separator + 1..];
+    if file.is_empty() {
+        return file;
+    }
+    let parent = &path[..separator];
+    match parent.iter().rposition(|byte| matches!(byte, b'/' | b':')) {
+        Some(at) if parent[at] == b'/' && at + 1 < parent.len() => &path[at + 1..],
+        None if !parent.is_empty() => path,
+        _ => file,
+    }
+}
+
 /// Match Reborn's active-device `:/apps/` prefix for its quiet refresh timer.
 #[cfg(any(test, target_arch = "powerpc"))]
 pub(crate) fn active_apps_path(active_device: &[u8], device: &[u8], path: &[u8]) -> bool {
@@ -218,6 +244,40 @@ pub(crate) fn fill_download<E>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transfer_caption_matches_reborn_device_paths() {
+        let cases: &[(&[u8], &[u8])] = &[
+            (b"sd:/apps/ridgerac/boot.dol", b"ridgerac/boot.dol"),
+            (b"usb2:/APPS/game/data/course.bin", b"game/data/course.bin"),
+            ("carda:/apps/café/boot.elf".as_bytes(), "café/boot.elf".as_bytes()),
+            (b"cardb:/save.dat", b"save.dat"),
+            (b"sd:/saves/game/save.dat", b"game/save.dat"),
+            (b"sd:/backup/apps/test/icon.png", b"test/icon.png"),
+            (b"sd:/apps-old/test/boot.dol", b"test/boot.dol"),
+            (b"sd:/apps/", b""),
+            (b"sd:/custom/", b""),
+            (b"sd:/", b""),
+        ];
+        for &(path, wanted) in cases {
+            assert_eq!(
+                transfer_display_name(validate_path(path).unwrap().bytes),
+                wanted
+            );
+        }
+    }
+
+    #[test]
+    fn transfer_caption_keeps_the_entire_valid_utf8_path() {
+        let label = format!("game/{}é/boot.dol", "x".repeat(230));
+        let path = format!("sd:/apps/{label}");
+        assert!(path.len() < PATH_CAPACITY);
+        assert!(label.len() > 64);
+        assert_eq!(
+            transfer_display_name(validate_path(path.as_bytes()).unwrap().bytes),
+            label.as_bytes()
+        );
+    }
 
     #[test]
     fn download_rejects_eof_before_announced_length() {

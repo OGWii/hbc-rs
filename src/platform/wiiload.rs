@@ -211,7 +211,8 @@ static MENU_DEVICE: AtomicU8 = AtomicU8::new(u8::MAX);
 static MENU_INSERTED: AtomicU8 = AtomicU8::new(0);
 static TRANSFER_STYLE: AtomicU8 = AtomicU8::new(crate::wiiload::RebornTransferStyle::None as u8);
 static DEVFILE_TRANSFER_OP: AtomicU8 = AtomicU8::new(0);
-static DEVFILE_TRANSFER_NAME: [AtomicU8; 64] = [const { AtomicU8::new(0) }; 64];
+static DEVFILE_TRANSFER_NAME: [AtomicU8; crate::devfile::PATH_CAPACITY] =
+    [const { AtomicU8::new(0) }; crate::devfile::PATH_CAPACITY];
 // A request owns its mounts until the last file/directory handle and reply
 // are finished. The main loop must own the same gate to reap an offline one.
 static DEVFILE_MOUNT_GATE: super::storage::DevfileMountGate =
@@ -848,7 +849,7 @@ pub fn devfile_app_change() -> Option<(u32, u32)> {
 }
 
 fn publish_devfile_transfer(operation: u8, path: &[u8]) {
-    let name = path.rsplit(|byte| *byte == b'/').next().unwrap_or(path);
+    let name = crate::devfile::transfer_display_name(path);
     for (index, slot) in DEVFILE_TRANSFER_NAME.iter().enumerate() {
         slot.store(name.get(index).copied().unwrap_or(0), Ordering::Relaxed);
     }
