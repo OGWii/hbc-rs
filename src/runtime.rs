@@ -401,8 +401,11 @@ impl AppRuntime {
 
     pub fn set_preferred_device(&mut self, device: i32) {
         self.controller.set_preferred_device(device);
-        self.settings.current_mut().device = device;
-        self.sync_settings();
+        // Automatic selection must not replace the last saved device.
+        if self.controller.preferred_device() >= 0 {
+            self.settings.current_mut().device = device;
+            self.sync_settings();
+        }
     }
 
     /// Options exposes a requested device immediately. The settings copy is

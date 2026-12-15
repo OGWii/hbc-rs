@@ -1114,7 +1114,11 @@ impl AppController {
     }
 
     pub fn set_preferred_device(&mut self, device: i32) {
-        self.preferred_device = device;
+        use crate::platform::storage::Volume;
+
+        // Reborn treats an unknown device as automatic selection.
+        self.preferred_device =
+            Volume::from_settings_index(device).map_or(-1, Volume::settings_index);
     }
 
     pub(crate) fn active_device(&self) -> Option<i32> {
