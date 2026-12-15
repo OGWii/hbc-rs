@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Boot a prepared WAD in a disposable Dolphin NAND and check production startup."""
+"""Check production startup of a WAD or a previously installed OHBC in a private NAND."""
 import argparse
 from contextlib import redirect_stderr
 import hashlib
 import importlib.util
 import io
+import ipaddress
 import json
 import os
 import re
@@ -15,11 +16,84 @@ import socket
 import subprocess
 import tempfile
 import time
+from types import SimpleNamespace
 from dolphin_test_support import (
-    Blocked, Debugger, hbc_stub_branch_offset, installed_title, read_hbc_stub,
+    Blocked, Debugger, LocalDebuggerEndpoint, copy_private_tree, hbc_stub_branch_offset,
+    installed_title, read_hbc_stub,
     unattended_command, verify_installed_hbc_stub, write_dolphin_config,
 )
 from video_startup_probe import verify_dolphin_power_shutdown, wait_for_video_boot
+
+
+OHBC_TITLE = '000100014f484243'
+LULZ_TITLE = '000100014c554c5a'
+
+
+def boot_selection(args):
+    if args.installed_title:
+        return ['--nand_title', OHBC_TITLE]
+    return ['-e', str(args.wad.resolve())]
+
+
+def verify_title_context(text):
+    """Require the IOS selected for this guest, not an earlier IOS launch."""
+    marker = 'LaunchPPCTitle: Title context changed: '
+    before, _, _ = text.partition(marker)
+    if (re.findall(marker + r'([0-9a-f]{16})', text) != [OHBC_TITLE]
+            or re.findall(r'Starting IOS ([0-9a-f]{16})', before)[-1:] != ['000000010000003a']):
+        raise RuntimeError('The guest did not start the expected installed OHBC with IOS58')
+    return OHBC_TITLE
+
+
+def protected_title_fingerprints(nand):
+    """Hash protected title trees without publishing file paths or individual ticket digests."""
+    groups = {name: hashlib.sha256() for name in ('lulz_sha256', 'ohbc_static_sha256',
+                                                  'unrelated_sha256')}
+    for path in sorted(nand.rglob('*')):
+        if path.is_symlink():
+            raise ValueError('The disposable NAND contains a symlink')
+        relative = path.relative_to(nand).as_posix()
+        kind = relative.partition('/')[0]
+        if kind not in ('ticket', 'title', 'shared1'):
+            continue
+        if (relative == 'title/00010001/4f484243/data'
+                or relative.startswith('title/00010001/4f484243/data/')):
+            continue
+        if relative.startswith('title/00010001/4c554c5a/') or relative == 'ticket/00010001/4c554c5a.tik':
+            group = groups['lulz_sha256']
+        elif relative.startswith('title/00010001/4f484243/') or relative == 'ticket/00010001/4f484243.tik':
+            group = groups['ohbc_static_sha256']
+        else:
+            group = groups['unrelated_sha256']
+        group.update(os.fsencode(relative) + b'\0')
+        if path.is_dir():
+            group.update(b'D')
+        elif path.is_file():
+            with path.open('rb') as stream:
+                group.update(b'F' + hashlib.file_digest(stream, 'sha256').digest())
+        else:
+            raise ValueError('The disposable NAND contains a special file')
+    return {key: value.hexdigest() for key, value in groups.items()}
+
+
+def verify_installed_clone(profile, args, result):
+    """Use the retained verifier for all four package files and the installed title."""
+    from ohbc_qualification import Receipt, check_installation
+    if (args.wad.name != 'hbc-rs-debug-OHBC.wad'
+            or args.elf.resolve() != (args.wad.parent / 'hbc-rs-debug.elf').resolve()):
+        raise ValueError('Select the WAD and ELF in the same diagnostic OHBC package')
+    receipt = Receipt()
+    check_installation(receipt, SimpleNamespace(profile=profile, package=args.wad.parent,
+                                               expected_wad_sha256=args.expected_wad_sha256))
+    keys = ('artifact_verified', 'ohbc_ticket_present', 'ohbc_tmd_verified',
+            'ohbc_content_verified', 'ohbc_installed')
+    result['installation_checks'] = {key: receipt.checks[key] for key in keys}
+    if any(receipt.checks[key]['state'] != 'passed' for key in keys):
+        raise RuntimeError('OHBC is not installed with the selected package identity')
+    installed_title(profile, LULZ_TITLE)
+    result['boot_source'] = 'preinstalled_title'
+    result['requested_title'] = OHBC_TITLE
+    result['profile'] = str(profile)
 
 
 def draw_milestone(names):
@@ -141,15 +215,40 @@ def wait_for_fade(log_path, timeout, *, after_count=0):
     return event
 
 
-def verify_browser_input(control, args, result, log_path):
+def require_owned_listener(process, host, timeout):
+    """Only the new local emulator may receive a control request."""
+    deadline = time.monotonic() + timeout
+    while True:
+        if process.poll() is not None:
+            raise RuntimeError('Dolphin exited before it owned the requested control listener')
+        query = subprocess.run(['lsof', '-nP', '-a', '-p', str(process.pid),
+                                f'-iTCP@{host}:4299', '-sTCP:LISTEN', '-Fpn'],
+                               text=True, capture_output=True, timeout=3)
+        lines = query.stdout.splitlines()
+        if (query.returncode == 0 and lines and lines[0] == f'p{process.pid}'
+                and f'n{host}:4299' in lines):
+            return
+        if query.returncode not in (0, 1):
+            raise RuntimeError(f'Cannot verify the local Dolphin listener: {query.stderr.strip()}')
+        if time.monotonic() >= deadline:
+            raise TimeoutError('The selected local control port is not owned by this Dolphin process')
+        time.sleep(.1)
+
+
+def verify_browser_input(control, args, result, log_path, process):
     result['fade_in'] = wait_for_fade(log_path, args.startup_timeout)
+    if args.installed_title:
+        require_owned_listener(process, args.host, args.startup_timeout)
+        result['control_pid'] = process.pid
     result['browser_ready'] = wait_for_screen(control, args.host, 'browser', args.startup_timeout)
+    result['browser_ready_ns'] = time.monotonic_ns()
     status = control.query_info(args.host, 4299, 2)
     if status.get('ios') != 58:
         raise RuntimeError('The installed OHBC session did not report IOS58')
     result['ios'] = {'version': status['ios'], 'revision': status.get('ios_revision')}
     send_logical(control, args.host, '1', result)
     result['first_usable_input'] = wait_for_screen(control, args.host, 'options', args.startup_timeout)
+    result['first_usable_input_ns'] = time.monotonic_ns()
     send_logical(control, args.host, 'b', result)
     result['browser_restored'] = wait_for_screen(control, args.host, 'browser', args.startup_timeout)
 
@@ -160,13 +259,13 @@ def cleanup_error(result, reason):
     result['cleanup_error'] = '; '.join(result['cleanup_errors'])
 
 
-def stop_dolphin(process, result):
+def stop_dolphin(process, result, *, timeout=5):
     """Keep process cleanup independent of the guest operation's result."""
     try:
         if process.poll() is None:
             process.terminate()
             try:
-                process.wait(timeout=5)
+                process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 cleanup_error(result, 'Dolphin required forced termination')
                 process.kill()
@@ -185,6 +284,122 @@ def tap(fd, button):
         if os.write(fd, packet) != len(packet):
             raise RuntimeError('Incomplete Dolphin pipe write')
         time.sleep(0.25)
+
+
+def settings_command(args, dolphin, profile):
+    return [*dolphin, '-u', str(profile), *boot_selection(args),
+            '-C', 'Dolphin.Core.CPUThread=False', '-C', 'Dolphin.Core.PauseOnPanic=False']
+
+
+def select_grid(pipe, log_path, record, timeout):
+    """One GameCube Y edge; never retry an unconfirmed transition."""
+    from test_hbc_ui_dolphin import wait_for_events
+    from ohbc_qualification import check_layout_change
+    record['input'] = 'GCPad/Y'
+    tap(pipe, 'Y')
+    wait_for_events(log_path, lambda event: event['name'] == 'browser_page_presented',
+                    timeout, 'presented grid after a single Y')
+    record['presented_columns'] = check_layout_change(log_path.read_text(errors='replace'))
+
+
+def run_settings_restart(args, result, profile, dolphin):
+    """Prove a production list-to-grid save and independent reload, not application return."""
+    from ohbc_qualification import (check_reloaded_layout, check_saved_layout, new_process,
+                                    settings_xml, startup_settings)
+    from video_startup_probe import verify_video_boot_events
+    from test_hbc_ui_dolphin import parse_events
+
+    settings = profile / 'Wii/title/00010001/4f484243/data/settings.xml'
+    initial = settings.read_bytes()
+    if settings_xml(initial) != (0, 0):
+        raise ValueError('The installed settings fixture must start in list mode with name sort')
+    sd = profile / 'Load/WiiSD.raw'
+    if not args.sd_image.is_file() or args.sd_image.is_symlink():
+        raise ValueError('Supply a regular, synthetic two-app SD image')
+    sd.parent.mkdir()
+    if sys.platform == 'darwin':
+        subprocess.run(['/bin/cp', '-c', str(args.sd_image), str(sd)], check=True)
+    else:
+        shutil.copyfile(args.sd_image, sd)
+    pipe = profile / 'Pipes/ohbc-grid'
+    pipe.parent.mkdir()
+    os.mkfifo(pipe, 0o600)
+    config = profile / 'Config'
+    (config / 'GCPadNew.ini').write_text('[GCPad1]\nDevice = Pipe/0/ohbc-grid\nButtons/Y = `Button Y`\n')
+    write_dolphin_config(config, '[Core]\nCPUThread=False\nSIDevice0=6\nSIDevice1=0\n'
+                         'SIDevice2=0\nSIDevice3=0\nWiiSDCard=True\nWiiSDCardAllowWrites=False\n'
+                         'WiiSDCardEnableFolderSync=False\nWiiSDCardFilesize=0\n'
+                         f'WiiSDCardPath={sd}\n[Interface]\nConfirmStop=False\nUsePanicHandlers=False\n'
+                         '[Input]\nBackgroundInput=True\n')
+    paths = {'profile': str(profile), 'sd': str(sd)}
+    evidence = {'baseline': {**paths, **result['protected_before']}}
+    result['settings_restart'] = evidence
+    (args.output / 'settings-before.xml').write_bytes(initial)
+    command = settings_command(args, dolphin, profile)
+    log_path = profile / 'Logs/dolphin.log'
+    for boot in ('boot1', 'boot2'):
+        record = dict(paths, success=False)
+        evidence[boot] = record
+        process = None
+        console = args.output / f'dolphin-{boot}.log'
+        with console.open('xb') as log, pipe.open('r+b', buffering=0) as pad:
+            record['start_ns'] = time.monotonic_ns()
+            try:
+                process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+                record['pid'] = process.pid
+                record['fade_in'] = wait_for_fade(log_path, args.startup_timeout)
+                deadline = time.monotonic() + args.startup_timeout
+                while True:
+                    text = log_path.read_text(errors='replace')
+                    if 'HBC: storage scan applied: volume=Some(Sd), apps=2' in text:
+                        break
+                    if time.monotonic() >= deadline or process.poll() is not None:
+                        raise RuntimeError('The two-app SD fixture was not reported')
+                    time.sleep(.1)
+                record['title'] = verify_title_context(text)
+                record['first_frame'] = check_first_frame(text)
+                record['video_order'] = verify_video_boot_events(parse_events(text), title_source='installed')
+                record['startup_settings'] = startup_settings(text)
+                if boot == 'boot1':
+                    if record['startup_settings'] != (0, 0):
+                        raise ValueError('Do not toggle unless the initial screen is list/name')
+                    select_grid(pad.fileno(), log_path, record, args.startup_timeout)
+                else:
+                    record['reloaded'] = check_reloaded_layout(text)
+            finally:
+                if process is not None:
+                    stop_dolphin(process, record, timeout=30)
+                    record['end_ns'] = time.monotonic_ns()
+                    record['exit_code'] = process.returncode
+                    record['forced'] = 'cleanup_error' in record
+                    if record['forced']:
+                        cleanup_error(result, record['cleanup_error'])
+                if log_path.is_file():
+                    log_path.rename(args.output / f'guest-{boot}.log')
+                raw = console.read_bytes()
+                record['console_sha256'] = hashlib.sha256(raw).hexdigest()
+                record['power'] = verify_dolphin_power_shutdown(
+                    raw, record.get('exit_code'), record.get('forced', True))
+                record.update(protected_title_fingerprints(profile / 'Wii'))
+                record['protected_preserved'] = all(record[k] == v for k, v in result['protected_before'].items())
+                data = settings.read_bytes()
+                (args.output / f'settings-{boot}.xml').write_bytes(data)
+                record['settings_sha256'] = hashlib.sha256(data).hexdigest()
+                (args.output / 'observations.json').write_text(json.dumps(evidence, indent=2) + '\n')
+        if not record['power']['success'] or not record['power']['application_power_request']:
+            raise RuntimeError(f'{boot} did not complete a clean guest power exit')
+        if not record['protected_preserved']:
+            raise RuntimeError(f'{boot} changed a protected title, ticket or shared content')
+        if boot == 'boot1':
+            record['saved'] = check_saved_layout(raw.decode(errors='replace'), data)
+        else:
+            if not new_process(evidence['boot1'], record):
+                raise RuntimeError('Independent process identity is missing')
+            if settings_xml(data) != evidence['boot1']['saved'] or record['reloaded'] != settings_xml(data):
+                raise RuntimeError('Second boot did not preserve the selected grid and name sort')
+        record['success'] = True
+        (args.output / 'observations.json').write_text(json.dumps(evidence, indent=2) + '\n')
+    result['success'] = all(evidence[name]['success'] for name in ('boot1', 'boot2'))
 
 
 def capture_screenshot(fd, directory, output):
@@ -449,6 +664,16 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--nand', type=Path,
                         help='Disposable NAND source. Required before running Dolphin')
+    parser.add_argument('--installed-title', action='store_true',
+                        help='Boot the existing diagnostic OHBC on a clone. Do not launch the WAD.')
+    parser.add_argument('--expected-wad-sha256', help='Independent package digest for --installed-title')
+    parser.add_argument('--work-dir', type=Path,
+                        help='Existing local directory for disposable Dolphin user profiles')
+    parser.add_argument('--video-backend', help='Choose a verified NoGUI graphics backend')
+    parser.add_argument('--verify-settings-restart', action='store_true',
+                        help='Check one list-to-grid change on two independent installed boots')
+    parser.add_argument('--sd-image', type=Path,
+                        help='Synthetic, two-app SD image cloned for the settings check')
     parser.add_argument('--host', help='Local IP for Wiiload or browser input verification')
     backend = parser.add_mutually_exclusive_group()
     backend.add_argument('--dolphin', type=Path, help='Dolphin NoGUI binary; defaults to DOLPHIN_NOGUI or PATH')
@@ -482,8 +707,26 @@ def main():
     args = parser.parse_args()
     normal_launch = any((args.self_load_dol, args.storage_dol, args.return_test_dol))
     network_test = args.priiloader_recovery or normal_launch
+    if args.installed_title:
+        if (args.verify_video_startup_order == args.verify_settings_restart
+                or args.attended_gui or network_test):
+            parser.error('--installed-title needs exactly one unattended startup or settings check')
+        try:
+            ipaddress.IPv4Address(args.host)
+        except ipaddress.AddressValueError:
+            parser.error('--installed-title requires a local IPv4 address for --host')
+        if not re.fullmatch('[0-9a-f]{64}', args.expected_wad_sha256 or ''):
+            parser.error('--installed-title requires --expected-wad-sha256 from the package record')
+    elif args.expected_wad_sha256:
+        parser.error('--expected-wad-sha256 requires --installed-title')
+    if args.verify_settings_restart and not (args.installed_title and args.sd_image):
+        parser.error('--verify-settings-restart requires --installed-title and --sd-image')
+    if args.sd_image and not args.verify_settings_restart:
+        parser.error('--sd-image requires --verify-settings-restart')
     if args.verify_power_shutdown and not args.verify_video_startup_order:
         parser.error('--verify-power-shutdown requires the installed startup probe')
+    if args.video_backend and (args.attended_gui or args.video_backend.casefold() == 'null'):
+        parser.error('Select a rendering backend for NoGUI visual checks')
     if args.verify_video_startup_order and network_test:
         parser.error('Run installed startup order separately from network/recovery tests')
     if args.return_test_dol and any((args.storage_dol, args.self_load_dol, args.priiloader_recovery)):
@@ -527,7 +770,7 @@ def run_channel(args, result, normal_launch, network_test):
     if args.return_test_dol:
         result['return_dol_sha256'] = hashlib.sha256(args.return_test_dol.read_bytes()).hexdigest()
     selected_dol = args.self_load_dol or args.storage_dol
-    if normal_launch or args.verify_video_startup_order:
+    if normal_launch or args.verify_video_startup_order or args.installed_title:
         manifest = json.loads((args.wad.parent / 'manifest.json').read_text())
         for path in filter(None, (args.wad, args.elf, selected_dol)):
             verify_package_file(path, manifest['files'])
@@ -545,9 +788,14 @@ def run_channel(args, result, normal_launch, network_test):
         result['backend'] = 'attended-gui'
     else:
         binary = args.dolphin or os.getenv('DOLPHIN_NOGUI') or shutil.which('dolphin-emu-nogui')
-        dolphin = unattended_command(binary, screenshots=network_test)
+        dolphin = unattended_command(binary, screenshots=network_test, nand_title=args.installed_title)
+        result['dolphin_sha256'] = hashlib.sha256(Path(dolphin[0]).read_bytes()).hexdigest()
+        dolphin.extend(['-C', 'Dolphin.DSP.Backend=No Audio Output'])
+        if args.video_backend:
+            dolphin.extend(['-v', args.video_backend])
+            result['video_backend'] = args.video_backend
         result['backend'] = 'headless'
-    if not normal_launch:
+    if not normal_launch and not args.verify_settings_restart:
         names = {}
         ambiguous = set()
         for line in subprocess.check_output([args.nm, '-C', str(args.elf)], text=True).splitlines():
@@ -572,7 +820,7 @@ def run_channel(args, result, normal_launch, network_test):
     for relative in ('shared2/sys/SYSCONF', 'shared2/sys/net/02/config.dat'):
         if not (source_nand / relative).is_file():
             raise RuntimeError(f'Source NAND lacks required file: {relative}')
-    if network_test or (args.verify_video_startup_order and args.host):
+    if network_test or args.installed_title or (args.verify_video_startup_order and args.host):
         # Refuse to run when the destination address is not this Mac or the
         # readiness port is already owned by another process.
         addresses = subprocess.check_output(['/sbin/ifconfig'], text=True)
@@ -581,9 +829,18 @@ def run_channel(args, result, normal_launch, network_test):
         with socket.socket() as check:
             check.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             check.bind((args.host, 4299))
-    with tempfile.TemporaryDirectory(prefix='wad-dolphin-', dir='/Volumes/SSD/WiiDev/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='wad-dolphin-', dir=args.work_dir) as temporary:
         profile = Path(temporary)
-        shutil.copytree(source_nand, profile / 'Wii')
+        if profile.is_relative_to(source_nand):
+            raise ValueError('The work directory must be outside the source NAND')
+        if args.installed_title:
+            result['protected_before'] = protected_title_fingerprints(source_nand)
+        copy_private_tree(source_nand, profile / 'Wii')
+        if args.installed_title:
+            result['protected_clone'] = protected_title_fingerprints(profile / 'Wii')
+            if result['protected_clone'] != result['protected_before']:
+                raise RuntimeError('The cloned NAND does not match the donor')
+            verify_installed_clone(profile, args, result)
         if args.priiloader_recovery:
             hbc = installed_title(profile, '000100014f484243')
             priiloader_settings = profile / 'Wii/title/00000001/00000002/data/loader.ini'
@@ -595,12 +852,17 @@ def run_channel(args, result, normal_launch, network_test):
             result['priiloader_autoboot'] = 'HBC'
         config = profile / 'Config'
         config.mkdir()
+        (profile / 'Logs').mkdir()
+        if args.installed_title:
+            # Do not let the desktop keyboard or a connected controller drive this guest.
+            (config / 'WiimoteNew.ini').write_text('[Wiimote1]\nDevice = DSUClient/0/none\n')
+            (config / 'GCPadNew.ini').write_text('[GCPad1]\nDevice = DSUClient/0/none\n')
         # With no codes configured, this only disables Dolphin's HBReload
         # replacement. The guest must execute its real low-memory code.
         return_config = 'EnableCheats=True\nMMU=True\nCPUThread=False\n' if args.return_test_dol else ''
         write_dolphin_config(config, '[Core]\nWiiSDCard=False\n' + return_config +
             '[Interface]\nConfirmStop=False\nUsePanicHandlers=False\n'
-            '[Input]\nBackgroundInput=True\n[General]\nHotkeysRequireFocus=False\n')
+            f'[Input]\nBackgroundInput={not args.installed_title}\n[General]\nHotkeysRequireFocus=False\n')
         if args.storage_dol:
             import configparser
             settings = configparser.ConfigParser()
@@ -629,14 +891,17 @@ def run_channel(args, result, normal_launch, network_test):
             (config / 'Hotkeys.ini').write_text(
                 '[Hotkeys]\nDevice = Pipe/0/priiloader-return\n'
                 'General/Take Screenshot = `Button Y`\n')
-        if network_test or args.verify_video_startup_order:
+        if network_test or args.verify_video_startup_order or args.installed_title:
             (config / 'Logger.ini').write_text(
                 '[Options]\nWriteToFile=True\n' +
                 ('Verbosity=5\n' if args.ui_acceptance else 'Verbosity=4\n') +
                 '[Logs]\nOSREPORT=True\nCORE=True\nBOOT=True\n'
                 'PI=True\nIOS_STM=True\nIOS_ES=True\nCI=True\nIOS_NET=True\n'
                 'IOS_WIIMOTE=True\nWiimote=True\n' +
-                ('IOS=True\n' if args.return_test_dol else ''))
+                ('IOS=True\n' if args.return_test_dol or args.installed_title else ''))
+        if args.verify_settings_restart:
+            run_settings_restart(args, result, profile, dolphin)
+            return
         if network_test:
             pipes = profile / 'Pipes'
             pipes.mkdir(exist_ok=True)
@@ -646,6 +911,7 @@ def run_channel(args, result, normal_launch, network_test):
         # Preserve host signals separately. Guest logs do not include them.
         console = args.output / 'dolphin-stdout.log'
         log_path = profile / 'Logs/dolphin.log'
+        endpoint = None
         with console.open('w') as log:
             try:
                 if normal_launch:
@@ -656,16 +922,19 @@ def run_channel(args, result, normal_launch, network_test):
                               process, started)
                     result['success'] = True
                 else:
-                    port = 55287
+                    endpoint = LocalDebuggerEndpoint(profile, port=55287 if args.attended_gui else None)
+                    endpoint.require_unused()
+                    result['start_ns'] = time.monotonic_ns()
                     process = subprocess.Popen([
-                        *dolphin, '-u', str(profile), '-e', str(args.wad.resolve()),
-                        '-C', f'Dolphin.General.GDBPort={port}', '-C', 'Dolphin.Core.CPUThread=False',
+                        *dolphin, '-u', str(profile), *boot_selection(args),
+                        '-C', endpoint.config, '-C', 'Dolphin.Core.CPUThread=False',
                         '-C', 'Dolphin.Core.PauseOnPanic=False', '-C', 'Dolphin.Interface.DebugModeEnabled=True',
                     ], stdout=log, stderr=log)
+                    result['pid'] = process.pid
                     deadline = time.monotonic() + 25
                     while time.monotonic() < deadline:
                         try:
-                            connection = socket.create_connection(('127.0.0.1', port), timeout=.5)
+                            connection = endpoint.connect(timeout=.5)
                             break
                         except OSError:
                             if process.poll() is not None:
@@ -708,7 +977,9 @@ def run_channel(args, result, normal_launch, network_test):
                             log_path, child_log_offset, args.startup_timeout, title_source='installed')
                         guest = log_path.read_bytes()[child_log_offset:].decode(errors='replace')
                         result['first_frame_order'] = check_first_frame(guest)
-                        verify_browser_input(load_control(), args, result, log_path)
+                        if args.installed_title:
+                            result['observed_title'] = verify_title_context(log_path.read_text(errors='replace'))
+                        verify_browser_input(load_control(), args, result, log_path, process)
 
                     if args.priiloader_recovery:
                         # The recovery-validation WAD holds before app loading.
@@ -755,7 +1026,15 @@ def run_channel(args, result, normal_launch, network_test):
                     except (OSError, KeyboardInterrupt) as error:
                         cleanup_error(result, f'Debugger close: {error}')
                 if process is not None:
-                    stop_dolphin(process, result)
+                    stop_dolphin(process, result, timeout=30 if args.installed_title else 5)
+                    result['end_ns'] = time.monotonic_ns()
+                    if endpoint is not None and process.returncode is not None:
+                        endpoint.remove_socket()
+                if args.installed_title:
+                    result['protected_after'] = protected_title_fingerprints(profile / 'Wii')
+                    result['protected_preserved'] = result['protected_after'] == result['protected_before']
+                    if not result['protected_preserved']:
+                        cleanup_error(result, 'A protected title, ticket or shared content changed')
                 if args.verify_power_shutdown and result.get('video_startup_order'):
                     power = verify_dolphin_power_shutdown(
                         console.read_bytes(), result['dolphin_exit_code'], 'cleanup_error' in result)

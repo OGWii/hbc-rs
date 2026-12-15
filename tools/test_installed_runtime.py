@@ -1,5 +1,6 @@
 """Host regressions for installed-channel evidence. These do not run Dolphin."""
 import json
+import ipaddress
 from pathlib import Path
 import sys
 import tempfile
@@ -78,6 +79,113 @@ class NoGuiTests(unittest.TestCase):
             probe.return_value.stdout = '--platform [headless] --config --user --exec'
             command = channel.unattended_command(binary, screenshots=False)
             self.assertEqual(command, [str(binary.resolve()), '-p', 'headless'])
+
+
+class InstalledTitleTests(unittest.TestCase):
+    def test_no_wad_boot_for_preinstalled_title(self):
+        args = Mock(installed_title=True, wad=Path("not-installed.wad"))
+        self.assertEqual(channel.boot_selection(args), ['--nand_title', '000100014f484243'])
+        args.installed_title = False
+        self.assertEqual(channel.boot_selection(args), ['-e', str(args.wad.resolve())])
+
+    def test_installed_mode_requires_an_independent_package_identity_and_no_gui(self):
+        argv = ['channel', '--wad', 'x.wad', '--elf', 'y.elf', '--output', 'new',
+                '--installed-title', '--host', '127.0.0.1', '--verify-video-startup-order']
+        for extra in ([], ['--expected-wad-sha256', 'a' * 64, '--attended-gui', 'gui']):
+            with self.subTest(extra=extra), patch.object(sys, 'argv', argv + extra), \
+                    patch.object(channel, 'run_channel') as launch, self.assertRaises(SystemExit) as error:
+                channel.main()
+            self.assertEqual(error.exception.code, 2)
+            launch.assert_not_called()
+
+    @staticmethod
+    def write(nand, relative, data):
+        path = nand / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def test_protected_fingerprints_detect_content_ticket_and_unrelated_data_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            nand = Path(tmp)
+            files = {
+                'title/00010001/4c554c5a/content/title.tmd': 'lulz_sha256',
+                'title/00010001/4c554c5a/data/save': 'lulz_sha256',
+                'ticket/00010001/4c554c5a.tik': 'lulz_sha256',
+                'title/00010001/4f484243/content/title.tmd': 'ohbc_static_sha256',
+                'ticket/00010001/4f484243.tik': 'ohbc_static_sha256',
+                'title/00010001/00000001/data/save': 'unrelated_sha256',
+                'shared1/00000001.app': 'unrelated_sha256',
+            }
+            for key in files:
+                self.write(nand, key, b'original')
+            original = channel.protected_title_fingerprints(nand)
+            self.write(nand, 'title/00010001/4f484243/data/settings.xml', b'<hbc/>')
+            self.assertEqual(original, channel.protected_title_fingerprints(nand))
+            for path, group in files.items():
+                with self.subTest(path=path):
+                    self.write(nand, path, b'changed!')
+                    changed = channel.protected_title_fingerprints(nand)
+                    self.assertEqual([k for k in original if original[k] != changed[k]], [group])
+                    self.write(nand, path, b'original')
+            link = nand / 'title/00010001/4f484243/data/linked'
+            link.symlink_to(nand / 'shared1')
+            with self.assertRaisesRegex(ValueError, 'symlink'):
+                channel.protected_title_fingerprints(nand)
+
+    def test_installed_context_requires_last_ios58_and_one_ohbc_selection(self):
+        ios = 'Starting IOS 000000010000003a'
+        context = 'LaunchPPCTitle: Title context changed: 000100014f484243'
+        self.assertEqual(channel.verify_title_context(ios + '\n' + context), '000100014f484243')
+        for text in (context, ios, ios + '\nStarting IOS 0000000100000050\n' + context,
+                     ios + '\n' + context + '\n' + context):
+            with self.subTest(text=text), self.assertRaises(RuntimeError):
+                channel.verify_title_context(text)
+
+    def test_control_endpoint_must_belong_to_this_emulator_process(self):
+        process = Mock(pid=4444)
+        process.poll.return_value = None
+        listing = Mock(returncode=0, stdout='p4444\nf9\nn192.0.2.22:4299\n')
+        with patch.object(channel.subprocess, 'run', return_value=listing) as query:
+            host = str(ipaddress.IPv4Address('192.0.2.22'))
+            channel.require_owned_listener(process, host, timeout=1)
+            self.assertIn(str(process.pid), query.call_args.args[0])
+            for output in ('p4443\nn192.0.2.22:4299\n', 'p4444\nn192.0.2.23:4299\n',
+                           'p4444\nn192.0.2.22:4298\n'):
+                listing.stdout = output
+                with self.subTest(output=output), self.assertRaises(TimeoutError):
+                    channel.require_owned_listener(process, host, timeout=.001)
+            process.poll.return_value = 1
+            with self.assertRaisesRegex(RuntimeError, 'exited'):
+                channel.require_owned_listener(process, host, timeout=1)
+
+    def test_signal_after_guest_poweroff_allows_time_to_flush_the_disposable_profile(self):
+        process = Mock(returncode=0)
+        process.poll.return_value = None
+        result = {}
+        channel.stop_dolphin(process, result, timeout=30)
+        process.terminate.assert_called_once()
+        process.wait.assert_called_once_with(timeout=30)
+        self.assertNotIn('cleanup_error', result)
+        process.kill.assert_not_called()
+
+    def test_settings_boot_never_retries_a_missing_grid_presentation(self):
+        result = {}
+        with patch.object(channel, 'tap') as tap, \
+                patch('test_hbc_ui_dolphin.wait_for_events', side_effect=TimeoutError('no grid')):
+            with self.assertRaisesRegex(TimeoutError, 'no grid'):
+                channel.select_grid(3, Mock(), result, 1)
+        tap.assert_called_once_with(3, 'Y')
+        self.assertNotIn('presented_columns', result)
+
+    def test_boot_2_uses_the_same_profile_without_wad_or_debug_socket(self):
+        args = Mock(installed_title=True)
+        command = channel.settings_command(args, ['dolphin-emu-nogui', '-p', 'headless'], Path('clone'))
+        self.assertIn('--nand_title', command)
+        self.assertEqual(command[command.index('-u') + 1], 'clone')
+        self.assertNotIn('-e', command)
+        self.assertNotIn('GDB', ' '.join(command))
+        self.assertNotIn('EnableCheats', ' '.join(command))
 
 
 class StorageTests(unittest.TestCase):
