@@ -135,8 +135,12 @@ impl Snapshot {
                 "Network setup",
                 "OK",
                 "Back",
-                "App badges",
-                "Edge paging",
+                "Badges on",
+                "Turn page",
+                "Percent",
+                "Circle",
+                "Wrap rows",
+                "Badges off",
             ]
             .get(controller.options_focus())
             .copied(),

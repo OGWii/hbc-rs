@@ -2281,149 +2281,154 @@ pub fn browser_frame_with_mii_resources<'a>(
             label.size = label.size.map(|size| size.min(16));
             frame.set_text_style(label.clone());
             frame.text(92.0, 76.0, tr("Device:"), 1.0, text_color, 32);
-            let button_sizes = (frame.focused_button_style.size, frame.unfocused_button_style.size);
+            use crate::app::{
+                OPTION_APP_BADGES, OPTION_BACK, OPTION_BADGES_OFF, OPTION_BOUNDS,
+                OPTION_EDGE_PAGING, OPTION_EDGE_WRAP, OPTION_NETWORK_SETUP, OPTION_OK,
+                OPTION_PROGRESS_CIRCLE, OPTION_PROGRESS_PERCENT, OPTION_SORT_CUSTOM,
+                OPTION_SORT_DATE, OPTION_SORT_NAME,
+            };
+            use crate::catalog::SortOrder;
+            let option =
+                |frame: &mut Frame, index: usize, size, caption: &str, selected: Option<bool>| {
+                    let bounds = OPTION_BOUNDS[index];
+                    let enabled = controller.option_enabled(index);
+                    let label_index = frame.text_runs.len();
+                    frame.button_with_geometry(
+                        bounds,
+                        size,
+                        enabled && controller.options_focus() == index,
+                        caption,
+                        text_color,
+                    );
+                    // Preserve the device status even if both button fonts have
+                    // the same color. Selection marks stay independent of focus.
+                    let device = index < crate::platform::storage::DEVICE_COUNT;
+                    if device
+                        && (!enabled || selected == Some(true))
+                        && let Some(run) = frame.text_runs.get_mut(label_index)
+                    {
+                        run.color = if enabled { ACCENT } else { MUTED };
+                    }
+                    if enabled {
+                        frame.hit_target(PointerTarget::Option(index), bounds);
+                        if let Some(chosen) = selected
+                            && (chosen || device)
+                        {
+                            frame.option_mark(bounds, chosen);
+                        }
+                    }
+                };
+            let button_sizes = (
+                frame.focused_button_style.size,
+                frame.unfocused_button_style.size,
+            );
             frame.limit_button_fonts(20);
             let pending = controller.pending_device();
-            for (index, x, y, label) in [
-                (0, 112.0, 96.0, tr("SD card")),
-                (1, 256.0, 96.0, tr("USB 1")),
-                (4, 400.0, 96.0, tr("USB 2")),
-                (2, 184.0, 152.0, tr("SDGecko A")),
-                (3, 328.0, 152.0, tr("SDGecko B")),
-            ]
-            .into_iter()
-            {
-                let available = controller.option_enabled(index);
-                let status_color = if !available {
-                    Some(MUTED)
-                } else if pending == index as i32 {
-                    Some(ACCENT)
-                } else {
-                    None
-                };
-                let label_index = frame.text_runs.len();
-                let bounds = frame.button(
-                    x,
-                    y,
+            for (index, name) in [
+                (0, "SD card"),
+                (1, "USB 1"),
+                (4, "USB 2"),
+                (2, "SDGecko A"),
+                (3, "SDGecko B"),
+            ] {
+                option(
+                    &mut frame,
+                    index,
                     ButtonSize::Tiny,
-                    available && controller.options_focus() == index,
-                    label,
-                    status_color.unwrap_or(text_color),
+                    tr(name),
+                    Some(pending == index as i32),
                 );
-                // Button font styles otherwise mask the device state color.
-                if let Some(color) = status_color
-                    && let Some(run) = frame.text_runs.get_mut(label_index)
-                {
-                    run.color = color;
-                }
-                if available {
-                    frame.option_mark(bounds, pending == index as i32);
-                    frame.hit_target(PointerTarget::Option(index), bounds);
-                }
             }
+
+            // Reborn puts four choice rows below the drives. Leave the
+            // Network setup extension to the left of the last row.
+            label.size = label.size.map(|size| size.min(14));
+            frame.set_text_style(label.clone());
+            for (index, title) in [
+                (OPTION_SORT_NAME, "Sort applications by:"),
+                (OPTION_PROGRESS_PERCENT, "Progress:"),
+                (OPTION_EDGE_WRAP, "Grid edges:"),
+            ] {
+                frame.text(
+                    84.0,
+                    OPTION_BOUNDS[index].y + 5.0,
+                    tr(title),
+                    1.0,
+                    text_color,
+                    32,
+                );
+            }
+            label.size = label.size.map(|size| size.min(12));
             frame.set_text_style(label);
             frame.text(
-                92.0,
-                224.0,
-                tr("Sort applications by:"),
+                230.0,
+                OPTION_BOUNDS[OPTION_BADGES_OFF].y + 6.0,
+                tr("App badges:"),
                 1.0,
                 text_color,
-                32,
+                16,
             );
-            use crate::app::{OPTION_SORT_CUSTOM, OPTION_SORT_DATE, OPTION_SORT_NAME};
-            use crate::catalog::SortOrder;
-            for (index, order, x, label) in [
-                (OPTION_SORT_NAME, SortOrder::Name, 112.0, tr("Name")),
-                (OPTION_SORT_DATE, SortOrder::ReleaseDate, 256.0, tr("Date")),
-                (OPTION_SORT_CUSTOM, SortOrder::Custom, 400.0, tr("Custom")),
+            frame.limit_button_fonts(14);
+            for (index, order, name) in [
+                (OPTION_SORT_NAME, SortOrder::Name, "Name"),
+                (OPTION_SORT_DATE, SortOrder::ReleaseDate, "Date"),
+                (OPTION_SORT_CUSTOM, SortOrder::Custom, "Custom"),
             ] {
-                let bounds = frame.button(
-                    x,
-                    248.0,
+                option(
+                    &mut frame,
+                    index,
                     ButtonSize::Tiny,
-                    controller.options_focus() == index,
-                    label,
-                    text_color,
+                    tr(name),
+                    Some(controller.pending_sort() == order),
                 );
-                frame.hit_target(PointerTarget::Option(index), bounds);
-                // Keep selection separate from focus and theme font colors.
-                if controller.pending_sort() == order {
-                    frame.option_mark(bounds, true);
-                }
             }
-            let bounds = frame.compact_button(
-                76.0,
-                306.0,
-                148.0,
-                controller.options_focus() == crate::app::OPTION_NETWORK_SETUP,
+            option(
+                &mut frame,
+                OPTION_NETWORK_SETUP,
+                ButtonSize::Small,
                 tr("Network setup"),
-                text_color,
+                None,
             );
-            frame.hit_target(
-                PointerTarget::Option(crate::app::OPTION_NETWORK_SETUP),
-                bounds,
-            );
-            let badge_choice = alloc::format!(
-                "{} {}",
-                tr("App badges:"),
-                tr(if controller.pending_app_badges() {
-                    "On"
-                } else {
-                    "Off"
-                })
-            );
-            let bounds = frame.compact_button(
-                234.0,
-                306.0,
-                180.0,
-                controller.options_focus() == crate::app::OPTION_APP_BADGES,
-                &badge_choice,
-                text_color,
-            );
-            frame.hit_target(PointerTarget::Option(crate::app::OPTION_APP_BADGES), bounds);
-            let edge_choice = alloc::format!(
-                "{} {}",
-                tr("Edges:"),
-                tr(if controller.pending_edge_paging() {
-                    "Page"
-                } else {
-                    "Off"
-                }),
-            );
-            let bounds = frame.compact_button(
-                424.0,
-                306.0,
-                140.0,
-                controller.options_focus() == crate::app::OPTION_EDGE_PAGING,
-                &edge_choice,
-                text_color,
-            );
-            frame.hit_target(
-                PointerTarget::Option(crate::app::OPTION_EDGE_PAGING),
-                bounds,
-            );
-            (frame.focused_button_style.size, frame.unfocused_button_style.size) = button_sizes;
-            // The 48px action row can use larger fonts, but still needs
-            // room for translated labels and their descenders.
+            frame.limit_button_fonts(13);
+            for (index, name, selected) in [
+                (
+                    OPTION_PROGRESS_PERCENT,
+                    "Percent",
+                    !controller.pending_progress_arc,
+                ),
+                (
+                    OPTION_PROGRESS_CIRCLE,
+                    "Circle",
+                    controller.pending_progress_arc,
+                ),
+                (
+                    OPTION_EDGE_WRAP,
+                    "Wrap rows",
+                    !controller.pending_edge_paging(),
+                ),
+                (
+                    OPTION_EDGE_PAGING,
+                    "Turn page",
+                    controller.pending_edge_paging(),
+                ),
+                (OPTION_BADGES_OFF, "Off", !controller.pending_app_badges()),
+                (OPTION_APP_BADGES, "On", controller.pending_app_badges()),
+            ] {
+                option(
+                    &mut frame,
+                    index,
+                    ButtonSize::Small,
+                    tr(name),
+                    Some(selected),
+                );
+            }
+            (
+                frame.focused_button_style.size,
+                frame.unfocused_button_style.size,
+            ) = button_sizes;
             frame.limit_button_fonts(36);
-            let bounds = frame.button(
-                92.0,
-                340.0,
-                ButtonSize::Small,
-                controller.options_focus() == crate::app::OPTION_OK,
-                tr("Ok"),
-                text_color,
-            );
-            frame.hit_target(PointerTarget::Option(crate::app::OPTION_OK), bounds);
-            let bounds = frame.button(
-                348.0,
-                340.0,
-                ButtonSize::Small,
-                controller.options_focus() == crate::app::OPTION_BACK,
-                tr("Back"),
-                text_color,
-            );
-            frame.hit_target(PointerTarget::Option(crate::app::OPTION_BACK), bounds);
+            option(&mut frame, OPTION_OK, ButtonSize::Small, tr("Ok"), None);
+            option(&mut frame, OPTION_BACK, ButtonSize::Small, tr("Back"), None);
         } else if controller.screen == Screen::NetworkSettings {
             frame.set_text_style(theme_text_style(theme, "dlgtitle", text_color));
             frame.text(235.0, 48.0, tr("Network setup"), 1.0, text_color, 32);
@@ -3765,21 +3770,51 @@ mod tests {
         use crate::localization::Language;
         let theme = crate::metadata::parse_theme_xml(
             r#"<theme><font target="dlgtitle,label"><size>32</size></font></theme>"#,
-        ).unwrap();
+        )
+        .unwrap();
         let mut c = AppController::new();
         c.handle(crate::app::Input::OpenOptions, &[]);
         for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
             for skin in [None, Some(&theme)] {
                 let lang = Language::Spanish;
                 let frame = browser_frame_with_language(&c, &[], skin, width, lang);
-                for (label, size, edge) in [
-                    ("Options", 20, 96.0),
-                    ("Device:", 16, 96.0),
-                    ("Sort applications by:", 16, 248.0),
-                ] {
-                    let run = frame.text_runs.iter().find(|r| r.value == lang.text(label)).unwrap();
+                for (label, size, edge) in [("Options", 20, 96.0), ("Device:", 16, 96.0)] {
+                    let run = frame
+                        .text_runs
+                        .iter()
+                        .find(|r| r.value == lang.text(label))
+                        .unwrap();
                     assert_eq!(run.size, size);
                     assert!(run.y + f32::from(size) + 4.0 <= edge, "{label}");
+                }
+                for (label, size, left, top, first) in [
+                    ("Sort applications by:", 14, 84.0, 213.0, 5),
+                    ("Progress:", 14, 84.0, 246.0, 13),
+                    ("Grid edges:", 14, 84.0, 279.0, 15),
+                    ("App badges:", 12, 230.0, 313.0, 16),
+                ] {
+                    let run = frame
+                        .text_runs
+                        .iter()
+                        .find(|r| r.value == lang.text(label))
+                        .unwrap();
+                    let bounds = frame
+                        .hit_targets
+                        .iter()
+                        .find(|hit| hit.target == PointerTarget::Option(first))
+                        .unwrap()
+                        .bounds;
+                    let shift = f32::from(width - LOGICAL_WIDTH) / 2.0;
+                    assert_eq!(
+                        (run.x, run.y, run.size),
+                        (left + shift, top, size),
+                        "{label}"
+                    );
+                    assert!(
+                        run.x < bounds.x
+                            && run.y >= bounds.y
+                            && run.y + f32::from(run.size) <= bounds.bottom()
+                    );
                 }
             }
         }
@@ -4944,11 +4979,11 @@ mod tests {
                 let mut marks = frame
                     .fills
                     .iter()
-                    .filter(|fill| fill.color == ACCENT && (296.0..306.0).contains(&fill.bounds.y));
+                    .filter(|fill| fill.color == ACCENT && (234.0..241.0).contains(&fill.bounds.y));
                 let bar = marks.next().expect("selected sort underline").bounds;
                 assert!(marks.next().is_none());
                 assert_eq!(bar.x + bar.width / 2.0, button.x + button.width / 2.0);
-                assert!(bar.y >= button.y + button.height && bar.y + bar.height < 306.0);
+                assert!(bar.y >= button.y + button.height && bar.y + bar.height < 241.0);
                 assert_eq!(frame.hit_test(bar.x, bar.y), None);
             }
         }
@@ -5016,6 +5051,60 @@ mod tests {
     }
 
     #[test]
+    fn reborn_progress_choice_has_separate_pointer_targets_and_a_selection_marker() {
+        use crate::app::Input;
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let mut controller = AppController::new();
+            controller.handle(Input::OpenOptions, &[]);
+            for (chosen, label) in [
+                (13, "Percent"),
+                (14, "Circle"),
+                (14, "Circle"),
+                (13, "Percent"),
+                (12, "Turn page"),
+                (12, "Turn page"),
+                (15, "Wrap rows"),
+                (15, "Wrap rows"),
+                (11, "On"),
+                (11, "On"),
+                (16, "Off"),
+                (16, "Off"),
+            ] {
+                let frame = browser_frame_with_viewport(&controller, &[], None, width);
+                let button = frame
+                    .hit_targets
+                    .iter()
+                    .find(|hit| hit.target == PointerTarget::Option(chosen))
+                    .unwrap()
+                    .bounds;
+                let center = button.x + button.width / 2.0;
+                let target = frame.hit_test(center, button.y + button.height / 2.0);
+                assert_eq!(target, Some(PointerTarget::Option(chosen)));
+                assert!(
+                    frame
+                        .text_runs
+                        .iter()
+                        .any(|text| text.value == label && text.x == center)
+                );
+                controller.handle_pointer(target, true, &[]);
+                controller.handle_pointer(
+                    Some(PointerTarget::Option(crate::app::OPTION_BACK)),
+                    false,
+                    &[],
+                );
+                let selected = browser_frame_with_viewport(&controller, &[], None, width);
+                let marks: Vec<_> = selected
+                    .fills
+                    .iter()
+                    .filter(|fill| fill.color == ACCENT && fill.bounds.y == button.bottom() + 2.0)
+                    .collect();
+                assert_eq!(marks.len(), 1);
+                assert_eq!(marks[0].bounds.x + marks[0].bounds.width / 2.0, center);
+            }
+        }
+    }
+
+    #[test]
     fn options_device_rows_do_not_share_pointer_targets() {
         let mut controller = AppController::new();
         controller.set_device_availability([true; crate::platform::storage::DEVICE_COUNT]);
@@ -5071,15 +5160,44 @@ mod tests {
         controller.set_device_availability([true; crate::platform::storage::DEVICE_COUNT]);
         controller.handle(crate::app::Input::OpenOptions, &[]);
         let edges = PointerTarget::Option(crate::app::OPTION_EDGE_PAGING);
-        for (toggle, label) in [(false, "Edges: Off"), (true, "Edges: Page")] {
-            controller.handle_pointer(Some(edges), toggle, &[]);
+        for (press, selected) in [
+            (false, crate::app::OPTION_EDGE_WRAP),
+            (true, crate::app::OPTION_EDGE_PAGING),
+        ] {
+            controller.handle_pointer(Some(edges), press, &[]);
             for target in [edges, PointerTarget::Option(crate::app::OPTION_BACK)] {
                 controller.handle_pointer(Some(target), false, &[]);
                 for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
                     let frame = browser_frame_with_viewport(&controller, &[], Some(&theme), width);
-                    for text in [label, "SDGecko A", "SDGecko B", "Network setup"] {
-                        assert!(frame.text_runs.iter().any(|run| run.value == text), "{text}");
+                    for text in [
+                        "SDGecko A",
+                        "SDGecko B",
+                        "Network setup",
+                        "Grid edges:",
+                        "Wrap rows",
+                        "Turn page",
+                        "App badges:",
+                        "On",
+                        "Off",
+                        "Progress:",
+                        "Percent",
+                        "Circle",
+                    ] {
+                        assert!(
+                            frame.text_runs.iter().any(|run| run.value == text),
+                            "{text}"
+                        );
                     }
+                    let button = frame
+                        .hit_targets
+                        .iter()
+                        .find(|hit| hit.target == PointerTarget::Option(selected))
+                        .unwrap()
+                        .bounds;
+                    assert!(frame.fills.iter().any(|fill| fill.color == ACCENT
+                        && fill.bounds.y == button.bottom() + 2.0
+                        && fill.bounds.x + fill.bounds.width / 2.0
+                            == button.x + button.width / 2.0));
                 }
             }
         }
@@ -5097,9 +5215,9 @@ mod tests {
                 if *bounds == rect(60, 44, 520, 360)
         )));
         for expected in [
-            rect(112, 248, 132, 48),
-            rect(256, 248, 132, 48),
-            rect(400, 248, 132, 48),
+            rect(300, 208, 79, 26),
+            rect(385, 208, 79, 26),
+            rect(470, 208, 79, 26),
         ] {
             assert!(frame.commands.iter().any(|command| matches!(
                 command,
@@ -5119,14 +5237,21 @@ mod tests {
                 FrameCommand::ThemeArt { art: ThemeArt::Button(ButtonSize::Small), bounds, .. }
                     if *bounds == rect(76, 306, 148, 28)
         )));
-        assert!(frame.hit_targets.iter().any(|target| {
-            target.target == PointerTarget::Option(crate::app::OPTION_APP_BADGES)
-                && target.bounds == rect(234, 306, 180, 28)
-        }));
-        assert!(frame.hit_targets.iter().any(|target| {
-            target.target == PointerTarget::Option(crate::app::OPTION_EDGE_PAGING)
-                && target.bounds == rect(424, 306, 140, 28)
-        }));
+        for (index, bounds) in [
+            (crate::app::OPTION_PROGRESS_PERCENT, rect(303, 241, 120, 26)),
+            (crate::app::OPTION_PROGRESS_CIRCLE, rect(429, 241, 120, 26)),
+            (crate::app::OPTION_EDGE_WRAP, rect(303, 274, 120, 26)),
+            (crate::app::OPTION_EDGE_PAGING, rect(429, 274, 120, 26)),
+            (crate::app::OPTION_BADGES_OFF, rect(303, 307, 120, 26)),
+            (crate::app::OPTION_APP_BADGES, rect(429, 307, 120, 26)),
+        ] {
+            assert!(
+                frame
+                    .hit_targets
+                    .iter()
+                    .any(|hit| hit.target == PointerTarget::Option(index) && hit.bounds == bounds)
+            );
+        }
         for device_bounds in [
             rect(112, 96, 132, 48),
             rect(256, 96, 132, 48),

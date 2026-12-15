@@ -9,16 +9,8 @@ use crate::{
     text_layout::wrap_memo_lines,
 };
 
-pub(crate) const OPTION_SORT_NAME: usize = 5;
-pub(crate) const OPTION_SORT_DATE: usize = 6;
-pub(crate) const OPTION_SORT_CUSTOM: usize = 7;
-pub(crate) const OPTION_NETWORK_SETUP: usize = 8;
-pub(crate) const OPTION_OK: usize = 9;
-pub(crate) const OPTION_BACK: usize = 10;
-pub(crate) const OPTION_APP_BADGES: usize = 11;
-pub(crate) const OPTION_EDGE_PAGING: usize = 12;
-const OPTION_FOCUS_ORDER: [usize; 13] = [0, 1, 4, 2, 3, 5, 6, 7, 9, 10, 8, 11, 12];
-const OPTION_ROWS: &[&[usize]] = &[&[0, 1, 4], &[2, 3], &[5, 6, 7], &[8, 11, 12], &[9, 10]];
+mod options;
+pub(crate) use options::*;
 
 /// Converts pointer movement into scroll pixels for a pressed memo area.
 /// Any scrollable memo can use this tracker; the view owns its scroll offset.
@@ -330,6 +322,8 @@ pub struct AppController {
     pending_app_badges: bool,
     edge_paging: bool,
     pending_edge_paging: bool,
+    pub(crate) progress_arc: bool,
+    pub(crate) pending_progress_arc: bool,
     app_badges: BTreeMap<String, Badge>,
     network_config: Option<crate::network_config::NetworkConfig>,
     network_ssid: Vec<u8>,
@@ -1721,6 +1715,7 @@ impl AppController {
                 self.pending_sort = self.sort;
                 self.pending_app_badges = self.app_badges_enabled;
                 self.pending_edge_paging = self.edge_paging;
+                self.pending_progress_arc = self.progress_arc;
                 self.options_focus = OPTION_BACK;
                 self.screen = Screen::Options;
                 Action::None
@@ -1770,17 +1765,7 @@ impl AppController {
         if index < crate::platform::storage::DEVICE_COUNT {
             self.device_available(index) == Some(true)
         } else {
-            matches!(
-                index,
-                OPTION_SORT_NAME
-                    | OPTION_SORT_DATE
-                    | OPTION_SORT_CUSTOM
-                    | OPTION_NETWORK_SETUP
-                    | OPTION_APP_BADGES
-                    | OPTION_EDGE_PAGING
-                    | OPTION_OK
-                    | OPTION_BACK
-            )
+            index < OPTION_BOUNDS.len()
         }
     }
 
@@ -1813,23 +1798,15 @@ impl AppController {
             return;
         };
         let direction = if input == Input::Up { -1isize } else { 1isize };
-        // Keep Back/OK aligned with Network setup when returning upward.
-        let column = if self.options_focus == OPTION_BACK {
-            0
-        } else {
-            OPTION_ROWS[row]
-                .iter()
-                .position(|index| *index == self.options_focus)
-                .unwrap_or(0)
-        };
+        // Reborn uses the nearest horizontal center, not the column number.
+        let middle = options::center(self.options_focus);
         let mut next_row = row as isize + direction;
         while (0..OPTION_ROWS.len() as isize).contains(&next_row) {
             // Consider both sides before skipping a row. Ties still favor left.
-            if let Some((_, &candidate)) = OPTION_ROWS[next_row as usize]
+            if let Some(&candidate) = OPTION_ROWS[next_row as usize]
                 .iter()
-                .enumerate()
-                .filter(|&(_, &index)| self.option_enabled(index))
-                .min_by_key(|(index, _)| index.abs_diff(column))
+                .filter(|&&index| self.option_enabled(index))
+                .min_by_key(|&&index| options::center(index).abs_diff(middle))
             {
                 self.options_focus = candidate;
                 return;
@@ -1856,15 +1833,20 @@ impl AppController {
                 self.pending_sort = SortOrder::Custom;
                 Action::None
             }
-            OPTION_APP_BADGES => {
-                self.pending_app_badges = !self.pending_app_badges;
+            OPTION_PROGRESS_PERCENT | OPTION_PROGRESS_CIRCLE => {
+                self.pending_progress_arc = index == OPTION_PROGRESS_CIRCLE;
                 Action::None
             }
-            OPTION_EDGE_PAGING => {
-                self.pending_edge_paging = !self.pending_edge_paging;
+            OPTION_BADGES_OFF | OPTION_APP_BADGES => {
+                self.pending_app_badges = index == OPTION_APP_BADGES;
+                Action::None
+            }
+            OPTION_EDGE_WRAP | OPTION_EDGE_PAGING => {
+                self.pending_edge_paging = index == OPTION_EDGE_PAGING;
                 Action::None
             }
             OPTION_OK => {
+                self.progress_arc = self.pending_progress_arc;
                 self.edge_paging = self.pending_edge_paging;
                 let badges_changed = self.app_badges_enabled != self.pending_app_badges;
                 self.app_badges_enabled = self.pending_app_badges;
@@ -3393,6 +3375,66 @@ mod tests {
     }
 
     #[test]
+    fn reborn_progress_choice_uses_the_original_controller_sequence() {
+        // Reborn tests/dolphin/dolphin_transfer_progress.py: Back, Up x3,
+        // A, Down x3, Left, A. The two settings above Back are On and Page.
+        let mut controller = AppController::new();
+        controller.handle(Input::OpenOptions, &[]);
+        for (input, expected) in [
+            (Input::Up, OPTION_APP_BADGES),
+            (Input::Up, OPTION_EDGE_PAGING),
+            (Input::Up, OPTION_PROGRESS_CIRCLE),
+            (Input::Confirm, OPTION_PROGRESS_CIRCLE),
+            (Input::Down, OPTION_EDGE_PAGING),
+            (Input::Down, OPTION_APP_BADGES),
+            (Input::Down, OPTION_BACK),
+            (Input::Left, OPTION_OK),
+        ] {
+            assert_eq!(controller.handle(input, &[]), Action::None);
+            assert_eq!(controller.options_focus(), expected);
+        }
+        assert_eq!(
+            controller.handle(Input::Confirm, &[]),
+            Action::ApplyOptions {
+                reselect_device: false
+            }
+        );
+        assert_eq!(controller.screen, Screen::Browser);
+        assert!(controller.progress_arc);
+        assert!(!controller.app_badges_enabled());
+        assert!(!controller.edge_paging());
+    }
+
+    fn focus_name_from_back(controller: &mut AppController, catalog: &[AppEntry]) {
+        assert_eq!(controller.options_focus(), OPTION_BACK);
+        for (input, expected) in [
+            (Input::Up, OPTION_APP_BADGES),
+            (Input::Up, OPTION_EDGE_PAGING),
+            (Input::Up, OPTION_PROGRESS_CIRCLE),
+            (Input::Up, OPTION_SORT_CUSTOM),
+            (Input::Left, OPTION_SORT_DATE),
+            (Input::Left, OPTION_SORT_NAME),
+        ] {
+            assert_eq!(controller.handle(input, catalog), Action::None);
+            assert_eq!(controller.options_focus(), expected);
+        }
+    }
+
+    fn focus_ok_from_name(controller: &mut AppController, catalog: &[AppEntry]) {
+        assert_eq!(controller.options_focus(), OPTION_SORT_NAME);
+        for (input, expected) in [
+            (Input::Down, OPTION_PROGRESS_PERCENT),
+            (Input::Down, OPTION_EDGE_WRAP),
+            (Input::Down, OPTION_BADGES_OFF),
+            (Input::Down, OPTION_BACK),
+            (Input::Left, OPTION_OK),
+        ] {
+            assert_eq!(controller.handle(input, catalog), Action::None);
+            assert_eq!(controller.options_focus(), expected);
+        }
+    }
+
+    #[test]
     fn options_changes_are_pending_until_ok_and_back_discards_them() {
         let catalog = [app("one", "One", true)];
         let mut controller = AppController::new();
@@ -3406,9 +3448,7 @@ mod tests {
         assert_eq!(controller.screen, Screen::Options);
         assert_eq!(controller.pending_device(), 1);
         assert_eq!(controller.pending_sort(), SortOrder::ReleaseDate);
-        controller.handle(Input::Up, &catalog);
-        controller.handle(Input::Up, &catalog);
-        controller.handle(Input::Left, &catalog);
+        focus_name_from_back(&mut controller, &catalog);
         assert_eq!(controller.options_focus(), OPTION_SORT_NAME);
         controller.handle(Input::Confirm, &catalog);
         assert_eq!(controller.pending_sort(), SortOrder::Name);
@@ -3418,13 +3458,9 @@ mod tests {
         assert_eq!(controller.sort, SortOrder::ReleaseDate);
 
         controller.handle(Input::OpenOptions, &catalog);
-        controller.handle(Input::Up, &catalog);
-        controller.handle(Input::Up, &catalog);
-        controller.handle(Input::Left, &catalog);
+        focus_name_from_back(&mut controller, &catalog);
         controller.handle(Input::Confirm, &catalog);
-        controller.handle(Input::Down, &catalog);
-        controller.handle(Input::Down, &catalog);
-        assert_eq!(controller.options_focus(), OPTION_OK);
+        focus_ok_from_name(&mut controller, &catalog);
         assert_eq!(
             controller.handle(Input::Confirm, &catalog),
             Action::ApplyOptions {
@@ -3703,13 +3739,9 @@ mod tests {
         controller.sort = SortOrder::ReleaseDate;
         controller.filter = Filter::MetadataOnly;
         controller.handle(Input::OpenOptions, &catalog);
-        controller.handle(Input::Up, &catalog);
-        controller.handle(Input::Up, &catalog);
-        controller.handle(Input::Left, &catalog);
+        focus_name_from_back(&mut controller, &catalog);
         controller.handle(Input::Confirm, &catalog);
-        controller.handle(Input::Down, &catalog);
-        controller.handle(Input::Down, &catalog);
-        assert_eq!(controller.options_focus(), OPTION_OK);
+        focus_ok_from_name(&mut controller, &catalog);
         controller.handle(Input::Confirm, &catalog);
         assert_eq!(controller.selected_app.as_deref(), Some("e"));
         assert_eq!(controller.selected_index(), 4);
@@ -3785,11 +3817,12 @@ mod tests {
         assert!(!controller.app_badges_enabled());
         for confirm in [false, true] {
             controller.handle(Input::OpenOptions, &[]);
-            controller.handle(Input::Right, &[]);
-            controller.handle(Input::Right, &[]);
+            controller.handle(Input::Up, &[]);
             assert_eq!(controller.options_focus(), OPTION_APP_BADGES);
-            assert_eq!(controller.handle(Input::Confirm, &[]), Action::None);
-            assert!(controller.pending_app_badges());
+            for _ in 0..2 {
+                assert_eq!(controller.handle(Input::Confirm, &[]), Action::None);
+                assert!(controller.pending_app_badges());
+            }
             assert!(!controller.app_badges_enabled());
             if confirm {
                 assert_eq!(
@@ -3931,15 +3964,13 @@ mod tests {
         for (index, available) in [true, false, false, false, true].into_iter().enumerate() {
             assert_eq!(controller.option_enabled(index), available);
         }
-        for index in OPTION_SORT_NAME..=OPTION_BACK {
+        for index in OPTION_SORT_NAME..OPTION_BOUNDS.len() {
             assert!(controller.option_enabled(index));
         }
-        assert_eq!(controller.options_focus(), OPTION_BACK);
+        focus_name_from_back(&mut controller, &[]);
         controller.handle(Input::Up, &[]);
-        assert_eq!(controller.options_focus(), OPTION_NETWORK_SETUP);
-        controller.handle(Input::Up, &[]);
-        assert_eq!(controller.options_focus(), OPTION_SORT_NAME);
-        controller.handle(Input::Up, &[]);
+        assert_eq!(controller.options_focus(), 4);
+        controller.handle(Input::Left, &[]);
         assert_eq!(controller.options_focus(), 0);
         controller.handle(Input::Confirm, &[]);
         assert_eq!(controller.pending_device(), 0);

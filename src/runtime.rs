@@ -506,6 +506,7 @@ impl AppRuntime {
         self.controller.set_preferred_device(settings.device);
         self.controller.set_app_badges_enabled(settings.new_badges);
         self.controller.set_edge_paging(settings.edge_paging);
+        self.controller.progress_arc = settings.progress_arc;
         self.controller.sort = match settings.sort_order {
             1 => crate::catalog::SortOrder::ReleaseDate,
             2 => crate::catalog::SortOrder::Custom,
@@ -832,6 +833,7 @@ impl AppRuntime {
         };
         current.new_badges = self.controller.app_badges_enabled();
         current.edge_paging = self.controller.edge_paging();
+        current.progress_arc = self.controller.progress_arc;
         current.avatar_mii = self.controller.avatar_mii;
         // Never persist a provisional first-row fallback as a deliberate choice.
         if self.deferred_selection.as_ref().is_some_and(|saved| {
@@ -1181,6 +1183,82 @@ mod tests {
     }
 
     #[test]
+    fn reborn_progress_choice_commits_only_on_ok_and_reloads_after_save() {
+        use crate::app::{OPTION_BACK, OPTION_OK, OPTION_PROGRESS_CIRCLE, OPTION_PROGRESS_PERCENT};
+        use crate::settings::{decode_settings_xml, encode_settings_xml};
+
+        let mut runtime = AppRuntime::default();
+        runtime.load_settings(
+            decode_settings_xml(b"<hbc><progress_arc>1</progress_arc></hbc>").unwrap(),
+        );
+        let open = |runtime: &mut AppRuntime| {
+            runtime.update(&InputFrame {
+                pressed: vec![Input::OpenOptions],
+                ..InputFrame::default()
+            });
+        };
+        let click = |runtime: &mut AppRuntime, id| {
+            runtime.update_pointer(Some(PointerTarget::Option(id)), true)
+        };
+        open(&mut runtime);
+        assert!(runtime.controller().pending_progress_arc);
+        click(&mut runtime, OPTION_PROGRESS_PERCENT);
+        assert!(!runtime.controller().pending_progress_arc);
+        assert!(runtime.settings().current().progress_arc);
+        click(&mut runtime, OPTION_BACK);
+        assert!(runtime.settings().current().progress_arc);
+        assert!(!runtime.settings().is_dirty());
+        open(&mut runtime);
+        assert!(runtime.controller().pending_progress_arc);
+        click(&mut runtime, OPTION_PROGRESS_PERCENT);
+        assert!(!runtime.controller().pending_progress_arc);
+        assert_eq!(
+            click(&mut runtime, OPTION_OK),
+            [Action::ApplyOptions {
+                reselect_device: false
+            }]
+        );
+        assert!(!runtime.settings().current().progress_arc);
+        assert!(runtime.settings().is_dirty());
+        assert_eq!(
+            runtime.save_settings_if_dirty(|_| Err(-41)),
+            Err(SettingsSaveError::Backend(-41))
+        );
+        assert!(runtime.settings().is_dirty());
+        let mut written = String::new();
+        assert_eq!(
+            runtime.save_settings_if_dirty(|settings| {
+                written = encode_settings_xml(settings)?;
+                Ok::<(), crate::settings::SettingsCodecError>(())
+            }),
+            Ok(true)
+        );
+        assert!(!runtime.settings().is_dirty());
+        let mut restored = AppRuntime::default();
+        restored.load_settings(decode_settings_xml(written.as_bytes()).unwrap());
+        assert!(!restored.settings().current().progress_arc);
+        open(&mut restored);
+        assert!(!restored.controller().pending_progress_arc);
+        click(&mut restored, OPTION_PROGRESS_CIRCLE);
+        assert!(restored.controller().pending_progress_arc);
+        assert!(!restored.settings().current().progress_arc);
+        click(&mut restored, OPTION_OK);
+        assert_eq!(
+            restored.save_settings_if_dirty(|settings| {
+                written = encode_settings_xml(settings)?;
+                Ok::<(), crate::settings::SettingsCodecError>(())
+            }),
+            Ok(true)
+        );
+        assert!(written.contains("<progress_arc>1</progress_arc>"));
+        let mut reloaded = AppRuntime::default();
+        reloaded.load_settings(decode_settings_xml(written.as_bytes()).unwrap());
+        assert!(reloaded.settings().current().progress_arc);
+        assert!(reloaded.controller().progress_arc);
+        assert!(!reloaded.settings().is_dirty());
+    }
+
+    #[test]
     fn applied_edge_paging_uses_the_existing_settings_state() {
         let mut runtime = AppRuntime::default();
         runtime.update(&InputFrame {
@@ -1454,7 +1532,7 @@ mod tests {
             let mut app = five_app_list();
             app.set_device_availability([true, false, false, false, false]);
             hover_frame(&mut app, 200, 95, Some(Input::OpenOptions), false);
-            hover_frame(&mut app, 320, 268, Some(Input::Confirm), true);
+            hover_frame(&mut app, 424, 221, Some(Input::Confirm), true);
             app.update_pointer(Some(PointerTarget::Option(focus)), false);
             for (x, y) in [(322, 120), (28, 205)] { // disabled USB 1 and dialog exterior
                 let actions = hover_frame(&mut app, x, y, Some(Input::Confirm), true);
@@ -1869,6 +1947,18 @@ mod tests {
         assert!(runtime.update(&frame).is_empty());
     }
 
+    fn choose_sort_from_back(left_from_custom: usize) -> InputFrame {
+        let mut pressed = vec![Input::Up; 4];
+        pressed.extend(core::iter::repeat_n(Input::Left, left_from_custom));
+        pressed.push(Input::Confirm);
+        pressed.extend([Input::Down; 4]);
+        pressed.extend([Input::Left, Input::Confirm]);
+        InputFrame {
+            pressed,
+            ..InputFrame::default()
+        }
+    }
+
     #[test]
     fn settings_load_and_frame_updates_keep_sort_and_selection_persistent() {
         let mut first = app("a");
@@ -1886,20 +1976,7 @@ mod tests {
         assert_eq!(runtime.controller().browser_layout().columns, 3);
         assert!(!runtime.settings().is_dirty());
 
-        let frame = InputFrame {
-            pressed: vec![
-                Input::Up,
-                Input::Up,
-                Input::Left,
-                Input::Confirm,
-                Input::Down,
-                Input::Down,
-                Input::Confirm,
-            ],
-            held: vec![],
-            released: vec![],
-            ..InputFrame::default()
-        };
+        let frame = choose_sort_from_back(2); // Custom -> Date -> Name
         runtime.update(&InputFrame {
             pressed: vec![Input::OpenOptions],
             ..InputFrame::default()
@@ -2089,18 +2166,7 @@ mod tests {
             pressed: vec![Input::OpenOptions],
             ..InputFrame::default()
         });
-        let actions = runtime.update(&InputFrame {
-            pressed: vec![
-                Input::Left, // Back -> OK
-                Input::Left, // OK -> Custom
-                Input::Left, // Custom -> Date
-                Input::Confirm,
-                Input::Right, // Date -> Custom
-                Input::Right, // Custom -> OK
-                Input::Confirm,
-            ],
-            ..InputFrame::default()
-        });
+        let actions = runtime.update(&choose_sort_from_back(1)); // Custom -> Date
         assert_eq!(
             actions,
             vec![Action::ApplyOptions {
