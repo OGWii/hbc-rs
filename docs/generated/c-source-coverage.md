@@ -150,24 +150,25 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | Disposition | Contract / rationale | Definitions |
 |---|---|---|
 | `bug_fix` | `HBC-API-CATALOG-VISIBLE-01` (ledger anchor) | `cmp_app_entry:90` |
+| `covered_by_behavior_contract` | `HBC-API-CATALOG-CLOSE-DIR-01`, `HBC-API-CATALOG-NEXT-DIR-01`, `HBC-API-CATALOG-OPEN-DIR-01`, `HBC-API-FAT-FILE-SIZE`, `HBC-API-FAT-PATH-EXISTS`, `HBC-API-FAT-PATH-IS-DIRECTORY`, `HBC-API-FAT-PREFIX`, `HBC-API-FAT-READ-DIR`, `HBC-API-FAT-UNMOUNT`, `HBC-API-STORAGE-VOLUME-01`, `HBC-CATALOG-01`, `HBC-STORAGE-02`, `HBC-STORAGE-DEVFILE-REMOVAL-01` (local call) | `dev_inserted:77 ← app_entry_load_all:311` |
 | `covered_by_behavior_contract` | `HBC-API-CATALOG-CLOSE-DIR-01`, `HBC-API-CATALOG-NEXT-DIR-01`, `HBC-API-CATALOG-OPEN-DIR-01`, `HBC-API-FAT-FILE-SIZE`, `HBC-API-FAT-PATH-EXISTS`, `HBC-API-FAT-PATH-IS-DIRECTORY`, `HBC-API-FAT-PREFIX`, `HBC-API-FAT-READ-DIR`, `HBC-API-FAT-UNMOUNT`, `HBC-CATALOG-01`, `HBC-DELETE-01` (local call) | `app_entry_filter:149 ← app_entry_load_all:311` |
 | `covered_by_behavior_contract` | `HBC-API-CATALOG-CLOSE-DIR-01`, `HBC-API-CATALOG-NEXT-DIR-01`, `HBC-API-CATALOG-OPEN-DIR-01`, `HBC-API-FAT-FILE-SIZE`, `HBC-API-FAT-PATH-EXISTS`, `HBC-API-FAT-PATH-IS-DIRECTORY`, `HBC-API-FAT-PREFIX`, `HBC-API-FAT-READ-DIR`, `HBC-API-FAT-UNMOUNT`, `HBC-CATALOG-01`, `HBC-STORAGE-01` (local call) | `app_entries_free:290 ← app_entry_load_all:311` |
-| `covered_by_behavior_contract` | `HBC-API-CATALOG-CLOSE-DIR-01`, `HBC-API-CATALOG-NEXT-DIR-01`, `HBC-API-CATALOG-OPEN-DIR-01`, `HBC-API-FAT-FILE-SIZE`, `HBC-API-FAT-PATH-EXISTS`, `HBC-API-FAT-PATH-IS-DIRECTORY`, `HBC-API-FAT-PREFIX`, `HBC-API-FAT-READ-DIR`, `HBC-API-FAT-UNMOUNT`, `HBC-CATALOG-01`, `HBC-STORAGE-02`, `HBC-STORAGE-DEVFILE-REMOVAL-01` (local call) | `dev_inserted:77 ← app_entry_load_all:311` |
 | `covered_by_behavior_contract` | `HBC-API-FAT-MOUNT`, `HBC-STORAGE-01` (local call) | `dev_call:64 ← dev_startup:73` |
+| `covered_by_behavior_contract` | `HBC-API-STORAGE-VOLUME-01`, `HBC-STORAGE-01`, `HBC-STORAGE-02`, `HBC-STORAGE-DEVFILE-REMOVAL-01` (local call) | `dev_shutdown:81 ← drop_removed_extras:577` |
 | `covered_by_behavior_contract` | `HBC-CATALOG-01` (reviewed entry) | `app_entry_get_sort:186`, `app_entry_set_sort:190`, `app_entry_add:392`, `app_entry_get_path:985`, `app_entry_get_filename:993`, `app_entry_find:1015` |
 | `covered_by_behavior_contract` | `HBC-STORAGE-01` (reviewed entry) | `dev_startup:73`, `app_entry_deinit:830`, `app_entry_action:886`, `app_entry_poll_status:902`, `app_entry_set_device:941` |
-| `covered_by_behavior_contract` | `HBC-STORAGE-01`, `HBC-STORAGE-02`, `HBC-STORAGE-DEVFILE-REMOVAL-01` (local call) | `dev_shutdown:81 ← drop_removed_extras:577` |
-| `covered_by_behavior_contract` | `HBC-STORAGE-02` (reviewed entry) | `probe_fs:462`, `app_entry_mount_why:520`, `_mount:599`, `ae_func:650`, `app_entry_mount_for:952`, `app_entry_is_loading:1025` |
+| `covered_by_behavior_contract` | `HBC-STORAGE-02` (reviewed entry) | `probe_fs:462`, `app_entry_mount_why:520`, `_mount:599`, `app_entry_mount_for:952`, `app_entry_is_loading:1025` |
 | `covered_by_behavior_contract` | `HBC-STORAGE-02`, `HBC-STORAGE-GPT-01` (local call) | `le32:447 ← probe_fs:462` |
 | `directly_mapped` | `HBC-API-CATALOG-CLOSE-DIR-01`, `HBC-API-CATALOG-NEXT-DIR-01`, `HBC-API-CATALOG-OPEN-DIR-01`, `HBC-API-FAT-FILE-SIZE`, `HBC-API-FAT-PATH-EXISTS`, `HBC-API-FAT-PATH-IS-DIRECTORY`, `HBC-API-FAT-PREFIX`, `HBC-API-FAT-READ-DIR`, `HBC-API-FAT-UNMOUNT`, `HBC-CATALOG-01` (ledger anchor) | `app_entry_load_all:311` |
 | `directly_mapped` | `HBC-API-CATALOG-FILE-SIZE-01`, `HBC-API-CATALOG-READ-FILE-01`, `HBC-API-CATALOG-SCAN-01`, `HBC-API-FAT-OPEN-FILE`, `HBC-API-FAT-READ-FILE-INTO` (ledger anchor) | `app_entry_load_single:224` |
 | `directly_mapped` | `HBC-API-DEVICE-AVAILABILITY-SNAPSHOT-01` (ledger anchor) | `app_entry_get_status:914` |
 | `directly_mapped` | `HBC-API-FAT-MOUNT` (ledger anchor) | `mount_device:569` |
+| `directly_mapped` | `HBC-API-OPTIONS-PREFERRED-SET-01`, `HBC-API-RUNTIME-PREFERRED-DEVICE-01` (ledger anchor) | `app_entry_set_prefered:924` |
 | `directly_mapped` | `HBC-API-RUNTIME-CATALOG-REPLACE-01`, `HBC-STORAGE-02` (ledger anchor) | `app_entry_scan:874` |
-| `directly_mapped` | `HBC-API-RUNTIME-PREFERRED-DEVICE-01` (ledger anchor) | `app_entry_set_prefered:924` |
 | `directly_mapped` | `HBC-API-STARTUP-01`, `HBC-API-STARTUP-ADVANCE-SELECTED-EXECUTABLE-LOAD`, `HBC-API-STARTUP-APPLY-OPTIONS`, `HBC-API-STARTUP-BEGIN-SELECTED-EXECUTABLE-LOAD`, `HBC-API-STARTUP-DELETE-SELECTED-APP`, `HBC-API-STARTUP-DEVICE-PROBE-PENDING`, `HBC-API-STARTUP-EXECUTABLE-LOAD-PENDING`, `HBC-API-STARTUP-HAS-STORAGE`, `HBC-API-STARTUP-ICON-TEXTURES`, `HBC-API-STARTUP-LOGICAL-WIDTH`, `HBC-API-STARTUP-MOUNTED-VOLUME`, `HBC-API-STARTUP-POLL-DEVICE-AVAILABILITY`, `HBC-API-STARTUP-POLL-RECEIVED-ZIP-INSTALL`, `HBC-API-STARTUP-POLL-STORAGE-SCAN`, `HBC-API-STARTUP-PREPARE-SELECTED-THEME`, `HBC-API-STARTUP-RECEIVED-ZIP-DESTINATION-EXISTS`, `HBC-API-STARTUP-RECEIVED-ZIP-INSTALL-PENDING`, `HBC-API-STARTUP-RECEIVED-ZIP-INSTALL-PROGRESS`, `HBC-API-STARTUP-REFRESH-DEVICE-AVAILABILITY`, `HBC-API-STARTUP-REFRESH-STORAGE`, `HBC-API-STARTUP-REFRESH-VISIBLE-ICONS`, `HBC-API-STARTUP-RUNTIME`, `HBC-API-STARTUP-RUNTIME-MUT`, `HBC-API-STARTUP-SAVE-SCREENSHOT-PNG`, `HBC-API-STARTUP-START-RECEIVED-ZIP`, `HBC-API-STARTUP-STORAGE-PREFIX`, `HBC-API-STARTUP-STORAGE-SCAN-PENDING`, `HBC-API-STARTUP-STORAGE-SCAN-STAGE-LABEL`, `HBC-API-STARTUP-THEME-TEXTURES`, `HBC-API-STARTUP-UNMOUNT-STORAGE`, `HBC-STORAGE-01` (ledger anchor) | `app_entry_init:787` |
 | `directly_mapped` | `HBC-DELETE-01` (ledger anchor) | `app_entry_remove:367` |
 | `directly_mapped` | `HBC-STORAGE-DEVFILE-REMOVAL-01` (ledger anchor) | `drop_removed_extras:577` |
+| `shared_rust_implementation` | `HBC-API-STORAGE-VOLUME-01` (ledger anchor) | `ae_func:650` |
 | `shared_rust_implementation` | `HBC-STORAGE-GPT-01` (ledger anchor) | `mount_gpt:532` |
 
 ### `channel/channelapp/source/apprun.c`
@@ -470,7 +471,7 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | `covered_by_behavior_contract` | `HBC-INPUT-USB-KEYBOARD-01` (local call) | `kbd_seen:94 ← kbd_look:171`, `kbd_open:110 ← kbd_look:171`, `kbd_look:171 ← kbd_worker:208` |
 | `covered_by_behavior_contract` | `HBC-INPUT-USB-KEYBOARD-01` (reviewed entry) | `kbd_read_cb:60`, `kbd_worker:208`, `keyboard_init:223`, `keyboard_held:307`, `keyboard_down:308`, `keyboard_up:309`, `keyboard_key_down:311` |
 | `directly_mapped` | `HBC-INPUT-USB-KEYBOARD-01` (ledger anchor) | `keyboard_scan:274` |
-| `shared_rust_implementation` | `HBC-INPUT-KEYBOARD-EXIT-01` (ledger anchor) | `keyboard_pending:298` |
+| `safety_difference` | `HBC-INPUT-KEYBOARD-EXIT-01` (ledger anchor) | `keyboard_pending:298` |
 
 ### `channel/channelapp/source/keymap.c`
 
@@ -482,15 +483,15 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 
 | Disposition | Contract / rationale | Definitions |
 |---|---|---|
-| `covered_by_behavior_contract` | `HBC-API-EXEC-LOAD-FINISH-01`, `HBC-API-EXEC-LOAD-SHOW-01`, `HBC-API-LOADER-SOURCE-FROM-VEC-01`, `HBC-API-LOADER-SOURCE-MUT-01`, `HBC-API-LOADER-STAGE-01`, `HBC-API-LOADER-TRANSFER-01`, `HBC-API-LOCALE-ZIP-01`, `HBC-API-RUNTIME-EXEC-LOAD-FINISH-01`, `HBC-API-RUNTIME-EXEC-LOAD-SHOW-01`, `HBC-API-RUNTIME-WIILOAD-INSTALL-FINISH-01`, `HBC-API-RUNTIME-WIILOAD-INSTALL-START-01`, `HBC-API-RUNTIME-WIILOAD-PROGRESS-GET-01`, `HBC-API-RUNTIME-WIILOAD-RECEIVE-FINISH-01`, `HBC-API-RUNTIME-WIILOAD-REQUEST-01`, `HBC-API-RUNTIME-WIILOAD-TEXT-01`, `HBC-API-WIILOAD-CONFIRM-REQUEST-01`, `HBC-API-WIILOAD-INSTALL-FINISH-01`, `HBC-API-WIILOAD-INSTALL-START-01`, `HBC-API-WIILOAD-RECEIVE-FINISH-01`, `HBC-API-WIILOAD-TAKE-PAYLOAD-01`, `HBC-LAUNCH-01`, `HBC-WIILOAD-01` (local call) | `ld_error:985 ← loader_load:993` |
-| `covered_by_behavior_contract` | `HBC-API-EXEC-LOAD-FINISH-01`, `HBC-API-EXEC-LOAD-SHOW-01`, `HBC-API-LOADER-SOURCE-FROM-VEC-01`, `HBC-API-LOADER-SOURCE-MUT-01`, `HBC-API-RUNTIME-EXEC-LOAD-FINISH-01`, `HBC-API-RUNTIME-EXEC-LOAD-SHOW-01`, `HBC-WIILOAD-01` (local call) | `loader_signal_threads:647 ← loader_load:993`, `loader_gecko_initialized:686 ← loader_signal_threads:647`, `ld_close_source:974 ← loader_load:993` |
+| `covered_by_behavior_contract` | `HBC-API-ARGV-01`, `HBC-API-EXEC-LOAD-FINISH-01`, `HBC-API-EXEC-LOAD-SHOW-01`, `HBC-API-LOADER-SOURCE-FROM-VEC-01`, `HBC-API-LOADER-SOURCE-MUT-01`, `HBC-API-LOADER-STAGE-01`, `HBC-API-LOADER-TRANSFER-01`, `HBC-API-LOCALE-ZIP-01`, `HBC-API-RUNTIME-EXEC-LOAD-FINISH-01`, `HBC-API-RUNTIME-EXEC-LOAD-SHOW-01`, `HBC-API-RUNTIME-WIILOAD-INSTALL-FINISH-01`, `HBC-API-RUNTIME-WIILOAD-INSTALL-START-01`, `HBC-API-RUNTIME-WIILOAD-PROGRESS-GET-01`, `HBC-API-RUNTIME-WIILOAD-RECEIVE-FINISH-01`, `HBC-API-RUNTIME-WIILOAD-REQUEST-01`, `HBC-API-RUNTIME-WIILOAD-TEXT-01`, `HBC-API-WIILOAD-CONFIRM-REQUEST-01`, `HBC-API-WIILOAD-INSTALL-FINISH-01`, `HBC-API-WIILOAD-INSTALL-START-01`, `HBC-API-WIILOAD-RECEIVE-FINISH-01`, `HBC-API-WIILOAD-TAKE-PAYLOAD-01`, `HBC-LAUNCH-01`, `HBC-WIILOAD-01` (local call) | `ld_error:985 ← loader_load:993` |
+| `covered_by_behavior_contract` | `HBC-API-ARGV-01`, `HBC-API-EXEC-LOAD-FINISH-01`, `HBC-API-EXEC-LOAD-SHOW-01`, `HBC-API-LOADER-SOURCE-FROM-VEC-01`, `HBC-API-LOADER-SOURCE-MUT-01`, `HBC-API-RUNTIME-EXEC-LOAD-FINISH-01`, `HBC-API-RUNTIME-EXEC-LOAD-SHOW-01`, `HBC-WIILOAD-01` (local call) | `loader_signal_threads:647 ← loader_load:993`, `loader_gecko_initialized:686 ← loader_signal_threads:647`, `ld_close_source:974 ← loader_load:993` |
 | `covered_by_behavior_contract` | `HBC-API-LOADER-STAGE-01`, `HBC-API-LOADER-TRANSFER-01`, `HBC-LAUNCH-01` (local call) | `usb_guard:1261 ← loader_load_executable:1287` |
 | `covered_by_behavior_contract` | `HBC-API-RUNTIME-WIILOAD-RECEIVE-START-01`, `HBC-API-WIILOAD-BODY-DECODE-01`, `HBC-API-WIILOAD-BODY-LEN-01`, `HBC-API-WIILOAD-COMPRESSED-01`, `HBC-API-WIILOAD-HEADER-DECODE-01`, `HBC-API-WIILOAD-HEADER-VALIDATE-01`, `HBC-API-WIILOAD-RECEIVE-START-01` (local call) | `discover_stop:186 ← ld_tcp_func:239`, `tcp_net_deinit:205 ← ld_tcp_func:239` |
 | `covered_by_behavior_contract` | `HBC-API-RUNTIME-WIILOAD-RECEIVE-START-01`, `HBC-API-WIILOAD-BODY-DECODE-01`, `HBC-API-WIILOAD-BODY-LEN-01`, `HBC-API-WIILOAD-COMPRESSED-01`, `HBC-API-WIILOAD-HEADER-DECODE-01`, `HBC-API-WIILOAD-HEADER-VALIDATE-01`, `HBC-API-WIILOAD-RECEIVE-START-01`, `HBC-WIILOAD-01` (local call) | `buf_u16:48 ← ld_gecko_func:80`, `buf_u32:52 ← ld_gecko_func:80` |
 | `covered_by_behavior_contract` | `HBC-DEVNET-STATUS-01` (reviewed entry) | `loader_net_starts:235`, `loader_tcp_stack_used:696` |
 | `covered_by_behavior_contract` | `HBC-WIILOAD-01` (reviewed entry) | `ld_gecko_func:80`, `loader_init:488`, `loader_tcp_park:617`, `loader_tcp_initializing:690`, `loader_handshaked:708`, `ld_load_func:827` |
 | `covered_by_behavior_contract` | `HBC-WIILOAD-02` (reviewed entry) | `ld_tcp_inflate:766` |
-| `directly_mapped` | `HBC-API-EXEC-LOAD-FINISH-01`, `HBC-API-EXEC-LOAD-SHOW-01`, `HBC-API-LOADER-SOURCE-FROM-VEC-01`, `HBC-API-LOADER-SOURCE-MUT-01`, `HBC-API-RUNTIME-EXEC-LOAD-FINISH-01`, `HBC-API-RUNTIME-EXEC-LOAD-SHOW-01`, `HBC-WIILOAD-01` (ledger anchor) | `loader_load:993` |
+| `directly_mapped` | `HBC-API-ARGV-01`, `HBC-API-EXEC-LOAD-FINISH-01`, `HBC-API-EXEC-LOAD-SHOW-01`, `HBC-API-LOADER-SOURCE-FROM-VEC-01`, `HBC-API-LOADER-SOURCE-MUT-01`, `HBC-API-RUNTIME-EXEC-LOAD-FINISH-01`, `HBC-API-RUNTIME-EXEC-LOAD-SHOW-01`, `HBC-WIILOAD-01` (ledger anchor) | `loader_load:993` |
 | `directly_mapped` | `HBC-API-LOADER-STAGE-01`, `HBC-API-LOADER-TRANSFER-01`, `HBC-LAUNCH-01` (ledger anchor) | `loader_load_executable:1287` |
 | `directly_mapped` | `HBC-API-LOCALE-ZIP-01`, `HBC-API-RUNTIME-WIILOAD-INSTALL-FINISH-01`, `HBC-API-RUNTIME-WIILOAD-INSTALL-START-01`, `HBC-API-RUNTIME-WIILOAD-PROGRESS-GET-01`, `HBC-API-RUNTIME-WIILOAD-RECEIVE-FINISH-01`, `HBC-API-RUNTIME-WIILOAD-REQUEST-01`, `HBC-API-RUNTIME-WIILOAD-TEXT-01`, `HBC-API-WIILOAD-CONFIRM-REQUEST-01`, `HBC-API-WIILOAD-INSTALL-FINISH-01`, `HBC-API-WIILOAD-INSTALL-START-01`, `HBC-API-WIILOAD-RECEIVE-FINISH-01`, `HBC-API-WIILOAD-TAKE-PAYLOAD-01` (ledger anchor) | `loader_handle_zip_app:1323` |
 | `directly_mapped` | `HBC-API-NETWORK-CHECK-NEW-01`, `HBC-API-NETWORK-CHECK-POLL-01`, `HBC-API-NETWORK-RESTART-01` (ledger anchor) | `loader_tcp_restart:640` |
@@ -505,11 +506,11 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | Disposition | Contract / rationale | Definitions |
 |---|---|---|
 | `covered_by_behavior_contract` | `HBC-API-LOAD-VALIDATE-01`, `HBC-API-LOADER-DOL-01`, `HBC-API-LOADER-SOURCE-SLICE-01`, `HBC-LOAD-01` (local call) | `dol_entry_ok:77 ← reloc_dol:91` |
+| `covered_by_behavior_contract` | `HBC-LAUNCH-01` (local call) | `set_argv:37 ← loader_reloc:266` |
 | `covered_by_behavior_contract` | `HBC-LAUNCH-01` (reviewed entry) | `patch_crt0:26`, `loader_reloc:266`, `loader_exec:323` |
 | `covered_by_behavior_contract` | `HBC-LOAD-02` (reviewed entry) | `is_valid_elf:157` |
 | `directly_mapped` | `HBC-API-LOAD-VALIDATE-01`, `HBC-API-LOADER-DOL-01`, `HBC-API-LOADER-SOURCE-SLICE-01`, `HBC-LOAD-01` (ledger anchor) | `reloc_dol:91` |
 | `directly_mapped` | `HBC-API-LOADER-ELF-01` (ledger anchor) | `reloc_elf:186` |
-| `safety_difference` | `HBC-API-ARGV-01` (ledger anchor) | `set_argv:37` |
 
 ### `channel/channelapp/source/main.c`
 
@@ -524,7 +525,7 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | `directly_mapped` | `HBC-API-LIFECYCLE-CALLBACKS-01`, `HBC-API-LIFECYCLE-DEBUGGER-INIT-01`, `HBC-API-LIFECYCLE-DEBUGGER-MODE-01`, `HBC-BOOT-01`, `HBC-BOOT-AUDIO-01`, `HBC-BOOT-RETURN-STUB-01` (ledger anchor) | `main_pre:224` |
 | `directly_mapped` | `HBC-API-LIFECYCLE-DEBUGGER-BREAK-01`, `HBC-API-LIFECYCLE-TAKE-REQUEST-01` (ledger anchor) | `reset_cb:143` |
 | `directly_mapped` | `HBC-API-LOCALE-SELECT-01` (ledger anchor) | `config_language:160` |
-| `directly_mapped` | `HBC-API-OPTIONS-PREFERRED-01`, `HBC-API-OPTIONS-PREFERRED-SET-01`, `HBC-API-SETTINGS-STATE-CURRENT-01`, `HBC-API-SETTINGS-STATE-DIRTY-01`, `HBC-API-SETTINGS-STATE-LOAD-01`, `HBC-API-SETTINGS-STATE-MARK-01`, `HBC-API-SETTINGS-STATE-MUT-01`, `HBC-API-SETTINGS-STATE-SAVE-01` (ledger anchor) | `main:1068` |
+| `directly_mapped` | `HBC-API-SETTINGS-STATE-CURRENT-01`, `HBC-API-SETTINGS-STATE-DIRTY-01`, `HBC-API-SETTINGS-STATE-LOAD-01`, `HBC-API-SETTINGS-STATE-MARK-01`, `HBC-API-SETTINGS-STATE-MUT-01`, `HBC-API-SETTINGS-STATE-SAVE-01` (ledger anchor) | `main:1068` |
 | `directly_mapped` | `HBC-API-STARTUP-THEME-APPLY-01`, `HBC-WIILOAD-THEME-01` (ledger anchor) | `refresh_theme:359` |
 
 ### `channel/channelapp/source/manage.c`
