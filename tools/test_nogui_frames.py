@@ -36,7 +36,12 @@ class FrameTests(unittest.TestCase):
         (self.frames / 'framedump_11.png').write_bytes(self.png.read_bytes()[:-1])
         (self.frames / 'framedump_12.png').symlink_to(self.png)
         (self.frames / 'other.png').write_bytes(self.png.read_bytes())
-        self.assertEqual(completed_frames(self.profile), [first, self.png])
+        expected = [first.resolve(), self.png.resolve()]
+        self.assertEqual(completed_frames(self.profile), expected)
+        # Canonical results do not depend on the temporary directory spelling.
+        alias = self.profile / 'profile-alias'
+        alias.symlink_to(self.profile.resolve(), target_is_directory=True)
+        self.assertEqual(completed_frames(alias), expected)
 
     def test_actual_profile_cannot_redirect_dumps(self):
         (self.profile / 'linked').mkdir()
