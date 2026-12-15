@@ -686,6 +686,8 @@ def main():
                         help='Launch the SDK hbc_return_probe via the installed SD browser')
     parser.add_argument('--verify-load-error', action='store_true',
                         help='Check the installed browser rejects a known invalid DOL and recovers')
+    parser.add_argument('--verify-es-relaunch', type=Path, metavar='PROBE_ELF',
+                        help='Launch the qualified SDK ELF and observe its explicit ES relaunch of OHBC')
     parser.add_argument('--sd-image', type=Path,
                         help='Synthetic, two-app SD image cloned for the settings check')
     parser.add_argument('--host', help='Local IP for Wiiload or browser input verification')
@@ -723,9 +725,9 @@ def main():
     network_test = args.priiloader_recovery or normal_launch
     if args.installed_title:
         if (sum((args.verify_video_startup_order, args.verify_settings_restart,
-                 bool(args.verify_child_return), args.verify_load_error)) != 1
+                 bool(args.verify_child_return), args.verify_load_error, bool(args.verify_es_relaunch))) != 1
                 or args.attended_gui or network_test):
-            parser.error('--installed-title needs exactly one unattended startup, settings, child or load-error check')
+            parser.error('--installed-title needs exactly one unattended installed scenario')
         try:
             ipaddress.IPv4Address(args.host)
         except ipaddress.AddressValueError:
@@ -740,6 +742,8 @@ def main():
         parser.error('--verify-child-return requires --installed-title and --video-backend')
     if args.verify_load_error and not (args.installed_title and args.video_backend):
         parser.error('--verify-load-error requires --installed-title and --video-backend')
+    if args.verify_es_relaunch and not (args.installed_title and args.video_backend):
+        parser.error('--verify-es-relaunch requires --installed-title and --video-backend')
     if args.sd_image and not args.verify_settings_restart:
         parser.error('--sd-image requires --verify-settings-restart')
     if args.verify_power_shutdown and not args.verify_video_startup_order:
@@ -814,7 +818,7 @@ def run_channel(args, result, normal_launch, network_test):
             dolphin.extend(['-v', args.video_backend])
             result['video_backend'] = args.video_backend
         result['backend'] = 'headless'
-    storage_check = bool(args.verify_child_return) or args.verify_load_error
+    storage_check = any((args.verify_child_return, args.verify_load_error, args.verify_es_relaunch))
     video_startup = args.verify_video_startup_order or storage_check
     if not normal_launch and not args.verify_settings_restart:
         names = {}
@@ -834,6 +838,9 @@ def run_channel(args, result, normal_launch, network_test):
                 probe = flow.validate_probe(args, result, names, ambiguous)
             else:
                 flow.verify_snapshot_symbols(result, names, ambiguous)
+            if args.verify_es_relaunch:
+                import installed_es_relaunch as es
+                es_probe = es.validate_probe(args.verify_es_relaunch, manifest['libogc_revision'])
         if ambiguous.intersection(milestones):
             raise RuntimeError(f'Ambiguous startup symbols: {sorted(ambiguous.intersection(milestones))}')
     process = None
@@ -934,6 +941,11 @@ def run_channel(args, result, normal_launch, network_test):
             if args.verify_load_error:
                 result['load_error'] = {'fixture': flow.configure_failure_fixture(profile),
                                         'frames': [], 'buttons': [], 'recovered': False}
+            elif args.verify_es_relaunch:
+                fixture = flow.configure_fixture(profile, es_probe[0], es.APP, kind='elf')
+                result['es_relaunch'] = {'fixture': fixture, 'identity': es_probe[2],
+                                         'frames': [], 'buttons': [], 'usable_relaunch': False,
+                                         'ordinary_stub_return_tested': False}
             else:
                 flow.configure_fixture(profile, probe[0], flow.RETURN_APP)
             pad = configure_pipe_pad(profile, sync=True)
@@ -1019,6 +1031,8 @@ def run_channel(args, result, normal_launch, network_test):
                             wait_for_fade(log_path, args.startup_timeout)
                             if args.verify_load_error:
                                 flow.run_load_error(debug, ui_remote_fd, log_path, args, result, process)
+                            elif args.verify_es_relaunch:
+                                es.run(debug, ui_remote_fd, log_path, es_probe, args, result, process)
                             else:
                                 flow.run(debug, ui_remote_fd, log_path, probe, args, result, process)
                         else:
@@ -1078,7 +1092,8 @@ def run_channel(args, result, normal_launch, network_test):
                     result['protected_preserved'] = result['protected_after'] == result['protected_before']
                     if not result['protected_preserved']:
                         cleanup_error(result, 'A protected title, ticket or shared content changed')
-                if (args.verify_power_shutdown or args.verify_load_error) and result.get('video_startup_order'):
+                needs_power = args.verify_power_shutdown or args.verify_load_error or args.verify_es_relaunch
+                if needs_power and result.get('video_startup_order'):
                     power = verify_dolphin_power_shutdown(
                         console.read_bytes(), result['dolphin_exit_code'], 'cleanup_error' in result)
                     result['power_shutdown'] = power
@@ -1092,6 +1107,8 @@ def run_channel(args, result, normal_launch, network_test):
                         flow.record_early_stop(console.read_bytes(), result)
                     if args.verify_load_error and result['success']:
                         flow.load_error_events(log_path.read_text(errors='replace'))
+                    if args.verify_es_relaunch:
+                        es.preserve_evidence(log_path.read_text(errors='replace'), result)
                     if args.storage_dol and not args.ui_acceptance and 'launch_log_checks' not in result:
                         # Preserve independent child evidence even when input,
                         # screenshots or session synchronization failed.

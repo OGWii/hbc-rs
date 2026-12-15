@@ -143,14 +143,16 @@ def validate_probe(args, result, names, ambiguous):
     return payload, symbols, offset, dispatch
 
 
-def configure_fixture(profile, data, name):
+def configure_fixture(profile, data, name, *, kind='dol'):
+    if kind not in ('dol', 'elf'):
+        raise ValueError('Select one supported SD executable format')
     configure_capture_profile(profile)
     # An unmapped emulated remote can still supply centered IR. PAD A then
     # clicks the details memo instead of the visibly focused Load button.
     (profile / 'Config/WiimoteNew.ini').write_text('[Wiimote1]\nSource = 0\n')
     app = profile / 'Load/WiiSDSync/apps/selfload'
     app.mkdir(parents=True)
-    (app / 'boot.dol').write_bytes(data)
+    (app / f'boot.{kind}').write_bytes(data)
     (app / 'meta.xml').write_text(f'<app><name>{name}</name><no_ios_reload/></app>')
     return {'name': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
 
@@ -363,10 +365,12 @@ def run_load_error(debug, fd, log, args, result, process):
         debug.send('c')
 
 
-def verify_loaded_entry(debug, payload, offset, address):
+def verify_loaded_entry(debug, payload, offset, address, *, kind='dol'):
     """Check the SDK code with the documented, path-only HBC argv record."""
     expected = bytearray(payload[offset:offset + 256])
-    argv = b'sd:/apps/selfload/boot.dol\0\0'
+    if kind not in ('dol', 'elf'):
+        raise ValueError('Select one supported executable format')
+    argv = f'sd:/apps/selfload/boot.{kind}'.encode('ascii') + b'\0\0'
     pointer = 0x8132fc00  # loader::LAUNCH_ARGUMENT_ADDRESS
     expected[8:20] = b'_arg' + pointer.to_bytes(4, 'big') + len(argv).to_bytes(4, 'big')
     if debug.memory(address, len(expected)) != expected or debug.memory(pointer, len(argv)) != argv:
