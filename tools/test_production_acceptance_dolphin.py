@@ -6,6 +6,7 @@ This runner has no upload path. All writes stay in its private profile.
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import socket
@@ -13,7 +14,10 @@ import struct
 import subprocess
 import tempfile
 import time
-from dolphin_test_support import Debugger, copy_private_tree, verified_artifact, write_dolphin_config
+from dolphin_test_support import (
+    Blocked, Debugger, copy_private_tree, unattended_command,
+    verified_artifact, write_dolphin_config,
+)
 
 REPO = Path(__file__).resolve().parents[1]
 TEMP_ROOT = Path('/Volumes/SSD/WiiDev/tmp/hbc-production-acceptance')
@@ -21,16 +25,13 @@ EXPECTED_XML = (REPO / 'tests/fixtures/acceptance-settings.xml').read_bytes()
 EXPECTED_BANNER = REPO / 'assets/save_banner.bin'
 
 
-def run_case(dol, names, profile, output, case, port, dolphin_arch):
+def run_case(dol, names, profile, output, case, port, command):
     result = {'case': case, 'success': False}
     connection = None
     process = None
     with (output / (case + '.log')).open('w') as log:
         try:
-            command = ['/Applications/Dolphin.app/Contents/MacOS/Dolphin']
-            if dolphin_arch:
-                command = ['/usr/bin/arch', f'-{dolphin_arch}', *command]
-            process = subprocess.Popen([*command, '-d', '-u', str(profile), '-e', str(dol), '-C', f'Dolphin.General.GDBPort={port}', '-C', 'Dolphin.Core.CPUThread=False', '-C', 'Dolphin.Core.PauseOnPanic=False'], stdout=log, stderr=log)
+            process = subprocess.Popen([*command, '-u', str(profile), '-e', str(dol), '-C', f'Dolphin.General.GDBPort={port}', '-C', 'Dolphin.Core.CPUThread=False', '-C', 'Dolphin.Core.PauseOnPanic=False'], stdout=log, stderr=log)
             deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
                 try:
@@ -126,11 +127,26 @@ def main():
     parser.add_argument('--elf', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--debug-port', type=int, default=55287)
+    parser.add_argument('--dolphin', type=Path,
+                        help='Dolphin NoGUI binary; defaults to DOLPHIN_NOGUI or PATH.')
+    parser.add_argument('--nand', type=Path,
+                        help='Explicit disposable Wii directory for NAND-backed cases.')
     parser.add_argument('--dolphin-arch', choices=['arm64', 'x86_64'],
                         help='Select a Dolphin architecture on macOS; x86_64 uses Rosetta.')
     parser.add_argument('--cases', nargs='+', choices=['launch-dol', 'launch-elf', 'settings', 'theme-storage-api', 'fat-storage-api', 'wii-startup-theme-api', 'wii-startup-dol-load-api', 'playtime-reset-api', 'settings-state', 'wiiload-header', 'wiiload-policy', 'wiiload-zip', 'wiiload-controller', 'runtime-state-api', 'runtime-pointer-api', 'runtime-measured-memo-api', 'text-layout-api', 'render-frame-api', 'video-platform-api', 'renderer-draw-frame-api', 'wii-startup-state-api', 'background-animation-api', 'wiiload-state-api', 'wiiload-start-api', 'zip-install-error-api', 'renderer-layout-memos-api', 'lifecycle-api', 'metadata-date', 'metadata-update', 'metadata-settings', 'metadata-theme', 'metadata-app', 'catalog', 'theme-package', 'theme-textures-api', 'archive-api', 'png-api', 'management-api', 'font-api', 'localization-api', 'overlay-control-api', 'home-overlay-app-api', 'network-restart-api', 'network-restart-worker-api', 'input-platform-api', 'remote-input-api', 'app-notice-api', 'about-api', 'loader-helpers', 'app-controller', 'main-menu-api', 'executable-loading-api', 'detail-focus-api', 'catalog-reconcile-api', 'storage-volumes', 'device-availability-api', 'app-deletion', 'input-policy', 'input-mapping', 'render-hit-test', 'disc-stop'], default=['launch-dol', 'launch-elf', 'settings'])
     parser.add_argument('--sdk-root', type=Path, default=Path(__file__).resolve().parents[2] / 'libogc-rs')
     args = parser.parse_args()
+    try:
+        binary = args.dolphin or os.getenv('DOLPHIN_NOGUI') or shutil.which('dolphin-emu-nogui')
+        command = unattended_command(binary, screenshots=False)
+    except Blocked as error:
+        parser.error(str(error))
+    if args.dolphin_arch:
+        command = ['/usr/bin/arch', f'-{args.dolphin_arch}', *command]
+    needs_nand = any(case in ('settings', 'theme-storage-api', 'playtime-reset-api')
+                     for case in args.cases)
+    if needs_nand and not args.nand:
+        parser.error('NAND-backed cases require --nand pointing to a disposable Wii directory')
     args.output.mkdir(parents=True, exist_ok=False)
     TEMP_ROOT.mkdir(parents=True, exist_ok=True)
     (TEMP_ROOT / 'tmp').mkdir(exist_ok=True)
@@ -140,8 +156,8 @@ def main():
     if manifest['development'] or manifest['target'] != 'emulator-acceptance':
         raise RuntimeError('Use the normal emulator-acceptance test binary')
     profile = Path(tempfile.mkdtemp(prefix='hbc-production-acceptance-', dir=TEMP_ROOT))
-    if any(case in ('settings', 'theme-storage-api', 'playtime-reset-api') for case in args.cases):
-        copy_private_tree(Path.home() / 'Library/Application Support/Dolphin/Wii', profile / 'Wii')
+    if needs_nand:
+        copy_private_tree(args.nand.resolve(strict=True), profile / 'Wii')
     else:
         (profile / 'Wii').mkdir()
     config = profile / 'Config'
@@ -199,7 +215,7 @@ def main():
             if len(before) < 4 or not any(before[:4]):
                 raise RuntimeError('Playtime fixture must have a nonzero four-byte prefix')
             result = run_case(args.dol.resolve(), names, profile, args.output, case, args.debug_port,
-                              args.dolphin_arch)
+                              command)
             if result['success']:
                 after = record.read_bytes()
                 if len(after) != len(before) or after[:4] != bytes(4) or after[4:] != before[4:]:
@@ -210,29 +226,29 @@ def main():
             continue
         if case != 'settings':
             results.append(run_case(args.dol.resolve(), names, profile, args.output, case, args.debug_port,
-                                    args.dolphin_arch))
+                                    command))
             continue
         # Use a fresh direct-DOL data directory in the isolated copy only.
         data = profile / 'Wii/title/00010001/48424345/data'
         if data.exists():
             shutil.rmtree(data)
         results.append(run_case(args.dol.resolve(), names, profile, args.output, 'settings-direct', args.debug_port,
-                                args.dolphin_arch))
+                                command))
         results.append(run_case(args.dol.resolve(), names, profile, args.output, 'settings-save', args.debug_port,
-                                args.dolphin_arch))
+                                command))
         if not results[-1]['success']:
             continue
         settings = data / 'settings.xml'
         if settings.read_bytes() != EXPECTED_XML:
             raise RuntimeError('Persisted XML does not match independent expected bytes')
         results.append(run_case(args.dol.resolve(), names, profile, args.output, 'settings-load', args.debug_port,
-                                args.dolphin_arch))
+                                command))
         # Recreate an interrupted replacement from committed serialized bytes.
         backup = data / '_bak'
         backup.mkdir(exist_ok=True)
         settings.rename(backup / 'settings.xml')
         results.append(run_case(args.dol.resolve(), names, profile, args.output, 'settings-load-recovery', args.debug_port,
-                                args.dolphin_arch))
+                                command))
         if not settings.exists() or settings.read_bytes() != EXPECTED_XML:
             raise RuntimeError('Restart did not recover the persisted backup')
         banner = data / 'banner.bin'
@@ -242,11 +258,11 @@ def main():
         # host filesystem permissions that Dolphin may not enforce.
         before = settings.read_bytes()
         results.append(run_case(args.dol.resolve(), names, profile, args.output, 'settings-banner-error', args.debug_port,
-                                args.dolphin_arch))
+                                command))
         if settings.read_bytes() != before:
             raise RuntimeError('Failed banner save changed settings')
         results.append(run_case(args.dol.resolve(), names, profile, args.output, 'settings-banner-retry', args.debug_port,
-                                args.dolphin_arch))
+                                command))
         if banner.read_bytes() != EXPECTED_BANNER.read_bytes():
             raise RuntimeError('Banner retry did not commit the required asset bytes')
     report = {'sha256': digest, 'dolphin_arch': args.dolphin_arch or 'native',

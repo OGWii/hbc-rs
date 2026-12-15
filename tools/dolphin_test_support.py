@@ -1,11 +1,39 @@
 """Shared Dolphin debugger transport for emulator acceptance tests."""
 import configparser
+import os
+from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
 import sys
 import time
 from struct import unpack_from
+
+
+class Blocked(RuntimeError):
+    """The required test capability is unavailable. No process was started."""
+
+
+def unattended_command(binary, *, screenshots):
+    if screenshots:
+        raise Blocked('This mode requires Dolphin GUI screenshot hotkeys; no unattended capture backend')
+    if not binary:
+        raise Blocked('No Dolphin NoGUI executable selected; the GUI cannot preserve focus')
+    path = Path(binary).resolve()
+    if (path.name != 'dolphin-emu-nogui' or not path.is_file() or not os.access(path, os.X_OK)
+            or any(part.endswith('.app') for part in path.parts)):
+        raise Blocked('Expected an executable dolphin-emu-nogui outside any GUI bundle')
+    try:
+        help_text = subprocess.run([str(path), '--help'], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   check=True, timeout=5, text=True).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        raise Blocked(f'Unable to verify Dolphin NoGUI: {error}') from error
+    if (not all(option in help_text for option in ('--platform', '--config', '--user', '--exec'))
+            or not re.search(r'\bheadless\b', help_text, re.I)):
+        raise Blocked('Dolphin NoGUI did not advertise headless, config, user and exec controls')
+    return [str(path), '-p', 'headless']
 
 
 def dol_entry_offset(dol, length=32):

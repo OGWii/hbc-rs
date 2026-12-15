@@ -10,6 +10,11 @@ mode as headless. A missing capability gives a blocked result before a NAND
 copy or guest start. Supply a disposable source with `--nand`. The runner
 does not select the normal Dolphin NAND.
 
+The direct-DOL production acceptance runner uses the same NoGUI admission.
+NAND-backed cases require an explicit disposable Wii directory with `--nand`.
+The runner does not fall back to the normal Dolphin profile.
+
+
 The installed startup check requires `--host` for the local browser input test.
 It checks the exact ELF, runtime and IOS entry points, title return stub, GX
 rendering, XFB copy, observed scanout, browser, Options, then Back. It does
