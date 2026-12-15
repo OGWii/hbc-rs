@@ -87,6 +87,7 @@ CASES = (
     'render-hit-test',
     'disc-stop',
 )
+SD_CASES = frozenset(('fat-storage-api', 'wii-startup-theme-api', 'wii-startup-dol-load-api'))
 SETTINGS_CASES = (
     'settings-direct', 'settings-save', 'settings-load', 'settings-load-recovery',
     'settings-banner-error', 'settings-banner-retry',
@@ -117,9 +118,18 @@ def case_summary(expected, results):
     }
 
 
+def sd_overrides(case):
+    if case not in SD_CASES:
+        return []
+    return ['-C', 'Dolphin.Core.WiiSDCard=True',
+            '-C', 'Dolphin.Core.WiiSDCardAllowWrites=True',
+            '-C', 'Dolphin.Core.WiiSDCardEnableFolderSync=True']
+
+
 def run_case(dol, names, profile, output, case, port, command):
     result = {'case': case, 'success': False, 'started': False,
-              'timed_out': False, 'cleanup': 'not_started', 'log': case + '.log'}
+              'timed_out': False, 'cleanup': 'not_started', 'log': case + '.log',
+              'sd_enabled': case in SD_CASES}
     connection = None
     process = None
     endpoint = LocalDebuggerEndpoint(profile, port)
@@ -132,7 +142,7 @@ def run_case(dol, names, profile, output, case, port, command):
                 *command, '-u', str(profile), '-e', str(dol), '-C', endpoint.config,
                 '-C', 'Dolphin.Core.CPUThread=False', '-C', 'Dolphin.Core.PauseOnPanic=False',
                 '-C', 'Dolphin.Interface.DebugModeEnabled=True',
-                '-C', 'Dolphin.DSP.Backend=No Audio Output',
+                '-C', 'Dolphin.DSP.Backend=No Audio Output', *sd_overrides(case),
             ], stdin=subprocess.DEVNULL, stdout=log, stderr=log)
             result.update(started=True, process_id=process.pid)
             deadline = time.monotonic() + 20
@@ -298,29 +308,55 @@ def main():
         copy_private_tree(args.nand.resolve(strict=True), profile / 'Wii')
     else:
         (profile / 'Wii').mkdir()
+    configure_profile(profile)
+    results = []
+    report = {
+        'schema': 'hbc-rs direct Dolphin production acceptance v2',
+        'sha256': digest,
+        'elf_sha256': hashlib.sha256(args.elf.read_bytes()).hexdigest(),
+        'build': manifest,
+        'emulator_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
+        'emulator_executable': str(binary),
+        'dolphin_arch': args.dolphin_arch or 'native',
+        'graphics_backend': args.graphics_backend or 'emulator default',
+        'profile': str(profile),
+        'cases': results,
+    }
+    try:
+        run_requested_cases(args, names, profile, command, requested, results)
+    finally:
+        report.update(case_summary(expected, results))
+        (args.output / 'result.json').write_text(json.dumps(report, indent=2) + '\n')
+    return 0 if report['success'] else 1
+
+
+def configure_profile(profile):
     config = profile / 'Config'
     config.mkdir()
     (config / 'Logger.ini').write_text(
         '[Options]\nWriteToFile=True\nVerbosity=4\n'
         '[Logs]\nOSREPORT=True\nCORE=True\nBOOT=True\nIOS_ES=True\n'
         'IOS_NET=True\nVideo=True\n', encoding='utf-8')
-    sd_fixture = None
-    theme_fixture = None
-    if 'fat-storage-api' in requested:
+    write_dolphin_config(config, '[Core]\nCPUThread=False\nWiiSDCard=False\n'
+                         '[Interface]\nConfirmStop=False\nUsePanicHandlers=False\n')
+
+
+def prepare_sd_fixture(profile, case):
+    if case not in SD_CASES:
+        raise ValueError(f'No SD fixture for {case}')
+    if case == 'fat-storage-api':
         sd_fixture = profile / 'Load/WiiSDSync/acceptance'
         sd_fixture.mkdir(parents=True)
         (sd_fixture / 'payload.bin').write_bytes(b'fat-payload')
-    elif 'wii-startup-dol-load-api' in requested:
-        sd_fixture = profile / 'Load/WiiSDSync/apps'
-    if any(case in ('fat-storage-api', 'wii-startup-theme-api') for case in requested):
+    if case in ('fat-storage-api', 'wii-startup-theme-api'):
         theme_fixture = profile / 'Load/WiiSDSync/apps/ThemeProbe'
         theme_fixture.mkdir(parents=True)
         (theme_fixture / 'meta.xml').write_text(
             '<app><name>Theme Probe</name></app>\n', encoding='utf-8')
         shutil.copyfile(REPO / 'tests/fixtures/theme-valid.zip', theme_fixture / 'theme.zip')
-    if 'wii-startup-theme-api' in requested:
+    if case == 'wii-startup-theme-api':
         (profile / 'Wii/title/00010001/48424345/data').mkdir(parents=True, exist_ok=True)
-    if 'wii-startup-dol-load-api' in requested:
+    if case == 'wii-startup-dol-load-api':
         apps = profile / 'Load/WiiSDSync/apps'
         valid_app = apps / 'AValidDOL'
         bad_app = apps / 'ZBadDOL'
@@ -341,36 +377,22 @@ def main():
         struct.pack_into('>I', bad_dol, 0x90, 48)
         struct.pack_into('>I', bad_dol, 0xe0, 0x80004000)
         (bad_app / 'boot.dol').write_bytes(bad_dol)
-    sd_enabled = any(case in ('fat-storage-api', 'wii-startup-theme-api', 'wii-startup-dol-load-api') for case in requested)
-    sd_config = 'WiiSDCard=True\nWiiSDCardAllowWrites=True\nWiiSDCardEnableFolderSync=True' if sd_enabled else 'WiiSDCard=False'
-    write_dolphin_config(config, f'[Core]\nCPUThread=False\n{sd_config}\n[Interface]\nConfirmStop=False\nUsePanicHandlers=False\n')
-    results = []
-    report = {
-        'schema': 'hbc-rs direct Dolphin production acceptance v2',
-        'sha256': digest,
-        'elf_sha256': hashlib.sha256(args.elf.read_bytes()).hexdigest(),
-        'build': manifest,
-        'emulator_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
-        'emulator_executable': str(binary),
-        'dolphin_arch': args.dolphin_arch or 'native',
-        'graphics_backend': args.graphics_backend or 'emulator default',
-        'profile': str(profile),
-        'sd_fixture': str(sd_fixture) if sd_fixture else None,
-        'theme_fixture': str(theme_fixture) if theme_fixture else None,
-        'cases': results,
-    }
-    try:
-        run_requested_cases(args, names, profile, command, requested, results)
-    finally:
-        report.update(case_summary(expected, results))
-        (args.output / 'result.json').write_text(json.dumps(report, indent=2) + '\n')
-    return 0 if report['success'] else 1
+
+
+def seed_playtime_fixture(profile):
+    record = profile / 'Wii/title/00000001/00000002/data/play_rec.dat'
+    if not record.resolve().is_relative_to(profile.resolve()) or record.is_symlink():
+        raise ValueError('Playtime fixture is outside the disposable NAND')
+    # Replace only the clone's record; the source may already have a zero prefix.
+    record.write_bytes(bytes((0x5a,)) * 128)
+    return record
 
 
 def run_requested_cases(args, names, profile, command, requested, results):
-    def run(case, check=None):
-        result = run_case(args.dol.resolve(), names, profile, args.output, case,
+    def run(case, check=None, active_profile=profile):
+        result = run_case(args.dol.resolve(), names, active_profile, args.output, case,
                           args.debug_port, command)
+        result['profile'] = str(active_profile)
         results.append(result)
         if result['success'] and check is not None:
             try:
@@ -387,12 +409,19 @@ def run_requested_cases(args, names, profile, command, requested, results):
     for case in requested:
         try:
             if case == 'playtime-reset-api':
-                record = profile / 'Wii/title/00000001/00000002/data/play_rec.dat'
+                record = seed_playtime_fixture(profile)
                 before = record.read_bytes()
-                if len(before) < 4 or not any(before[:4]):
-                    raise RuntimeError('Playtime fixture must have a nonzero four-byte prefix')
                 if run(case, check_playtime):
                     results[-1]['playtime_prefix_reset'] = True
+            elif case in SD_CASES:
+                # A theme app or saved sort from another case changes the DOL
+                # fixture. Do not reuse its SD image, settings, or NAND writes.
+                with tempfile.TemporaryDirectory(prefix='hbc-sd-', dir=profile.parent) as directory:
+                    fresh = Path(directory)
+                    (fresh / 'Wii').mkdir()
+                    configure_profile(fresh)
+                    prepare_sd_fixture(fresh, case)
+                    run(case, active_profile=fresh)
             elif case == 'settings':
                 run_settings_cases(profile, run, results)
             else:

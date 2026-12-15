@@ -208,3 +208,10 @@ class AcceptanceReportTests(unittest.TestCase):
         self.assertFalse(acceptance.case_summary(("settings-state",), [result])["success"])
         result["result"] = 0
         self.assertTrue(acceptance.case_summary(("settings-state",), [result])["success"])
+
+
+    def test_folder_sync_runs_only_for_cases_that_use_the_sd_fixture(self):
+        self.assertEqual(acceptance.sd_overrides("settings-save"), [])
+        self.assertEqual(acceptance.sd_overrides("launch-dol"), [])
+        self.assertIn("Dolphin.Core.WiiSDCardEnableFolderSync=True",
+                      acceptance.sd_overrides("fat-storage-api"))
