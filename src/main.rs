@@ -1157,6 +1157,9 @@ fn run_hbc(
         if first_frame {
             ogc_system::report(format_args!("HBC: first controller scan starting\n"));
         }
+        hbc_rs::platform::input::set_sideways_remotes(
+            startup.runtime().settings().current().sideways_remotes,
+        );
         let (mut frame, controller_snapshot) = match hbc_rs::platform::input::scan_with_snapshot() {
             Ok((frame, snapshot)) => (frame, Some(snapshot)),
             Err(error) => {

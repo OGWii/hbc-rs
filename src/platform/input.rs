@@ -75,6 +75,10 @@ fn merge_keyboard_input(
 use ogc_controller::ControllerManager;
 
 #[cfg(any(test, target_arch = "powerpc"))]
+#[path = "input_sideways.rs"]
+mod sideways;
+
+#[cfg(any(test, target_arch = "powerpc"))]
 #[path = "input_usb_discovery.rs"]
 mod usb_discovery;
 
@@ -82,6 +86,10 @@ mod usb_discovery;
 static WPAD_STARTED: AtomicBool = AtomicBool::new(false);
 #[cfg(target_arch = "powerpc")]
 static mut WPAD_RETRY: WpadRetry = WpadRetry::new();
+#[cfg(target_arch = "powerpc")]
+static SIDEWAYS_REMOTES: AtomicBool = AtomicBool::new(false);
+#[cfg(target_arch = "powerpc")]
+static mut REMOTE_ORIENTATIONS: [sideways::Orientation; 4] = [sideways::Orientation::NEW; 4];
 #[cfg(target_arch = "powerpc")]
 static PAD_INITIALIZED: AtomicBool = AtomicBool::new(false);
 #[cfg(target_arch = "powerpc")]
@@ -381,6 +389,12 @@ pub fn remote_idle_seconds() -> u32 {
     REMOTE_IDLE_SECONDS.load(Ordering::Acquire)
 }
 
+/// Apply the Reborn D-pad setting to both browser and HOME scans.
+#[cfg(target_arch = "powerpc")]
+pub fn set_sideways_remotes(enabled: bool) {
+    SIDEWAYS_REMOTES.store(enabled, Ordering::Relaxed);
+}
+
 #[cfg(target_arch = "powerpc")]
 pub fn set_remote_idle_seconds(seconds: u32) {
     REMOTE_IDLE_SECONDS.store(seconds, Ordering::Release);
@@ -618,9 +632,12 @@ fn map_pad(mask: u16, out: &mut Buttons) {
     }
 }
 
+// Base WPAD masks in clockwise order, before promoting extension buttons.
+const WIIMOTE_DPAD: [u16; 4] = [0x0800, 0x0200, 0x0400, 0x0100];
+
 fn map_wiimote(mask: u32, out: &mut Buttons) {
-    // Base Wii Remote and Classic Controller masks from wpad-sys.
-    map_directions(mask as u16, 0x0800, 0x0400, 0x0100, 0x0200, out);
+    let [up, right, down, left] = WIIMOTE_DPAD;
+    map_directions(mask as u16, up, down, left, right, out);
     if mask & 0x0008 != 0 {
         out.0 |= Buttons::CONFIRM;
     }
@@ -1122,6 +1139,7 @@ pub fn initialize(view_width: u16, view_height: u16) -> Result<(), i32> {
     // Only the main thread initializes and services controller input.
     unsafe {
         core::ptr::addr_of_mut!(WPAD_RETRY).write(WpadRetry::new());
+        core::ptr::addr_of_mut!(REMOTE_ORIENTATIONS).write([sideways::Orientation::NEW; 4]);
     }
 
     #[cfg(feature = "startup-diagnostics")]
@@ -1264,12 +1282,20 @@ pub fn scan_with_snapshot() -> Result<(InputFrame, ControllerSnapshot), InputSca
             stick_scroll += extension_stick_y(state);
         }
     }
+    let sideways_enabled = SIDEWAYS_REMOTES.load(Ordering::Relaxed);
+    // SAFETY: The same main thread owns initialization and both scan loops.
+    let orientations = unsafe { &mut *core::ptr::addr_of_mut!(REMOTE_ORIENTATIONS) };
     let mut wpad_transitions = [RawWpadTransitions::default(); 4];
     for (channel, transitions) in wpad_transitions.iter_mut().enumerate() {
         transitions.extension = extension_from_raw_type(raw.wpad_extension_type[channel]);
         transitions.down = raw.wpad_buttons_down[channel];
         transitions.held = raw.wpad_buttons_held[channel];
         transitions.up = raw.wpad_buttons_up[channel];
+        orientations[channel].apply(
+            sideways::Scan::from_wpad(channel, raw.wpad_data[channel].as_ref()),
+            sideways_enabled,
+            transitions,
+        );
     }
     let mut mapped = map_input_masks(
         raw.pad_buttons_down,
