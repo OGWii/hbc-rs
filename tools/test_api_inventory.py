@@ -19,6 +19,53 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(api_inventory.collect(self.document, self.ledger)[0]['status'], 'partial')
         self.assertEqual(api_inventory.collect(self.document, [])[0]['status'], 'unverified')
 
+    def qualified_row(self):
+        # collect consumes the rows after parity.load_rows validates each receipt.
+        return dict(self.ledger[0], coverage="implemented", classification="matched", verification="",
+                    review="source_reviewed", sdk_ref="-", evidence="current receipts",
+                    evidence_revision="validated source", justification="",
+                    **dict.fromkeys(api_inventory.parity.DIMENSIONS, "pass"))
+
+    def test_verified_requires_every_current_dimension_of_every_exact_contract(self):
+        row = self.qualified_row()
+        self.assertEqual(api_inventory.collect(self.document, [row])[0]["status"], "verified")
+        for dimension in api_inventory.parity.DIMENSIONS:
+            for value in ("pending", "blocked", "fail", "not_applicable"):
+                if dimension == "wii" and value == "not_applicable":
+                    continue
+                with self.subTest(dimension=dimension, value=value):
+                    other = dict(row, id="HBC-API-DATE-02", **{dimension: value})
+                    self.assertEqual(api_inventory.collect(self.document, [row, other])[0]["status"], "partial")
+        for change in ({"review": "needs_followup"}, {"coverage": "partial"},
+                       {"classification": "unresolved_difference"}, {"classification": "extension"},
+                       {"evidence": ""}, {"evidence_revision": ""}):
+            with self.subTest(change=change):
+                self.assertEqual(api_inventory.collect(self.document, [row | change])[0]["status"], "partial")
+
+    def test_physical_exclusion_must_name_the_exact_local_api_and_reason(self):
+        prefix = "Wii not applicable to hbc_rs::metadata::parse_app_xml: "
+        row = dict(self.qualified_row(), wii="not_applicable",
+                   justification=prefix + "This API reads only a supplied string, not storage.")
+        result = api_inventory.collect(self.document, [row])[0]
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("not applicable", result["limitations"])
+        self.assertNotIn("wii_tested", result["verification"])
+        for reason in ("", "portable", prefix, prefix.replace("app_xml", "update_xml") + "No I/O."):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "Wii applicability"):
+                api_inventory.collect(self.document, [dict(row, justification=reason)])
+        for change in ({"sdk_ref": "sdk:other.rs#test"}, {"review": "not_reviewed"}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "Wii applicability"):
+                api_inventory.collect(self.document, [row | change])
+
+    def test_hardware_exclusion_cannot_spread_to_sdk_or_optional_apis(self):
+        row = dict(self.qualified_row(), wii="not_applicable",
+                   justification="Wii not applicable to hbc_rs::metadata::parse_app_xml: Pure text only.")
+        api = api_inventory.public_functions(self.document)[0]
+        for change in ({"origin": "sdk:other.rs:1"}, {"scope": "feature-gated"}):
+            with self.subTest(change=change):
+                _, _, errors = api_inventory.map_api_evidence([api | change], [row])
+                self.assertTrue(any("Wii applicability" in error for error in errors))
+
     def test_target_build_alone_is_not_behavior_evidence(self):
         row = self.ledger[0]
         del row['verification']

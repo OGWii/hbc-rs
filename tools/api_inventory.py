@@ -763,6 +763,33 @@ def resolve_api_reference(
     return matches[0]
 
 
+def _valid_wii_scope(api: dict[str, str], row: dict[str, str]) -> bool:
+    """A filename or a host test must never waive a physical operation."""
+    marker = "Wii not applicable to "
+    justification = row.get("justification", "")
+    if row.get("wii") != "not_applicable":
+        return marker not in justification
+    name, separator, reason = justification.partition(marker)[2].partition(": ")
+    return bool(
+        row.get("review") == "source_reviewed" and row.get("sdk_ref") == "-"
+        and api.get("origin") == "local" and api.get("scope") == "default"
+        and name == api["api"] and separator and reason.strip() and marker not in reason
+    )
+
+
+def _fully_verified(rows: list[dict[str, str]]) -> bool:
+    """Only use exact ledger rows whose named receipts parity.load_rows checked."""
+    return bool(rows) and all(
+        row.get("coverage") == "implemented" and row.get("review") == "source_reviewed"
+        and row.get("evidence") and row.get("evidence_revision")
+        and set(row.get("classification", "").split(";")) <=
+            (parity.CLASSIFICATIONS - {"extension", "unresolved_difference"})
+        and all(row.get(dim) == "pass" or (dim == "wii" and row.get(dim) == "not_applicable")
+                for dim in parity.DIMENSIONS)
+        for row in rows
+    )
+
+
 def map_api_evidence(apis: list[dict[str, str]], ledger: list[dict[str, str]]) -> tuple[
     dict[str, list[dict[str, str]]], dict[str, tuple[dict[str, str], str]], list[str]
 ]:
@@ -807,6 +834,9 @@ def map_api_evidence(apis: list[dict[str, str]], ledger: list[dict[str, str]]) -
         except ValueError as err:
             errors.append(str(err))
             continue
+        if not _valid_wii_scope(api, row):
+            errors.append(f"{row['id']}: invalid Wii applicability for {api['api']}")
+            continue
         by_api.setdefault(api["api"], []).append(row)
 
     return by_api, extension_by_api, errors
@@ -837,10 +867,16 @@ def collect(
             errors.append(f"{api['api']}: API has both parity evidence and an extension exemption")
             continue
         if proven:
-            status = "partial"
             evidence = ";".join(row["id"] for row in proven)
             verification = ";".join(sorted({_row_verification_label(row) for row in proven}))
-            limitations = "Evidence covers the named ledger cases only; full API contract and physical Wii behavior are not established."
+            if _fully_verified(evidence_rows):
+                status = "verified"
+                limitations = "Only the named API contracts are verified."
+                if any(row["wii"] == "not_applicable" for row in evidence_rows):
+                    limitations += " Physical Wii checks are not applicable where the ledger gives the exact API boundary."
+            else:
+                status = "partial"
+                limitations = "Evidence covers the named ledger cases only; full API contract and physical Wii behavior are not established."
         elif extension is not None:
             row, reason = extension
             status = "extension"
@@ -919,6 +955,8 @@ def render_status(rows: list[dict[str, str]]) -> str:
         f"- Feature-gated public APIs (`{OPTIONAL_FEATURES}`): **{len(feature_rows)}**",
         f"- Disambiguated `(source, name)` method/function collisions: **{ambiguous_count}**",
         "",
+        "`verified` requires every linked API contract to be implemented, source reviewed and supported by all "
+        "applicable results. Only a reviewed, exact local API boundary can exclude physical Wii checks. "
         "`partial` means at least one exact API-specific check passes; it does not mean the API contract is complete. "
         "`extension` means the parity ledger explicitly records that the API has no matching C HBC contract. "
         "`unverified` means the API has no linked exact passing check. A broad feature test may still cover it. "

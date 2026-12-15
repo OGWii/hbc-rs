@@ -32,6 +32,33 @@ infer either state from a build, source review, or a broad subsystem test.
 row explicitly marks as Rust-only with one or more exact `api_prefix=` scope
 entries. These APIs remain listed, but they do not count as C parity work. Do
 not add a prefix unless the named APIs have no matching C HBC contract.
+
+## Complete evidence for one API
+
+All entries here come from PowerPC rustdoc. The platform column describes
+the source location, not a hardware requirement. A portable API is still a
+guest API. A pure function under `src/platform/` can also run on the host.
+Host-only development utilities are not in this inventory.
+
+For `verified`, **every** exact contract for the API must be implemented,
+source reviewed and free of unresolved differences and extension exemptions.
+The ledger validator must accept current passes for host, regression,
+PowerPC compile, PowerPC link, Dolphin and an explicit pinned C comparison.
+An incomplete sibling contract keeps the API partial. A build or comparison
+alone is not enough.
+
+A physical operation requires a physical Wii pass. The only exception is
+a reviewed local default API with no SDK owner whose entire contract is
+independent of hardware. Set only `wii` to `not_applicable` and end that
+row's justification with
+`Wii not applicable to hbc_rs::<exact API path>: <reason>`. Explain the
+observable boundary and where to test the separate device operation. Do not
+use this for media I/O, callback delivery, target timing, or hardware output.
+The generator rejects missing reasons, stale identities and exclusions
+on shared SDK or optional APIs. A hardware exclusion is not a hardware pass.
+
+## Extension scope
+
 The network profile extension scope includes its storage APIs, virtual keyboard
 accessors, and the controller operation that clears an edited profile. The
 wireless scan extension scope includes the platform scan API, its error message,
