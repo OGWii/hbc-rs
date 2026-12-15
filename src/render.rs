@@ -108,7 +108,7 @@ pub struct Frame {
     pub bubbles: Vec<BackgroundBubble>,
     pub text_runs: Vec<TextRun>,
     // Only measured labels have entries. Keep them in text-run order.
-    line_widths: Vec<(usize, f32)>,
+    line_layouts: Vec<(usize, LineLayout)>,
     logical_width: u16,
     text_scale: f32,
     text_color: Option<Color>,
@@ -431,6 +431,32 @@ impl Default for TextStyle {
 enum MemoAlign {
     Left,
     Center,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum LineBaseline {
+    Ascender,
+    Descender,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LineLayout {
+    pub(crate) width: f32,
+    pub(crate) baseline: LineBaseline,
+}
+
+impl LineLayout {
+    const fn new(width: f32, baseline: LineBaseline) -> Self {
+        Self { width, baseline }
+    }
+
+    #[cfg(any(test, target_arch = "powerpc"))]
+    pub(crate) fn baseline_offset(self, ascent: f32, descent: f32) -> f32 {
+        match self.baseline {
+            LineBaseline::Ascender => libm::ceilf(ascent),
+            LineBaseline::Descender => libm::floorf(descent),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -941,7 +967,7 @@ impl Frame {
             return Ok(None);
         }
         let mut resolved = Vec::new();
-        let mut widths = Vec::with_capacity(self.line_widths.len());
+        let mut lines = Vec::with_capacity(self.line_layouts.len());
         let mut bounds = None;
         for (index, run) in self.text_runs.iter().enumerate() {
             if let Some(spec) = run.memo {
@@ -960,14 +986,14 @@ impl Frame {
                     resolved.push(line_run);
                 }
             } else {
-                if let Some(width) = self.line_width(index) {
-                    widths.push((resolved.len(), width));
+                if let Some(layout) = self.line_layout(index) {
+                    lines.push((resolved.len(), layout));
                 }
                 resolved.push(run.clone());
             }
         }
         self.text_runs = resolved;
-        self.line_widths = widths;
+        self.line_layouts = lines;
         Ok(bounds)
     }
 
@@ -1493,25 +1519,28 @@ impl Frame {
         }
     }
 
-    pub(crate) fn line_width(&self, index: usize) -> Option<f32> {
+    pub(crate) fn line_layout(&self, index: usize) -> Option<LineLayout> {
         let position = self
-            .line_widths
+            .line_layouts
             .binary_search_by_key(&index, |&(index, _)| index)
             .ok()?;
-        Some(self.line_widths[position].1)
+        Some(self.line_layouts[position].1)
     }
 
-    fn bounded_text(&mut self, x: f32, y: f32, value: &str, color: Color, width: f32) {
+    #[cfg(test)]
+    fn line_width(&self, index: usize) -> Option<f32> {
+        self.line_layout(index).map(|layout| layout.width)
+    }
+
+    fn bounded_text(&mut self, x: f32, y: f32, value: &str, color: Color, layout: LineLayout) {
+        let width = layout.width;
         if !width.is_finite() || width <= 0.0 || value.is_empty() {
             return;
         }
         let index = self.text_runs.len();
         // Prevent a very large metadata field from allocating its full size on
         // every frame. The renderer still fits normal labels by glyph geometry.
-        let mut end = value.len().min(4096);
-        while !value.is_char_boundary(end) {
-            end -= 1;
-        }
+        let value = utf8_prefix(value, 4096);
         let max_chars = if self.text_file.is_none() {
             let scale = if self.text_scale == 0.0 {
                 1.0
@@ -1522,9 +1551,9 @@ impl Frame {
         } else {
             usize::MAX
         };
-        self.text(x, y, &value[..end], 1.0, color, max_chars);
+        self.text(x, y, value, 1.0, color, max_chars);
         if self.text_runs.len() > index {
-            self.line_widths.push((index, width));
+            self.line_layouts.push((index, layout));
         }
     }
 
@@ -1621,6 +1650,20 @@ impl Frame {
     }
 }
 
+fn utf8_prefix(value: &str, max_bytes: usize) -> &str {
+    let mut end = value.len().min(max_bytes);
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
+}
+
+fn detail_label(template: &str, value: &str) -> String {
+    // Reborn uses a 64-byte snprintf buffer. Preserve complete UTF-8 scalars.
+    let label = template.replacen("%s", utf8_prefix(value, 63), 1);
+    utf8_prefix(&label, 63).into()
+}
+
 fn wrapped_line_window(lines: &[String], visible_lines: usize, scroll_lines: usize) -> &[String] {
     let start = scroll_lines.min(lines.len().saturating_sub(visible_lines));
     &lines[start..lines.len().min(start.saturating_add(visible_lines))]
@@ -1628,6 +1671,7 @@ fn wrapped_line_window(lines: &[String], visible_lines: usize, scroll_lines: usi
 
 pub use ogc_ui::glyph_rows;
 
+const REBORN_TEXT: Color = Color::rgb(255, 255, 255);
 const BACKGROUND: Color = Color::rgb(15, 24, 35);
 const PANEL: Color = Color::rgb(29, 44, 61);
 const ROW: Color = Color::rgb(37, 54, 72);
@@ -2070,18 +2114,32 @@ pub fn browser_frame_with_mii_resources<'a>(
                 if grid {
                     continue;
                 }
-                let (text_x, name_y, description_y, text_width) =
-                    (x + 156.0, y + 8.0, y + 36.0, cell_w - 156.0 - 16.0);
-                frame.set_text_style(theme_text_style(theme, "appname", text_color));
-                frame.bounded_text(text_x, name_y, name, text_color, text_width - badge_width);
+                // Reborn's list anchors the title to its ascender and the
+                // subtitle to its descender at different row coordinates.
+                let text_x = x + 156.0;
+                let text_width = cell_w - 156.0 - 16.0;
+                frame.set_text_style(theme_text_style(theme, "appname", REBORN_TEXT));
+                frame.bounded_text(
+                    text_x,
+                    y + 8.0,
+                    name,
+                    REBORN_TEXT,
+                    LineLayout::new(text_width - badge_width, LineBaseline::Ascender),
+                );
                 let description = app
                     .metadata
                     .as_ref()
                     .and_then(|meta| meta.short_description.as_deref())
                     .unwrap_or_else(|| tr("<no description>"));
                 if !description.is_empty() {
-                    frame.set_text_style(theme_text_style(theme, "appdesc", text_color));
-                    frame.bounded_text(text_x, description_y, description, text_color, text_width);
+                    frame.set_text_style(theme_text_style(theme, "appdesc", REBORN_TEXT));
+                    frame.bounded_text(
+                        text_x,
+                        y + 54.0,
+                        description,
+                        REBORN_TEXT,
+                        LineLayout::new(text_width, LineBaseline::Descender),
+                    );
                 }
             }
             if controller.screen == Screen::Browser && controller.can_choose_mii() {
@@ -2668,52 +2726,64 @@ pub fn browser_frame_with_mii_resources<'a>(
                     .as_ref()
                     .and_then(|meta| meta.name.as_deref())
                     .unwrap_or(app.directory.as_str());
-                frame.set_text_style(theme_text_style(theme, "appname", text_color));
-                let max_chars = (76.0 / frame.text_scale).max(1.0) as usize;
-                let name_width =
-                    name.chars().count().min(max_chars) as f32 * 6.0 * frame.text_scale;
-                frame.text(
-                    320.0 - name_width / 2.0,
-                    60.0,
+                frame.set_text_style(theme_text_style(theme, "dlgtitle", REBORN_TEXT));
+                let title_index = frame.text_runs.len();
+                frame.bounded_text(
+                    dialog_bounds.x + dialog_bounds.width / 2.0,
+                    dialog_bounds.y + 16.0,
                     name,
-                    1.0,
-                    text_color,
-                    max_chars,
+                    REBORN_TEXT,
+                    LineLayout::new(dialog_bounds.width - 64.0, LineBaseline::Ascender),
                 );
+                if let Some(run) = frame.text_runs.get_mut(title_index) {
+                    run.center_align = true;
+                }
                 if app.has_icon
                     && let Some(catalog_index) = catalog
                         .iter()
                         .position(|entry| entry.directory == app.directory)
                 {
-                    frame.icon(catalog_index, rect(92, 92, 128, 48));
+                    frame.icon(
+                        catalog_index,
+                        rect(dialog_bounds.x + 32.0, dialog_bounds.y + 48.0, 128, 48),
+                    );
                 }
-                if let Some(version) = app
-                    .metadata
-                    .as_ref()
-                    .and_then(|meta| meta.version.as_deref())
-                {
-                    frame.set_text_style(theme_text_style(theme, "label", text_color));
-                    frame.text(268.0, 116.0, version, 1.0, text_color, 42);
-                }
-                if let Some(author) = app
-                    .metadata
-                    .as_ref()
-                    .and_then(|meta| meta.author.as_deref())
-                {
-                    frame.set_text_style(theme_text_style(theme, "label", text_color));
-                    frame.text(268.0, 128.0, author, 1.0, text_color, 42);
+                if let Some(metadata) = &app.metadata {
+                    frame.set_text_style(theme_text_style(theme, "label", REBORN_TEXT));
+                    for (value, template, baseline) in [
+                        (
+                            metadata.version.as_deref(),
+                            "Version: %s",
+                            LineBaseline::Descender,
+                        ),
+                        (
+                            metadata.author.as_deref(),
+                            "Author: %s",
+                            LineBaseline::Ascender,
+                        ),
+                    ] {
+                        if let Some(value) = value {
+                            frame.bounded_text(
+                                dialog_bounds.x + 48.0 + 128.0,
+                                dialog_bounds.y + 72.0,
+                                &detail_label(tr(template), value),
+                                REBORN_TEXT,
+                                LineLayout::new(dialog_bounds.width - 72.0 - 128.0, baseline),
+                            );
+                        }
+                    }
                 }
                 let description = app
                     .metadata
                     .as_ref()
                     .and_then(|meta| meta.long_description.as_deref())
                     .map_or_else(|| tr("no description available"), |description| description);
-                frame.set_text_style(theme_text_style(theme, "memo", text_color));
+                frame.set_text_style(theme_text_style(theme, "memo", REBORN_TEXT));
                 frame.text_wrapped_scrolled(
                     (92.0, 164.0),
                     description,
                     1.0,
-                    text_color,
+                    REBORN_TEXT,
                     (
                         DETAIL_DESCRIPTION_LINE_WIDTH,
                         DETAIL_DESCRIPTION_VISIBLE_LINES,
@@ -2736,6 +2806,9 @@ pub fn browser_frame_with_mii_resources<'a>(
                 .and_then(|selected| catalog.iter().find(|entry| entry.directory == selected))
                 .filter(|app| app.kind == crate::catalog::AppKind::Theme)
                 .map_or(tr("Load"), |_| tr("Apply"));
+            // Reborn uses FONT_BUTTON for every detail action, regardless of focus.
+            frame.focused_button_style = theme_text_style(theme, "button", REBORN_TEXT);
+            frame.unfocused_button_style = frame.focused_button_style.clone();
             for (index, action) in [8usize, 9, 10].iter().enumerate() {
                 let bounds = frame.button(
                     91.0 + index as f32 * 163.0,
@@ -2743,7 +2816,7 @@ pub fn browser_frame_with_mii_resources<'a>(
                     ButtonSize::Tiny,
                     controller.detail_focus() == *action,
                     [tr("Delete"), load_label, tr("Back")][index],
-                    text_color,
+                    REBORN_TEXT,
                 );
                 frame.hit_target(PointerTarget::Detail(*action), bounds);
             }
@@ -4030,7 +4103,7 @@ mod tests {
                         .iter()
                         .find(|run| run.value == name)
                         .unwrap();
-                    let top = row.y + 28.0;
+                    let top = row.y + 46.0;
                     assert!(
                         frame
                             .text_runs
@@ -4088,7 +4161,13 @@ mod tests {
         // The safety ceiling lands within a multibyte scalar. It must not
         // split the character or get confused with the much narrower line.
         let text = "a".repeat(4095) + "é" + &"b".repeat(4096);
-        frame.bounded_text(8.0, 64.0, &text, Color::rgb(0, 0, 0), 260.0);
+        frame.bounded_text(
+            8.0,
+            64.0,
+            &text,
+            Color::rgb(0, 0, 0),
+            LineLayout::new(260.0, LineBaseline::Ascender),
+        );
         assert_eq!(frame.line_width(0), None);
         assert_eq!(frame.line_width(1), Some(260.0));
         assert_eq!(frame.text_runs[1].value, "a".repeat(4095));
@@ -4137,7 +4216,17 @@ mod tests {
             .find(|run| run.value == "A short description")
             .unwrap();
         assert_eq!(name.y, 72.0);
-        assert_eq!(description.y, 100.0);
+        assert_eq!(description.y, 118.0);
+        let (index, _) = frame
+            .text_runs
+            .iter()
+            .enumerate()
+            .find(|(_, run)| *run == description)
+            .unwrap();
+        assert_eq!(
+            frame.line_layout(index).unwrap().baseline,
+            LineBaseline::Descender
+        );
         assert!(description.y < 64.0 + 64.0);
         assert_eq!(description.color, name.color);
         assert!(description.color.red > 200);
@@ -4624,6 +4713,76 @@ mod tests {
         let last = bitmap.fills.last().unwrap();
         assert_eq!(first.bounds.y, 70.5);
         assert_eq!(last.bounds.y + last.bounds.height, 77.5);
+    }
+
+    #[test]
+    fn app_details_uses_reborn_title_and_localized_label_anchors() {
+        use crate::localization::Language;
+
+        let mut entry = app("NoIconOld");
+        entry.metadata = Some(crate::metadata::AppMetadata {
+            name: Some(String::from("No Icon Old")),
+            version: Some(String::from("1.2")),
+            author: Some(String::from("Parité %s")),
+            ..Default::default()
+        });
+        let catalog = [entry];
+        let mut controller = AppController::new();
+        controller.screen = Screen::AppDetails;
+        controller.selected_app = Some(String::from("NoIconOld"));
+        let face = crate::font::ThemeFontFace::parse(
+            String::from("droidbold.ttf"),
+            include_bytes!("../assets/droidbold.ttf").to_vec(),
+        )
+        .unwrap();
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let shift = f32::from(width - LOGICAL_WIDTH) / 2.0;
+            for (language, version, author) in [
+                (Language::English, "Version: 1.2", "Author: Parité %s"),
+                (Language::Spanish, "Versión: 1.2", "Autor: Parité %s"),
+                (Language::French, "Version : 1.2", "Auteur : Parité %s"),
+            ] {
+                let frame =
+                    browser_frame_with_language(&controller, &catalog, None, width, language);
+                // Values from Reborn dialogs.c and the C FreeType metrics at
+                // both aspect settings. The version baseline is above the
+                // shared Y anchor; the author baseline is below it.
+                for (label, x, y, line_width, centered, size, baseline_y) in [
+                    ("No Icon Old", 320.0, 60.0, 456.0, true, 20, 79.0),
+                    (version, 236.0, 116.0, 320.0, false, 16, 112.0),
+                    (author, 236.0, 116.0, 320.0, false, 16, 131.0),
+                ] {
+                    let (index, run) = frame
+                        .text_runs
+                        .iter()
+                        .enumerate()
+                        .find(|(_, run)| run.value == label)
+                        .unwrap_or_else(|| panic!("missing label {label:?} for {language:?}"));
+                    assert_eq!((run.x, run.y, run.size), (x + shift, y, size), "{label}");
+                    assert_eq!(run.center_align, centered);
+                    assert_eq!(run.color, Color::rgb(255, 255, 255));
+                    let layout = frame.line_layout(index).unwrap();
+                    assert_eq!(layout.width, line_width);
+                    let (ascent, descent, _) = face.horizontal_line_metrics(size).unwrap();
+                    assert_eq!(
+                        run.y + layout.baseline_offset(ascent, descent),
+                        baseline_y,
+                        "{label}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn detail_format_keeps_its_c_byte_bound_and_whole_unicode() {
+        let text = "é".repeat(40);
+        let value = detail_label("Auteur : %s", &text);
+        assert_eq!(value, "Auteur : ".to_owned() + &"é".repeat(27));
+        assert_eq!(value.len(), 63);
+        let value = detail_label("Version: %s", &("a".repeat(53) + "é"));
+        assert_eq!(value.len(), 62);
+        assert_eq!(value, "Version: ".to_owned() + &"a".repeat(53));
     }
 
     #[test]

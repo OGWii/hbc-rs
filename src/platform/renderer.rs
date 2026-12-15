@@ -9,8 +9,8 @@ use crate::{
         video::{VideoError, VideoSystem},
     },
     render::{
-        ButtonSize, DialogIcon, Frame, FrameCommand, LOGICAL_HEIGHT, StatusIndicator, ThemeArt,
-        map_rect,
+        ButtonSize, DialogIcon, Frame, FrameCommand, LOGICAL_HEIGHT, LineBaseline, LineLayout,
+        StatusIndicator, ThemeArt, map_rect,
     },
 };
 
@@ -464,16 +464,17 @@ unsafe fn draw_contents<'a>(
         }
     }
     for (index, run) in frame.text_runs.iter().enumerate() {
-        let limit = frame.line_width(index);
+        let layout = frame.line_layout(index);
+        let limit = layout.map(|limit| limit.width);
         let requested_face = requested_font(theme, run);
         let Some(requested_face) = requested_face else {
-            unsafe { draw_fallback_text(video, frame, run, &info, limit)? };
+            unsafe { draw_fallback_text(video, frame, run, &info, layout)? };
             continue;
         };
         let file = requested_face.borrow().file.clone();
         let mut face = requested_face.borrow_mut();
-        let Some((ascent, _, _)) = face.horizontal_line_metrics(run.size) else {
-            unsafe { draw_fallback_text(video, frame, run, &info, limit)? };
+        let Some((ascent, descent, _)) = face.horizontal_line_metrics(run.size) else {
+            unsafe { draw_fallback_text(video, frame, run, &info, layout)? };
             continue;
         };
         let (end, width) = if let Some(limit) = limit {
@@ -492,6 +493,8 @@ unsafe fn draw_contents<'a>(
         let baseline = run.y
             + if run.center_cap_height {
                 face.cap_height(run.size) / 2.0
+            } else if let Some(layout) = layout {
+                layout.baseline_offset(ascent, descent)
             } else {
                 ascent
             } * run.scale;
@@ -607,20 +610,22 @@ unsafe fn draw_fallback_text(
     frame: &Frame,
     run: &crate::render::TextRun,
     info: &crate::platform::video::FramebufferInfo,
-    limit: Option<f32>,
+    layout: Option<LineLayout>,
 ) -> Result<(), VideoError> {
     let advance = 6.0 * run.scale;
-    let limit = limit.map_or(usize::MAX, |width| (width / advance) as usize);
+    let limit = layout.map_or(usize::MAX, |layout| (layout.width / advance) as usize);
     let mut x = aligned_text_x(
         run,
         line_characters(&run.value).take(limit).count() as f32 * advance,
     );
     let top = run.y
         - if run.center_cap_height {
-            3.5 * run.scale
+            3.5
+        } else if layout.is_some_and(|layout| layout.baseline == LineBaseline::Descender) {
+            7.0
         } else {
             0.0
-        };
+        } * run.scale;
     for (_, character) in line_characters(&run.value).take(limit) {
         for (row, bits) in crate::render::glyph_rows(character).into_iter().enumerate() {
             let mut column = 0;
