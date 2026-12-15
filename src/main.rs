@@ -600,7 +600,7 @@ fn run_hbc(
     let mut reborn_keys = hbc_rs::reborn_keys::KeyPacer::default();
     let mut remote_operation: Option<hbc_rs::platform::control::ActiveOperation> = None;
     let mut remote_result: Option<(u32, Result<String, String>)> = None;
-    let mut devfile_transfer_identity: Option<(u8, String)> = None;
+    let mut devfile_transfer_identity: Option<(u8, bool, String)> = None;
     let mut devfile_transfer_started_at = 0;
     let mut devfile_catalog_generation = 0;
     let mut first_icons_deadline = None;
@@ -1421,7 +1421,8 @@ fn run_hbc(
         if let Some((operation, name, completed, total)) =
             hbc_rs::platform::wiiload::devfile_transfer_progress()
         {
-            let identity = (operation, name.clone());
+            let circle = startup.runtime().settings().current().progress_arc;
+            let identity = (operation, circle, name.clone());
             if devfile_transfer_identity.as_ref() != Some(&identity) {
                 devfile_transfer_identity = Some(identity);
                 devfile_transfer_started_at = ogc_lwp::sys::now_ticks();
@@ -1431,7 +1432,7 @@ fn run_hbc(
                 ogc_lwp::sys::now_ticks(),
                 ogc_lwp::sys::TICKS_PER_SECOND,
             );
-            scene.devfile_transfer_status(
+            scene.devfile_transfer_status_with_arc(
                 hbc_rs::wiiload::RebornTransferProgress {
                     operation,
                     name: &name,
@@ -1442,6 +1443,7 @@ fn run_hbc(
                     receiving: language.text("Receiving"),
                     sending: language.text("Sending"),
                 },
+                circle.then_some(now_ms),
                 startup.runtime().theme(),
                 |run| hbc_rs::platform::renderer::measure_text(startup.theme_textures(), run),
             );

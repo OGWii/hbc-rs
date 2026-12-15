@@ -446,6 +446,22 @@ unsafe fn draw_contents<'a>(
             }
         }
     }
+    if let Some((bounds, arc)) = frame.transfer_arc
+        && let Some(bounds) = map_rect(
+            bounds,
+            frame.logical_width(),
+            LOGICAL_HEIGHT,
+            info.width,
+            info.height,
+        )
+    {
+        // One submission per frame. The theme owns the texture through present.
+        let mut cache = theme.transfer_arc.borrow_mut();
+        let texture = cache.texture(arc).map_err(VideoError::Texture)?;
+        unsafe {
+            video.draw_texture(texture, bounds.x, bounds.y, bounds.width, bounds.height)?;
+        }
+    }
     for run in &frame.text_runs {
         let requested_face = requested_font(theme, run);
         let Some(requested_face) = requested_face else {

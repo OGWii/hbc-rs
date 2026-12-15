@@ -170,6 +170,14 @@ pub struct RebornTransferProgress<'a> {
 /// Fit the transfer footer using the same text widths as the renderer.
 pub fn reborn_transfer_line(
     progress: RebornTransferProgress<'_>,
+    fits: impl FnMut(&str) -> bool,
+) -> Option<RebornTransferLine> {
+    fit_transfer_line(progress, false, fits)
+}
+
+pub(crate) fn fit_transfer_line(
+    progress: RebornTransferProgress<'_>,
+    circle: bool,
     mut fits: impl FnMut(&str) -> bool,
 ) -> Option<RebornTransferLine> {
     use alloc::format;
@@ -184,11 +192,15 @@ pub fn reborn_transfer_line(
         _ => return None,
     };
     let name: String = progress.name.chars().take(63).collect();
-    let (percent, reserve) = if progress.total == 0 {
-        (String::new(), "")
+    // Keep the same filename window while the total becomes available.
+    let reserve = if circle { "" } else { "  100%" };
+    let percent = if circle || progress.total == 0 {
+        String::new()
     } else {
-        let percent = (u64::from(progress.completed) * 100 / u64::from(progress.total)).min(100);
-        (format!("  {percent}%"), "  100%")
+        format!(
+            "  {}%",
+            progress_percent(progress.completed, progress.total)
+        )
     };
     let mut line = format!("{verb} {name}{reserve}");
     if fits(&line) {

@@ -85,6 +85,7 @@ const DEFAULT_BOLD_FONT: &[u8] = include_bytes!("../../assets/droidbold.ttf");
 pub struct ThemeTextures {
     pub fonts: Vec<RefCell<crate::font::ThemeFontFace>>,
     pub font_textures: RefCell<Vec<CachedFontTexture>>,
+    pub(crate) transfer_arc: RefCell<crate::render::transfer_arc::ArcCache>,
     pub background: Option<crate::png::GxRgba8Texture>,
     pub background_width: u32,
     pub logo: Option<crate::png::GxRgba8Texture>,
@@ -125,6 +126,7 @@ impl ThemeTextures {
         Self {
             fonts: Vec::new(),
             font_textures: RefCell::new(Vec::new()),
+            transfer_arc: RefCell::default(),
             background: None,
             background_width: if widescreen {
                 WIDE_BACKGROUND_WIDTH
@@ -177,6 +179,7 @@ impl ThemeTextures {
         Self {
             fonts: load_theme_fonts(package),
             font_textures: RefCell::new(Vec::new()),
+            transfer_arc: RefCell::default(),
             background,
             background_width,
             // HBC reads its logo from the bundled data and does not load it from themes.

@@ -48,7 +48,7 @@ pub struct UserSettings {
     pub browse_mode: i32,
     pub new_badges: bool,
     pub edge_paging: bool,
-    /// Retained when round-tripping Reborn settings; not a runtime control.
+    /// Show a circle instead of a percentage on the transfer line.
     pub progress_arc: bool,
     /// Retained when round-tripping Reborn settings; not a runtime control.
     pub sideways_remotes: bool,

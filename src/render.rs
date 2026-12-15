@@ -18,6 +18,8 @@ use crate::{
     text_layout::{memo_top_offset, wrap_memo_lines},
 };
 
+pub(crate) mod transfer_arc;
+
 pub const LOGICAL_WIDTH: u16 = 640;
 pub const WIDE_LOGICAL_WIDTH: u16 = 852;
 pub const LOGICAL_HEIGHT: u16 = 480;
@@ -99,6 +101,7 @@ pub struct Frame {
     pub(crate) native_mii_thumbnails: Vec<crate::mii_native::Draw>,
     pub(crate) hide_logo: bool,
     pub(crate) black_overlay_alpha: u8,
+    pub(crate) transfer_arc: Option<(Rect, transfer_arc::TransferArc)>,
     pub commands: Vec<FrameCommand>,
     pub hit_targets: Vec<HitTarget>,
     /// Decorative bubbles from the animated HBC background.
@@ -1154,9 +1157,29 @@ impl Frame {
         theme: Option<&ThemeMetadata>,
         measure: impl Fn(&TextRun) -> f32,
     ) {
+        self.devfile_transfer_status_with_arc(progress, None, theme, measure);
+    }
+
+    /// Supply the monotonic clock for Circle, or None for Percent.
+    /// Filename motion uses the transfer's own elapsed time in both modes.
+    pub fn devfile_transfer_status_with_arc(
+        &mut self,
+        progress: crate::wiiload::RebornTransferProgress<'_>,
+        arc_clock_ms: Option<u64>,
+        theme: Option<&ThemeMetadata>,
+        measure: impl Fn(&TextRun) -> f32,
+    ) {
         let color = Color::rgb(213, 224, 233);
         let style = theme_text_style(theme, "label", color);
         let right = f32::from(self.logical_width()) - 104.0;
+        let size = f32::from(transfer_arc::SIZE);
+        let width = 360.0
+            - if arc_clock_ms.is_some() {
+                size + 16.0
+            } else {
+                0.0
+            };
+        let (completed, total) = (progress.completed, progress.total);
         let mut run = TextRun {
             x: right,
             y: 420.0,
@@ -1171,13 +1194,21 @@ impl Frame {
             center_align: false,
             center_cap_height: false,
         };
-        let Some(transfer) = crate::wiiload::reborn_transfer_line(progress, |text| {
-            run.value.clear();
-            run.value.push_str(text);
-            measure(&run) <= 360.0
-        }) else {
+        let Some(transfer) =
+            crate::wiiload::fit_transfer_line(progress, arc_clock_ms.is_some(), |text| {
+                run.value.clear();
+                run.value.push_str(text);
+                measure(&run) <= width
+            })
+        else {
             return;
         };
+        if let Some(now_ms) = arc_clock_ms {
+            self.transfer_arc = Some((
+                rect(right - size, 428.0 - size / 2.0, size, size),
+                transfer_arc::TransferArc::new(completed, total, now_ms, run.color),
+            ));
+        }
         run.value = transfer.message;
         if transfer.split_percent {
             if !transfer.percent.is_empty() {
@@ -1186,8 +1217,10 @@ impl Frame {
                     ..run.clone()
                 });
             }
-            run.x -= 360.0;
+            run.x = right - 360.0;
             run.right_align = false;
+        } else {
+            run.x = right - 360.0 + width;
         }
         if !run.value.is_empty() {
             self.text_runs.push(run);
@@ -3243,6 +3276,78 @@ mod tests {
                 },
             }
         ));
+    }
+
+    #[test]
+    fn devfile_transfer_circle_replaces_only_the_footer_percentage() {
+        use crate::wiiload::{RebornTransferProgress, RebornTransferStyle};
+
+        let theme = ThemeMetadata {
+            default_font: crate::metadata::ThemeFont {
+                color: Some(Rgba(22, 65, 93, 128)),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let color = color_from_rgba(Rgba(22, 65, 93, 128));
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let draw = |operation, name, total, arc_clock_ms| {
+                let mut frame = Frame {
+                    logical_width: width,
+                    ..Frame::default()
+                };
+                frame.devfile_transfer_status_with_arc(
+                    RebornTransferProgress {
+                        operation,
+                        name,
+                        completed: 25,
+                        total,
+                        style: RebornTransferStyle::Truncate,
+                        elapsed_ms: 0,
+                        receiving: "Receiving",
+                        sending: "Sending",
+                    },
+                    arc_clock_ms,
+                    Some(&theme),
+                    |run| run.value.chars().count() as f32 * 8.0,
+                );
+                frame
+            };
+            let right = f32::from(width) - 104.0;
+            let short = draw(b'p', "data.bin", 100, Some(512));
+            assert_eq!(short.text_runs.len(), 1);
+            let label = &short.text_runs[0];
+            assert_eq!(label.value, "Receiving data.bin");
+            assert_eq!(label.x, right - 40.0);
+            assert!(label.right_align);
+            assert_eq!(
+                short.transfer_arc,
+                Some((
+                    rect(right - 24.0, 416.0, 24.0, 24.0),
+                    transfer_arc::TransferArc::new(25, 100, 0, color),
+                ))
+            );
+            let long = draw(
+                b'G',
+                "0123456789012345678901234567890123456789.bin",
+                0,
+                Some(512),
+            );
+            assert_eq!(long.text_runs.len(), 1);
+            let label = &long.text_runs[0];
+            assert!(!label.right_align);
+            assert_eq!(label.x, right - 360.0);
+            assert_eq!(label.value, "Sending 01234567890123456789012345678...");
+            assert_eq!(
+                long.transfer_arc.unwrap().1,
+                transfer_arc::TransferArc::new(0, 0, 512, color)
+            );
+            let percent = draw(b'p', "data.bin", 100, None);
+            assert_eq!(percent.text_runs[0].value, "Receiving data.bin  25%");
+            assert!(percent.transfer_arc.is_none());
+            let invalid = draw(b'?', "data.bin", 100, Some(0));
+            assert!(invalid.text_runs.is_empty() && invalid.transfer_arc.is_none());
+        }
     }
 
     #[test]
