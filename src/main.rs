@@ -3552,6 +3552,10 @@ fn run_home_overlay(
         platform::{home_overlay, input, lifecycle, renderer, wiiload},
     };
 
+    use ogc_home_overlay::controller_render::{
+        draw_wireless_settings_with_sideways, wireless_settings_row_at_for,
+    };
+
     input::stop_pointer_rumble();
     let mut home_input = input::HomeInput::default();
     // The browser will not request icons while HOME owns the display. Let an
@@ -3984,11 +3988,21 @@ fn run_home_overlay(
                     let _ = wpad_sys::stop_search();
                     wireless_reconnecting = false;
                 }
-                let pointer = frame.pointer.and_then(|point| hbc_rs::render::wireless_settings_row_at(
-                    HOME_WIDTH, menu.rows().len(), f32::from(point.x), f32::from(point.y)
-                ));
+                let pointer = frame.pointer.and_then(|point| {
+                    wireless_settings_row_at_for(
+                        HOME_WIDTH,
+                        menu.rows_with_sideways(true),
+                        f32::from(point.x),
+                        f32::from(point.y),
+                    )
+                });
                 let before = menu.family;
-                let event = menu.update(hbc_rs::home_overlay_app::menu_keys(&frame.pressed), pointer, frame.pointer_pressed);
+                let event = menu.update_with_sideways(
+                    hbc_rs::home_overlay_app::menu_keys(&frame.pressed),
+                    pointer,
+                    frame.pointer_pressed,
+                    true,
+                );
                 if let Event::Use(item, forward) = event {
                     wireless_notice = Some(match item {
                         Row::Idle if menu.family == Some(Family::JoyCon) => {
@@ -4012,6 +4026,19 @@ fn run_home_overlay(
                                 "HBC_UI_EVENT v=1 name=wireless_remote_idle seconds={}\n", input::remote_idle_seconds()
                             ));
                             "Auto power-off updated for this session."
+                        }
+                        Row::Sideways => {
+                            let enabled = startup.runtime_mut().toggle_sideways_remotes();
+                            input::set_sideways_remotes(enabled);
+                            ogc_system::report(format_args!(
+                                "HBC_UI_EVENT v=1 name=wireless_remote_sideways enabled={}\n",
+                                u8::from(enabled),
+                            ));
+                            if enabled {
+                                "Sideways remote is on."
+                            } else {
+                                "Sideways remote is off."
+                            }
                         }
                         Row::Rumble => {
                             let enabled = !dashboard.remote_rumble_default();
@@ -4819,7 +4846,7 @@ fn run_home_overlay(
                     &|run| hbc_rs::platform::renderer::measure_text(startup.theme_textures(), run),
                 );
                 if closing.is_none() && let Some(menu) = wireless_menu {
-                    hbc_rs::render::draw_wireless_settings(
+                    draw_wireless_settings_with_sideways(
                         &mut scene, menu,
                         if menu.family == Some(hbc_rs::wireless_settings::Family::JoyCon) {
                             wpad_sys::bluetooth_switch_idle_seconds().unwrap_or_default()
@@ -4828,6 +4855,7 @@ fn run_home_overlay(
                         },
                         dashboard.remote_rumble_default(),
                         wireless_reconnecting, wireless_notice,
+                        Some(startup.runtime().settings().current().sideways_remotes),
                     );
                 } else if dashboard.is_open() {
                     hbc_rs::render::draw_controller_roster_panel(

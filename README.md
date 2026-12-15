@@ -57,14 +57,17 @@ Joy-Con, Xbox, and Generic wireless.
 
 - **Wii Remote:** auto power-off (Never, 5, 10, 15, or 30 minutes; default 5),
   rumble for all Wii Remotes, permanent pairing, disconnect, reconnect in
-  player order, and an input test. Choices apply for this HBC session.
+  player order, and an input test. **Sideways remote** turns one remote's
+  D-pad when held sideways, with the D-pad on the left. It is off by default.
+  The switch applies at once. An installed channel saves it through
+  **DEV → Save** or a normal exit. A directly loaded DOL keeps it only
+  for the current session.
 - **Joy-Con:** join one connected left and right half, return to sideways
   singles, or test a connected controller. This does not change bonding.
 - **Xbox** and **Generic wireless:** test an assigned compatible controller.
   These pages do not add pairing support or unsupported hardware controls.
 - Per-controller Wii Remote volume, speaker, motion test, and disconnect
-  remain under **More**. Sensor-bar and IR adjustments and the C sideways
-  Wii Remote preference are not part of this update.
+  remain under **More**. Sensor-bar and IR adjustments are not implemented.
 
 ## HOME actions
 

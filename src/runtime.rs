@@ -268,6 +268,13 @@ impl AppRuntime {
         &self.settings
     }
 
+    /// Apply the HOME setting now and leave its save to DEV or normal exit.
+    pub fn toggle_sideways_remotes(&mut self) -> bool {
+        let setting = &mut self.settings.current_mut().sideways_remotes;
+        *setting = !*setting;
+        *setting
+    }
+
     pub fn theme(&self) -> Option<&ThemeMetadata> {
         self.theme.as_ref()
     }
@@ -2340,6 +2347,70 @@ mod tests {
             runtime.settings().current().selected_app.as_deref(),
             Some("a")
         );
+    }
+
+    #[test]
+    fn sideways_home_toggle_updates_running_state_and_saves_through_existing_paths() {
+        use crate::settings::{decode_settings_xml, encode_settings_xml};
+        let mut runtime = AppRuntime::default();
+        assert!(!runtime.settings().current().sideways_remotes);
+        assert!(!runtime.settings().is_dirty());
+
+        assert!(runtime.toggle_sideways_remotes());
+        assert!(runtime.settings().current().sideways_remotes);
+        assert!(runtime.settings().is_dirty());
+        runtime.update(&InputFrame::default());
+        assert!(runtime.settings().current().sideways_remotes);
+        assert_eq!(
+            runtime.save_settings_from_home(Ok::<_, i32>(false), |_| panic!("must not write NAND")),
+            Err(HomeSettingsSaveError::NeedsInstalledChannel)
+        );
+        assert!(runtime.settings().is_dirty());
+        assert!(matches!(
+            runtime.save_settings_from_home(Ok(true), |_| Err(-102i32)),
+            Err(HomeSettingsSaveError::Save(SettingsSaveError::Backend(-102)))
+        ));
+        assert!(runtime.settings().is_dirty());
+
+        let mut xml = alloc::string::String::new();
+        let saved = runtime.save_settings_from_home(Ok::<_, crate::settings::SettingsCodecError>(true), |settings| {
+            xml = encode_settings_xml(settings)?;
+            Ok(())
+        });
+        assert_eq!(saved, Ok(true));
+        assert!(xml.contains("<sideways_remotes>1</sideways_remotes>"));
+        assert!(!runtime.settings().is_dirty());
+        let mut restarted = AppRuntime::default();
+        restarted.load_settings(decode_settings_xml(xml.as_bytes()).unwrap());
+        assert!(restarted.settings().current().sideways_remotes);
+        assert!(!restarted.settings().is_dirty());
+        assert!(!restarted.toggle_sideways_remotes());
+        let saved = restarted.prepare_settings_for_exit(|settings| {
+            xml = encode_settings_xml(settings)?;
+            Ok::<(), crate::settings::SettingsCodecError>(())
+        });
+        assert_eq!(saved, Ok(ExitSettingsOutcome::Saved));
+        assert!(!decode_settings_xml(xml.as_bytes()).unwrap().sideways_remotes);
+    }
+
+    #[test]
+    fn sideways_home_toggle_coalesces_an_unchanged_value_and_preserves_unreadable_settings() {
+        let mut runtime = AppRuntime::default();
+        assert!(runtime.toggle_sideways_remotes());
+        assert!(!runtime.toggle_sideways_remotes());
+        assert!(!runtime.settings().is_dirty());
+        assert_eq!(
+            runtime.save_settings_from_home(Ok::<_, i32>(true), |_| panic!("no change to save")),
+            Ok(false)
+        );
+        runtime.set_settings_persistence_enabled(false);
+        assert!(runtime.toggle_sideways_remotes());
+        assert_eq!(
+            runtime.prepare_settings_for_exit::<i32>(|_| panic!("must preserve unreadable settings")),
+            Ok(ExitSettingsOutcome::PreservedAfterLoadFailure)
+        );
+        assert!(runtime.settings().current().sideways_remotes);
+        assert!(runtime.settings().is_dirty());
     }
 
     #[test]
