@@ -2,7 +2,6 @@
 """Compare deterministic HBC input policy with pinned Reborn. No USB, Bluetooth or input I/O."""
 
 import argparse
-from datetime import datetime, timezone
 from itertools import product
 import json
 import os
@@ -11,11 +10,11 @@ import re
 import shutil
 import subprocess
 import tempfile
-import uuid
 
 import parity
 import parity_evidence as ev
-import record_parity_host as host
+import reborn_compare as rc
+from reborn_compare import function
 
 DRIVERS = Path(__file__).resolve().parent / "controls_compare"
 LIBOGC_REVISION = "d42482259d452f9e0743224fa4776bd6a24d4d5e"
@@ -100,11 +99,6 @@ def pinned(root, revision, path):
     return subprocess.check_output(["git", "-C", root, "show", f"{revision}:{path}"], text=True)
 
 
-def function(source, signature):
-    start = source.index(signature)
-    return source[start:source.index("\n}", start) + 2] + "\n"
-
-
 def c_sources(work, reborn, libogc):
     # The C controls and keyboard modules use genuine button masks from
     # libogc. Only the field storage for the synthetic reports is host-side.
@@ -112,7 +106,7 @@ def c_sources(work, reborn, libogc):
         return pinned(reborn, parity.REBORN_REVISION, path)
 
     def app(name):
-        return original("channel/channelapp/source/" + name)
+        return rc.pinned(reborn, name)
 
     for file in ("keymap.c", "keymap.h", "controls.h", "browser_nav.h"):
         (work / file).write_text(app(file))
@@ -224,58 +218,32 @@ def observe(work, candidate, case, fields, reference_hash):
                 print(f"{case} first difference: {rows[index]!r}: C {c!r} Rust {rust!r}")
                 break
     print(f"{case}: {len(rows)} observations: {'match' if matches else 'DIFFER'}")
-    return {
-        "case": case, "result": int(not matches), "success": matches,
-        "comparator": "sha256-equal", "c_artifact_sha256": reference_hash,
-        "input_sha256": ev.digest(data), "fixtures": len(rows),
-        "c_output_sha256": ev.digest(expected), "rust_output_sha256": ev.digest(actual),
-    }
+    return rc.comparison(case, reference_hash, expected, actual, len(rows), inputs=data)
 
 
 def run(reborn, libogc, output):
-    if output:
-        if output.exists():
-            raise ValueError("use a new receipt directory")
-        snapshot = host._snapshot()
-        ev.check_revision(parity.ROOT, snapshot["source_revision"])
-        ev.check_revision(parity.SDK_SOURCE, snapshot["sdk_revision"])
-    drivers = (Path(__file__), DRIVERS / "reference.c", DRIVERS / "candidate.rs")
+    snapshot = rc.snapshot(output)
+    drivers = (Path(__file__), Path(rc.__file__), DRIVERS / "reference.c", DRIVERS / "candidate.rs")
     probe = {file.name: ev.digest(file.read_bytes()) for file in drivers}
     with tempfile.TemporaryDirectory(prefix="hbc-controls-") as folder:
         work = Path(folder)
         candidate = build(work, reborn, libogc)
         reference_hash = ev.digest((work / "reference").read_bytes())
         candidate_hash = ev.digest(candidate.read_bytes())
-        executed = datetime.now(timezone.utc).isoformat()
         cases = [observe(work, candidate, key, fields, reference_hash)
                  for key, (fields, *_) in CASES.items()]
         if (ev.digest((work / "reference").read_bytes()) != reference_hash
                 or ev.digest(candidate.read_bytes()) != candidate_hash):
             raise ValueError("compiled probe changed during comparison")
-    success = all(item["success"] for item in cases)
-    if output:
-        if host._snapshot() != snapshot or any(ev.digest(f.read_bytes()) != probe[f.name] for f in drivers):
-            raise ValueError("comparison inputs changed during execution")
-        identity = {
-            "platform": "c_rust", "run_id": str(uuid.uuid4()),
-            "build_id": f"reborn-controls:{candidate_hash[:16]}", "artifact_sha256": candidate_hash,
-        }
-        result = identity | snapshot | {
-            "reborn_revision": parity.REBORN_REVISION, "libogc_revision": LIBOGC_REVISION,
-            "executed_at": executed, "complete": True, "cleanup_verified": True,
-            "success": success, "cases": cases, "driver_sha256": probe,
-        }
-        output.mkdir(parents=True)
-        host._write(output / "result.json", result)
-        registry = identity | {
-            "schema": ev.SCHEMA, "result_file": "result.json",
-            "result_sha256": ev.digest((output / "result.json").read_bytes()),
-            "checks": {case: {key: ["c_rust_compare"] for key in ids}
-                       for case, (_, *ids) in CASES.items()},
-        }
-        ev.check_result(registry, result)
-        host._write(output / "run.json", registry)
-    return success
+    if any(ev.digest(f.read_bytes()) != probe[f.name] for f in drivers):
+        raise ValueError("comparison inputs changed during execution")
+    for case in cases:
+        case.update(libogc_revision=LIBOGC_REVISION,
+                    c_driver_sha256=probe["reference.c"], rust_driver_sha256=probe["candidate.rs"])
+    checks = {case: {key: ["c_rust_compare"] for key in ids}
+              for case, (_, *ids) in CASES.items()}
+    rc.write_receipt(output, snapshot, "reborn-controls", candidate_hash, cases, checks, Path(__file__))
+    return all(item["success"] for item in cases)
 
 
 if __name__ == "__main__":
