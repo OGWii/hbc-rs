@@ -10,12 +10,11 @@ use alloc::{format, string::String, vec::Vec};
 use crate::{
     app::{
         ABOUT_CREDITS, ABOUT_MEMO_LINE_WIDTH, ABOUT_MEMO_VISIBLE_LINES, AppController,
-        DETAIL_DESCRIPTION_LINE_WIDTH, DETAIL_DESCRIPTION_VISIBLE_LINES, MESSAGE_MEMO_LINE_WIDTH,
-        MESSAGE_MEMO_VISIBLE_LINES, NoticeKind, PointerTarget, Screen,
+        MESSAGE_MEMO_LINE_WIDTH, MESSAGE_MEMO_VISIBLE_LINES, NoticeKind, PointerTarget, Screen,
     },
     catalog::{AppEntry, CatalogView},
     metadata::{Rgba, ThemeMetadata},
-    text_layout::{memo_top_offset, wrap_memo_lines},
+    text_layout::{MemoSpec, memo_top_offset, wrap_memo_lines},
 };
 
 pub(crate) mod transfer_arc;
@@ -1604,23 +1603,51 @@ impl Frame {
         layout: (usize, usize, usize),
         align: MemoAlign,
     ) {
+        let (columns, rows, scroll) = layout;
+        self.text_memo(
+            origin,
+            value,
+            scale,
+            color,
+            MemoSpec {
+                width: columns as f32 * 6.0 * scale,
+                height: rows as f32 * 9.0 * scale,
+                scroll,
+            },
+            align,
+        );
+    }
+
+    fn text_memo(
+        &mut self,
+        origin: (f32, f32),
+        value: &str,
+        scale: f32,
+        color: Color,
+        spec: MemoSpec,
+        align: MemoAlign,
+    ) {
         let (x, y) = origin;
-        let (max_chars, max_lines, scroll_lines) = layout;
-        if max_chars == 0 || max_lines == 0 || !scale.is_finite() || scale <= 0.0 {
+        let MemoSpec {
+            width,
+            height,
+            scroll,
+        } = spec;
+        if !width.is_finite()
+            || width <= 0.0
+            || !height.is_finite()
+            || height <= 0.0
+            || !scale.is_finite()
+            || scale <= 0.0
+        {
             return;
         }
-        let width = max_chars as f32 * 6.0 * scale;
-        let height = max_lines as f32 * 9.0 * scale;
         let center = (align == MemoAlign::Center).then_some(x + width / 2.0);
         if self.text_file.is_some() {
             let run_count = self.text_runs.len();
             self.text(center.unwrap_or(x), y, value, scale, color, usize::MAX);
             if let Some(run) = self.text_runs.get_mut(run_count) {
-                run.memo = Some(crate::text_layout::MemoSpec {
-                    width,
-                    height,
-                    scroll: scroll_lines,
-                });
+                run.memo = Some(spec);
                 run.center_align = center.is_some();
             }
             return;
@@ -1631,11 +1658,12 @@ impl Frame {
             self.text_scale
         };
         let line_scale = scale * style_scale;
-        let styled_max_chars = ((max_chars as f32) / style_scale).max(1.0) as usize;
+        let styled_max_chars = (width / (6.0 * line_scale)).max(1.0) as usize;
         let lines = wrap_memo_lines(value, styled_max_chars);
-        let visible_lines = wrapped_line_window(&lines, max_lines, scroll_lines);
+        let max_lines = (height / (9.0 * scale)) as usize;
+        let visible_lines = wrapped_line_window(&lines, max_lines, scroll);
         let line_height = 9.0 * line_scale;
-        let top = memo_top_offset(max_lines as f32 * line_height, line_height, lines.len());
+        let top = memo_top_offset(height * style_scale, line_height, lines.len());
         for (line_index, line) in visible_lines.iter().enumerate() {
             let line_x = center.map_or(x, |x| x - line.chars().count() as f32 * 3.0 * line_scale);
             self.text(
@@ -2778,27 +2806,40 @@ pub fn browser_frame_with_mii_resources<'a>(
                     .as_ref()
                     .and_then(|meta| meta.long_description.as_deref())
                     .map_or_else(|| tr("no description available"), |description| description);
+                // Match dialog_app and widget_memo_deco: the memo is below
+                // the 48px icon, with two 8px arrows and their 8px gaps.
+                let memo_top = dialog_bounds.y + 48.0 + 48.0 + 8.0;
+                let memo_bottom = dialog_bounds.bottom() - 48.0 - 16.0 - 8.0;
+                let memo = rect(
+                    dialog_bounds.x + 32.0,
+                    memo_top,
+                    dialog_bounds.width - 64.0,
+                    memo_bottom - memo_top,
+                );
                 frame.set_text_style(theme_text_style(theme, "memo", REBORN_TEXT));
-                frame.text_wrapped_scrolled(
-                    (92.0, 164.0),
+                frame.text_memo(
+                    (memo.x, memo.y + 16.0),
                     description,
                     1.0,
                     REBORN_TEXT,
-                    (
-                        DETAIL_DESCRIPTION_LINE_WIDTH,
-                        DETAIL_DESCRIPTION_VISIBLE_LINES,
-                        controller.detail_description_scroll(),
-                    ),
+                    MemoSpec {
+                        width: memo.width,
+                        height: memo.height - 32.0,
+                        scroll: controller.detail_description_scroll(),
+                    },
                     MemoAlign::Left,
                 );
                 draw_memo_scroll_arrows(
                     &mut frame,
                     controller.detail_description_scroll(),
                     controller.detail_description_max_scroll(),
-                    148.0,
-                    324.0,
+                    memo.y,
+                    memo.bottom() - 8.0,
                 );
-                frame.hit_target(PointerTarget::DetailMemo, rect(88, 144, 464, 184));
+                frame.hit_target(
+                    PointerTarget::DetailMemo,
+                    rect(memo.x - 4.0, memo.y - 4.0, memo.width + 8.0, memo.height),
+                );
             }
             let load_label = controller
                 .selected_app
@@ -4783,6 +4824,46 @@ mod tests {
         let value = detail_label("Version: %s", &("a".repeat(53) + "é"));
         assert_eq!(value.len(), 62);
         assert_eq!(value, "Version: ".to_owned() + &"a".repeat(53));
+    }
+
+    #[test]
+    fn detail_memo_fits_eight_complete_reborn_rows_before_scrolling() {
+        let text = (1..=9)
+            .map(|index| format!("Row {index}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut entry = app("Memo");
+        entry.metadata = Some(crate::metadata::AppMetadata {
+            long_description: Some(text),
+            ..Default::default()
+        });
+        let catalog = [entry];
+        let mut controller = AppController::new();
+        controller.screen = Screen::AppDetails;
+        controller.selected_app = Some(String::from("Memo"));
+        let face = crate::font::ThemeFontFace::parse(
+            String::from("droid.ttf"),
+            include_bytes!("../assets/droid.ttf").to_vec(),
+        )
+        .unwrap();
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let mut frame = browser_frame_with_viewport(&controller, &catalog, None, width);
+            let measured = frame
+                .resolve_memos(|run, spec| face.layout_memo(&run.value, spec, run.size, run.scale))
+                .unwrap();
+            assert_eq!(measured, Some((1, 19)));
+            let memo: Vec<_> = frame
+                .text_runs
+                .iter()
+                .filter(|run| run.value.starts_with("Row "))
+                .collect();
+            assert_eq!(memo.len(), 8);
+            assert_eq!(memo[0].value, "Row 1");
+            assert_eq!(memo[7].value, "Row 8");
+            let shift = f32::from(width - LOGICAL_WIDTH) / 2.0;
+            assert_eq!((memo[0].x, memo[0].y), (92.0 + shift, 164.0));
+            assert_eq!(memo[7].y + 19.0, 316.0);
+        }
     }
 
     #[test]
