@@ -5606,6 +5606,30 @@ fn catalog_reconcile_api() -> i32 {
         ogc_system::report(format_args!("FAIL catalog reconcile empty catalog\n"));
         return -1;
     }
+    let xml = b"<?xml version=\"1.0\"?><hbc><app_sel>mixedcase</app_sel></hbc>";
+    let Ok(saved) = crate::settings::decode_settings_xml(xml) else {
+        ogc_system::report(format_args!("FAIL catalog Reborn settings input\n"));
+        return -1;
+    };
+    let mut runtime = crate::runtime::AppRuntime::default();
+    runtime.load_startup_settings(saved);
+    catalog.insert(1, make_entry(String::from("MixedCase")));
+    runtime.replace_catalog(catalog);
+    let actions = runtime.update(&crate::platform::input::InputFrame::default());
+    let ui = runtime.controller();
+    if !actions.is_empty()
+        || ui.selected_app.as_deref() != Some("MixedCase")
+        || ui.selected_index() != 7
+        || ui.page_start() != 5
+        || runtime.catalog().get(1).map(|app| app.directory.as_str()) != Some("MixedCase")
+        || runtime.settings().is_dirty()
+    {
+        ogc_system::report(format_args!("FAIL catalog Reborn saved folder restore\n"));
+        return -1;
+    }
+    ogc_system::report(format_args!(
+        "PASS catalog Reborn lowercase folder restored without a settings write\n"
+    ));
     ogc_system::report(format_args!(
         "PASS catalog reconcile identity, page and removal behavior\n"
     ));
