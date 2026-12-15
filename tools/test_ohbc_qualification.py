@@ -11,6 +11,17 @@ import dolphin_test_support as support
 import ohbc_qualification as q
 
 
+VIEWPORT = 'HBC_UI_EVENT v=1 name=viewport width=852 height=480'
+READ = 'Opening /title/00010001/4f484243/data/settings.xml (mode 1, fd 4)'
+WRITE = 'Opening /title/00010001/4f484243/data/_tmp/settings.xml (mode 3, fd 9)'
+GRID = 'HBC_UI_EVENT v=1 name=browser_page_presented start=0 columns=4'
+FADE = 'HBC_UI_EVENT v=1 name=display_fade direction=in state=complete frames=31'
+POWER = 'HBC_UI_EVENT v=1 name=system_power_request'
+SAVED = 'HBC: exit settings: Saved'
+STOP = 'IOCTL_STM_IDLE or IOCTL_STM_SHUTDOWN received, shutting down'
+XML = b'<hbc><browse_mode>1</browse_mode><sort_order>0</sort_order></hbc>'
+
+
 class InstalledContentTests(unittest.TestCase):
     title = '000100014f484243'
 
@@ -65,7 +76,7 @@ class InstalledContentTests(unittest.TestCase):
         stages = ['vi_ready', 'pad_ready', 'title_ready source=installed', 'isfs_ready',
                   'disc_submitted', 'gx_start', 'gx_ready', 'theme_resolved', 'settings_resolved']
         return '\n'.join([
-            'Starting IOS 000000010000003a', q.CONTEXT,
+            'Starting IOS 000000010000003a', q.CONTEXT, VIEWPORT, READ,
             *(f'HBC_UI_EVENT v=1 name=video_boot stage={stage}' for stage in stages),
             f'HBC_UI_EVENT v=1 name=startup_settings stage=settings_applied columns={columns} sort=0',
             'HBC_UI_EVENT v=1 name=video_boot stage=controls_start',
@@ -74,7 +85,7 @@ class InstalledContentTests(unittest.TestCase):
             f'HBC_UI_EVENT v=1 name=startup_scanout retrace=observed columns={columns} sort=0',
             'HBC: storage scan applied: volume=Some(Sd), apps=2',
             'HBC: Wiiload receiver state changed to Listening',
-            'HBC_UI_EVENT v=1 name=display_fade direction=in state=complete frames=31',
+            FADE,
         ])
 
     def full_capture(self):
@@ -97,19 +108,19 @@ class InstalledContentTests(unittest.TestCase):
         child.write_bytes(files['hbc-rs-debug-channel.dol'])
         sd = self.profile / 'Load/WiiSD.raw'
         sd.write_bytes(b'SD fixture')
-        xml = b'<hbc><browse_mode>1</browse_mode><sort_order>0</sort_order></hbc>'
+        xml = XML
         settings = self.content.parent / 'data/settings.xml'
         settings.parent.mkdir()
         settings.write_bytes(xml)
         (folder / 'settings-boot1.xml').write_bytes(xml)
-        done = ('A signal was received.\nHBC_UI_EVENT v=1 name=system_power_request\n'
-                'HBC: exit settings: Saved\nIOCTL_STM_IDLE or IOCTL_STM_SHUTDOWN received, shutting down')
+        done = '\n'.join(['A signal was received.', POWER, WRITE, SAVED, STOP])
         first_log = '\n'.join([
             self.startup(1), 'HBC_UI_EVENT v=1 name=local_launch_queued waiting=0 blocker=none',
             'HBC: selected executable read and validated', q.TRANSFER,
             'HBC: launch runtime shutdown complete', 'IOCTL_ES_LAUNCH 000100014f484243 request',
-            self.startup(1), 'HBC_UI_EVENT v=1 name=browser_page_presented start=0 columns=4', done])
-        second_log = self.startup(4) + '\n' + done
+            self.startup(1), GRID, done])
+        second_log = '\n'.join([self.startup(4), 'A signal was received.', POWER,
+                                'HBC: exit settings: Unchanged', STOP])
         (folder / 'dolphin-boot1.log').write_text(first_log)
         (folder / 'dolphin-boot2.log').write_text(second_log)
         baseline = dict(profile=str(self.profile.resolve()), sd=str(sd.resolve()),
@@ -170,6 +181,99 @@ class InstalledContentTests(unittest.TestCase):
         (args.capture / 'dolphin-boot2.log').unlink()
         self.assertFalse(check()['success'])
 
+    def test_receipt_rejects_stale_save_wrong_title_and_a_late_reset(self):
+        args, observations = self.full_capture()
+        for phase, old, new, failed in (
+                ('boot1', SAVED, SAVED + 'ButFailed', 'settings_written'),
+                ('boot1', WRITE, WRITE.replace('4f484243', '4c554c5a'), 'settings_written'),
+                ('boot1', GRID, '\n'.join([GRID, GRID.replace('columns=4', 'columns=1'), GRID]),
+                 'settings_changed'),
+                ('boot2', READ, READ.replace('4f484243', '4c554c5a'), 'settings_reloaded'),
+                ('boot2', FADE, FADE + '\n' + GRID.replace('columns=4', 'columns=1'), 'settings_reloaded')):
+            with self.subTest(phase=phase, new=new):
+                path = args.capture / f'dolphin-{phase}.log'
+                original = path.read_text()
+                updated = original.replace(old, new)
+                self.assertNotEqual(updated, original)
+                path.write_text(updated)
+                record = observations[phase]
+                record['console_sha256'] = q.digest(updated.encode())
+                try:
+                    receipt = q.Receipt()
+                    q.inspect_capture(receipt, args, observations)
+                    self.assertEqual(receipt.checks[failed]['state'], 'failed')
+                    self.assertNotEqual(receipt.checks['settings_values_match']['state'], 'passed')
+                    self.assertFalse(receipt.result()['success'])
+                finally:
+                    path.write_text(original)
+                    record['console_sha256'] = q.digest(original.encode())
+
+
+class LayoutEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.boot = InstalledContentTests.startup(1).replace(
+            'HBC: storage scan applied: volume=Some(Sd), apps=2', '')
+        self.changed = self.boot + '\n' + GRID
+        self.saved = '\n'.join([self.changed, POWER, WRITE, SAVED, STOP])
+        self.reloaded = InstalledContentTests.startup(4)
+
+    def test_grid_presentation_and_save_on_both_viewports_without_media(self):
+        for width, columns in ((640, 3), (852, 4)):
+            def adjust(text):
+                return text.replace('width=852', f'width={width}').replace('columns=4', f'columns={columns}')
+            with self.subTest(width=width):
+                self.assertEqual(q.check_layout_change(adjust(self.changed)), columns)
+                self.assertEqual(q.check_saved_layout(adjust(self.saved), XML), (1, 0))
+                self.assertEqual(q.check_reloaded_layout(adjust(self.reloaded)), (1, 0))
+
+    def test_no_change_before_readiness_after_power_or_in_another_session(self):
+        for text in (
+                self.boot, self.changed.replace(FADE, ''),
+                self.boot.replace(FADE, GRID + '\n' + FADE),
+                self.changed.replace('width=852', 'width=640'),
+                self.changed.replace('height=480', 'height=720'),
+                self.changed.replace(GRID, POWER + '\n' + GRID),
+                self.changed + '\n' + q.TRANSFER,
+                self.changed + '\n' + self.boot,
+                self.changed.replace(q.CONTEXT, ''),
+                self.changed.replace('name=startup_settings', 'name=startup_scanout'),
+                self.changed.replace('columns=1', 'columns=4')):
+            with self.subTest(tail=text[-120:]), self.assertRaises(ValueError):
+                q.check_layout_change(text)
+
+    def test_only_an_ordered_write_and_exact_exit_result_count(self):
+        for text in (
+                self.saved.replace(POWER, ''),
+                self.saved.replace(WRITE, READ),
+                self.saved.replace(WRITE, WRITE.replace('4f484243', '4c554c5a')),
+                self.saved.replace(SAVED, SAVED + 'ButFailed'),
+                self.saved.replace(SAVED, SAVED + '\nHBC: exit settings: Unchanged'),
+                self.saved.replace(POWER + '\n' + WRITE, WRITE + '\n' + POWER),
+                self.saved.replace(WRITE + '\n' + SAVED, SAVED + '\n' + WRITE),
+                self.saved.replace(SAVED + '\n' + STOP, STOP + '\n' + SAVED)):
+            with self.subTest(tail=text[-180:]), self.assertRaises(ValueError):
+                q.check_saved_layout(text, XML)
+        with self.assertRaises(ValueError):
+            q.check_saved_layout(self.saved, XML.replace(b'>1<', b'>0<'))
+
+    def test_second_boot_must_read_ohbc_settings_before_the_grid_is_applied(self):
+        for text in (
+                self.reloaded.replace(READ, ''), self.reloaded.replace(READ, WRITE),
+                self.reloaded.replace(READ, '') + '\n' + READ,
+                self.reloaded.replace('width=852', 'width=640'),
+                self.reloaded.replace(FADE, ''), self.reloaded.replace('sort=0', 'sort=1'),
+                self.reloaded + '\n' + GRID.replace('columns=4', 'columns=1')):
+            with self.subTest(tail=text[-120:]), self.assertRaises(ValueError):
+                q.check_reloaded_layout(text)
+
+    def test_settings_file_must_be_bounded_utf8_with_unambiguous_scalars(self):
+        for raw in (XML.replace(b'>1<', b'>0_1<'), XML.replace(b'>1<', b'>1<item/><'),
+                    XML.replace(b'>1<', b'><'), XML.decode().encode('utf-16'),
+                    XML + b' ' * 16384, XML[:-1],
+                    b'<!DOCTYPE hbc [<!ENTITY n "1">]>' + XML.replace(b'>1<', b'>&n;<')):
+            with self.subTest(raw=raw[:90]), self.assertRaises(ValueError):
+                q.settings_xml(raw)
+
 
 class QualificationTests(unittest.TestCase):
     def test_each_required_check_can_prevent_a_pass(self):
@@ -204,7 +308,7 @@ class QualificationTests(unittest.TestCase):
     def test_settings_must_match_persisted_xml_and_second_boot(self):
         events = ['HBC_UI_EVENT v=1 name=startup_settings stage=settings_applied columns=4 sort=0',
                   'HBC_UI_EVENT v=1 name=startup_scanout retrace=observed columns=4 sort=0']
-        xml = b'<hbc><browse_mode>1</browse_mode><sort_order>0</sort_order></hbc>'
+        xml = XML
         self.assertEqual(q.settings_xml(xml), q.startup_settings('\n'.join(events)))
         for bad in (xml.replace(b'>1<', b'>0<'), xml.replace(b'>0<', b'>2<')):
             self.assertNotEqual(q.settings_xml(bad), q.startup_settings('\n'.join(events)))

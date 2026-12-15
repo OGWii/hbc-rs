@@ -24,6 +24,9 @@ TITLE = '000100014f484243'
 IOS58 = '000000010000003a'
 CONTEXT = f'LaunchPPCTitle: Title context changed: {TITLE}'
 TRANSFER = 'HBC: transferring executable control'
+DATA_DIR = f'/title/{TITLE[:8]}/{TITLE[8:]}/data'
+GRID_BY_WIDTH = {'640': 3, '852': 4}
+GRID_BY_NAME = (1, 0)
 REQUIRED = """
 artifact_verified profile_identity_verified baseline_verified ohbc_installed
 ohbc_ticket_present ohbc_tmd_verified ohbc_content_verified lulz_preserved
@@ -101,27 +104,95 @@ def check_installation(receipt, args):
 
 
 def settings_xml(data):
-    root = ET.fromstring(data)
+    """Read the two scalar fields emitted by the installed OHBC settings codec."""
+    if not data or len(data) > 16 * 1024 or b'<!DOCTYPE' in data or b'\0' in data:
+        raise ValueError('Invalid OHBC settings file')
+    try:
+        root = ET.fromstring(data.decode('utf-8'))
+    except ET.ParseError as error:
+        raise ValueError('Malformed OHBC settings XML') from error
     keys = ('browse_mode', 'sort_order')
     if root.tag != 'hbc' or any(len(root.findall(key)) != 1 for key in keys):
         raise ValueError('Missing or duplicate OHBC settings')
-    mode, order = (int(root.findtext(key)) for key in keys)
-    if mode not in (0, 1) or order not in (0, 1, 2):
+    mode, order = (root.find(key) for key in keys)
+    if (len(mode) or len(order) or mode.text not in ('0', '1') or order.text not in ('0', '1', '2')):
         raise ValueError('Unsupported OHBC settings values')
-    return mode, order
+    return int(mode.text), int(order.text)
 
 
 def startup_settings(text):
     markers = [event for event in parse_events(text)
                if event['name'] in ('startup_settings', 'startup_scanout')]
-    if (len(markers) != 2 or markers[0].get('stage') != 'settings_applied'
-            or markers[1].get('retrace') != 'observed'):
+    if ([item['name'] for item in markers] != ['startup_settings', 'startup_scanout']
+            or markers[0].get('stage') != 'settings_applied' or markers[1].get('retrace') != 'observed'):
         raise ValueError('Incomplete settings application and scanout evidence')
-    columns, order = int(markers[0]['columns']), int(markers[0]['sort'])
-    if (columns not in (1, 3, 4) or order not in (0, 1, 2)
-            or (int(markers[1]['columns']), int(markers[1]['sort'])) != (columns, order)):
+    columns, order = markers[0].get('columns'), markers[0].get('sort')
+    if (columns not in ('1', '3', '4') or order not in ('0', '1', '2')
+            or (markers[1].get('columns'), markers[1].get('sort')) != (columns, order)):
         raise ValueError('Invalid or inconsistent layout between settings and scanout')
-    return int(columns > 1), order
+    return int(columns != '1'), int(order)
+
+
+def _grid_session(text, *, reloaded):
+    """Use only the last installed OHBC session, never its parent or child."""
+    _, context, current = text.rpartition(CONTEXT)
+    if not context or TRANSFER in current or 'LaunchPPCTitle: Title context changed:' in current:
+        raise ValueError('Missing or superseded OHBC session')
+    if startup_settings(current) != (int(reloaded), 0):
+        raise ValueError('Unexpected initial browser layout or sort')
+    milestones = ['viewport', 'startup_settings', 'startup_scanout', 'display_fade']
+    events = [event for event in parse_events(current)
+              if event['name'] in (*milestones, 'browser_page_presented')
+              and not (event['name'] == 'display_fade' and event.get('direction') == 'out')]
+    if ([event['name'] for event in events[:4]] != milestones
+            or events[3].get('direction') != 'in' or events[3].get('state') != 'complete'):
+        raise ValueError('Expected viewport, applied settings, scanout and complete fade-in before input')
+    columns = GRID_BY_WIDTH.get(events[0].get('width'))
+    if not columns or events[0].get('height') != '480':
+        raise ValueError('Missing or unsupported browser viewport')
+    if reloaded and events[2]['columns'] != str(columns):
+        raise ValueError('Grid scanout does not match the viewport')
+    if not reloaded and len(events) == 4:
+        raise ValueError('No presented grid after fade-in')
+    for event in events[4:]:
+        if event['name'] != 'browser_page_presented' or event.get('columns') != str(columns):
+            raise ValueError('Presented layout changed or did not match the viewport')
+    closing = current.partition('name=system_power_request')[2]
+    if 'name=browser_page_presented' in closing or 'name=startup_scanout' in closing:
+        raise ValueError('Layout observation followed shutdown')
+    return current, columns
+
+
+def check_layout_change(text):
+    """Require a live list-to-grid presentation, independent of media count."""
+    return _grid_session(text, reloaded=False)[1]
+
+
+def check_saved_layout(text, raw):
+    """Correlate a presented grid, the OHBC NAND write and the boot 1 XML."""
+    current, _ = _grid_session(text, reloaded=False)
+    _, power, shutdown = current.partition('name=system_power_request')
+    before_stop = shutdown.partition('IOCTL_STM_IDLE or IOCTL_STM_SHUTDOWN')[0]
+    before_save, saved, _ = before_stop.partition('HBC: exit settings: ')
+    if (not power or not saved or current.count('HBC: exit settings: ') != 1
+            or not re.search(r'HBC: exit settings: Saved\r?$', before_stop, re.MULTILINE)):
+        raise ValueError('Expected one successful settings save at power exit')
+    if not any(f'Opening {DATA_DIR}/{folder}settings.xml (mode 3,' in before_save
+               for folder in ('', '_tmp/')):
+        raise ValueError('No OHBC settings write before the save result')
+    values = settings_xml(raw)
+    if values != GRID_BY_NAME:
+        raise ValueError('Boot 1 XML did not preserve grid and name sort')
+    return values
+
+
+def check_reloaded_layout(text):
+    """Verify the second boot read the OHBC settings and presented the grid."""
+    current, _ = _grid_session(text, reloaded=True)
+    before_apply = current.partition('name=startup_settings')[0]
+    if text.count(CONTEXT) != 1 or f'Opening {DATA_DIR}/settings.xml (mode 1,' not in before_apply:
+        raise ValueError('No unambiguous read of OHBC settings before application')
+    return startup_settings(current)
 
 
 def new_process(first, second):
@@ -268,32 +339,46 @@ def inspect_capture(receipt, args, observations):
     child = args.child.read_bytes() if args.child else None
     check_handoff(receipt, text, first, child)
     # The controlled change is list -> grid with the original name sort.
-    expected = (1, 0)
-    before = startup_settings(parent)
     current = text.rpartition(CONTEXT)[2]
-    changes = [int(event['columns']) for event in parse_events(current) if event['name'] == 'browser_page_presented']
-    resumed = startup_settings(current)
-    changed = before == resumed == (0, 0) and bool(changes) and changes[-1] in (3, 4)
-    receipt.check('settings_changed', changed,
-                  {'initial_mode_and_sort': before, 'current_startup_mode_and_sort': resumed,
-                   'presented_columns': changes})
+    change = {}
+    try:
+        change['initial_mode_and_sort'] = startup_settings(parent)
+        change['current_startup_mode_and_sort'] = startup_settings(current)
+        change['presented_columns'] = [int(event.get('columns', '')) for event in parse_events(current)
+                                       if event['name'] == 'browser_page_presented']
+        if change['initial_mode_and_sort'] != (0, 0):
+            raise ValueError('Boot 1 did not start in list mode with name sort')
+        change['grid_columns'] = check_layout_change(text)
+    except ValueError as error:
+        change['error'] = str(error)
+    changed = 'error' not in change
+    receipt.check('settings_changed', changed, change)
     snapshot = args.capture / 'settings-boot1.xml'
-    settings = args.profile / 'Wii/title/00010001/4f484243/data/settings.xml'
+    settings = args.profile / f'Wii{DATA_DIR}/settings.xml'
     if settings.is_file():
-        receipt.info['current_profile_mode_and_sort'] = settings_xml(settings.read_bytes())
+        try:
+            receipt.info['current_profile_mode_and_sort'] = settings_xml(settings.read_bytes())
+        except ValueError as error:
+            receipt.record('settings_values_match', 'failed', str(error))
     if snapshot.is_file():
         raw = snapshot.read_bytes()
-        written = settings_xml(raw)
-        after_change = current.rpartition('name=browser_page_presented ')[2]
-        receipt.check('settings_written', changed and written == expected and 'HBC: exit settings: Saved' in after_change
-                      and first.get('settings_sha256') == digest(raw), {'saved_mode_and_sort': written})
+        try:
+            written = check_saved_layout(text, raw)
+            receipt.check('settings_written', changed and first.get('settings_sha256') == digest(raw),
+                          {'saved_mode_and_sort': written, 'sha256': digest(raw)})
+        except ValueError as error:
+            receipt.record('settings_written', 'failed', str(error))
     if boot2:
-        values = startup_settings(boot2)
-        receipt.check('settings_reloaded', new_process(first, second) and values == expected,
-                      {'boot2_mode_and_sort': values})
-        if snapshot.is_file() and settings.is_file():
-            receipt.check('settings_values_match', written == values == expected == receipt.info['current_profile_mode_and_sort'],
-                          'Written, applied, presented and final settings agree')
+        try:
+            values = check_reloaded_layout(boot2)
+            receipt.check('settings_reloaded', new_process(first, second), {'boot2_mode_and_sort': values})
+        except ValueError as error:
+            receipt.record('settings_reloaded', 'failed', str(error))
+        if snapshot.is_file() and 'current_profile_mode_and_sort' in receipt.info:
+            proven = all(receipt.checks[key]['state'] == 'passed' for key in
+                         ('settings_written', 'settings_reloaded'))
+            receipt.check('settings_values_match', proven and receipt.info['current_profile_mode_and_sort'] == GRID_BY_NAME,
+                          'Compare the bound boot 1 XML, boot 2 scanout and final OHBC settings')
     if first and second:
         receipt.check('cleanup_verified', all(record.get('forced') is False and type(record.get('exit_code')) is int
                       and record['exit_code'] == 0 and record.get('open_test_ports') == [] for record in (first, second))
