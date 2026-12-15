@@ -101,31 +101,47 @@ pub struct ThemeMetadata {
 
 pub fn parse_app_xml(xml: &str) -> Result<AppMetadata, String> {
     let root = parse_xml(xml)?;
-    let app = root.find("app").ok_or("missing app element")?;
-    let mut author = app.raw_text("author");
-    if author.is_none() {
-        author = app.raw_text("coder");
-    }
-    let arguments = app
-        .find("arguments")
-        .map(|n| {
-            n.children_named("arg")
-                .filter_map(XmlNode::raw_value)
-                .collect()
-        })
-        .unwrap_or_default();
+    // The XML reader omits the declaration node. Accept a bare app root,
+    // too, but do not treat deeper extension elements as app metadata.
+    let app = if root.name == "app" {
+        &root
+    } else {
+        root.child("app").ok_or("missing app element")?
+    };
+    let text = |name| app.child(name).and_then(XmlNode::raw_value);
     Ok(AppMetadata {
-        name: app.raw_text("name"),
-        author,
-        version: app.raw_text("version"),
-        short_description: app.raw_text("short_description"),
-        long_description: app.raw_text("long_description"),
-        release_date: app.raw_text("release_date").and_then(|s| parse_date(&s)),
-        sort_id: app.raw_text("sort_id").and_then(|s| parse_sort_id(&s)),
-        arguments,
-        ahb_access: app.find("ahb_access").is_some(),
-        no_ios_reload: app.find("no_ios_reload").is_some(),
+        name: text("name"),
+        author: text("author").or_else(|| text("coder")),
+        version: text("version"),
+        short_description: text("short_description"),
+        long_description: text("long_description"),
+        release_date: text("release_date").and_then(|s| parse_date(&s)),
+        sort_id: text("sort_id").and_then(|s| parse_sort_id(&s)),
+        arguments: app
+            .child("arguments")
+            .map_or_else(Vec::new, parse_app_arguments),
+        ahb_access: app.child("ahb_access").is_some(),
+        no_ios_reload: app.child("no_ios_reload").is_some(),
     })
+}
+
+fn parse_app_arguments(arguments: &XmlNode) -> Vec<String> {
+    // Reborn drops the complete list if the separators and final NUL do
+    // not fit. The loader separately checks room for the executable path.
+    let mut remaining = crate::loader::MAX_LAUNCH_ARGUMENT_BYTES - 1;
+    let mut values = Vec::new();
+    for arg in arguments
+        .children_named("arg")
+        .filter(|arg| !arg.text.is_empty())
+    {
+        let bytes = arg.text.len() + usize::from(!values.is_empty());
+        let Some(left) = remaining.checked_sub(bytes) else {
+            return Vec::new();
+        };
+        remaining = left;
+        values.push(arg.text.clone());
+    }
+    values
 }
 
 fn parse_sort_id(value: &str) -> Option<i32> {
@@ -545,6 +561,9 @@ impl XmlNode {
         }
         None
     }
+    fn child(&self, name: &str) -> Option<&XmlNode> {
+        self.children.iter().find(|node| node.name == name)
+    }
     fn children_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a XmlNode> + 'a {
         self.children.iter().filter(move |n| n.name == name)
     }
@@ -785,6 +804,91 @@ mod tests {
         assert_eq!(m.arguments, ["x", "two < three"]);
         assert!(!m.ahb_access);
         assert!(m.no_ios_reload);
+    }
+
+    #[test]
+    fn app_metadata_ignores_nested_extensions_and_uses_the_first_direct_child() {
+        // Reborn's MXML_DESCEND_FIRST searches the immediate children only.
+        let m = parse_app_xml(concat!(
+            "<?xml version='1.0'?><app><extension>",
+            "<name>Nested</name><author>Wrong</author><version>99</version>",
+            "<short_description>Wrong</short_description>",
+            "<long_description>Wrong</long_description><release_date>20250401</release_date>",
+            "<sort_id>1</sort_id><arguments><arg>Wrong</arg></arguments>",
+            "<ahb_access/><no_ios_reload/></extension>",
+            "<name>Direct</name><name>Later</name><coder>Legacy</coder>",
+            "<version>2</version><short_description>Short</short_description>",
+            "<long_description>Long</long_description><release_date>20250101</release_date>",
+            "<sort_id>-5</sort_id><arguments><extension><arg>Ignore</arg></extension>",
+            "<arg>Keep</arg></arguments></app>"
+        ))
+        .unwrap();
+        assert_eq!(
+            m,
+            AppMetadata {
+                name: Some("Direct".into()),
+                author: Some("Legacy".into()),
+                version: Some("2".into()),
+                short_description: Some("Short".into()),
+                long_description: Some("Long".into()),
+                release_date: Some(20250201010000),
+                sort_id: Some(-5),
+                arguments: vec!["Keep".into()],
+                ahb_access: false,
+                no_ios_reload: false,
+            }
+        );
+
+        let metadata = parse_app_xml(
+            "<app><extension><no_ios_reload/><ahb_access/></extension><no_ios_reload/></app>",
+        )
+        .unwrap();
+        assert!(metadata.no_ios_reload);
+        assert!(!metadata.ahb_access);
+        assert!(parse_app_xml("<wrapper><extension><app/></extension></wrapper>").is_err());
+        assert_eq!(
+            parse_app_xml("<wrapper><app><name>Direct</name></app></wrapper>")
+                .unwrap()
+                .name
+                .as_deref(),
+            Some("Direct")
+        );
+    }
+
+    #[test]
+    fn app_metadata_preserves_only_a_complete_reborn_argument_block() {
+        // 511 decoded UTF-8 characters are 1022 bytes; one separator plus
+        // one more ASCII byte would already overflow Reborn's 1024 byte area.
+        let wide = "é".repeat(511);
+        for (left, trailing, accepted) in [
+            (wide.clone(), "", true),
+            (wide.clone() + "x", "", true),
+            (wide.clone() + "xx", "", false),
+            ("é".repeat(510), "ab", true),
+            ("é".repeat(510), "abc", false),
+            (wide, "x", false),
+        ] {
+            let xml = format!(
+                "<app><name>Still an app</name><arguments><arg>{left}</arg><arg/>{}</arguments></app>",
+                if trailing.is_empty() {
+                    String::new()
+                } else {
+                    format!("<arg>{trailing}</arg>")
+                }
+            );
+            let m = parse_app_xml(&xml).unwrap();
+            assert_eq!(m.name.as_deref(), Some("Still an app"));
+            if accepted {
+                let expected = if trailing.is_empty() {
+                    vec![left]
+                } else {
+                    vec![left, trailing.into()]
+                };
+                assert_eq!(m.arguments, expected);
+            } else {
+                assert!(m.arguments.is_empty());
+            }
+        }
     }
 
     #[test]
