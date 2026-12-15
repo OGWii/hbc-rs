@@ -60,7 +60,7 @@ class InstalledFlowTests(unittest.TestCase):
     def test_pad_only_fixture_explicitly_disables_virtual_ir(self):
         with tempfile.TemporaryDirectory() as tmp:
             profile = Path(tmp)
-            flow.configure_fixture(profile, (b'probe', {}, 0))
+            flow.configure_fixture(profile, b'probe', 'Return probe')
             config = configparser.ConfigParser()
             config.read(profile / 'Config/WiimoteNew.ini')
             self.assertEqual(config.getint('Wiimote1', 'Source'), 0)
@@ -78,6 +78,42 @@ class InstalledFlowTests(unittest.TestCase):
         self.assertEqual(result['child']['guest_events'], list(flow.PROBE_EVENTS))
         self.assertIn('return_events_error', result['child'])
         self.assertFalse(result['success'])
+
+    def test_error_fixture_is_inert_fixed_and_not_substitutable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp)
+            fixture = flow.configure_failure_fixture(profile)
+            data = (profile / 'Load/WiiSDSync/apps/selfload/boot.dol').read_bytes()
+            self.assertEqual(data, bytes(256))
+            self.assertEqual(fixture['size'], 256)
+            self.assertEqual(fixture['sha256'], '5341e6b2646979a70e57653007a1f310169421ec9bdd9f1a5648f75ade005af1')
+            self.assertIn('Malformed DOL', (profile / 'Load/WiiSDSync/apps/selfload/meta.xml').read_text())
+
+    def test_bad_dol_reports_prove_exact_input_and_no_transfer(self):
+        valid = '\n'.join(flow.LOAD_ERROR_EVENTS.values())
+        self.assertEqual(flow.load_error_events(valid), list(flow.LOAD_ERROR_EVENTS))
+        for invalid in (valid.replace('bytes=256', 'bytes=128'), valid.replace('0d968558', 'deadbeef'),
+                        valid.replace('length: 256', 'length: 128'), valid + valid,
+                        valid + 'HBC: transferring executable control', valid + 'HBC: Application cleanup: Storage',
+                        '\n'.join(reversed(valid.splitlines()))):
+            with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                flow.load_error_events(invalid)
+
+    def test_error_recovery_requires_original_selection_and_live_session(self):
+        browser = {'screen': 'browser', 'presented_ms': 1, 'session': 543,
+                   'focus': 'Selected app', 'selected_app': {'directory': 'selfload', 'name': 'Malformed DOL'}}
+        good = [browser, {'screen': 'app_details', 'session': 543, 'presented_ms': 2},
+                {'screen': 'notice', 'session': 543, 'presented_ms': 3},
+                {**browser, 'presented_ms': 4},
+                {'screen': 'options', 'session': 543, 'presented_ms': 5},
+                {**browser, 'presented_ms': 6}]
+        self.assertEqual(flow.check_recovery_frames(good), ['browser', 'app_details', 'notice',
+                                                           'browser', 'options', 'browser'])
+        for bad in (good[:4], [*good[:3], {**good[3], 'session': 544}, *good[4:]],
+                    [*good[:3], {**good[3], 'selected_app': None}, *good[4:]],
+                    [*good[:3], {**good[3], 'presented_ms': 2}, *good[4:]]):
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                flow.check_recovery_frames(bad)
 
     def test_corrupt_layout_cannot_request_guest_reads_or_launch(self):
         for offset, value in ((0, 2), (132, 129), (264, 0), (268, 0x1000),

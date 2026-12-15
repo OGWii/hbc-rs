@@ -24,6 +24,16 @@ POINTER_OWNER = 'hbc_rs::platform::input::POINTER_OWNER'
 EXIT = 'ogc_system_sys::sys_exit_to_loader'
 # The pinned SDK loads the standard return address, writes CTR, then branches.
 RETURN_BRANCH = bytes.fromhex('3d808000 618c1800 7d8903a6 4e800420')
+BAD_DOL = bytes(256)
+BAD_APP = 'Malformed DOL'
+RETURN_APP = 'Return probe'
+LOAD_ERROR_EVENTS = {
+    'requested': 'name=local_launch_queued ',
+    'read': 'HBC: reading selected executable',
+    'parse_rejected': 'HBC: executable parse failure: InvalidFormat("DOL has no sections"); bytes=256 crc32=0d968558',
+    'load_failed': ('HBC: selected executable load failed: ExecutableParse { '
+                    'error: InvalidFormat("DOL has no sections"), length: 256, crc32: 227968344 }'),
+}
 PROBE_EVENTS = {
     'local_launch': 'name=local_launch_queued ',
     'validated': 'HBC: selected executable read and validated',
@@ -78,7 +88,7 @@ def return_dispatch_address(code, start):
     return start + match + len(RETURN_BRANCH) - 4
 
 
-def validate_probe(args, result, names, ambiguous):
+def verify_snapshot_symbols(result, names, ambiguous):
     if result['elf_sha256'] != SNAPSHOT_ELF:
         raise Blocked('No verified UI snapshot layout for this diagnostic ELF')
     required = {PREFIX + name for name in ('UI_SNAPSHOT', 'SCREEN_FRAMEBUFFER', 'SCREEN_WIDTH',
@@ -86,6 +96,10 @@ def validate_probe(args, result, names, ambiguous):
     required.update((PARENT_LOAD, XFB, POINTER_OWNER))
     if not required <= names.keys() or required & ambiguous:
         raise Blocked('Missing or ambiguous OHBC presentation or launch symbols')
+
+
+def validate_probe(args, result, names, ambiguous):
+    verify_snapshot_symbols(result, names, ambiguous)
     dol = args.verify_child_return
     elf = dol.with_suffix('.elf')
     metadata = dol.with_suffix('.manifest.json')
@@ -129,15 +143,20 @@ def validate_probe(args, result, names, ambiguous):
     return payload, symbols, offset, dispatch
 
 
-def configure_fixture(profile, probe):
+def configure_fixture(profile, data, name):
     configure_capture_profile(profile)
     # An unmapped emulated remote can still supply centered IR. PAD A then
     # clicks the details memo instead of the visibly focused Load button.
     (profile / 'Config/WiimoteNew.ini').write_text('[Wiimote1]\nSource = 0\n')
     app = profile / 'Load/WiiSDSync/apps/selfload'
     app.mkdir(parents=True)
-    (app / 'boot.dol').write_bytes(probe[0])
-    (app / 'meta.xml').write_text('<app><name>Return probe</name><no_ios_reload/></app>')
+    (app / 'boot.dol').write_bytes(data)
+    (app / 'meta.xml').write_text(f'<app><name>{name}</name><no_ios_reload/></app>')
+    return {'name': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+
+
+def configure_failure_fixture(profile):
+    return configure_fixture(profile, BAD_DOL, BAD_APP)
 
 
 def require_pad_only(owner, text):
@@ -172,12 +191,12 @@ def decode_snapshot(raw, memory):
             'selected_app': selected, 'presented_ms': word(292)}
 
 
-def check_frame(state, screen, previous):
+def check_frame(state, screen, previous, name=RETURN_APP):
     if state['screen'] != screen or state['presented_ms'] <= previous:
         raise RuntimeError(f'Stale or unexpected {screen} frame: {state}')
     if screen in ('browser', 'app_details'):
         require_sd_selection(state, screen)
-        if state['selected_app']['name'] != 'Return probe':
+        if state['selected_app']['name'] != name:
             raise RuntimeError('Unexpected application name')
 
 
@@ -246,7 +265,7 @@ def frame(debug, record, args, screen, previous):
         frames = record['frames']
         frames.append(state)
         state['session'] = debug.number(PREFIX + 'CONTROL_SESSION')
-        check_frame(state, screen, previous)
+        check_frame(state, screen, previous, record.get('fixture', {}).get('name', RETURN_APP))
         state['pointer'] = require_pad_only(debug.number(POINTER_OWNER), '')
         state['capture'] = capture(debug, args.output / f'{len(frames):02}-{screen}.png')
         return state
@@ -256,17 +275,92 @@ def frame(debug, record, args, screen, previous):
         raise
 
 
+def press_frame(debug, fd, record, args, previous, button, target):
+    send(fd, button, 'PRESS')
+    record['buttons'].append(button)
+    debug.send('c')
+    time.sleep(.15)
+    send(fd, button, 'RELEASE')
+    return frame(debug, record, args, target, previous['presented_ms'])
+
+
+def browse_options(debug, fd, record, args, state):
+    for button, screen in (('X', 'options'), ('B', 'browser')):
+        state = press_frame(debug, fd, record, args, state, button, screen)
+    return state
+
+
 def navigate(debug, fd, record, args):
     """From the running browser, exercise Options/Back, then pause in the browser."""
-    state = frame(debug, record, args, 'browser', 0)
-    for button, screen in (('X', 'options'), ('B', 'browser')):
-        send(fd, button, 'PRESS')
-        record['buttons'].append(button)
+    return browse_options(debug, fd, record, args, frame(debug, record, args, 'browser', 0))
+
+
+def select_load(debug, fd, log, record, args, state):
+    """Confirm the one named fixture. A release never reaches a new guest."""
+    record['before_details'] = require_pad_only(debug.number(POINTER_OWNER), log.read_text(errors='replace'))
+    details = press_frame(debug, fd, record, args, state, 'A', 'app_details')
+    record['buttons'][-1] = 'A/details'
+    try:
+        text = log.read_text(errors='replace')
+        if details['session'] != state['session'] or PROBE_EVENTS['local_launch'] in text:
+            raise RuntimeError('The original parent no longer owns the Load action')
+        record['before_load'] = require_pad_only(debug.number(POINTER_OWNER), text)
+    except (Exception, KeyboardInterrupt):
         debug.send('c')
-        time.sleep(.15)
-        send(fd, button, 'RELEASE')
-        state = frame(debug, record, args, screen, state['presented_ms'])
-    return state
+        raise
+    record['buttons'].append('A/Load')
+    launch_once(debug, fd, record, args.startup_timeout)
+    return details
+
+
+def load_error_events(text):
+    if any(marker in text for marker in ('HBC: selected executable read and validated',
+            'HBC: Application cleanup:', PROBE_EVENTS['transfer'], PROBE_EVENTS['entered'])):
+        raise RuntimeError('The loader advanced to handoff after an invalid DOL')
+    return once(text, LOAD_ERROR_EVENTS)
+
+
+def check_recovery_frames(frames):
+    expected = ['browser', 'app_details', 'notice', 'browser', 'options', 'browser']
+    if [state['screen'] for state in frames] != expected:
+        raise RuntimeError('Missing the ordered notice, browser recovery and new input frames')
+    session = frames[0]['session']
+    if not session or any(state['session'] != session for state in frames):
+        raise RuntimeError('The same HBC session did not recover')
+    previous = 0
+    for state in frames:
+        if state['presented_ms'] <= previous:
+            raise RuntimeError('A stale frame cannot establish load error recovery')
+        previous = state['presented_ms']
+        if state['screen'] == 'browser':
+            require_sd_selection(state, 'browser')
+            if state['selected_app']['name'] != BAD_APP:
+                raise RuntimeError('The recovered browser lost its selected application')
+    return expected
+
+
+def run_load_error(debug, fd, log, args, result, process):
+    """Require a real parser failure, a rendered notice, and useful input after B."""
+    record = result['load_error']
+    state = frame(debug, record, args, 'browser', 0)
+    details = select_load(debug, fd, log, record, args, state)
+    debug.send('c')
+    deadline = time.monotonic() + args.startup_timeout
+    while LOAD_ERROR_EVENTS['load_failed'] not in log.read_text(errors='replace'):
+        if process.poll() is not None:
+            raise RuntimeError('Dolphin exited before the invalid DOL was rejected')
+        if time.monotonic() >= deadline:
+            raise TimeoutError('No exact parser failure for the invalid DOL')
+        time.sleep(.1)
+    record['ordered_guest_events'] = load_error_events(log.read_text(errors='replace'))
+    notice = frame(debug, record, args, 'notice', details['presented_ms'])
+    state = press_frame(debug, fd, record, args, notice, 'B', 'browser')
+    state = browse_options(debug, fd, record, args, state)
+    try:
+        record['ordered_frames'] = check_recovery_frames(record['frames'])
+        record['recovered'] = True
+    finally:
+        debug.send('c')
 
 
 def verify_loaded_entry(debug, payload, offset, address):
@@ -334,18 +428,7 @@ def run(debug, fd, log, probe, args, result, process):
     timeout = args.startup_timeout
     state = navigate(debug, fd, record, args)
     record['parent_navigation'] = True
-    record['before_details'] = require_pad_only(debug.number(POINTER_OWNER), log.read_text(errors='replace'))
-    send(fd, 'A', 'PRESS')
-    record['buttons'].append('A/details')
-    debug.send('c')
-    time.sleep(.15)
-    send(fd, 'A', 'RELEASE')
-    details = frame(debug, record, args, 'app_details', state['presented_ms'])
-    if details['session'] != state['session'] or PROBE_EVENTS['local_launch'] in log.read_text(errors='replace'):
-        raise RuntimeError('The original parent no longer owns the Load action')
-    record['before_load'] = require_pad_only(debug.number(POINTER_OWNER), log.read_text(errors='replace'))
-    record['buttons'].append('A/Load')
-    launch_once(debug, fd, record, timeout)
+    select_load(debug, fd, log, record, args, state)
     for name in ('_start', 'main', EXIT):
         address = symbols[name]
         debug.breakpoint(address)
