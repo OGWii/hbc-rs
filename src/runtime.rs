@@ -789,9 +789,19 @@ impl AppRuntime {
                 )
             });
             frame.held.retain(|input| !is_repeatable(*input));
-        } else if pointer_pressed && self.controller.screen == Screen::Options {
-            // A click on a disabled device or empty space also carries
-            // Confirm. Don't send that press to the previously focused item.
+        } else if pointer_pressed
+            && matches!(
+                self.controller.screen,
+                Screen::Browser
+                    | Screen::AppDetails
+                    | Screen::DeleteConfirm
+                    | Screen::Options
+                    | Screen::WiiloadConfirm
+            )
+        {
+            // Reborn clears button focus when IR is on empty space. Retain
+            // our navigation focus, but do not turn a missed click into A on
+            // that item. A controller Confirm with no click is not filtered.
             frame.pressed.retain(|input| *input != Input::Confirm);
         }
         let screen_before = self.controller.screen;
