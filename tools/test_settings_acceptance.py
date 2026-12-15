@@ -153,3 +153,28 @@ class AcceptanceReportTests(unittest.TestCase):
         self.assertEqual(acceptance.case_summary(
             acceptance.expected_case_names(("settings", "settings-state")), results)["counts"],
             {"passed": 2, "failed": 1, "blocked": 4, "skipped": 0})
+
+
+    def test_default_debugger_socket_is_private_to_the_disposable_profile(self):
+        from dolphin_test_support import LocalDebuggerEndpoint
+
+        profile = Path("/var/test/private-profile").resolve()
+        endpoint = LocalDebuggerEndpoint(profile)
+
+        self.assertEqual(endpoint.config, f"Dolphin.General.GDBSocket={profile}/gdb.sock")
+        self.assertEqual(endpoint.path.parent, profile)
+        self.assertIsNone(endpoint.port)
+
+    def test_explicit_legacy_debugger_port_does_not_use_socket_path(self):
+        from dolphin_test_support import LocalDebuggerEndpoint
+
+        endpoint = LocalDebuggerEndpoint(Path("/var/test/profile"), port=55000)
+
+        self.assertEqual(endpoint.config, "Dolphin.General.GDBPort=55000")
+        self.assertIsNone(endpoint.path)
+
+    def test_debugger_path_cannot_silently_exceed_macos_address_limit(self):
+        from dolphin_test_support import LocalDebuggerEndpoint
+
+        with self.assertRaisesRegex(ValueError, "Unix debugger socket"):
+            LocalDebuggerEndpoint(Path("/var/test") / ("é" * 55))

@@ -156,6 +156,49 @@ def write_dolphin_config(directory, contents):
         config.write(output)
 
 
+class LocalDebuggerEndpoint:
+    """Keep the default debugger listener in an owned disposable profile."""
+
+    def __init__(self, profile, port=None):
+        self.port = port
+        self.path = None
+        if port is not None:
+            if not 1 <= port <= 65535:
+                raise ValueError('Select a debugger port from 1 through 65535')
+            self.config = f'Dolphin.General.GDBPort={port}'
+        else:
+            if not hasattr(socket, 'AF_UNIX'):
+                raise Blocked('This platform requires an explicit TCP debugger port')
+            self.path = Path(profile).resolve() / 'gdb.sock'
+            # macOS sockaddr_un.sun_path holds 104 bytes including the NUL.
+            if len(os.fsencode(self.path)) >= 104:
+                raise ValueError('Unix debugger socket path is too long; use a shorter --work-dir')
+            self.config = f'Dolphin.General.GDBSocket={self.path}'
+
+    def require_unused(self):
+        if self.path is None:
+            with socket.socket() as probe:
+                probe.bind(('127.0.0.1', self.port))
+        elif self.path.exists() or self.path.is_symlink():
+            raise RuntimeError('Debugger socket already exists in this profile')
+
+    def connect(self, timeout):
+        if self.path is None:
+            return socket.create_connection(('127.0.0.1', self.port), timeout=timeout)
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            connection.settimeout(timeout)
+            connection.connect(os.fspath(self.path))
+        except OSError:
+            connection.close()
+            raise
+        return connection
+
+    def remove_socket(self):
+        if self.path is not None and self.path.is_socket():
+            self.path.unlink()
+
+
 class Debugger:
     def __init__(self, connection, names):
         self.socket = connection

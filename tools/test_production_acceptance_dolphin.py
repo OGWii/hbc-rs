@@ -9,13 +9,12 @@ import json
 import os
 from pathlib import Path
 import shutil
-import socket
 import struct
 import subprocess
 import tempfile
 import time
 from dolphin_test_support import (
-    Blocked, Debugger, copy_private_tree, unattended_command,
+    Blocked, Debugger, LocalDebuggerEndpoint, copy_private_tree, unattended_command,
     verified_artifact, write_dolphin_config,
 )
 
@@ -122,14 +121,19 @@ def run_case(dol, names, profile, output, case, port, command):
               'timed_out': False, 'cleanup': 'not_started', 'log': case + '.log'}
     connection = None
     process = None
+    endpoint = LocalDebuggerEndpoint(profile, port)
     with (output / result['log']).open('w') as log:
         try:
-            process = subprocess.Popen([*command, '-u', str(profile), '-e', str(dol), '-C', f'Dolphin.General.GDBPort={port}', '-C', 'Dolphin.Core.CPUThread=False', '-C', 'Dolphin.Core.PauseOnPanic=False'], stdout=log, stderr=log)
+            endpoint.require_unused()
+            process = subprocess.Popen([
+                *command, '-u', str(profile), '-e', str(dol), '-C', endpoint.config,
+                '-C', 'Dolphin.Core.CPUThread=False', '-C', 'Dolphin.Core.PauseOnPanic=False',
+            ], stdin=subprocess.DEVNULL, stdout=log, stderr=log)
             result.update(started=True, process_id=process.pid)
             deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
                 try:
-                    connection = socket.create_connection(('127.0.0.1', port), timeout=.5)
+                    connection = endpoint.connect(timeout=.5)
                     break
                 except OSError:
                     if process.poll() is not None:
@@ -199,6 +203,11 @@ def run_case(dol, names, profile, output, case, port, command):
                     result['cleanup'] = 'killed'
                     result['success'] = False
                     result['cleanup_error'] = 'Dolphin required forced termination'
+                try:
+                    endpoint.remove_socket()
+                except OSError as error:
+                    result['success'] = False
+                    result.setdefault('cleanup_error', f'Cannot remove debugger socket: {error}')
     print(json.dumps(result), flush=True)
     return result
 
@@ -225,7 +234,8 @@ def main():
     parser.add_argument('--dol', type=Path, required=True)
     parser.add_argument('--elf', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--debug-port', type=int, default=55287)
+    parser.add_argument('--debug-port', type=int,
+                        help='Use an explicit TCP port instead of the private Unix debugger socket.')
     parser.add_argument('--dolphin', type=Path,
                         help='Dolphin NoGUI binary; defaults to DOLPHIN_NOGUI or PATH.')
     parser.add_argument('--nand', type=Path,
