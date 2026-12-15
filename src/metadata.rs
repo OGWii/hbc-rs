@@ -50,7 +50,7 @@ pub struct UserSettings {
     pub edge_paging: bool,
     /// Show a circle instead of a percentage on the transfer line.
     pub progress_arc: bool,
-    /// Retained when round-tripping Reborn settings; not a runtime control.
+    /// Rotate Wii Remote navigation when Sideways is enabled in HOME.
     pub sideways_remotes: bool,
     /// Retained when round-tripping Reborn settings; never triggers a reload.
     pub net_hang_reload: bool,
@@ -219,7 +219,16 @@ pub(crate) const MAX_APP_SELECTION_BYTES: usize = 255 * 3;
 
 pub fn parse_settings_xml(xml: &str) -> Result<UserSettings, String> {
     let root = parse_xml(xml)?;
-    let node = root.find("hbc").ok_or("missing hbc element")?;
+    // Reborn searches only the first level below the document node. This
+    // parser omits the XML declaration, and also accepts a bare hbc root.
+    let node = if root.name == "hbc" {
+        &root
+    } else if !xml.trim_start().starts_with("<?") {
+        root.child("hbc").ok_or("missing hbc element")?
+    } else {
+        return Err("missing hbc element".into());
+    };
+    let text = |name| node.child(name).and_then(XmlNode::raw_value);
     Ok(UserSettings {
         device: number(node, "device", -1),
         sort_order: number(node, "sort_order", 0),
@@ -229,19 +238,12 @@ pub fn parse_settings_xml(xml: &str) -> Result<UserSettings, String> {
         progress_arc: number(node, "progress_arc", 0) == 1,
         sideways_remotes: number(node, "sideways_remotes", 0) == 1,
         net_hang_reload: number(node, "net_hang_reload", 0) == 1,
-        avatar_mii: node
-            .raw_text("avatar_mii")
-            .as_deref()
-            .and_then(MiiId::parse),
-        selected_app: node
-            .raw_text("app_sel_full")
+        avatar_mii: text("avatar_mii").as_deref().and_then(MiiId::parse),
+        selected_app: text("app_sel_full")
             .filter(|name| {
                 name.len() <= MAX_APP_SELECTION_BYTES && crate::catalog::valid_folder_name(name)
             })
-            .or_else(|| {
-                node.raw_text("app_sel")
-                    .filter(|name| name.len() <= LEGACY_APP_SELECTION_BYTES)
-            }),
+            .or_else(|| text("app_sel").filter(|name| name.len() <= LEGACY_APP_SELECTION_BYTES)),
     })
 }
 
@@ -411,7 +413,7 @@ fn parse_font_targets(value: &str) -> Vec<String> {
 }
 
 fn number(node: &XmlNode, key: &str, fallback: i32) -> i32 {
-    let Some(text) = node.find(key).and_then(XmlNode::raw_value) else {
+    let Some(text) = node.child(key).and_then(XmlNode::raw_value) else {
         return fallback;
     };
     scan_atoi(&text).unwrap_or(0)

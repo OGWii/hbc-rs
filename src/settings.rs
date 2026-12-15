@@ -270,6 +270,53 @@ mod tests {
     }
 
     #[test]
+    fn settings_read_only_direct_reborn_fields_and_ignore_nested_extensions() {
+        let bytes = br#"<?xml version="1.0"?><hbc>
+            <plugin><device>3</device><sort_order>2</sort_order>
+                <browse_mode>1</browse_mode><progress_arc>1</progress_arc>
+                <edge_paging>1</edge_paging><new_badges>1</new_badges>
+                <sideways_remotes>1</sideways_remotes><net_hang_reload>1</net_hang_reload>
+                <app_sel>wrong</app_sel><app_sel_full>also wrong</app_sel_full>
+                <avatar_mii>80000110c0ffee00</avatar_mii></plugin>
+            <device>2</device><device>4</device><app_sel>direct</app_sel>
+        </hbc>"#;
+        let expected = UserSettings {
+            device: 2,
+            selected_app: Some("direct".into()),
+            ..UserSettings::default()
+        };
+        assert_eq!(decode_settings_xml(bytes), Ok(expected));
+        for xml in [
+            r#"<?xml version="1.0"?><plugin><hbc><device>3</device></hbc></plugin>"#,
+            "<plugin><data><hbc><device>3</device></hbc></data></plugin>",
+        ] {
+            assert!(parse_settings_xml(xml).is_err());
+        }
+        // Reborn accepts the settings element as a direct child of a bare
+        // legacy wrapper. The Rust port also accepts an unadorned hbc root.
+        for xml in ["<legacy><hbc/></legacy>", "<hbc/>"] {
+            assert_eq!(parse_settings_xml(xml), Ok(UserSettings::default()));
+        }
+    }
+
+    #[test]
+    fn settings_codec_enforces_the_file_limit_and_declines_aliases() {
+        let mut bytes = b"<hbc/>".to_vec();
+        bytes.resize(MAX_SETTINGS_XML_SIZE, b' ');
+        assert_eq!(decode_settings_xml(&bytes), Ok(UserSettings::default()));
+        bytes.push(b' ');
+        assert_eq!(
+            decode_settings_xml(&bytes),
+            Err(SettingsCodecError::TooLarge)
+        );
+        let overflow = "<hbc><device>99999999999999999999999</device></hbc>";
+        assert_eq!(parse_settings_xml(overflow).unwrap().device, 0);
+        let name = "a".repeat(LEGACY_APP_SELECTION_BYTES + 1);
+        let xml = format!("<hbc><app_sel>{name}</app_sel></hbc>");
+        assert_eq!(parse_settings_xml(&xml).unwrap().selected_app, None);
+    }
+
+    #[test]
     fn settings_xml_round_trips_and_escapes_selected_app() {
         let settings = UserSettings {
             device: 2,
