@@ -1,0 +1,515 @@
+{
+  "artifact_sha256": "cbb3c2d307adfbdf6b61ab3b61018fe4309f49a9cfdce1b96a03f92b82e2dbd4",
+  "build_id": "cargo-test:lib:cbb3c2d307adfbdf",
+  "checks": {
+    "app::tests::dragging_detail_memo_scrolls_by_pointer_delta_and_stops_on_release": {
+      "HBC-API-APP-POINTER-FRAME-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "app::tests::reborn_progress_choice_uses_the_original_controller_sequence": {
+      "HBC-UI-TRANSFER-ARC-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "catalog::tests::equal_release_dates_use_deterministic_name_order": {
+      "HBC-API-CATALOG-VISIBLE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "catalog::tests::scan_discards_partial_results_after_directory_iteration_error": {
+      "HBC-API-CATALOG-CLOSE-DIR-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-CATALOG-NEXT-DIR-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-CATALOG-SCAN-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "catalog::tests::scan_returns_candidate_storage_failures": {
+      "HBC-API-CATALOG-CLOSE-DIR-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-CATALOG-FILE-SIZE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-CATALOG-SCAN-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "catalog::tests::scan_returns_optional_file_read_failures": {
+      "HBC-API-CATALOG-CLOSE-DIR-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-CATALOG-READ-FILE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-CATALOG-SCAN-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "catalog::tests::scan_skips_optional_files_over_their_read_limits": {
+      "HBC-API-CATALOG-READ-FILE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "catalog::tests::scan_streams_non_app_entries_before_finding_valid_apps": {
+      "HBC-API-CATALOG-CLOSE-DIR-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-CATALOG-NEXT-DIR-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "catalog::tests::scan_uses_hbc_artifact_priority_and_skips_invalid_folders": {
+      "HBC-API-CATALOG-FILE-SIZE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-CATALOG-NEXT-DIR-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-CATALOG-OPEN-DIR-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-CATALOG-READ-FILE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-CATALOG-SCAN-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "home_overlay_app::tests::hbc_input_keeps_first_mapped_press_and_suppresses_held_home": {
+      "HBC-API-APP-OVERLAY-INPUT-FRAME-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "metadata::tests::parses_app_metadata_entities_dates_arguments_and_flags": {
+      "HBC-API-DATE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "metadata::tests::settings_numbers_match_reborn_atoi_prefix_rules": {
+      "HBC-API-SETTINGS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "metadata::tests::settings_rejects_overlong_legacy_identity_instead_of_saving_its_prefix": {
+      "HBC-API-SETTINGS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "metadata::tests::theme_fonts_merge_per_target_and_colors_use_atoi": {
+      "HBC-API-THEME-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "metadata::tests::update_date_matches_reborn_unsigned_scan_rules": {
+      "HBC-API-UPDATE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "platform::input::sideways::tests::classic_pad_and_non_owner_inputs_keep_their_original_mapping": {
+      "HBC-INPUT-SIDEWAYS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "platform::input::sideways::tests::every_dpad_combination_turns_without_changing_other_buttons_or_channels": {
+      "HBC-INPUT-SIDEWAYS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "platform::input::sideways::tests::hold_and_release_keep_the_original_direction_across_pose_changes": {
+      "HBC-INPUT-SIDEWAYS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "platform::input::sideways::tests::quiet_and_ambiguous_scans_differ_from_a_disconnected_remote": {
+      "HBC-INPUT-SIDEWAYS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "platform::input::sideways::tests::sdk_disconnect_releases_the_rotated_button_and_resets_the_slot": {
+      "HBC-INPUT-SIDEWAYS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "platform::input::sideways::tests::tilt_requires_ten_scans_and_pointing_or_upright_requires_thirty": {
+      "HBC-INPUT-SIDEWAYS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "platform::lifecycle::tests::application_cleanup_preserves_the_launch_order": {
+      "HBC-API-HANDOFF-CLEANUP-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "platform::lifecycle::tests::debugger_mode_matches_the_build_features": {
+      "HBC-API-LIFECYCLE-DEBUGGER-MODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "platform::lifecycle::tests::each_handoff_returns_each_backend_failure_without_running_later_steps": {
+      "HBC-API-HANDOFF-CLEANUP-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "platform::lifecycle::tests::exit_callbacks_only_queue_work_for_the_main_loop": {
+      "HBC-API-EXIT-SIGNAL-NEW-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-EXIT-SIGNAL-POWER-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-EXIT-SIGNAL-RESET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-EXIT-SIGNAL-TAKE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "platform::lifecycle::tests::exit_waits_for_storage_completion_and_preserves_power_priority": {
+      "HBC-API-DEFER-EXIT-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-TAKE-READY-EXIT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "platform::lifecycle::tests::power_off_takes_priority_when_both_callbacks_arrive": {
+      "HBC-API-EXIT-SIGNAL-POWER-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-EXIT-SIGNAL-RESET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-EXIT-SIGNAL-TAKE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "platform::lifecycle::tests::system_exit_cleanup_stops_at_the_first_failed_step": {
+      "HBC-API-EXIT-CLEANUP-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "platform::lifecycle::tests::system_menu_and_power_off_share_ordered_cleanup": {
+      "HBC-API-EXIT-CLEANUP-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "png::tests::decodes_adam7_single_pixel_and_rejects_truncated_or_bad_crc_data": {
+      "HBC-API-PNG-DECODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "reborn_keys::tests::closed_overlay_discards_keys_until_one_home": {
+      "HBC-API-HBCK-HOME-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "reborn_keys::tests::hbck_header_checks_length_without_changing_other_bytes": {
+      "HBC-API-HBCK-LENGTH-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "reborn_keys::tests::overlay_keys_are_spaced_by_twelve_frames": {
+      "HBC-API-HBCK-PACE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "reborn_keys::tests::queue_filters_preserves_order_and_limits_capacity": {
+      "HBC-API-HBCK-NEW-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-HBCK-PUSH-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "reborn_keys::tests::queue_preserves_order_when_writes_wrap_around_the_buffer": {
+      "HBC-API-HBCK-POP-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "render::tests::browser_avatar_uses_reborn_anchor_and_turns_toward_the_list": {
+      "HBC-UI-AVATAR-LAYOUT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "render::tests::devfile_transfer_circle_replaces_only_the_footer_percentage": {
+      "HBC-UI-TRANSFER-ARC-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "render::tests::reborn_progress_choice_has_separate_pointer_targets_and_a_selection_marker": {
+      "HBC-UI-TRANSFER-ARC-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "render::transfer_arc::tests::transfer_arc_matches_all_reborn_rgba8_steps": {
+      "HBC-UI-TRANSFER-ARC-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::blocked_settings_persistence_does_not_overwrite_unreadable_data": {
+      "HBC-API-EXT-RUNTIME-SETTINGS-PERSISTENCE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-SAVE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::catalog_refresh_reconciles_selection_before_settings_sync": {
+      "HBC-API-RUNTIME-CATALOG-REPLACE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-NEW-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-GET-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::exit_preserves_unreadable_settings_without_blocking_launch": {
+      "HBC-API-RUNTIME-SETTINGS-EXIT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::exit_returns_write_failure_and_retries_dirty_settings": {
+      "HBC-API-RUNTIME-SETTINGS-EXIT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::reborn_progress_choice_commits_only_on_ok_and_reloads_after_save": {
+      "HBC-UI-TRANSFER-ARC-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime::tests::settings_load_and_frame_updates_keep_sort_and_selection_persistent": {
+      "HBC-API-RUNTIME-SETTINGS-LOAD-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::load_errors_do_not_write_defaults_and_initial_save_errors_fail": {
+      "HBC-API-SETTINGS-INIT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::missing_settings_are_created_and_reload_from_the_encoded_bytes": {
+      "HBC-API-SETTINGS-INIT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::save_if_dirty_skips_clean_values_and_marks_only_successful_saves": {
+      "HBC-API-SETTINGS-STATE-SAVE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::save_keeps_enabled_reborn_settings_without_changing_legacy_defaults": {
+      "HBC-SETTINGS-REBORN-FIELDS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::settings_codec_rejects_invalid_utf8_and_oversized_xml": {
+      "HBC-API-SETTINGS-DECODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::settings_defaults_match_hbc_and_dirty_state_is_coalesced": {
+      "HBC-API-SETTINGS-STATE-CURRENT-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-STATE-DIRTY-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-STATE-MARK-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-STATE-MUT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::settings_keeps_full_app_identity_without_writing_a_legacy_alias": {
+      "HBC-API-SETTINGS-DECODE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-ENCODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings::tests::settings_xml_round_trips_and_escapes_selected_app": {
+      "HBC-API-SETTINGS-DECODE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-ENCODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "text_layout::tests::measured_edge_keeps_a_whole_utf8_glyph_and_rejects_an_oversized_space": {
+      "HBC-API-TEXT-LAYOUT-MEASURED-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-UI-MEMO-WRAP-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::bounded_zlib_decode_requires_exact_advertised_output_size": {
+      "HBC-API-WIILOAD-BODY-DECODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::client_deadline_is_absolute_and_handles_timebase_wrap": {
+      "HBC-API-WIILOAD-DEADLINE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::decodes_big_endian_header_and_accepts_minimum_version": {
+      "HBC-API-WIILOAD-BODY-LEN-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-WIILOAD-COMPRESSED-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-WIILOAD-HEADER-DECODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::install_progress_percentage_is_bounded_and_handles_empty_totals": {
+      "HBC-API-WIILOAD-PROGRESS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::ios_accept_would_block_code_is_recognized_separately_from_net_init_eagain": {
+      "HBC-API-WIILOAD-EAGAIN-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::maps_receiver_status_and_gecko_readiness_to_indicators": {
+      "HBC-API-WIILOAD-INDICATOR-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::network_indicator_blinks_every_twenty_frames_while_starting": {
+      "HBC-API-WIILOAD-INDICATOR-TIMING-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::peer_filter_accepts_only_the_local_ipv4_slash_16": {
+      "HBC-API-WIILOAD-SUBNET-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::rejects_bad_magic_length_version_and_wire_bounds": {
+      "HBC-API-WIILOAD-HEADER-DECODE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-WIILOAD-HEADER-VALIDATE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "wiiload::tests::validates_body_length_and_splits_arguments_after_data": {
+      "HBC-API-WIILOAD-BODY-DECODE-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "5a051a3e80112c61ba87cd38f8c76e797634c2c51193844b1246ea4fc7541c5c",
+  "run_id": "11f719e5-1381-4892-81d8-c735dfbc8c69",
+  "schema": "hbc-parity-v1"
+}

@@ -1,0 +1,65 @@
+{
+  "artifact_sha256": "50993c9675f0d3b1c640f20cf771123b41c8e70517d307c81c697fe34a022fa6",
+  "build_id": "cargo-test:catalog_storage_contracts:50993c9675f0d3b1",
+  "cases": [
+    {
+      "case": "a_removed_device_does_not_regain_focus_when_it_returns",
+      "libtest": "test a_removed_device_does_not_regain_focus_when_it_returns ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "cached_grid_keeps_folder_identity_across_sort_filter_and_aspect_changes",
+      "libtest": "test cached_grid_keeps_folder_identity_across_sort_filter_and_aspect_changes ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "device_indices_and_fallback_order_keep_both_usb_slots_distinct",
+      "libtest": "test device_indices_and_fallback_order_keep_both_usb_slots_distinct ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "invalid_preference_does_not_replace_the_last_saved_volume",
+      "libtest": "test invalid_preference_does_not_replace_the_last_saved_volume ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "invalid_saved_device_uses_auto_selection_without_rewriting_the_file",
+      "libtest": "test invalid_saved_device_uses_auto_selection_without_rewriting_the_file ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "list_and_both_grids_keep_the_selected_folder_across_a_partial_final_page",
+      "libtest": "test list_and_both_grids_keep_the_selected_folder_across_a_partial_final_page ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "options_follow_every_five_device_snapshot_not_the_saved_preference",
+      "libtest": "test options_follow_every_five_device_snapshot_not_the_saved_preference ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-15T22:06:51.818520+00:00",
+  "platform": "host",
+  "run_id": "54cf1214-9251-4e34-81a2-fe113f502cf1",
+  "sdk_digest": "ac41e50f92e3c95c23feff19e1925364cfc6604f6117c43ed242d2534d53e933",
+  "sdk_revision": "04f822a4f888770839d2d90a467c8ca15321a42c",
+  "source_digest": "6861572e095015f5293cafa590080aaaefb72ef43c8086e6861516b72d9a5c70",
+  "source_revision": "4fcba13c8f4adce3f92c98fd4528b1dbfe5917fe",
+  "success": true
+}

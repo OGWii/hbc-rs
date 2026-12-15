@@ -1,0 +1,22 @@
+{
+  "artifact_sha256": "e6694d30a331d138ab2f46dc035624af81d98863c145e79fa23b49101de72c9c",
+  "build_id": "preferred-device:e6694d30a331d138",
+  "checks": {
+    "preferred-device": {
+      "HBC-API-OPTIONS-PREFERRED-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-OPTIONS-PREFERRED-SET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-PREFERRED-DEVICE-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "9a834d1dfa30370b2dd38b739fbd2598317ebb71bf2bb33285daa78c31d91f8e",
+  "run_id": "87d89ec1-4fe1-4917-a77d-3d5443f7d86b",
+  "schema": "hbc-parity-v1"
+}

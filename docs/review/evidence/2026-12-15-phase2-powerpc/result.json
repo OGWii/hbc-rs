@@ -1,0 +1,31 @@
+{
+  "artifact_sha256": "7393bbfda79ab6db95ce058d923c989d73a25859be717247e679c6c95020f155",
+  "build_id": "emulator-acceptance:7393bbfda79ab6db",
+  "cases": [
+    {
+      "case": "ppc_compile",
+      "operation": "ppc_compile",
+      "result": 0,
+      "success": true
+    },
+    {
+      "case": "ppc_link",
+      "operation": "ppc_link",
+      "result": 0,
+      "success": true
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "description": "Exact PowerPC compiler, linker and ELF-to-DOL conversion on the tested guest build.",
+  "elf_sha256": "4d004b4da27cf17c95365f7ac28525368ed4e3d5e56af7a6e06b005339d94170",
+  "executed_at": "2026-12-15T22:06:24+00:00",
+  "platform": "powerpc",
+  "run_id": "d7309142-be8d-4771-92c7-21797f47d9fc",
+  "sdk_digest": "ac41e50f92e3c95c23feff19e1925364cfc6604f6117c43ed242d2534d53e933",
+  "sdk_manifest_verified": true,
+  "sdk_revision": "04f822a4f888770839d2d90a467c8ca15321a42c",
+  "source_digest": "6861572e095015f5293cafa590080aaaefb72ef43c8086e6861516b72d9a5c70",
+  "source_revision": "4fcba13c8f4adce3f92c98fd4528b1dbfe5917fe",
+  "success": true
+}

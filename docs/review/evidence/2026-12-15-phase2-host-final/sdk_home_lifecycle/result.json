@@ -1,0 +1,65 @@
+{
+  "artifact_sha256": "b55fe0bf3a68c5e2d08033b5f8a9b5713580e2b811e7e34bcd595814cc2e1139",
+  "build_id": "cargo-test:sdk_home_lifecycle:b55fe0bf3a68c5e2",
+  "cases": [
+    {
+      "case": "changing_a_slot_cancels_its_confirmation_but_an_invalid_index_does_not",
+      "libtest": "test changing_a_slot_cancels_its_confirmation_but_an_invalid_index_does_not ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "exit_requires_a_fresh_confirmation_after_navigation_and_failure",
+      "libtest": "test exit_requires_a_fresh_confirmation_after_navigation_and_failure ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "failed_exit_and_late_completion_do_not_end_the_next_operation",
+      "libtest": "test failed_exit_and_late_completion_do_not_end_the_next_operation ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "hbc_pointer_yields_to_keys_until_motion_exceeds_six_logical_pixels",
+      "libtest": "test hbc_pointer_yields_to_keys_until_motion_exceeds_six_logical_pixels ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "hbc_strip_labels_focus_and_padded_software_pixels_agree_at_both_widths",
+      "libtest": "test hbc_strip_labels_focus_and_padded_software_pixels_agree_at_both_widths ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "rejected_software_frames_do_not_mutate_the_existing_image",
+      "libtest": "test rejected_software_frames_do_not_mutate_the_existing_image ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "worker_requests_coalesce_per_frame_and_rearm_for_the_next_session",
+      "libtest": "test worker_requests_coalesce_per_frame_and_rearm_for_the_next_session ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-15T22:06:52.655997+00:00",
+  "platform": "host",
+  "run_id": "7c35900c-e3ee-44be-b61f-1ec779275040",
+  "sdk_digest": "ac41e50f92e3c95c23feff19e1925364cfc6604f6117c43ed242d2534d53e933",
+  "sdk_revision": "04f822a4f888770839d2d90a467c8ca15321a42c",
+  "source_digest": "6861572e095015f5293cafa590080aaaefb72ef43c8086e6861516b72d9a5c70",
+  "source_revision": "4fcba13c8f4adce3f92c98fd4528b1dbfe5917fe",
+  "success": true
+}

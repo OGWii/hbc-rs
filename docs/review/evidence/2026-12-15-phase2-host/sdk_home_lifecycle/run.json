@@ -1,0 +1,109 @@
+{
+  "artifact_sha256": "b55fe0bf3a68c5e2d08033b5f8a9b5713580e2b811e7e34bcd595814cc2e1139",
+  "build_id": "cargo-test:sdk_home_lifecycle:b55fe0bf3a68c5e2",
+  "checks": {
+    "changing_a_slot_cancels_its_confirmation_but_an_invalid_index_does_not": {
+      "HBC-API-APP-OVERLAY-CAPABILITIES-GET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-CONFIRM-STATE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-COUNT-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-CUSTOM-SLOTS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "exit_requires_a_fresh_confirmation_after_navigation_and_failure": {
+      "HBC-API-APP-OVERLAY-CONFIRM-STATE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-COUNT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "failed_exit_and_late_completion_do_not_end_the_next_operation": {
+      "HBC-API-OVERLAY-CLOSE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OVERLAY-COMPLETE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OVERLAY-REQUEST-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "hbc_pointer_yields_to_keys_until_motion_exceeds_six_logical_pixels": {
+      "HBC-API-APP-OVERLAY-INPUT-FRAME-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-SELECTION-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "hbc_strip_labels_focus_and_padded_software_pixels_agree_at_both_widths": {
+      "HBC-API-APP-OVERLAY-DRAW-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-DRAW-LABELS-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-RECTS-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "rejected_software_frames_do_not_mutate_the_existing_image": {
+      "HBC-API-APP-OVERLAY-DRAW-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "worker_requests_coalesce_per_frame_and_rearm_for_the_next_session": {
+      "HBC-API-OVERLAY-CLOSE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OVERLAY-IS-OPEN-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OVERLAY-OPEN-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OVERLAY-SIGNAL-NEW-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OVERLAY-SIGNAL-REQUEST-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OVERLAY-SIGNAL-TAKE-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "ae66c73c242ff263c9d4e577b29072b10bf22bbd88621599a75df09b21b82aa7",
+  "run_id": "f0356966-0e44-4db1-b429-4ac42c1a27f4",
+  "schema": "hbc-parity-v1"
+}

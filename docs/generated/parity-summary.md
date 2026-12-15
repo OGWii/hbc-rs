@@ -8,17 +8,17 @@ Previous values are the 2026-12-15 handoff, before evidence review. They are not
 
 | Metric | Previous | Current |
 |---|---:|---:|
-| Behavior contracts | 476 | 476 |
+| Behavior contracts | 476 | 477 |
 | Implemented | 43 | 43 |
-| Partial | 412 | 413 |
-| Open | 6 | 5 |
+| Partial | 412 | 415 |
+| Open | 6 | 4 |
 | Blocked | 2 | 2 |
 | Out of scope | 13 | 13 |
-| Safety differences | 33 | 33 |
+| Safety differences | 33 | 35 |
 | Bug fixes | 4 | 4 |
 | DRY implementations | 44 | 44 |
 | Added features | 21 | 20 |
-| Unresolved differences | 59 | 60 |
+| Unresolved differences | 59 | 58 |
 
 ## Evidence by contract
 
@@ -26,13 +26,13 @@ Only named, applicable results count. See [the evidence index](parity-evidence.c
 
 | Dimension | Previous pass claims | Current passes | Current failures | Pending |
 |---|---:|---:|---:|---:|
-| host | 434 | 51 | 0 | 413 |
-| ppc_compile | 474 | 0 | 0 | 474 |
-| ppc_link | 474 | 0 | 0 | 474 |
-| dolphin | 399 | 0 | 0 | 462 |
-| c_rust_compare | 6 | 0 | 0 | 461 |
-| wii | 0 | 0 | 0 | 465 |
-| regression | 437 | 51 | 0 | 414 |
+| host | 434 | 216 | 0 | 249 |
+| ppc_compile | 474 | 71 | 0 | 404 |
+| ppc_link | 474 | 71 | 0 | 404 |
+| dolphin | 399 | 71 | 0 | 392 |
+| c_rust_compare | 6 | 3 | 0 | 459 |
+| wii | 0 | 0 | 0 | 466 |
+| regression | 437 | 216 | 0 | 250 |
 
 ## API coverage
 
@@ -40,11 +40,11 @@ Stale records are unresolved public API references or mismatched ledger links, n
 
 | Metric | Previous | Current |
 |---|---:|---:|
-| Default public APIs | 768 | 768 |
+| Default public APIs | 768 | 770 |
 | Verified | 0 | 0 |
-| Partial | 335 | 48 |
+| Partial | 335 | 233 |
 | Blocked | 0 | 0 |
-| Unverified | 310 | 597 |
+| Unverified | 310 | 414 |
 | Extensions | 123 | 123 |
 | Feature-gated APIs | 26 | 26 |
 | SDK re-exports in the default library | 146 | 146 |
@@ -55,8 +55,8 @@ Stale records are unresolved public API references or mismatched ledger links, n
 | SDK crates associated with Dolphin probes | 31 | 4 |
 | SDK crates requiring hardware | 10 | 23 |
 | SDK API entries | Unknown | 537 |
-| SDK API entries with host evidence | Unknown | 10 |
-| SDK API entries with Dolphin evidence | Unknown | 0 |
+| SDK API entries with host evidence | Unknown | 25 |
+| SDK API entries with Dolphin evidence | Unknown | 17 |
 
 ## C source completeness
 

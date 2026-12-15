@@ -1,0 +1,441 @@
+{
+  "artifact_sha256": "7393bbfda79ab6db95ce058d923c989d73a25859be717247e679c6c95020f155",
+  "build_id": "emulator-acceptance:7393bbfda79ab6db",
+  "checks": {
+    "ppc_compile": {
+      "HBC-API-APP-OVERLAY-CAPABILITIES-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-CAPABILITIES-GET-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-COMPLETE-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-CONFIRM-STATE-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-COUNT-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-CUSTOM-SLOTS-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-DRAW-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-DRAW-LABELS-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-ENABLED-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-INPUT-FRAME-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-LABEL-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-OPEN-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-PAGE-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-RECTS-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-SELECTION-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-STATE-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-APP-OVERLAY-TICK-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-DEFER-EXIT-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-EXIT-CLEANUP-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-EXIT-SIGNAL-NEW-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-EXIT-SIGNAL-POWER-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-EXIT-SIGNAL-RESET-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-EXIT-SIGNAL-TAKE-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-EXT-VIDEO-EFB-CAPTURE-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-FRAME-MEMO-RESOLVE-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-HANDOFF-CLEANUP-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-HOME-OVERLAY-CHROME-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-HOME-OVERLAY-SCREENSHOT-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-LIFECYCLE-DEBUGGER-BREAK-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-LIFECYCLE-DEBUGGER-INIT-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-LIFECYCLE-DEBUGGER-MODE-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-LIFECYCLE-TAKE-REQUEST-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-PLAYTIME-RESET-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-RENDERER-DRAW-FRAME-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-RENDERER-MEMO-LAYOUT-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-RUNTIME-CATALOG-GET-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-RUNTIME-NEW-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-LOAD-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-SETTINGS-DECODE-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-SETTINGS-ENCODE-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-SETTINGS-INIT-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-SETTINGS-NAND-LOAD-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-SETTINGS-NAND-SAVE-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-SETTINGS-STATE-CURRENT-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-SETTINGS-STATE-DIRTY-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-SETTINGS-STATE-LOAD-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-SETTINGS-STATE-MARK-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-SETTINGS-STATE-MUT-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-SETTINGS-STATE-SAVE-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-STARTUP-ADVANCE-SELECTED-EXECUTABLE-LOAD": [
+        "ppc_compile"
+      ],
+      "HBC-API-STARTUP-BEGIN-SELECTED-EXECUTABLE-LOAD": [
+        "ppc_compile"
+      ],
+      "HBC-API-STARTUP-EXECUTABLE-LOAD-PENDING": [
+        "ppc_compile"
+      ],
+      "HBC-API-TAKE-READY-EXIT-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-TEXT-LAYOUT-MEASURED-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-TEXT-LAYOUT-MEMO-WRAP-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-TEXT-LAYOUT-WRAP-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-VIDEO-BEGIN-FRAME-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-VIDEO-CONFIGURE-SOLID-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-VIDEO-CONFIGURE-TEXTURED-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-VIDEO-DRAW-SOLID-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-VIDEO-DRAW-TEXTURE-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-VIDEO-INFO-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-VIDEO-INITIALIZE-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-VIDEO-PRESENT-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-VIDEO-SHOW-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-VIDEO-SHUTDOWN-01": [
+        "ppc_compile"
+      ],
+      "HBC-API-VIDEO-VSYNC-01": [
+        "ppc_compile"
+      ],
+      "HBC-DATA-02": [
+        "ppc_compile"
+      ],
+      "HBC-LOAD-01": [
+        "ppc_compile"
+      ],
+      "HBC-REMOTE-INPUT-01": [
+        "ppc_compile"
+      ],
+      "HBC-UI-TRANSFER-ARC-01": [
+        "ppc_compile"
+      ]
+    },
+    "ppc_link": {
+      "HBC-API-APP-OVERLAY-CAPABILITIES-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-CAPABILITIES-GET-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-COMPLETE-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-CONFIRM-STATE-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-COUNT-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-CUSTOM-SLOTS-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-DRAW-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-DRAW-LABELS-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-ENABLED-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-INPUT-FRAME-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-LABEL-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-OPEN-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-PAGE-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-RECTS-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-SELECTION-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-STATE-01": [
+        "ppc_link"
+      ],
+      "HBC-API-APP-OVERLAY-TICK-01": [
+        "ppc_link"
+      ],
+      "HBC-API-DEFER-EXIT-01": [
+        "ppc_link"
+      ],
+      "HBC-API-EXIT-CLEANUP-01": [
+        "ppc_link"
+      ],
+      "HBC-API-EXIT-SIGNAL-NEW-01": [
+        "ppc_link"
+      ],
+      "HBC-API-EXIT-SIGNAL-POWER-01": [
+        "ppc_link"
+      ],
+      "HBC-API-EXIT-SIGNAL-RESET-01": [
+        "ppc_link"
+      ],
+      "HBC-API-EXIT-SIGNAL-TAKE-01": [
+        "ppc_link"
+      ],
+      "HBC-API-EXT-VIDEO-EFB-CAPTURE-01": [
+        "ppc_link"
+      ],
+      "HBC-API-FRAME-MEMO-RESOLVE-01": [
+        "ppc_link"
+      ],
+      "HBC-API-HANDOFF-CLEANUP-01": [
+        "ppc_link"
+      ],
+      "HBC-API-HOME-OVERLAY-CHROME-01": [
+        "ppc_link"
+      ],
+      "HBC-API-HOME-OVERLAY-SCREENSHOT-01": [
+        "ppc_link"
+      ],
+      "HBC-API-LIFECYCLE-DEBUGGER-BREAK-01": [
+        "ppc_link"
+      ],
+      "HBC-API-LIFECYCLE-DEBUGGER-INIT-01": [
+        "ppc_link"
+      ],
+      "HBC-API-LIFECYCLE-DEBUGGER-MODE-01": [
+        "ppc_link"
+      ],
+      "HBC-API-LIFECYCLE-TAKE-REQUEST-01": [
+        "ppc_link"
+      ],
+      "HBC-API-PLAYTIME-RESET-01": [
+        "ppc_link"
+      ],
+      "HBC-API-RENDERER-DRAW-FRAME-01": [
+        "ppc_link"
+      ],
+      "HBC-API-RENDERER-MEMO-LAYOUT-01": [
+        "ppc_link"
+      ],
+      "HBC-API-RUNTIME-CATALOG-GET-01": [
+        "ppc_link"
+      ],
+      "HBC-API-RUNTIME-NEW-01": [
+        "ppc_link"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-LOAD-01": [
+        "ppc_link"
+      ],
+      "HBC-API-SETTINGS-DECODE-01": [
+        "ppc_link"
+      ],
+      "HBC-API-SETTINGS-ENCODE-01": [
+        "ppc_link"
+      ],
+      "HBC-API-SETTINGS-INIT-01": [
+        "ppc_link"
+      ],
+      "HBC-API-SETTINGS-NAND-LOAD-01": [
+        "ppc_link"
+      ],
+      "HBC-API-SETTINGS-NAND-SAVE-01": [
+        "ppc_link"
+      ],
+      "HBC-API-SETTINGS-STATE-CURRENT-01": [
+        "ppc_link"
+      ],
+      "HBC-API-SETTINGS-STATE-DIRTY-01": [
+        "ppc_link"
+      ],
+      "HBC-API-SETTINGS-STATE-LOAD-01": [
+        "ppc_link"
+      ],
+      "HBC-API-SETTINGS-STATE-MARK-01": [
+        "ppc_link"
+      ],
+      "HBC-API-SETTINGS-STATE-MUT-01": [
+        "ppc_link"
+      ],
+      "HBC-API-SETTINGS-STATE-SAVE-01": [
+        "ppc_link"
+      ],
+      "HBC-API-STARTUP-ADVANCE-SELECTED-EXECUTABLE-LOAD": [
+        "ppc_link"
+      ],
+      "HBC-API-STARTUP-BEGIN-SELECTED-EXECUTABLE-LOAD": [
+        "ppc_link"
+      ],
+      "HBC-API-STARTUP-EXECUTABLE-LOAD-PENDING": [
+        "ppc_link"
+      ],
+      "HBC-API-TAKE-READY-EXIT-01": [
+        "ppc_link"
+      ],
+      "HBC-API-TEXT-LAYOUT-MEASURED-01": [
+        "ppc_link"
+      ],
+      "HBC-API-TEXT-LAYOUT-MEMO-WRAP-01": [
+        "ppc_link"
+      ],
+      "HBC-API-TEXT-LAYOUT-WRAP-01": [
+        "ppc_link"
+      ],
+      "HBC-API-VIDEO-BEGIN-FRAME-01": [
+        "ppc_link"
+      ],
+      "HBC-API-VIDEO-CONFIGURE-SOLID-01": [
+        "ppc_link"
+      ],
+      "HBC-API-VIDEO-CONFIGURE-TEXTURED-01": [
+        "ppc_link"
+      ],
+      "HBC-API-VIDEO-DRAW-SOLID-01": [
+        "ppc_link"
+      ],
+      "HBC-API-VIDEO-DRAW-TEXTURE-01": [
+        "ppc_link"
+      ],
+      "HBC-API-VIDEO-INFO-01": [
+        "ppc_link"
+      ],
+      "HBC-API-VIDEO-INITIALIZE-01": [
+        "ppc_link"
+      ],
+      "HBC-API-VIDEO-PRESENT-01": [
+        "ppc_link"
+      ],
+      "HBC-API-VIDEO-SHOW-01": [
+        "ppc_link"
+      ],
+      "HBC-API-VIDEO-SHUTDOWN-01": [
+        "ppc_link"
+      ],
+      "HBC-API-VIDEO-VSYNC-01": [
+        "ppc_link"
+      ],
+      "HBC-DATA-02": [
+        "ppc_link"
+      ],
+      "HBC-LOAD-01": [
+        "ppc_link"
+      ],
+      "HBC-REMOTE-INPUT-01": [
+        "ppc_link"
+      ],
+      "HBC-UI-TRANSFER-ARC-01": [
+        "ppc_link"
+      ]
+    }
+  },
+  "platform": "powerpc",
+  "result_file": "result.json",
+  "result_sha256": "38cb2b88a602d2ff6a1708b3606c887d5fa7f2ff3124019019cc51f37ca419f7",
+  "run_id": "d7309142-be8d-4771-92c7-21797f47d9fc",
+  "schema": "hbc-parity-v1"
+}

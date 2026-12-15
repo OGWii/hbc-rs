@@ -8,22 +8,22 @@ Reference: `C-sources/hbc-reborn` at `b6d3535c8d98a2ec9aad5c66926db688ca6c0595`.
 Scope: channel/channelapp/{source,stub,banner}, top-level app headers and sdk/. The lexical scan includes inactive branches, duplicate conditional definitions and numeric slot callbacks. It is not a preprocessed build, a complete call graph or evidence that a behavior works.
 
 - Inspected **78 C files**, **85 headers** (13 with definitions) and **4 assembly files**.
-- Found **1590 C definitions** and **47 header definitions**. Without direct ledger anchors: **1439 C** and **44 header**.
-- **476 ledger rows**, including Rust-only APIs and extensions; **456** implemented or partial, **13** out of scope. These are not counts of distinct C behaviors.
-- **7 open or blocked contracts**: `HBC-DATA-MBOARD-01`, `HBC-DEVNET-HBCB-01`, `HBC-DEVNET-HBCD-01`, `HBC-DEVNET-HBCM-01`, `HBC-DEVNET-HBCR-01`, `HBC-EXCLUDE-01`, `HBC-UI-TRANSFER-ARC-01`. A single function can own both implemented and missing contracts.
+- Found **1590 C definitions** and **47 header definitions**. Without direct ledger anchors: **1439 C** and **43 header**.
+- **477 ledger rows**, including Rust-only APIs and extensions; **458** implemented or partial, **13** out of scope. These are not counts of distinct C behaviors.
+- **6 open or blocked contracts**: `HBC-DATA-MBOARD-01`, `HBC-DEVNET-HBCB-01`, `HBC-DEVNET-HBCD-01`, `HBC-DEVNET-HBCM-01`, `HBC-DEVNET-HBCR-01`, `HBC-EXCLUDE-01`. A single function can own both implemented and missing contracts.
 - **0 unreviewed definitions**; **0 unreviewed condition tokens**: None.
 
 A disposition identifies what to compare. It never promotes partial coverage, source review or test results. Missing means all named owners are open or blocked; mixed owners retain their separate states in the ledger. Shared implementation means the direct owners agree on dry_equivalent. Implementation details are scoped exclusions, not successful ports.
 
 | Disposition | Definitions |
 |---|---:|
-| `directly_mapped` | 128 |
-| `covered_by_behavior_contract` | 1137 |
+| `directly_mapped` | 130 |
+| `covered_by_behavior_contract` | 1138 |
 | `shared_rust_implementation` | 9 |
 | `safety_difference` | 11 |
 | `bug_fix` | 1 |
 | `implementation_detail` | 246 |
-| `missing` | 105 |
+| `missing` | 102 |
 | `unreviewed` | 0 |
 
 ## Outstanding source reviews
@@ -673,9 +673,9 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 
 | Disposition | Contract / rationale | Definitions |
 |---|---|---|
-| `missing` | `HBC-UI-TRANSFER-ARC-01` (ledger anchor) | `transfer_arc_render:63` |
-| `missing` | `HBC-UI-TRANSFER-ARC-01` (local call) | `transfer_arc_prepare:31 ← transfer_arc_render:63` |
-| `missing` | `HBC-UI-TRANSFER-ARC-01` (reviewed entry) | `transfer_arc_amount:17` |
+| `covered_by_behavior_contract` | `HBC-UI-TRANSFER-ARC-01` (local call) | `transfer_arc_prepare:31 ← transfer_arc_render:63` |
+| `covered_by_behavior_contract` | `HBC-UI-TRANSFER-ARC-01` (reviewed entry) | `transfer_arc_amount:17` |
+| `directly_mapped` | `HBC-UI-TRANSFER-ARC-01` (ledger anchor) | `transfer_arc_render:63` |
 
 ### `channel/channelapp/source/unzip.c`
 
@@ -952,7 +952,8 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 
 | Disposition | Contract / rationale | Definitions |
 |---|---|---|
-| `covered_by_behavior_contract` | `HBC-SETTINGS-REBORN-FIELDS-01` (reviewed entry) | `sideways_vote:30`, `sideways_update:44`, `sideways_buttons:88` |
+| `covered_by_behavior_contract` | `HBC-SETTINGS-REBORN-FIELDS-01` (reviewed entry) | `sideways_vote:30`, `sideways_buttons:88` |
+| `directly_mapped` | `HBC-INPUT-SIDEWAYS-01` (ledger anchor) | `sideways_update:44` |
 
 ### `sdk/hbc_agent/way_out.c`
 
