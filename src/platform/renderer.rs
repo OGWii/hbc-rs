@@ -175,6 +175,7 @@ pub unsafe fn draw_over_backdrop(
                 f32::from(info.width),
                 f32::from(info.height),
             )?;
+            draw_black_overlay(video, frame.home_backdrop_alpha)?;
         } else {
             // Use the existing theme path, not a blank strip on black.
             draw_background(video, frame, theme)?;

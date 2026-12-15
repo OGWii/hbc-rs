@@ -4926,6 +4926,11 @@ fn run_home_overlay(
             } else {
                 None
             };
+            scene.dim_frozen_home(
+                strip_remaining,
+                front_panel.is_some() || visible_overlay.page() != Page::Strip,
+                visible_overlay.dev_paused(),
+            );
             let ui_snapshot = hbc_rs::ui_snapshot::Snapshot::home(
                 visible_overlay,
                 front_panel,

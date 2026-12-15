@@ -100,6 +100,7 @@ pub struct Frame {
     pub(crate) native_mii_thumbnails: Vec<crate::mii_native::Draw>,
     pub(crate) hide_logo: bool,
     pub(crate) black_overlay_alpha: u8,
+    pub(crate) home_backdrop_alpha: u8,
     pub(crate) transfer_arc: Option<(Rect, transfer_arc::TransferArc)>,
     pub commands: Vec<FrameCommand>,
     pub hit_targets: Vec<HitTarget>,
@@ -951,6 +952,21 @@ impl Frame {
     /// scene layout are unchanged.
     pub fn dim_to_black(&mut self, alpha: u8) {
         self.black_overlay_alpha = alpha;
+    }
+
+    /// Dim only the retained frame behind HOME. The caller supplies the
+    /// remaining strip animation in Reborn's 0–256 units.
+    ///
+    /// Reborn dims YUYV around neutral. GX blends the equivalent black in RGB;
+    /// the displayed YUYV bytes can differ from Reborn's integer conversion.
+    pub fn dim_frozen_home(&mut self, remaining: i16, drawer: bool, paused: bool) {
+        self.home_backdrop_alpha = if paused {
+            0
+        } else {
+            let settled = if drawer { 96 } else { 156 };
+            let level = settled + remaining.clamp(0, 256) * 100 / 256;
+            (256 - level) as u8
+        };
     }
 
     /// Resolve pending memos with the font face used by the production renderer.
@@ -3186,6 +3202,44 @@ fn rect(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn frozen_home_uses_reborn_strip_drawer_and_pause_dim_levels() {
+        let mut frame = Frame::default();
+        assert_eq!(frame.home_backdrop_alpha, 0);
+        // C overlay.c settled levels 156/256 and 96/256. open_t is
+        // the complement of Rust's remaining strip animation.
+        for (remaining, drawer, paused, expected) in [
+            (256, false, false, 0),
+            (192, false, false, 25),
+            (128, false, false, 50),
+            (64, false, false, 75),
+            (0, false, false, 100),
+            (128, true, false, 110),
+            (0, true, false, 160),
+            (0, true, true, 0),
+            (0, false, true, 0),
+            (0, false, false, 100),
+            (i16::MAX, false, false, 0),
+            (i16::MIN, false, false, 100),
+        ] {
+            frame.dim_frozen_home(remaining, drawer, paused);
+            assert_eq!(
+                frame.home_backdrop_alpha, expected,
+                "{remaining}/{drawer}/{paused}"
+            );
+            assert_eq!(
+                frame.black_overlay_alpha, 0,
+                "do not dim the overlay chrome"
+            );
+        }
+        let start = crate::home_overlay_host::slide_remaining(0, 1000);
+        let settled = crate::home_overlay_host::slide_remaining(1000, 1000);
+        frame.dim_frozen_home(start, false, false);
+        assert_eq!(frame.home_backdrop_alpha, 0);
+        frame.dim_frozen_home(settled, false, false);
+        assert_eq!(frame.home_backdrop_alpha, 100);
+    }
+
     #[test]
     fn dev_info_diagnostics_fit_the_panel_and_retain_the_status_code() {
         use super::*;
