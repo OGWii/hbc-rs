@@ -1951,6 +1951,43 @@ fn runtime_pointer_api() -> i32 {
         return -3;
     }
 
+    if !runtime
+        .update(&InputFrame {
+            pressed: alloc::vec![Input::Back],
+            ..Default::default()
+        })
+        .is_empty()
+        || runtime.controller().screen != Screen::Browser
+    {
+        ogc_system::report(format_args!("FAIL runtime pointer return to browser\n"));
+        return -4;
+    }
+    // A new direction or a due repeat consumes the frame before A. A
+    // fresh click between repeat deadlines must still enter the selected app.
+    for (ms, expected, screen) in [
+        (10, "pointer-1", Screen::Browser),
+        (410, "pointer-2", Screen::Browser),
+        (411, "pointer-0", Screen::AppDetails),
+    ] {
+        let mut frame = InputFrame {
+            monotonic_ms: Some(ms),
+            pressed: alloc::vec![Input::Confirm],
+            held: alloc::vec![Input::Down],
+            ..Default::default()
+        };
+        if !runtime
+            .update_frame_with_pointer(&mut frame, Some(PointerTarget::App(0)), None, true, false)
+            .is_empty()
+            || runtime.controller().selected_app.as_deref() != Some(expected)
+            || runtime.controller().screen != screen
+        {
+            ogc_system::report(format_args!("FAIL runtime browser repeat priority at {ms}\n"));
+            return -5;
+        }
+    }
+    ogc_system::report(format_args!(
+        "PASS runtime browser step precedes click only when due\n"
+    ));
     ogc_system::report(format_args!(
         "PASS runtime pointer focus, activation and frame ordering\n"
     ));

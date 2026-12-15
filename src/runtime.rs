@@ -593,6 +593,12 @@ impl AppRuntime {
     /// Timed browser directions and held page inputs use separate repeat policies.
     /// Inputs without a clock retain the one-shot direction path.
     pub fn update(&mut self, frame: &InputFrame) -> Vec<Action> {
+        self.update_buttons(frame).0
+    }
+
+    /// The second result tells the pointer path when Reborn has already
+    /// consumed the browser frame. Focus need not move at a page boundary.
+    fn update_buttons(&mut self, frame: &InputFrame) -> (Vec<Action>, bool) {
         self.controller.reconcile_catalog(self.catalog.view());
         if self.controller.timed_notice_active() {
             self.browser_repeat.reset();
@@ -606,23 +612,24 @@ impl AppRuntime {
                     self.controller.handle(input, self.catalog.view()),
                 );
                 self.controller.mark_timed_notice_input_consumed();
-                return actions;
+                return (actions, false);
             }
             self.controller.tick_timed_notice();
-            return Vec::new();
+            return (Vec::new(), false);
         }
         let browser_timing = frame
             .monotonic_ms
             .filter(|_| self.controller.screen == Screen::Browser);
-        let mut browser_move = if let Some(now_ms) = browser_timing {
-            if frame.pressed.iter().copied().any(|input| {
-                matches!(
-                    input,
-                    Input::Home | Input::OpenOptions | Input::ToggleBrowseMode
-                )
-            }) {
+        let mut actions = Vec::new();
+        if let Some(now_ms) = browser_timing {
+            // Reborn main.c checks HOME, Options and mode before movement.
+            // A movement step, including a repeat, consumes A and +/- too.
+            let shortcut = [Input::Home, Input::OpenOptions, Input::ToggleBrowseMode]
+                .into_iter()
+                .find(|key| frame.pressed.contains(key));
+            let command = if shortcut.is_some() {
                 self.browser_repeat.reset();
-                None
+                shortcut
             } else {
                 let mask = |inputs: &[Input]| {
                     inputs
@@ -633,16 +640,23 @@ impl AppRuntime {
                 };
                 self.browser_repeat
                     .sample(mask(&frame.pressed), mask(&frame.held), now_ms)
+            };
+            if let Some(input) = command {
+                self.page_repeat.reset();
+                push_action(
+                    &mut actions,
+                    self.controller.handle(input, self.catalog.view()),
+                );
+                self.sync_settings();
+                return (actions, true);
             }
         } else {
             self.browser_repeat.reset();
-            None
-        };
+        }
         self.controller.tick_about_scroll();
         let memo_scroll_input = self
             .controller
             .scroll_active_memo_by_stick(frame.stick_scroll_pixels);
-        let mut actions = Vec::new();
         let mut screen_changed = false;
         for &input in &frame.pressed {
             // The scan can deliver Confirm before a cancel button. Never
@@ -659,10 +673,7 @@ impl AppRuntime {
                 continue;
             }
             if browser_timing.is_some() && direction_mask(input) != 0 {
-                if browser_move != Some(input) {
-                    continue;
-                }
-                browser_move = None;
+                continue;
             }
             if memo_scroll_input == Some(input) && frame.stick_navigation.contains(&input) {
                 continue;
@@ -678,12 +689,6 @@ impl AppRuntime {
                 screen_changed = true;
                 break;
             }
-        }
-        if !screen_changed && let Some(input) = browser_move {
-            push_action(
-                &mut actions,
-                self.controller.handle(input, self.catalog.view()),
-            );
         }
         if matches!(
             self.controller.screen,
@@ -718,7 +723,7 @@ impl AppRuntime {
             }
         }
         self.sync_settings();
-        actions
+        (actions, false)
     }
 
     /// Apply pointer focus after the current screen's frame has supplied its
@@ -813,10 +818,14 @@ impl AppRuntime {
         let screen_before = self.controller.screen;
         let layout_before = self.controller.browser_layout();
         let page_before = self.controller.page_start();
-        let mut actions = self.update(frame);
+        let (mut actions, browser_consumed) = self.update_buttons(frame);
+        if browser_consumed {
+            self.hover_anchor = frame.pointer;
+        }
         // The target was hit-tested against the old frame. A stationary IR
         // pointer over an app must not undo a button-driven page change.
-        if self.controller.screen != screen_before
+        if browser_consumed
+            || self.controller.screen != screen_before
             || (screen_before == Screen::Browser
                 && (self.controller.page_start() != page_before
                     || self.controller.browser_layout() != layout_before))
@@ -1343,6 +1352,91 @@ mod tests {
         assert_eq!(runtime.controller().screen, Screen::Browser);
         runtime.update(&frame(2002, vec![], vec![Input::Down]));
         assert_eq!(runtime.controller().selected_index(), 5);
+    }
+
+    #[test]
+    fn browser_frame_direction_precedes_confirm_and_page_even_at_a_boundary() {
+        for (pressed, held, expected) in [
+            (vec![Input::Down, Input::Confirm], vec![Input::Down], 1),
+            (vec![Input::Confirm, Input::Down], vec![Input::Down], 1),
+            (vec![Input::Up, Input::NextPage], vec![Input::NextPage], 0),
+            (vec![Input::NextPage], vec![Input::Down, Input::NextPage], 1),
+            (vec![Input::Right, Input::Confirm], vec![Input::Right], 0),
+        ] {
+            let catalog = (0..8).map(|n| app(&format!("app-{n}"))).collect();
+            let mut runtime = AppRuntime::new(catalog);
+            let frame = InputFrame {
+                monotonic_ms: Some(5),
+                pressed,
+                held,
+                ..InputFrame::default()
+            };
+            assert!(runtime.update(&frame).is_empty(), "{frame:?}");
+            assert_eq!(runtime.controller().screen, Screen::Browser, "{frame:?}");
+            assert_eq!(runtime.controller().selected_index(), expected, "{frame:?}");
+            assert_eq!(
+                runtime.settings().current().selected_app,
+                runtime.controller().selected_app
+            );
+        }
+    }
+
+    #[test]
+    fn browser_frame_consumed_repeat_suppresses_a_click_only_when_due() {
+        let mut runtime = AppRuntime::new(vec![app("a"), app("b"), app("c")]);
+        let point = PointerPosition { x: 200, y: 95 };
+        for (time, selected, screen) in [
+            (10, 1, Screen::Browser),
+            (410, 2, Screen::Browser),
+            (411, 2, Screen::Browser),
+            (412, 0, Screen::AppDetails),
+        ] {
+            let click = time != 411;
+            let mut frame = InputFrame {
+                monotonic_ms: Some(time),
+                pressed: if click { vec![Input::Confirm] } else { vec![] },
+                held: vec![Input::Down],
+                pointer: Some(point),
+                ..InputFrame::default()
+            };
+            let actions = runtime.update_frame_with_pointer(
+                &mut frame,
+                Some(PointerTarget::App(0)),
+                Some(point.y),
+                click,
+                click,
+            );
+            assert!(actions.is_empty());
+            assert_eq!(runtime.controller().screen, screen, "{time}");
+            assert_eq!(runtime.controller().selected_index(), selected, "{time}");
+        }
+    }
+
+    #[test]
+    fn browser_frame_menu_and_mode_shortcuts_precede_movement_and_confirm() {
+        for (shortcuts, screen, columns) in [
+            (vec![Input::ToggleBrowseMode], Screen::Browser, 3),
+            (
+                vec![Input::ToggleBrowseMode, Input::OpenOptions],
+                Screen::Options,
+                1,
+            ),
+            (vec![Input::OpenOptions, Input::Home], Screen::MainMenu, 1),
+        ] {
+            let mut runtime = AppRuntime::new(vec![app("a"), app("b")]);
+            let mut pressed = vec![Input::Confirm, Input::Down];
+            pressed.extend(shortcuts);
+            let actions = runtime.update(&InputFrame {
+                monotonic_ms: Some(0),
+                pressed,
+                held: vec![Input::Down],
+                ..InputFrame::default()
+            });
+            assert!(actions.is_empty());
+            assert_eq!(runtime.controller().screen, screen);
+            assert_eq!(runtime.controller().browser_layout().columns, columns);
+            assert_eq!(runtime.controller().selected_index(), 0);
+        }
     }
 
     #[test]
