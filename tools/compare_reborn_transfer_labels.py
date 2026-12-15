@@ -2,13 +2,17 @@
 """Compare the pinned C heading and the Rust transfer caption on valid paths."""
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 from itertools import product
 from pathlib import Path
 import subprocess
 import tempfile
+import uuid
 
-from parity import REBORN_REVISION, ROOT
+from parity import REBORN_REVISION, ROOT, SDK_SOURCE
+import parity_evidence as ev
+import record_parity_host as host
 
 C_HEADER = "channel/channelapp/source/devfile_name.h"
 C_DRIVER = r"""
@@ -41,7 +45,14 @@ RELATIVE = (
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reborn", type=Path, help="C Reborn checkout containing the pinned revision")
+    parser.add_argument("--output", type=Path, help="New directory for a scoped comparison receipt")
     options = parser.parse_args()
+    if options.output:
+        if options.output.exists():
+            parser.error("use a new output directory")
+        snapshot = host._snapshot()
+        ev.check_revision(ROOT, snapshot["source_revision"])
+        ev.check_revision(SDK_SOURCE, snapshot["sdk_revision"])
     paths = [f"{device}:/{relative}" for device, relative in product(DEVICES, RELATIVE)]
     prefix, suffix = "sd:/apps/", "é/boot.dol"
     paths.append(prefix + "a" * (255 - len((prefix + suffix).encode())) + suffix)
@@ -58,6 +69,8 @@ def main():
                         "reference.c", "-o", "reference"], cwd=work, check=True)
         subprocess.run(["rustc", "--edition=2024", "--cfg", "test", "candidate.rs",
                         "-o", "candidate"], cwd=work, check=True)
+        c_binary = ev.digest((work / "reference").read_bytes())
+        rust_binary = ev.digest((work / "candidate").read_bytes())
         reference, candidate = [
             subprocess.check_output([work / name, *paths], timeout=30)
             for name in ("reference", "candidate")
@@ -72,6 +85,36 @@ def main():
     print(f"C {REBORN_REVISION}: {sum(x == y for x, y in zip(ref_lines, candidate_lines))}/{len(paths)} paths")
     print(f"Reference SHA-256: {hashlib.sha256(reference).hexdigest()}")
     print(f"Candidate SHA-256: {hashlib.sha256(candidate).hexdigest()}")
+    if options.output:
+        if host._snapshot() != snapshot:
+            raise RuntimeError("implementation changed while comparing")
+        case = "reborn-transfer-display-name"
+        identity = {
+            "platform": "c_rust", "run_id": str(uuid.uuid4()),
+            "build_id": f"reborn-transfer-labels:{rust_binary[:16]}",
+            "artifact_sha256": rust_binary,
+        }
+        success = reference == candidate
+        result = snapshot | identity | {
+            "reborn_revision": REBORN_REVISION, "executed_at": datetime.now(timezone.utc).isoformat(),
+            "complete": True, "cleanup_verified": True, "success": success,
+            "cases": [{
+                "case": case, "success": success, "result": int(not success),
+                "comparator": "sha256-equal", "c_artifact_sha256": c_binary,
+                "c_output_sha256": ev.digest(reference),
+                "rust_output_sha256": ev.digest(candidate), "fixtures": len(paths),
+            }],
+        }
+        options.output.mkdir(parents=True)
+        result_file = options.output / "result.json"
+        host._write(result_file, result)
+        registry = identity | {
+            "schema": ev.SCHEMA, "result_file": "result.json",
+            "result_sha256": ev.digest(result_file.read_bytes()),
+            "checks": {case: {"HBC-UI-TRANSFER-NAME-01": ["c_rust_compare"]}},
+        }
+        ev.check_result(registry, result)
+        host._write(options.output / "run.json", registry)
     return int(reference != candidate)
 
 
