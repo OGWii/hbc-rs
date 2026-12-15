@@ -2031,12 +2031,12 @@ pub fn browser_frame_with_mii_resources<'a>(
                 let max_chars =
                     ((text_width - badge_width).max(6.0) / (6.0 * frame.text_scale)) as usize;
                 frame.text(text_x, name_y, name, 1.0, text_color, max_chars);
-                if let Some(description) = app
+                let description = app
                     .metadata
                     .as_ref()
                     .and_then(|meta| meta.short_description.as_deref())
-                    .filter(|description| !description.is_empty())
-                {
+                    .unwrap_or_else(|| tr("<no description>"));
+                if !description.is_empty() {
                     frame.set_text_style(theme_text_style(theme, "appdesc", text_color));
                     let desc_chars = (text_width.max(6.0) / (6.0 * frame.text_scale)) as usize;
                     frame.text(
@@ -3962,6 +3962,57 @@ mod tests {
             assert_eq!(paging.bottom(), bounds.bottom());
             assert!(paging.y > 256.0);
             assert!(paging.height >= 128.0);
+        }
+    }
+
+    #[test]
+    fn browser_uses_reborn_description_for_missing_metadata_or_field() {
+        use crate::localization::Language;
+
+        let mut missing_field = app("MissingField");
+        missing_field.metadata = Some(crate::metadata::AppMetadata::default());
+        let mut described = app("WithDescription");
+        described.metadata = Some(crate::metadata::AppMetadata {
+            short_description: Some(String::from("Original caption")),
+            ..Default::default()
+        });
+        let catalog = [app("BrokenMeta"), missing_field, described];
+        let controller = AppController::new();
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            for (language, expected) in [
+                (Language::English, "<no description>"),
+                (Language::Spanish, "<sin descripción>"),
+            ] {
+                let frame =
+                    browser_frame_with_language(&controller, &catalog, None, width, language);
+                for (name, caption) in [
+                    ("BrokenMeta", expected),
+                    ("MissingField", expected),
+                    ("WithDescription", "Original caption"),
+                ] {
+                    let row = frame
+                        .text_runs
+                        .iter()
+                        .find(|run| run.value == name)
+                        .unwrap();
+                    let top = row.y + 28.0;
+                    assert!(
+                        frame
+                            .text_runs
+                            .iter()
+                            .any(|run| run.y == top && run.value == caption),
+                        "missing {caption:?} at y={top} for {width}"
+                    );
+                }
+                assert_eq!(
+                    frame
+                        .text_runs
+                        .iter()
+                        .filter(|run| run.value == expected)
+                        .count(),
+                    2
+                );
+            }
         }
     }
 
