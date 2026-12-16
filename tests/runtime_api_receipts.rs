@@ -191,6 +191,28 @@ fn runtime_exposes_the_new_theme_and_status_without_changing_the_selected_app() 
 }
 
 #[test]
+fn runtime_theme_replacement_adds_and_removes_about_credits() {
+    let mut runtime = fixture();
+    let long = "Theme color sample\n".repeat(16);
+    for width in [640, 852] {
+        for desc in [Some(long.as_str()), None, Some("")] {
+            let theme = ThemeMetadata {
+                description: desc.map(str::to_string),
+                ..ThemeMetadata::default()
+            };
+            runtime.apply_theme(theme.clone());
+            assert_eq!(runtime.theme(), Some(&theme));
+            runtime.show_about();
+            let frame = browser_frame_with_language(
+                runtime.controller(), runtime.catalog(), runtime.theme(), width, Language::English,
+            );
+            let memo = frame.text_runs.iter().find(|run| run.memo.is_some()).unwrap();
+            assert_eq!(memo.value.contains("Theme color sample"), desc == Some(long.as_str()));
+        }
+    }
+}
+
+#[test]
 fn home_save_revert_in_one_session_restores_the_original_setting() {
     use hbc_rs::settings::{SettingsCodecError, decode_settings_xml, encode_settings_xml};
 

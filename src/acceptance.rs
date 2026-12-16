@@ -1325,6 +1325,7 @@ fn metadata_date() -> i32 {
         }
         ogc_system::report(format_args!("PASS metadata-date {index}\n"));
     }
+    ogc_system::report(format_args!("PASS metadata-date all 27 pinned PPC date boundaries\n"));
     0
 }
 
@@ -4921,6 +4922,52 @@ fn font_api() -> i32 {
 
 fn localization_api() -> i32 {
     use crate::{localization::Language, metadata::ThemeMetadata};
+
+    let textures = crate::platform::theme::ThemeTextures::load(None);
+    let mut runtime = crate::runtime::AppRuntime::default();
+    let credits = "Theme color sample\n".repeat(16);
+    for width in [640, 852] {
+        let mut max_scroll = [0; 3];
+        for (index, description) in [None, Some(""), Some(credits.as_str())]
+            .into_iter()
+            .enumerate()
+        {
+            let input = ThemeMetadata {
+                description: description.map(String::from),
+                ..ThemeMetadata::default()
+            };
+            runtime.apply_theme(input.clone());
+            if runtime.theme() != Some(&input) {
+                ogc_system::report(format_args!("FAIL runtime theme metadata replacement\n"));
+                return -4;
+            }
+            runtime.show_about();
+            let mut frame = crate::render::browser_frame_with_language(
+                runtime.controller(), runtime.catalog(), runtime.theme(), width, Language::English,
+            );
+            let Some(memo) = frame.text_runs.iter().find(|run| run.memo.is_some()) else {
+                ogc_system::report(format_args!("FAIL runtime theme About memo missing\n"));
+                return -4;
+            };
+            if memo.value.contains("Theme color sample") != (index == 2) {
+                ogc_system::report(format_args!("FAIL runtime theme About credits stale\n"));
+                return -4;
+            }
+            let Ok(Some((max, height))) = crate::platform::renderer::layout_memos(&mut frame, &textures) else {
+                ogc_system::report(format_args!("FAIL runtime theme About measured bounds\n"));
+                return -4;
+            };
+            runtime.set_measured_memo(max, height);
+            max_scroll[index] = max;
+        }
+        if max_scroll[0] != max_scroll[1] || max_scroll[2] <= max_scroll[1] {
+            ogc_system::report(format_args!("FAIL runtime theme About measured description length\n"));
+            return -4;
+        }
+    }
+    ogc_system::report(format_args!(
+        "PASS runtime theme replacement changes About memo bounds at both widths\n"
+    ));
 
     let mut japanese_theme = ThemeMetadata::default();
     japanese_theme.languages = alloc::vec![String::from("ja")];

@@ -135,6 +135,7 @@ CONSOLE_MARKERS = {
         'PASS Options device centers, skip disabled, sort commit and cancel, Network shortcut',
         'PASS Options no active mount with saved or automatic choice',
     ),
+    'metadata-date': ('PASS metadata-date all 27 pinned PPC date boundaries',),
     'metadata-settings': ('PASS metadata-settings direct Reborn fields',),
     'settings-state': (
         'PASS settings-state Reborn switches',
@@ -144,7 +145,10 @@ CONSOLE_MARKERS = {
         'PASS app icon Adam7 and indexed alpha GX bytes',
         'PASS PNG API encode, decode and GX texture',
     ),
-    'localization-api': ('PASS theme language changes select embedded About credits',),
+    'localization-api': (
+        'PASS theme language changes select embedded About credits',
+        'PASS runtime theme replacement changes About memo bounds at both widths',
+    ),
     'metadata-app': ('PASS metadata-app declared wrapper rejected',),
     'metadata-theme': ('PASS metadata-theme direct fields and hint',),
     'metadata-update': ('PASS metadata-update direct fields and bounded dates',),
