@@ -620,6 +620,14 @@ impl AppRuntime {
         }
     }
 
+    #[cfg(any(test, target_arch = "powerpc"))]
+    pub(crate) fn reject_catalog_icon(&mut self, index: usize) {
+        if self.catalog.reject_icon(index) && self.controller.filter == crate::catalog::Filter::IconsOnly {
+            self.controller.invalidate_app_target();
+            self.controller.reconcile_catalog(self.catalog.view());
+        }
+    }
+
     /// Apply one input frame and return actions for storage or platform code.
     /// Timed browser directions and held page inputs use separate repeat policies.
     /// Inputs without a clock retain the one-shot direction path.
@@ -947,6 +955,28 @@ mod tests {
     use super::*;
     use crate::catalog::AppKind;
     use alloc::vec;
+
+    #[test]
+    fn invalid_deferred_icon_drops_from_icon_view_without_renumbering_catalog() {
+        let mut catalog = vec![app("first"), app("second"), app("third")];
+        for entry in &mut catalog { entry.has_icon = true; }
+        let mut runtime = AppRuntime::new(catalog);
+        runtime.controller.filter = crate::catalog::Filter::IconsOnly;
+        runtime.controller.reconcile_catalog(runtime.catalog.view());
+        assert_eq!(runtime.controller.selected_app.as_deref(), Some("first"));
+        runtime.reject_catalog_icon(0);
+        for sort in [crate::catalog::SortOrder::Name, crate::catalog::SortOrder::ReleaseDate,
+                     crate::catalog::SortOrder::Custom] {
+            let view = runtime.catalog.view().visible(crate::catalog::Filter::IconsOnly, sort);
+            assert_eq!(view.page(0, 3).map(|(index, _)| index).collect::<Vec<_>>(), [1, 2]);
+        }
+        assert!(!runtime.catalog.entries()[0].has_icon);
+        assert_eq!(runtime.catalog.entries()[0].directory, "first");
+        assert_eq!(runtime.controller.selected_app.as_deref(), Some("second"));
+        runtime.reject_catalog_icon(99);
+        runtime.reject_catalog_icon(0);
+        assert_eq!(runtime.controller.selected_app.as_deref(), Some("second"));
+    }
 
     fn app(directory: &str) -> AppEntry {
         AppEntry {

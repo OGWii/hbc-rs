@@ -303,6 +303,23 @@ impl BrowserCatalog {
         Self { entries, orders }
     }
 
+    #[cfg(any(test, target_arch = "powerpc"))]
+    pub(crate) fn reject_icon(&mut self, index: usize) -> bool {
+        let Some(entry) = self.entries.get_mut(index) else {
+            return false;
+        };
+        if !entry.has_icon {
+            return false;
+        }
+        entry.has_icon = false;
+        // The entry and its original index stay usable for the other
+        // filters. An icon rejection cannot alter any sort key.
+        for order in &mut self.orders {
+            order[1].retain(|&candidate| candidate != index);
+        }
+        true
+    }
+
     pub(crate) fn entries(&self) -> &[AppEntry] {
         &self.entries
     }

@@ -30,7 +30,7 @@ const THEME_SIZE_LIMIT: u64 = crate::theme::MAX_THEME_ARCHIVE_BYTES as u64;
 const BOOTMII_TITLE_ID: u64 = 0x0000_0001_0000_00fe;
 use super::{
     app_badges::{self, Badges},
-    icon_cache::IconCache,
+    icon_cache::{CAPACITY as ICON_CACHE_CAPACITY, IconCache, IconRead, current_icon_request},
     storage_stage::{self, *},
     worker_slot::{JoinFailure, WorkerSlot},
 };
@@ -794,11 +794,11 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
                 )
             },
         );
-        let (catalog, scan_error) = match scan {
+        let (mut catalog, scan_error) = match scan {
             Ok(catalog) => (catalog, None),
             Err(error) => (CatalogScan::default(), Some(error)),
         };
-        let icons = preload_scan_icons(Some(&storage), &catalog);
+        let icons = preload_scan_icons(Some(&storage), &mut catalog);
         let result = StorageScanResult {
             catalog_only: true,
             miis: None,
@@ -846,7 +846,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
     let preference = STORAGE_SCAN_PREFERENCE.load(Ordering::Acquire);
     let mut scan =
         mount_preferred_volume(preference, STORAGE_SCAN_APP_BADGES.load(Ordering::Acquire));
-    let icons = preload_scan_icons(scan.storage.as_ref(), &scan.catalog);
+    let icons = preload_scan_icons(scan.storage.as_ref(), &mut scan.catalog);
     let native_mii = if scan.volume == Some(Volume::Sd) {
         read_native_mii(scan.storage.as_mut())
     } else {
@@ -900,7 +900,7 @@ unsafe extern "C" fn storage_scan_entry(_argument: *mut c_void) -> *mut c_void {
 /// Retain the existing bounded cache for large catalogs; later pages load on demand.
 fn preload_scan_icons(
     storage: Option<&FatStorage>,
-    catalog: &CatalogScan,
+    catalog: &mut CatalogScan,
 ) -> IconCache<crate::png::GxRgba8Texture> {
     use crate::catalog::{CatalogView, Filter, SortOrder};
     let Some(storage) = storage else {
@@ -916,11 +916,22 @@ fn preload_scan_icons(
     let indices = visible
         .page(0, visible.len())
         .filter_map(|(index, app)| app.has_icon.then_some(index));
-    IconCache::preload(indices, |index| {
+    let mut invalid = [0; ICON_CACHE_CAPACITY];
+    let mut invalid_count = 0;
+    let cache = IconCache::preload(indices, |index| {
         let directory = &catalog.entries[index].directory;
         let path = storage.full_path(&format!("apps/{directory}/icon.png")).ok()?;
-        read_icon(&path, || false, false)
-    })
+        let (texture, definitively_invalid) = read_icon(&path, || false, false).take_result();
+        if definitively_invalid {
+            invalid[invalid_count] = index;
+            invalid_count += 1;
+        }
+        texture
+    });
+    for index in &invalid[..invalid_count] {
+        catalog.entries[*index].has_icon = false;
+    }
+    cache
 }
 
 fn read_mii_entries() -> Result<Vec<crate::mii_picker::MiiEntry>, MiiLoadStatus> {
@@ -1177,7 +1188,7 @@ struct IconRequest {
 struct IconResult {
     index: usize,
     generation: u32,
-    texture: Option<crate::png::GxRgba8Texture>,
+    read: IconRead<crate::png::GxRgba8Texture>,
 }
 
 static ICON_READY: AtomicBool = AtomicBool::new(false);
@@ -1194,12 +1205,12 @@ unsafe extern "C" fn icon_load_entry(_argument: *mut c_void) -> *mut c_void {
         index,
         generation,
     } = unsafe { addr_of_mut!(ICON_REQUEST).read().assume_init_read() };
-    let texture = read_icon(&path, || ICON_CANCEL.load(Ordering::Acquire), true);
+    let read = read_icon(&path, || ICON_CANCEL.load(Ordering::Acquire), true);
     unsafe {
         addr_of_mut!(ICON_RESULT).write(MaybeUninit::new(IconResult {
             index,
             generation,
-            texture,
+            read,
         }));
     }
     ICON_READY.store(true, Ordering::Release);
@@ -1209,8 +1220,21 @@ unsafe extern "C" fn icon_load_entry(_argument: *mut c_void) -> *mut c_void {
 fn read_icon(
     path: &core::ffi::CStr,
     canceled: impl Fn() -> bool + Copy,
+    validate_cancel: bool,
+) -> IconRead<crate::png::GxRgba8Texture> {
+    let Some(bytes) = read_icon_bytes(path, canceled, validate_cancel) else {
+        return IconRead::Unavailable;
+    };
+    IconRead::classify(crate::png::decode_hbc_app_icon(&bytes), |error| {
+        *error == crate::png::PngError::AllocationFailed
+    })
+}
+
+fn read_icon_bytes(
+    path: &core::ffi::CStr,
+    canceled: impl Fn() -> bool + Copy,
     _validate_cancel: bool,
-) -> Option<crate::png::GxRgba8Texture> {
+) -> Option<Vec<u8>> {
     use crate::loader::read_window::read_all;
     if canceled() {
         return None;
@@ -1251,7 +1275,7 @@ fn read_icon(
     if canceled() {
         return None;
     }
-    crate::png::decode_hbc_app_icon(&bytes).ok()
+    Some(bytes)
 }
 
 impl WiiStartup {
@@ -2158,12 +2182,20 @@ impl WiiStartup {
         }
         let result = unsafe { addr_of_mut!(ICON_RESULT).read().assume_init_read() };
         ICON_READY.store(false, Ordering::Relaxed);
-        if !ICON_CANCEL.load(Ordering::Acquire) && result.generation == self.icon_generation {
+        if current_icon_request(
+            result.generation,
+            self.icon_generation,
+            ICON_CANCEL.load(Ordering::Acquire),
+        ) {
+            let (texture, definitively_invalid) = result.read.take_result();
             #[cfg(feature = "hbck-diagnostics")]
-            if result.texture.is_some() {
+            if texture.is_some() {
                 ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=app_icon status=decoded index={}\n", result.index));
             }
-            self.icons.insert(result.index, result.texture);
+            if definitively_invalid {
+                self.runtime.reject_catalog_icon(result.index);
+            }
+            self.icons.insert(result.index, texture);
         }
     }
 

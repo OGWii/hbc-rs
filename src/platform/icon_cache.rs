@@ -4,7 +4,40 @@ use alloc::vec::Vec;
 
 // Two full widescreen grid pages (4 columns × 5 rows) fit at once.
 // At 24 KiB per RGBA8 icon this costs at most 960 KiB of MEM2.
-const CAPACITY: usize = 40;
+pub(super) const CAPACITY: usize = 40;
+
+/// Only verified malformed data removes an icon from catalog filters.
+pub(super) enum IconRead<T> {
+    Ready(T),
+    Invalid,
+    Unavailable,
+}
+
+impl<T> IconRead<T> {
+    pub(super) fn classify<E>(decoded: Result<T, E>, transient: impl FnOnce(&E) -> bool) -> Self {
+        match decoded {
+            Ok(texture) => Self::Ready(texture),
+            Err(error) if transient(&error) => Self::Unavailable,
+            Err(_) => Self::Invalid,
+        }
+    }
+
+    pub(super) fn take_result(self) -> (Option<T>, bool) {
+        match self {
+            Self::Ready(texture) => (Some(texture), false),
+            Self::Invalid => (None, true),
+            Self::Unavailable => (None, false),
+        }
+    }
+}
+
+pub(super) fn current_icon_request(
+    generation: u32,
+    active_generation: u32,
+    cancelled: bool,
+) -> bool {
+    !cancelled && generation == active_generation
+}
 
 pub(crate) struct IconCache<T> {
     entries: Vec<(usize, Option<T>)>,
@@ -109,6 +142,25 @@ mod tests {
         assert_eq!(cache.get(2), None);
         assert!(!cache.needs_load(2));
         assert!(cache.needs_load(CAPACITY * 2));
+    }
+
+    #[test]
+    fn icon_worker_invalidates_only_current_definitive_format_failures() {
+        assert!(current_icon_request(7, 7, false));
+        assert!(!current_icon_request(7, 8, false));
+        assert!(!current_icon_request(7, 7, true));
+        assert_eq!(
+            IconRead::classify(Ok::<_, u8>(12), |_| false).take_result(),
+            (Some(12), false)
+        );
+        assert_eq!(
+            IconRead::<u8>::classify(Err(1), |code| *code == 1).take_result(),
+            (None, false)
+        );
+        assert_eq!(
+            IconRead::<u8>::classify(Err(2), |code| *code == 1).take_result(),
+            (None, true)
+        );
     }
 
     #[test]
