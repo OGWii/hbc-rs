@@ -71,6 +71,12 @@ impl KeyQueue {
         Some(key)
     }
 
+    /// Drop keys left by a closed HOME overlay.
+    pub fn clear(&mut self) {
+        self.head = 0;
+        self.len = 0;
+    }
+
     pub fn take_home(&mut self) -> bool {
         while let Some(key) = self.pop() {
             if key == b'h' {
@@ -78,6 +84,51 @@ impl KeyQueue {
             }
         }
         false
+    }
+}
+
+// Select the existing nonblocking producer/consumer lock on both targets.
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) struct SharedKeys {
+    lock: core::sync::atomic::AtomicBool,
+    clear_pending: core::sync::atomic::AtomicBool,
+    queue: core::cell::UnsafeCell<KeyQueue>,
+}
+
+#[cfg(any(test, target_arch = "powerpc"))]
+// The payload lock serializes every access to the queue.
+unsafe impl Sync for SharedKeys {}
+
+#[cfg(any(test, target_arch = "powerpc"))]
+impl SharedKeys {
+    pub(crate) const fn new() -> Self {
+        Self {
+            lock: core::sync::atomic::AtomicBool::new(false),
+            clear_pending: core::sync::atomic::AtomicBool::new(false),
+            queue: core::cell::UnsafeCell::new(KeyQueue::new()),
+        }
+    }
+
+    pub(crate) fn with_queue<R>(&self, f: impl FnOnce(&mut KeyQueue) -> R) -> Option<R> {
+        crate::wiiload::try_with_payload(&self.lock, || {
+            // SAFETY: The existing nonblocking lock grants exclusive access.
+            let queue = unsafe { &mut *self.queue.get() };
+            if self
+                .clear_pending
+                .swap(false, core::sync::atomic::Ordering::AcqRel)
+            {
+                queue.clear();
+            }
+            f(queue)
+        })
+    }
+
+    pub(crate) fn clear_after_home(&self) {
+        self.clear_pending
+            .store(true, core::sync::atomic::Ordering::Release);
+        // A lower-priority producer might own the slot. Do not spin; the next
+        // lock holder clears the old visit before any enqueue or dequeue.
+        let _ = self.with_queue(|_| ());
     }
 }
 
@@ -148,6 +199,42 @@ mod tests {
             assert_eq!(queue.pop(), Some(b'd'));
         }
         assert_eq!(queue.pop(), None);
+    }
+
+    #[test]
+    fn close_during_a_producer_write_discards_that_visits_keys_without_waiting() {
+        let queue = SharedKeys::new();
+        let out = queue.with_queue(|keys| {
+            keys.push(b"ha");
+            queue.clear_after_home();
+            assert_eq!(queue.with_queue(KeyQueue::take_home), None);
+            // An in-flight enqueue from the old visit must not reopen HOME.
+            keys.push(b"h");
+        });
+        assert_eq!(out, Some(()));
+        assert_eq!(queue.with_queue(KeyQueue::take_home), Some(false));
+        // New presses in a later visit are delivered as before.
+        let _ = queue.with_queue(|keys| keys.push(b"h"));
+        assert_eq!(queue.with_queue(KeyQueue::take_home), Some(true));
+    }
+
+    #[test]
+    fn closing_home_discards_a_queued_home_without_resetting_the_frame_delay() {
+        let mut queue = KeyQueue::new();
+        let mut pacer = KeyPacer::default();
+        queue.push(b"ahh");
+        assert_eq!(pacer.next(&mut queue, true), Some(b'a'));
+        // The close must remove both obsolete HOME events. No fake browser
+        // event is delivered; the current frame delay is preserved.
+        queue.clear();
+        assert_eq!(pacer.next(&mut queue, false), None);
+        queue.push(b"hf");
+        assert_eq!(pacer.next(&mut queue, false), Some(b'h'));
+        queue.push(b"a");
+        for _ in 0..12 {
+            assert_eq!(pacer.next(&mut queue, true), None);
+        }
+        assert_eq!(pacer.next(&mut queue, true), Some(b'a'));
     }
 
     #[test]

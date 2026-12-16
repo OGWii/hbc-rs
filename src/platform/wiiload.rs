@@ -521,24 +521,15 @@ pub(super) fn tcp_accept_count() -> u32 {
     TCP_ACCEPTS.load(Ordering::Acquire)
 }
 
-struct RebornKeys {
-    lock: AtomicBool,
-    queue: UnsafeCell<crate::reborn_keys::KeyQueue>,
-}
-
-// Access to queue is serialized by lock.
-unsafe impl Sync for RebornKeys {}
-
-static REBORN_KEYS: RebornKeys = RebornKeys {
-    lock: AtomicBool::new(false),
-    queue: UnsafeCell::new(crate::reborn_keys::KeyQueue::new()),
-};
+static REBORN_KEYS: crate::reborn_keys::SharedKeys = crate::reborn_keys::SharedKeys::new();
 
 fn with_reborn_keys<R>(f: impl FnOnce(&mut crate::reborn_keys::KeyQueue) -> R) -> Option<R> {
-    crate::wiiload::try_with_payload(&REBORN_KEYS.lock, || {
-        // SAFETY: the lock provides exclusive access to the queue.
-        f(unsafe { &mut *REBORN_KEYS.queue.get() })
-    })
+    REBORN_KEYS.with_queue(f)
+}
+
+/// Discard pending key events from the HOME visit that just ended.
+pub fn clear_reborn_keys_after_home() {
+    REBORN_KEYS.clear_after_home();
 }
 
 pub fn merge_reborn_keys(
