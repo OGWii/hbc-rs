@@ -1333,9 +1333,25 @@ def _c_headers():
     return declarations
 
 
-def _c_counterpart(symbol, ledger_refs, headers):
+# These implementations have C bodies or constants in the pinned references.
+# Scope by the resolved owner, not a shared leaf name or a public alias.
+C_IMPLEMENTATION_COUNTERPARTS = {
+    "ogc_home_overlay::speaker_action::Sound::from_hbck":
+        "reborn-sdk:hbc_agent/overlay.c#read_input",
+    "ogc_home_overlay::speaker_action::TestFormat::sample_rate":
+        "reborn-sdk:wiispk/wiispk.h#WIISPK_ADPCM_RATE;"
+        "reborn-sdk:wiispk/wiispk.h#WIISPK_PCM_RATE",
+    "ogc_system::get_arena2_lo": "libogc:libogc/system.c#SYS_GetArena2Lo",
+    "ogc_system::get_arena2_hi": "libogc:libogc/system.c#SYS_GetArena2Hi",
+    "ogc_system::set_arena2_hi": "libogc:libogc/system.c#SYS_SetArena2Hi",
+}
+
+
+def _c_counterpart(symbol, ledger_refs, headers, *, implementation=None):
     if ledger_refs:
         return ";".join(sorted(ledger_refs))
+    if implementation in C_IMPLEMENTATION_COUNTERPARTS:
+        return C_IMPLEMENTATION_COUNTERPARTS[implementation]
     pkg, _, name = symbol.partition("::")
     prefix = {
         "ogc_cache": "", "ogc_system": "sys", "ogc_network": "net", "ogc_ipc": "ios",
@@ -1408,7 +1424,7 @@ def _sdk_rows(calls, definitions, apis, ledger, inventory, runners, headers, cas
                 dolphin.add(f"hbc:{loc}#{cases[caller]}")
         c_ref = _c_counterpart(symbol, {
             row["c_ref"] for row in entries if row.get("c_ref") not in {None, "", "-"}
-        }, headers)
+        }, headers, implementation=implementation)
         host_pass = _evidence_for_exports(entries, "host")
         dolphin_pass = _evidence_for_exports(entries, "dolphin")
         classification = source.get("declared_classification", "unclassified")

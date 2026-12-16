@@ -15,6 +15,24 @@ class InventoryTests(unittest.TestCase):
         self.ledger = [{'id': 'HBC-API-DATE-01', 'rust_ref': 'src/metadata.rs#pub fn parse_app_xml',
                         'coverage': 'partial', 'verification': 'dolphin_tested'}]
 
+    def test_exact_source_counterpart_uses_owner_not_alias_or_leaf(self):
+        owner = "ogc_home_overlay::speaker_action::Sound::from_hbck"
+        actual = api_inventory._c_counterpart("ogc_home_overlay::Sound::from_hbck", set(), {},
+                                              implementation=owner)
+        self.assertEqual(actual, "reborn-sdk:hbc_agent/overlay.c#read_input")
+        self.assertTrue(api_inventory._c_counterpart("ogc_home_overlay::Sound::from_hbck", set(), {},
+            implementation="other::Sound::from_hbck").startswith("unresolved; review "))
+        self.assertEqual(api_inventory._c_counterpart(owner, {"exact reviewed ledger ref"}, {},
+            implementation=owner), "exact reviewed ledger ref")
+
+    def test_exact_arena_counterpart_is_c_body_not_declaration(self):
+        symbol = "ogc_system::get_arena2_hi"
+        headers = {"sysgetarena2hi": {"libogc:gc/ogc/system.h#SYS_GetArena2Hi"}}
+        self.assertEqual(api_inventory._c_counterpart(symbol, set(), headers, implementation=symbol),
+                         "libogc:libogc/system.c#SYS_GetArena2Hi")
+        self.assertEqual(api_inventory._c_counterpart(symbol, set(), headers),
+                         "declaration: libogc:gc/ogc/system.h#SYS_GetArena2Hi")
+
     def test_exact_api_evidence_is_partial_and_unmapped_api_is_unverified(self):
         self.assertEqual(api_inventory.collect(self.document, self.ledger)[0]['status'], 'partial')
         self.assertEqual(api_inventory.collect(self.document, [])[0]['status'], 'unverified')
