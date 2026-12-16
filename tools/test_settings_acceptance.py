@@ -11,12 +11,12 @@ import test_production_acceptance_dolphin as acceptance
 class SettingsAcceptanceTests(unittest.TestCase):
     def test_expanded_cases_need_their_actual_guest_markers(self):
         for case in (
-            "browser-description-fallback", "wiiload-transfer-caption",
+            "browser-description-fallback", "wiiload-transfer-caption", "runtime-modal-api",
             "catalog-reconcile-api", "lifecycle-api", "font-api", "runtime-pointer-api",
             "device-availability-api", "metadata-settings", "settings-state",
             "png-api", "localization-api", "metadata-app", "metadata-theme", "metadata-update",
             "settings-committed-cleanup", "settings-cleanup-reboot",
-            "theme-package", "theme-storage-api",
+            "theme-package", "theme-storage-api", "archive-api",
         ):
             with self.subTest(case=case):
                 self.assertIn(case, acceptance.expected_case_names(acceptance.CASES))

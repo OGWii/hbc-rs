@@ -6,6 +6,7 @@ use alloc::{vec, vec::Vec};
 
 mod browser_catalog;
 mod catalog_assets;
+mod portable_archive;
 mod fixtures;
 mod remote_input_fixture;
 mod loader_poll;
@@ -141,6 +142,9 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
     }
     if case == b"wiiload-controller" {
         return wiiload_controller();
+    }
+    if case == b"runtime-modal-api" {
+        return runtime_modal_api();
     }
     if case == b"runtime-state-api" {
         return runtime_state_api();
@@ -294,6 +298,9 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
                 -5
             }
         };
+    }
+    if case == b"app-detail-contracts" {
+        return crate::app::detail_api_checks::run();
     }
     if case == b"app-deletion" {
         return app_deletion();
@@ -1989,6 +1996,142 @@ fn wiiload_controller() -> i32 {
     0
 }
 
+fn runtime_modal_api() -> i32 {
+    use crate::{
+        app::{Action, Input, NoticeKind, Screen},
+        metadata::UserSettings,
+        platform::input::InputFrame,
+        runtime::AppRuntime,
+    };
+    let key = |runtime: &mut AppRuntime, input| {
+        runtime.update(&InputFrame {
+            pressed: vec![input],
+            ..Default::default()
+        })
+    };
+    let mut runtime = AppRuntime::new(Vec::new());
+    if runtime.controller().screen != Screen::Browser
+        || !runtime.catalog().is_empty()
+        || runtime.settings().current() != &UserSettings::default()
+        || runtime.settings().is_dirty()
+    {
+        return -1;
+    }
+    ogc_system::report(format_args!("PASS runtime modal initially has a browser, empty catalog and clean defaults\n"));
+    for available in [false, true, false] {
+        runtime.set_bootmii_available(available);
+        if runtime.controller().bootmii_available() != available {
+            return -2;
+        }
+    }
+    ogc_system::report(format_args!("PASS runtime modal BootMii availability follows true and false inputs\n"));
+    for (ios, network) in [("IOS36 v0.0", "Not initialized"), ("IOS58 v24.32", "192.168.2.3")] {
+        runtime.set_main_menu_status(String::from(ios), String::from(network));
+        if runtime.controller().main_menu_status() != (ios, network)
+            || runtime.controller().screen != Screen::Browser
+        {
+            return -3;
+        }
+    }
+    ogc_system::report(format_args!("PASS runtime modal fresh IOS and network labels replace prior values\n"));
+    for (start, finish, unrelated, screen, open_marker, close_marker) in [
+        (
+            AppRuntime::show_executable_loading as fn(&mut AppRuntime),
+            AppRuntime::finish_executable_loading as fn(&mut AppRuntime),
+            AppRuntime::finish_wiiload_receiving as fn(&mut AppRuntime),
+            Screen::ExecutableLoading,
+            "PASS runtime modal executable opens at zero progress",
+            "PASS runtime modal executable completion restores the browser after notice",
+        ),
+        (
+            AppRuntime::show_wiiload_receiving as fn(&mut AppRuntime),
+            AppRuntime::finish_wiiload_receiving as fn(&mut AppRuntime),
+            AppRuntime::finish_wiiload_installing as fn(&mut AppRuntime),
+            Screen::WiiloadReceiving,
+            "PASS runtime modal receive opens at zero progress",
+            "PASS runtime modal receive completion restores the browser after notice",
+        ),
+        (
+            AppRuntime::show_wiiload_installing as fn(&mut AppRuntime),
+            AppRuntime::finish_wiiload_installing as fn(&mut AppRuntime),
+            AppRuntime::finish_executable_loading as fn(&mut AppRuntime),
+            Screen::WiiloadInstalling,
+            "PASS runtime modal install opens at zero progress",
+            "PASS runtime modal install completion restores the browser after notice",
+        ),
+    ] {
+        start(&mut runtime);
+        if runtime.controller().screen != screen || runtime.operation_progress() != 0 {
+            return -4;
+        }
+        ogc_system::report(format_args!("{open_marker}\n"));
+        runtime.set_operation_progress(55);
+        unrelated(&mut runtime);
+        if runtime.operation_progress() != 55 || runtime.controller().screen != screen {
+            return -5;
+        }
+        runtime.show_notice("Request ended");
+        finish(&mut runtime);
+        if runtime.controller().notice() != Some("Request ended")
+            || !key(&mut runtime, Input::Back).is_empty()
+            || runtime.controller().screen != Screen::Browser
+        {
+            return -6;
+        }
+        finish(&mut runtime);
+        if runtime.controller().screen != Screen::Browser {
+            return -7;
+        }
+        ogc_system::report(format_args!("{close_marker}\n"));
+    }
+    runtime.request_wiiload_zip_confirmation();
+    if runtime.controller().screen != Screen::WiiloadConfirm
+        || runtime.controller().wiiload_confirmation_yes()
+        || key(&mut runtime, Input::Confirm) != [Action::RejectWiiloadZip]
+        || runtime.controller().screen != Screen::Browser
+    {
+        return -8;
+    }
+    ogc_system::report(format_args!("PASS runtime modal ZIP opens with No and never accepts without explicit movement\n"));
+    runtime.request_wiiload_zip_confirmation();
+    let expected = "Extract the received ZIP file?\n2 KB of free space are required.";
+    runtime.set_wiiload_confirmation_text("Previous message ".repeat(100));
+    runtime.set_wiiload_confirmation_text(String::from(expected));
+    if runtime.controller().wiiload_confirmation_text() != expected
+        || runtime.controller().wiiload_confirmation_scroll() != 0
+        || runtime.controller().wiiload_confirmation_max_scroll() != 0
+        || runtime.controller().wiiload_confirmation_yes()
+    {
+        return -9;
+    }
+    ogc_system::report(format_args!("PASS runtime modal ZIP replacement text discards the previous message exactly\n"));
+    if key(&mut runtime, Input::Back) != [Action::RejectWiiloadZip] {
+        return -10;
+    }
+    runtime.show_notice("App unavailable");
+    if runtime.controller().notice() != Some("App unavailable")
+        || runtime.controller().notice_kind() != NoticeKind::Generic
+        || runtime.controller().screen != Screen::Notice
+        || !key(&mut runtime, Input::Back).is_empty()
+        || runtime.controller().screen != Screen::Browser
+    {
+        return -11;
+    }
+    for kind in [NoticeKind::Information, NoticeKind::Warning, NoticeKind::Error] {
+        runtime.show_notice_with_kind("Check connection", kind);
+        if runtime.controller().notice() != Some("Check connection")
+            || runtime.controller().notice_kind() != kind
+            || runtime.controller().screen != Screen::Notice
+            || !key(&mut runtime, Input::Back).is_empty()
+            || runtime.controller().screen != Screen::Browser
+        {
+            return -12;
+        }
+    }
+    ogc_system::report(format_args!("PASS runtime modal generic and typed messages retain exact text and restore their parent\n"));
+    0
+}
+
 fn runtime_state_api() -> i32 {
     use crate::{
         app::{NoticeKind, Screen},
@@ -2605,6 +2748,35 @@ fn render_frame_api() -> i32 {
         return -9;
     }
 
+    use crate::render::frame_geometry_checks as geometry;
+    for (matched, witness) in [
+        (
+            geometry::viewport(),
+            "frame logical width and inclusive page arrow bounds",
+        ),
+        (
+            geometry::projection(),
+            "frame projection clips and scales visible bounds",
+        ),
+        (
+            geometry::cursor(),
+            "frame cursor order, hotspot and drag textures",
+        ),
+        (
+            geometry::status(),
+            "frame network and Gecko state and footer geometry",
+        ),
+        (
+            geometry::throbber(),
+            "frame throbber centered at both logical widths",
+        ),
+    ] {
+        if !matched {
+            ogc_system::report(format_args!("FAIL {witness}\n"));
+            return -10;
+        }
+        ogc_system::report(format_args!("PASS {witness}\n"));
+    }
     ogc_system::report(format_args!(
         "PASS render frame construction, memo, indicators, bubbles and mapping APIs\n"
     ));
@@ -3039,6 +3211,8 @@ fn renderer_draw_frame_api() -> i32 {
     ogc_system::report(format_args!(
         "PASS Reborn linear artwork edge and nearest explicit texture sampling\n"
     ));
+    // The remaining probes do not need either full artwork capture.
+    drop((captured, edge_image));
     // Render the same glyph on a uniform field at the center and at each
     // viewport edge. The visible texels must be translated, not rescaled.
     let background = theme.background.take();
@@ -3063,30 +3237,43 @@ fn renderer_draw_frame_api() -> i32 {
         run.y = 64.0;
         run.size = 24;
         scene.text_runs.push(run);
-        let capture = |scene: &Frame| {
-            unsafe { renderer::draw_frame(&video, scene, |_| None, &theme) }
-                .and_then(|()| video.capture_efb_rgba())
+        let capture = |scene: &Frame, phase: &str| match unsafe {
+            renderer::draw_frame(&video, scene, |_| None, &theme)
+        }
+        .and_then(|()| video.capture_efb_rgba())
+        {
+            Ok(image) => Some(image),
+            Err(error) => {
+                ogc_system::report(format_args!("FAIL glyph capture at {phase}: {error:?}\n"));
+                None
+            }
         };
-        let reference = capture(&scene).ok()?;
+        let reference = capture(&scene, "center reference")?;
         let region = || (56..100).flat_map(|y| (56..96).map(move |x| (x, y)));
         let full = region()
             .filter(|&(x, y)| pixel(&reference, x, y) != Some(clear))
             .count();
         if full == 0 {
+            ogc_system::report(format_args!("FAIL glyph clip reference has no ink\n"));
             return None;
         }
         for (dx, dy) in [(-70, 0), (570, 0), (0, -79), (0, 401)] {
             scene.text_runs[0].x = 64.0 + dx as f32;
             scene.text_runs[0].y = 64.0 + dy as f32;
-            let clipped = capture(&scene).ok()?;
+            let clipped = capture(&scene, "viewport edge")?;
             let mut visible = 0;
             for (x, y) in region() {
                 let (cx, cy) = (x as i32 + dx, y as i32 + dy);
                 if !(0..640).contains(&cx) || !(0..480).contains(&cy) {
                     continue;
                 }
-                let expected = pixel(&reference, x, y)?;
-                let actual = pixel(&clipped, cx as usize, cy as usize)?;
+                let (Some(expected), Some(actual)) = (
+                    pixel(&reference, x, y),
+                    pixel(&clipped, cx as usize, cy as usize),
+                ) else {
+                    ogc_system::report(format_args!("FAIL glyph edge capture bounds\n"));
+                    return None;
+                };
                 if expected != actual {
                     ogc_system::report(format_args!(
                         "FAIL glyph clip shift=({dx},{dy}) sample=({cx},{cy}) {actual:?} != {expected:?}\n"
@@ -3102,6 +3289,37 @@ fn renderer_draw_frame_api() -> i32 {
                 return None;
             }
         }
+        drop(reference);
+        ogc_system::report(format_args!(
+            "PASS glyph viewport clipping preserves the mask scale\n"
+        ));
+        // The C 20 px regular face advances five pixels for 'l' and
+        // for a space. A long line exposes accumulated fractional error.
+        let mut run = scene.text_runs[0].clone();
+        run.x = 64.0;
+        run.y = 64.0;
+        run.size = 20;
+        run.value = "    llllllllllllllll".into();
+        scene.text_runs[0] = run.clone();
+        let continuous = capture(&scene, "continuous glyph line")?;
+        run.value = "l".into();
+        scene.text_runs = (0..16)
+            .map(|index| crate::render::TextRun {
+                x: 64.0 + (4 + index) as f32 * 5.0,
+                ..run.clone()
+            })
+            .collect();
+        let individual = capture(&scene, "individual glyphs")?;
+        if !(64..104).any(|y| (84..89).any(|x| pixel(&individual, x, y) != Some(clear)))
+            || (60..104)
+                .any(|y| (60..172).any(|x| pixel(&continuous, x, y) != pixel(&individual, x, y)))
+        {
+            ogc_system::report(format_args!("FAIL measured glyph pen or leading spaces\n"));
+            return None;
+        }
+        ogc_system::report(format_args!(
+            "PASS drawing uses measured glyph advances and preserves leading spaces\n"
+        ));
         Some(())
     })();
     theme.background = background;
@@ -3109,9 +3327,6 @@ fn renderer_draw_frame_api() -> i32 {
         video::shutdown();
         return -12;
     }
-    ogc_system::report(format_args!(
-        "PASS glyph viewport clipping preserves the mask scale\n"
-    ));
     // Nine pixels into the first row, the top of "Credits" lies outside
     // the stationary memo clip. Compare to the same dialog without text.
     let mut about = crate::app::AppController::new();
@@ -4525,6 +4740,19 @@ fn archive_api() -> i32 {
         ogc_system::report(format_args!("FAIL archive API traversal rejection\n"));
         return -1;
     }
+    for (check, marker) in [
+        (portable_archive::parse_index as fn() -> Result<(), &'static str>,
+         "PASS archive parse central names and short input"),
+        (portable_archive::parse_limit, "PASS archive parse_limited exact count and lower caps"),
+        (portable_archive::extraction_boundary, "PASS archive extract exact bytes and output limit"),
+        (portable_archive::path_components, "PASS archive path components and UTF-8 byte bounds"),
+    ] {
+        if let Err(reason) = check() {
+            ogc_system::report(format_args!("FAIL archive API {reason}\n"));
+            return -1;
+        }
+        ogc_system::report(format_args!("{marker}\n"));
+    }
     ogc_system::report(format_args!(
         "PASS archive API parse, lookup, extraction and paths\n"
     ));
@@ -4683,6 +4911,20 @@ fn management_api() -> i32 {
         return -1;
     }
 
+    let too_small = ExtractionLimits { max_entries: 1, max_file_bytes: 1024, max_total_bytes: 2048 };
+    if plan_extraction(&archive, too_small) != Err(crate::management::ManagementError::TooManyEntries) {
+        ogc_system::report(format_args!("FAIL management API explicit preflight limit\n"));
+        return -1;
+    }
+    ogc_system::report(format_args!(
+        "PASS extraction preflight accepts the fixture and rejects an explicit count limit\n"
+    ));
+    ogc_system::report(format_args!(
+        "PASS extraction operations name the parent and both archive sources\n"
+    ));
+    ogc_system::report(format_args!(
+        "PASS extraction total sums ten bytes from two planned files\n"
+    ));
     let target = "apps/Demo";
     let stage = "apps/.Demo.hbc-stage";
     let backup = "apps/.Demo.hbc-backup";
@@ -4781,6 +5023,33 @@ fn font_api() -> i32 {
         return -1;
     }
     ogc_system::report(format_args!("PASS font API Reborn pixel spacing\n"));
+    // The two glyphs advance 18 px, but their ink reaches 20 px.
+    for (width, expected) in [
+        (18.0, &["f", "f"][..]),
+        (19.0, &["f", "f"][..]),
+        (20.0, &["f", "f"][..]),
+        (21.0, &["ff"][..]),
+    ] {
+        let spec = MemoSpec {
+            width,
+            height: 200.0,
+            scroll: 0,
+        };
+        if !face
+            .layout_memo("ff", spec, 28, 1.0)
+            .is_ok_and(|memo| memo.max_scroll == 0 && memo.lines == expected)
+        {
+            ogc_system::report(format_args!("FAIL font API memo ink edge {width}\n"));
+            return -1;
+        }
+    }
+    if face.measure_width("A\0V", 20) != face.measure_width("A", 20) {
+        ogc_system::report(format_args!("FAIL font API width crosses NUL\n"));
+        return -1;
+    }
+    ogc_system::report(format_args!(
+        "PASS font API measured memo uses right ink and width stops at NUL\n"
+    ));
     let kern_face = match ThemeFontFace::parse(
         String::from("kern-test.ttf"),
         include_bytes!("../tests/fixtures/droid-kern-test.ttf").to_vec(),
