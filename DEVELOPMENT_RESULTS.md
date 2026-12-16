@@ -1041,3 +1041,57 @@ two blank graphics cases. The final suite checks real GX/EFB and the
 presented XFB and reports 66 of 66 correct results. The installed diagnostic
 build reloaded a changed layout on a second independent NoGUI boot. Neither
 result establishes a new WAD installation or a physical Wii result.
+
+## 2026-12-15: Second contract closure and independent evidence review
+
+The final implemented source is `d1a12e94d2930a17a5e24454edf4e7033d178c5b`.
+SDK `ae02232573573453cb0c2e473f0f73b60259c914` and Reborn C
+`b6d3535c8d98a2ec9aad5c66926db688ca6c0595` remain pinned. Current evidence
+is in [the second-closure receipts](docs/review/evidence/2026-12-15-second-closure/).
+
+| Measure | 3979ca8 | This checkpoint |
+|---|---:|---:|
+| Existing contracts | 484 | 484 |
+| Implemented | 123 | 135 |
+| Partial | 342 | 330 |
+| Open / blocked / out of scope | 4 / 2 / 13 | 4 / 2 / 13 |
+| Unresolved differences | 52 | 48 |
+| Named host and regression passes | 246 | 249 |
+| PowerPC compile, link and direct Dolphin passes | 120 | 196 |
+| Scoped C/Rust comparison passes | 87 | 103 |
+| Fully verified default public APIs | 49 | 65 |
+| Physical Wii passes | 0 | 0 |
+| Physical Wii requirements pending | 411 | 407 |
+| Physical Wii not applicable | 71 | 75 |
+
+The independent source review checked all 73 previous closures, 62 new Wii
+exemptions, and 43 new guest credits. The app-icon cache operation is not
+exempt. Five new state-only Options APIs have narrow applicability reasons.
+The previous catalog-replacement witness could pass without replacing any
+entry. The previous input witness could not isolate directions or reject an
+all-true mask. Exact new PowerPC assertions corrected both weaknesses.
+
+All 21 previously implemented contracts pending direct Dolphin now have
+scoped guest evidence. This includes actual emulated SD/FAT accesses where
+required. Supplied input samples do not establish real controller behavior.
+The no-media visible-icon case only verifies the guard, not the mounted
+worker path. Indexed transparency and Adam7 variants match all 24,576 GX
+texture bytes, not physical cache visibility.
+
+Normal, debugger-network and acceptance PowerPC builds passed. The full
+NoGUI result has 69 passes, with no skips, blocks, timeouts or nonzero host
+exits. The acceptance result SHA-256 is
+`63669de0c675211deac7c945299d56d7fd1446d9bbc31ef6d8fb824397245aaa`.
+The latest Rust suite passed 914 tests, with one external RFL fixture
+ignored. The complete Python suite passed 433. Clippy completed with
+warnings. The API inventory test build still reports 12 Mii host-build
+warnings. No warning checks were disabled.
+
+The C and Rust comparisons contain 54 exact matched cases and 697,973
+fixture observations. Intentional settings differences are outside equality
+totals. The About comparison covers measured motion, not hardware timing;
+the direct guest also checked fixed clipping with actual EFB samples.
+The current normal DOL has not qualified as an installed WAD. The retained
+C visual replay remains historical: the local C ELF does not match the
+pinned comparison ELF. The guard was not changed. Ordinary installed return
+and physical Wii qualification remain open.

@@ -159,3 +159,17 @@ The ordinary loader-stub path is a separate test. It reached a branch
 to the unchanged legacy stub in stock Dolphin, but the emulator stopped
 before observing the stub run or the browser return. The explicit ES test
 does not qualify that path, the current normal-release WAD, or physical Wii.
+
+### Current normal installed qualification
+
+A passing direct-DOL acceptance check does not boot an installed channel.
+It can check the app loader, production settings code, and the SD adapter.
+It cannot establish the identity or permissions of the completed OHBC
+installation. Use a matching normal package from a trusted source and
+verify its identity before it enters the installed test.
+
+The retained ordinary-return trace stops before the legacy guest stub runs
+in stock Dolphin. Two diagnostic ES relaunches prove only that explicit
+relaunch route. Neither a child exit request nor an open control port proves
+that the ordinary route returned to a usable OHBC. Do not change signature
+checks or substitute a diagnostic build for the normal release.

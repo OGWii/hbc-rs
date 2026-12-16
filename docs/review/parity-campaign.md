@@ -124,3 +124,50 @@ Next batches:
 4. Reconcile the dedicated SDK change with its own development history.
    Audit exact SDK identity mapping and Wii applicability. Test live
    device behavior only under separate hardware authorization.
+
+## Second existing-contract review
+
+Keep the implementation column separate from the test columns. The
+independent source audit reviewed all 73 previous closures, all 62 added Wii
+exemptions and all 43 added Dolphin credits. The app-icon API has a
+PowerPC cache operation even when no frame is drawn. Its Wii test stays
+pending. Pure Options getters and caller-supplied device setters do not
+mount media. Do not extend that exemption to live storage or controller
+behavior.
+
+The tested changes cover Options input and active mount state, XML document
+levels and theme fields, bounded ZIP header checks, font metric selection
+and kerning, and About text spacing and scroll behavior. Named guest cases
+now include the real emulated FAT catalog adapter. Separate guest cases
+exercise supplied Wii Remote pose samples, not a physical Wii Remote.
+Compare catalog ordering, embedded theme language selection and icon
+texture bytes separately from actual render output.
+
+### Reproduce the dedicated SDK lock
+
+The SDK checkout and its root lock are different inputs. SDK
+`ae02232573573453cb0c2e473f0f73b60259c914` ignores its root `Cargo.lock`.
+The source-evidence digest includes that file. In a fresh SDK checkout with
+no lock and with the same cached registry, Cargo 1.97.0
+(`c980f4866`) generated the same 42-package lock with
+`cargo generate-lockfile --offline`. Its SHA-256 was
+`bb17744dfb05ae330d29486c44d57301ec4e47a47de29a85ad1d9ece5e9e54c8`.
+Check the hash before qualification. An offline cache with different versions
+can give a different result. Do not overwrite an existing SDK lock.
+
+### Remaining work
+
+1. Use a trusted normal OHBC package and stock emulator support for the
+   ordinary return boundary. Do not count the diagnostic ES relaunch or
+   direct-DOL child entry as ordinary installed return.
+2. Keep glyph hinting, custom font rendering, exact pixel alignment, actual
+   device input and all physical qualification independent.
+3. The Reborn dialog rounds fractional transfer progress; its developer
+   footer truncates. Use separate scopes and tests. The next source patch
+   must preserve the existing bounded active progress and footer behavior.
+4. Do not enable remote synthetic input or system writes by default. The
+   bounded, opt-in avatar-name work still needs an end-to-end fixture.
+   Keep the update installation and Message Board writes blocked until
+   trusted and permission-safe paths are available.
+5. Reconcile the exact SDK inventory independently before claiming any
+   newly qualified SDK API. Source-anchor updates alone are not test evidence.
