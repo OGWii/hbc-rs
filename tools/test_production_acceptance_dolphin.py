@@ -339,6 +339,7 @@ CONSOLE_MARKERS = {
     ),
     'lifecycle-api': (
         'PASS lifecycle deferred restart survives reset',
+        'PASS lifecycle normal compile selects Off without opening a debug transport',
         'PASS lifecycle requests, debugger defaults, callbacks and cleanup ordering',
     ),
     'catalog-reconcile-api': (

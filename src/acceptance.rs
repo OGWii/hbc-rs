@@ -460,6 +460,9 @@ fn lifecycle_api() -> i32 {
     if debugger_mode() != DebuggerMode::Off || initialize_debugger() || take_debugger_break() {
         return -2;
     }
+    ogc_system::report(format_args!(
+        "PASS lifecycle normal compile selects Off without opening a debug transport\n"
+    ));
     register_callbacks();
     if take_request().is_some() {
         return -2;
