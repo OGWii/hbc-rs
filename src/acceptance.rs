@@ -307,6 +307,9 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
     if case == b"render-hit-test" {
         return render_hit_test();
     }
+    if case == b"mii-native-model-api" {
+        return mii_native_model_api();
+    }
     if case == b"disc-stop" {
         return disc_stop();
     }
@@ -2757,6 +2760,30 @@ fn video_platform_api() -> i32 {
     ogc_system::report(format_args!(
         "PASS video, HOME overlay GX chrome, screenshot PNG, EFB capture and presentation\n"
     ));
+    0
+}
+
+fn mii_native_model_api() -> i32 {
+    use crate::mii_native::qualification;
+
+    for (result, witness, failure) in [
+        (
+            qualification::model_and_wrap(),
+            "synthetic Mii materials geometry and wrapping match C",
+            -1,
+        ),
+        (
+            qualification::expression_masks(),
+            "synthetic Mii expression masks match C at 64 and 128 pixels",
+            -2,
+        ),
+    ] {
+        if let Err(reason) = result {
+            ogc_system::report(format_args!("FAIL {witness}: {reason}\n"));
+            return failure;
+        }
+        ogc_system::report(format_args!("PASS {witness}\n"));
+    }
     0
 }
 

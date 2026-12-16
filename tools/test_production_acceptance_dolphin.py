@@ -91,6 +91,7 @@ CASES = (
     'input-policy',
     'input-mapping',
     'render-hit-test',
+    'mii-native-model-api',
     'disc-stop',
 )
 SD_CASES = frozenset((
@@ -109,6 +110,10 @@ GRAPHICS_MARKERS = {
 }
 CONSOLE_MARKERS = {
     **GRAPHICS_MARKERS,
+    'mii-native-model-api': (
+        'PASS synthetic Mii materials geometry and wrapping match C',
+        'PASS synthetic Mii expression masks match C at 64 and 128 pixels',
+    ),
     'fat-storage-api': (
         'PASS FAT catalog adapter directory lifecycle, bounded reads and app scan',
     ),

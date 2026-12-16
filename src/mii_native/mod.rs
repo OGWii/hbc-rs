@@ -9,6 +9,8 @@ pub(crate) mod avatar;
 mod face;
 mod geometry;
 pub(crate) mod motion;
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) mod qualification;
 
 pub(crate) const MAX_ARCHIVE: usize = 16 * 1024 * 1024;
 const ARCHIVES: usize = 18;
