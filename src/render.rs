@@ -707,7 +707,7 @@ use ogc_home_overlay::menu_canvas::MenuCanvas;
 
 impl MenuCanvas for Frame {
     fn logical_width(&self) -> u16 {
-        self.logical_width
+        Frame::logical_width(self)
     }
 
     fn fill(&mut self, bounds: Rect, color: Color) {

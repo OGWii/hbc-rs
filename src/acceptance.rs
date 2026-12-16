@@ -2770,6 +2770,15 @@ fn render_frame_api() -> i32 {
         },
     };
 
+    let menu_widths = crate::render::frame_geometry_checks::menu_canvas_widths();
+    if menu_widths != [640, 640, 852] {
+        ogc_system::report(format_args!("FAIL MenuCanvas Frame logical widths: {menu_widths:?}\n"));
+        return -31;
+    }
+    ogc_system::report(format_args!(
+        "PASS MenuCanvas Frame fallback and explicit logical widths 640 640 852\n"
+    ));
+
     let catalog = [AppEntry {
         directory: String::from("frame-api"),
         kind: AppKind::Dol,

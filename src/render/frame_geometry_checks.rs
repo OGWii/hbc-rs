@@ -8,6 +8,17 @@ use crate::{
 };
 use alloc::format;
 
+pub(crate) fn menu_canvas_widths() -> [u16; 3] {
+    use ogc_home_overlay::menu_canvas::MenuCanvas;
+
+    let controller = AppController::new();
+    [
+        MenuCanvas::logical_width(&Frame::default()),
+        MenuCanvas::logical_width(&browser_frame_with_viewport(&controller, &[], None, 640)),
+        MenuCanvas::logical_width(&browser_frame_with_viewport(&controller, &[], None, 852)),
+    ]
+}
+
 pub(crate) fn viewport() -> bool {
     let controller = AppController::new();
     let apps: alloc::vec::Vec<_> = (0..12)
@@ -407,6 +418,11 @@ mod tests {
     #[test]
     fn localized_options_routes_all_original_caption_slots() {
         assert!(super::localized_options());
+    }
+
+    #[test]
+    fn menu_canvas_uses_default_and_explicit_frame_widths() {
+        assert_eq!(super::menu_canvas_widths(), [640, 640, 852]);
     }
 
     #[test]
