@@ -7,6 +7,7 @@ use alloc::{vec, vec::Vec};
 mod browser_catalog;
 mod catalog_assets;
 mod portable_archive;
+mod portable_png;
 mod fixtures;
 mod remote_input_fixture;
 mod loader_poll;
@@ -4858,6 +4859,23 @@ fn png_api() -> i32 {
     ogc_system::report(format_args!(
         "PASS app icon Adam7 and indexed alpha GX bytes\n"
     ));
+    let checks: [(fn() -> Result<(), &'static str>, &str); 8] = [
+        (portable_png::decode, "PASS PNG decode exact channels and caller bounds"),
+        (portable_png::encode, "PASS PNG encode exact channels and dimension errors"),
+        (portable_png::gx_tiles, "PASS GX conversion full tiles and transparent padding"),
+        (portable_png::texture_constructor, "PASS GX texture constructor dimensions and owned bytes"),
+        (portable_png::texture_bytes, "PASS GX texture byte view survives source and owner moves"),
+        (portable_png::texture_pointer, "PASS GX texture pointer identity and alignment"),
+        (portable_png::texture_length, "PASS GX texture length equals padded tile bytes"),
+        (portable_png::texture_nonempty, "PASS GX texture nonempty for every valid image"),
+    ];
+    for (check, marker) in checks {
+        if let Err(reason) = check() {
+            ogc_system::report(format_args!("FAIL PNG API {reason}\n"));
+            return -3;
+        }
+        ogc_system::report(format_args!("{marker}\n"));
+    }
     ogc_system::report(format_args!("PASS PNG API encode, decode and GX texture\n"));
     0
 }

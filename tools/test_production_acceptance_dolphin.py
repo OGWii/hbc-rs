@@ -197,6 +197,14 @@ CONSOLE_MARKERS = {
     ),
     'png-api': (
         'PASS app icon Adam7 and indexed alpha GX bytes',
+        'PASS PNG decode exact channels and caller bounds',
+        'PASS PNG encode exact channels and dimension errors',
+        'PASS GX conversion full tiles and transparent padding',
+        'PASS GX texture constructor dimensions and owned bytes',
+        'PASS GX texture byte view survives source and owner moves',
+        'PASS GX texture pointer identity and alignment',
+        'PASS GX texture length equals padded tile bytes',
+        'PASS GX texture nonempty for every valid image',
         'PASS PNG API encode, decode and GX texture',
     ),
     'localization-api': (
