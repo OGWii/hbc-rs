@@ -8,7 +8,7 @@ use crate::{
     catalog::{AppEntry, BrowserCatalog, CatalogScan, CatalogView},
     metadata::{ThemeMetadata, UserSettings},
     platform::input::{InputFrame, PointerPosition},
-    settings::SettingsState,
+    settings::{SettingsState, SettingsWrite},
 };
 #[cfg(any(target_arch = "powerpc", test))]
 use crate::platform::storage::Volume;
@@ -447,6 +447,13 @@ impl AppRuntime {
         &mut self,
         save: impl FnOnce(&UserSettings) -> Result<(), E>,
     ) -> Result<bool, SettingsSaveError<E>> {
+        self.save_settings_if_dirty_with(|settings| save(settings).into())
+    }
+
+    fn save_settings_if_dirty_with<E>(
+        &mut self,
+        save: impl FnOnce(&UserSettings) -> SettingsWrite<E>,
+    ) -> Result<bool, SettingsSaveError<E>> {
         if !self.settings_persistence_enabled && self.settings.is_dirty() {
             return Err(SettingsSaveError::PreviousLoadFailed);
         }
@@ -458,7 +465,7 @@ impl AppRuntime {
             self.sync_selected_app();
         }
         self.settings
-            .save_if_dirty(save)
+            .save_if_dirty_with(save)
             .map_err(SettingsSaveError::Backend)
     }
 
@@ -469,10 +476,19 @@ impl AppRuntime {
         installed: Result<bool, E>,
         save: impl FnOnce(&UserSettings) -> Result<(), E>,
     ) -> Result<bool, HomeSettingsSaveError<E>> {
+        self.save_settings_from_home_with(installed, |settings| save(settings).into())
+    }
+
+    pub(crate) fn save_settings_from_home_with<E>(
+        &mut self,
+        installed: Result<bool, E>,
+        save: impl FnOnce(&UserSettings) -> SettingsWrite<E>,
+    ) -> Result<bool, HomeSettingsSaveError<E>> {
         if !installed.map_err(HomeSettingsSaveError::Context)? {
             return Err(HomeSettingsSaveError::NeedsInstalledChannel);
         }
-        self.save_settings_if_dirty(save).map_err(HomeSettingsSaveError::Save)
+        self.save_settings_if_dirty_with(save)
+            .map_err(HomeSettingsSaveError::Save)
     }
 
     /// Preserve unreadable settings without making their save a launch requirement.
@@ -481,7 +497,14 @@ impl AppRuntime {
         &mut self,
         save: impl FnOnce(&UserSettings) -> Result<(), E>,
     ) -> Result<ExitSettingsOutcome, E> {
-        match self.save_settings_if_dirty(save) {
+        self.prepare_settings_for_exit_with(|settings| save(settings).into())
+    }
+
+    pub(crate) fn prepare_settings_for_exit_with<E>(
+        &mut self,
+        save: impl FnOnce(&UserSettings) -> SettingsWrite<E>,
+    ) -> Result<ExitSettingsOutcome, E> {
+        match self.save_settings_if_dirty_with(save) {
             Ok(false) => Ok(ExitSettingsOutcome::Unchanged),
             Ok(true) => Ok(ExitSettingsOutcome::Saved),
             Err(SettingsSaveError::PreviousLoadFailed) => {

@@ -2892,11 +2892,20 @@ fn stop_wpad_services() -> Result<(), WpadShutdownError> {
 fn prepare_settings_for_exit(
     startup: &mut hbc_rs::platform::startup::WiiStartup,
 ) -> Result<(), hbc_rs::platform::settings::SettingsIoError> {
-    let outcome = startup
-        .runtime_mut()
-        .prepare_settings_for_exit(hbc_rs::platform::settings::save)?;
+    let outcome = hbc_rs::platform::settings::prepare_for_exit(startup.runtime_mut())?;
     ogc_system::report(format_args!("HBC: exit settings: {outcome:?}\n"));
     Ok(())
+}
+
+#[cfg(target_arch = "powerpc")]
+fn settings_exit_error(error: hbc_rs::platform::settings::SettingsIoError, action: &str) -> String {
+    use hbc_rs::platform::settings::SettingsIoError;
+    match error {
+        SettingsIoError::CommittedCleanup(code) => {
+            format!("Settings saved, but backup removal failed ({code}). {action} stopped.")
+        }
+        _ => format!("Could not save settings. {action} stopped: {error:?}."),
+    }
 }
 
 #[cfg(target_arch = "powerpc")]
@@ -3112,7 +3121,7 @@ fn transfer_executable(
         "HBC: saving settings before executable launch\n"
     ));
     if let Err(error) = prepare_settings_for_exit(startup) {
-        let message = format!("Could not save settings. Application launch stopped: {error:?}.");
+        let message = settings_exit_error(error, "Application launch");
         if remote {
             wiiload::record_upload_result("error", Some("not_wii_app"), &message);
         }
@@ -3174,7 +3183,7 @@ fn try_system_exit(
     on_refusal: OnRefusal,
 ) -> Result<(), String> {
     prepare_settings_for_exit(startup)
-        .map_err(|error| format!("Could not save settings. System exit stopped: {error:?}."))?;
+        .map_err(|error| settings_exit_error(error, "System exit"))?;
     prepare_services_for_handoff(
         startup,
         hbc_rs::platform::lifecycle::Handoff::SystemExit,
@@ -4688,20 +4697,32 @@ fn run_home_overlay(
                         }
                         Request::Save => {
                             use hbc_rs::runtime::{HomeSettingsSaveError, SettingsSaveError};
-                            let result = startup.runtime_mut().save_settings_from_home(
-                                hbc_rs::platform::settings::persistence_available(),
-                                hbc_rs::platform::settings::save,
-                            );
+                            let result =
+                                hbc_rs::platform::settings::save_from_home(startup.runtime_mut());
                             let (notice, outcome) = match result {
                                 Ok(true) => ("Settings saved.", Ok(())),
                                 Ok(false) => ("Settings are already saved.", Ok(())),
                                 Err(HomeSettingsSaveError::NeedsInstalledChannel) => (
                                     "Wiiload HBC: save needs the installed channel",
-                                    Err(String::from("No writable installed title settings context.")),
+                                    Err(String::from(
+                                        "No writable installed title settings context.",
+                                    )),
                                 ),
-                                Err(HomeSettingsSaveError::Save(SettingsSaveError::PreviousLoadFailed)) => (
+                                Err(HomeSettingsSaveError::Save(
+                                    SettingsSaveError::PreviousLoadFailed,
+                                )) => (
                                     "Settings unreadable. Original data kept.",
-                                    Err(String::from("Original settings were preserved after a load failure.")),
+                                    Err(String::from(
+                                        "Original settings were preserved after a load failure.",
+                                    )),
+                                ),
+                                Err(HomeSettingsSaveError::Save(SettingsSaveError::Backend(
+                                    hbc_rs::platform::settings::SettingsIoError::CommittedCleanup(
+                                        error,
+                                    ),
+                                ))) => (
+                                    "Settings saved. Could not remove backup.",
+                                    Err(format!("Settings backup cleanup failed: {error}.")),
                                 ),
                                 Err(error) => (
                                     "Settings could not be saved.",

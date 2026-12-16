@@ -124,6 +124,52 @@ pub fn decode_settings_xml(bytes: &[u8]) -> Result<UserSettings, SettingsCodecEr
     parse_settings_xml(xml).map_err(SettingsCodecError::InvalidXml)
 }
 
+/// The write result distinguishes a failed commit from failed backup cleanup.
+pub(crate) enum SettingsWrite<E> {
+    Saved,
+    NotSaved(E),
+    #[cfg(any(target_arch = "powerpc", test))]
+    CommittedCleanup(E),
+}
+
+impl<E> From<Result<(), E>> for SettingsWrite<E> {
+    fn from(result: Result<(), E>) -> Self {
+        match result {
+            Ok(()) => Self::Saved,
+            Err(error) => Self::NotSaved(error),
+        }
+    }
+}
+
+impl<E> SettingsWrite<E> {
+    fn committed(&self) -> bool {
+        match self {
+            Self::Saved => true,
+            Self::NotSaved(_) => false,
+            #[cfg(any(target_arch = "powerpc", test))]
+            Self::CommittedCleanup(_) => true,
+        }
+    }
+
+    pub(crate) fn into_result(self) -> Result<(), E> {
+        match self {
+            Self::Saved => Ok(()),
+            Self::NotSaved(error) => Err(error),
+            #[cfg(any(target_arch = "powerpc", test))]
+            Self::CommittedCleanup(error) => Err(error),
+        }
+    }
+
+    #[cfg(target_arch = "powerpc")]
+    pub(crate) fn map_error<F>(self, map: impl FnOnce(E) -> F) -> SettingsWrite<F> {
+        match self {
+            Self::Saved => SettingsWrite::Saved,
+            Self::NotSaved(error) => SettingsWrite::NotSaved(map(error)),
+            Self::CommittedCleanup(error) => SettingsWrite::CommittedCleanup(map(error)),
+        }
+    }
+}
+
 /// In-memory settings state. Saving is needed only when the value changes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SettingsState {
@@ -161,12 +207,21 @@ impl SettingsState {
         &mut self,
         save: impl FnOnce(&UserSettings) -> Result<(), E>,
     ) -> Result<bool, E> {
+        self.save_if_dirty_with(|settings| save(settings).into())
+    }
+
+    pub(crate) fn save_if_dirty_with<E>(
+        &mut self,
+        save: impl FnOnce(&UserSettings) -> SettingsWrite<E>,
+    ) -> Result<bool, E> {
         if !self.is_dirty() {
             return Ok(false);
         }
-        save(&self.current)?;
-        self.mark_persisted();
-        Ok(true)
+        let write = save(&self.current);
+        if write.committed() {
+            self.mark_persisted();
+        }
+        write.into_result().map(|()| true)
     }
 
     pub fn load(&mut self, settings: UserSettings) {

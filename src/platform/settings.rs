@@ -5,8 +5,9 @@ use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::metadata::UserSettings;
+use crate::runtime::{AppRuntime, ExitSettingsOutcome, HomeSettingsSaveError};
 use crate::settings::{
-    MAX_SETTINGS_XML_SIZE, SETTINGS_PATH, decode_settings_xml, encode_settings_xml,
+    MAX_SETTINGS_XML_SIZE, SETTINGS_PATH, SettingsWrite, decode_settings_xml, encode_settings_xml,
 };
 
 use ogc_es_sys as es;
@@ -331,9 +332,21 @@ fn save_banner_if_needed() -> Result<(), SettingsIoError> {
         return Ok(());
     }
     let path = prepare_title_data_file_path(BANNER_PATH)?;
-    super::nand::save_wii(&path, SAVE_BANNER)?;
-    BANNER_SAVE_NEEDED.store(false, Ordering::Release);
-    Ok(())
+    match super::nand::save_wii(&path, SAVE_BANNER) {
+        Ok(()) => {
+            BANNER_SAVE_NEEDED.store(false, Ordering::Release);
+            Ok(())
+        }
+        Err(SettingsIoError::CommittedCleanup(cleanup)) => {
+            // The banner is installed, but the XML write has not started.
+            BANNER_SAVE_NEEDED.store(false, Ordering::Release);
+            Err(SettingsIoError::IsfsCleanup {
+                operation: None,
+                cleanup,
+            })
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Load the settings file from the running channel's ES data directory.
@@ -391,8 +404,9 @@ fn read_settings_file(path: &CString) -> Result<UserSettings, SettingsIoError> {
     decode_settings_xml(&xml.0[..size]).map_err(|_| SettingsIoError::Codec)
 }
 
-/// Replace the settings XML file without deleting the previous valid copy.
-pub fn save(settings: &UserSettings) -> Result<(), SettingsIoError> {
+fn prepare_settings_write(
+    settings: &UserSettings,
+) -> Result<(CString, alloc::string::String), SettingsIoError> {
     let xml = encode_settings_xml(settings).map_err(|_| SettingsIoError::Codec)?;
     let path = prepare_title_data_file_path(SETTINGS_PATH)?;
     report_settings_event(&alloc::format!(
@@ -412,13 +426,36 @@ pub fn save(settings: &UserSettings) -> Result<(), SettingsIoError> {
         ));
         return Err(error);
     }
-    match super::nand::save_settings_wii(&path, xml.as_bytes()) {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            report_settings_event(&alloc::format!("settings XML save failed: {error:?}"));
-            Err(error)
-        }
+    Ok((path, xml))
+}
+
+fn save_with_commit(settings: &UserSettings) -> SettingsWrite<SettingsIoError> {
+    let (path, xml) = match prepare_settings_write(settings) {
+        Ok(target) => target,
+        Err(error) => return SettingsWrite::NotSaved(error),
+    };
+    let write = super::nand::save_settings_wii(&path, xml.as_bytes());
+    if let SettingsWrite::NotSaved(ref error) | SettingsWrite::CommittedCleanup(ref error) = write {
+        report_settings_event(&alloc::format!("settings XML save failed: {error:?}"));
     }
+    write
+}
+
+/// Replace the settings XML file without deleting the previous valid copy.
+pub fn save(settings: &UserSettings) -> Result<(), SettingsIoError> {
+    save_with_commit(settings).into_result()
+}
+
+/// Save the installed title's settings and track a committed write after cleanup failure.
+pub fn save_from_home(
+    runtime: &mut AppRuntime,
+) -> Result<bool, HomeSettingsSaveError<SettingsIoError>> {
+    runtime.save_settings_from_home_with(persistence_available(), save_with_commit)
+}
+
+/// Save changed settings before exit without losing the confirmed baseline.
+pub fn prepare_for_exit(runtime: &mut AppRuntime) -> Result<ExitSettingsOutcome, SettingsIoError> {
+    runtime.prepare_settings_for_exit_with(save_with_commit)
 }
 
 /// Reset the first four bytes of the System Menu playtime file, as C does.

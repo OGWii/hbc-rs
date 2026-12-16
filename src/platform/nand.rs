@@ -371,6 +371,20 @@ fn save_settings_file(
     replace_file_with_attributes(backend, path, bytes, None, Some(&primary))
 }
 
+/// Only a committed settings XML write can advance the runtime baseline.
+#[cfg(any(target_arch = "powerpc", test))]
+fn settings_write(
+    backend: &mut impl ReplaceBackend,
+    path: &str,
+    bytes: &[u8],
+) -> crate::settings::SettingsWrite<ReplaceError> {
+    use crate::settings::SettingsWrite;
+    match save_settings_file(backend, path, bytes) {
+        Err(error @ ReplaceError::CommittedCleanup(_)) => SettingsWrite::CommittedCleanup(error),
+        result => result.into(),
+    }
+}
+
 /// Save a new file directly in its existing parent directory. Use the staged
 /// replacement path only when the primary already exists. Some title data
 /// directories allow file creation but deny creation of `_tmp` and `_bak` dirs.
@@ -799,10 +813,15 @@ mod wii {
         save_file(&mut IsfsBackend, path, bytes).map_err(SettingsIoError::from_replace)
     }
 
-    pub(crate) fn save_settings(path: &CString, bytes: &[u8]) -> Result<(), SettingsIoError> {
-        let path = path.to_str().map_err(|_| SettingsIoError::InvalidPath)?;
-        super::save_settings_file(&mut IsfsBackend, path, bytes)
-            .map_err(SettingsIoError::from_replace)
+    pub(crate) fn save_settings(
+        path: &CString,
+        bytes: &[u8],
+    ) -> crate::settings::SettingsWrite<SettingsIoError> {
+        match path.to_str() {
+            Ok(path) => super::settings_write(&mut IsfsBackend, path, bytes)
+                .map_error(SettingsIoError::from_replace),
+            Err(_) => crate::settings::SettingsWrite::NotSaved(SettingsIoError::InvalidPath),
+        }
     }
 
     pub(crate) fn write_new_verified(path: &CString, bytes: &[u8]) -> Result<(), SettingsIoError> {
@@ -1552,6 +1571,103 @@ mod tests {
         );
         assert_eq!(backend.files[SETTINGS_PATH], next);
         assert!(!backend.files.contains_key(backup));
+    }
+
+    #[test]
+    fn settings_cleanup_failure_keeps_same_session_revert_dirty() {
+        use crate::{
+            runtime::{AppRuntime, ExitSettingsOutcome, HomeSettingsSaveError, SettingsSaveError},
+            settings::{SETTINGS_PATH, decode_settings_xml, encode_settings_xml},
+        };
+
+        for from_home in [true, false] {
+            let mut runtime = AppRuntime::default();
+            let original = encode_settings_xml(runtime.settings().current()).unwrap();
+            let backup = "_bak/settings.xml";
+            let mut backend = MemoryBackend::default();
+            backend
+                .files
+                .insert(SETTINGS_PATH.into(), original.as_bytes().to_vec());
+            backend.fail_delete_path = Some(backup.into());
+
+            assert!(runtime.toggle_sideways_remotes());
+            assert!(runtime.settings().is_dirty());
+            let save = |settings: &crate::metadata::UserSettings| {
+                let xml = encode_settings_xml(settings).unwrap();
+                settings_write(&mut backend, SETTINGS_PATH, xml.as_bytes())
+            };
+            let expected = ReplaceError::CommittedCleanup(-10);
+            if from_home {
+                assert_eq!(
+                    runtime.save_settings_from_home_with(Ok(true), save),
+                    Err(HomeSettingsSaveError::Save(SettingsSaveError::Backend(
+                        expected
+                    )))
+                );
+            } else {
+                assert_eq!(runtime.prepare_settings_for_exit_with(save), Err(expected));
+            }
+
+            assert!(
+                decode_settings_xml(&backend.files[SETTINGS_PATH])
+                    .unwrap()
+                    .sideways_remotes
+            );
+            assert_eq!(backend.files[backup], original.as_bytes());
+            assert!(!runtime.settings().is_dirty());
+            assert!(!runtime.toggle_sideways_remotes());
+            assert!(runtime.settings().is_dirty());
+
+            backend.fail_delete_path = None;
+            assert_eq!(
+                runtime.prepare_settings_for_exit_with(|settings| {
+                    let xml = encode_settings_xml(settings).unwrap();
+                    settings_write(&mut backend, SETTINGS_PATH, xml.as_bytes())
+                }),
+                Ok(ExitSettingsOutcome::Saved)
+            );
+            assert_eq!(backend.files[SETTINGS_PATH], original.as_bytes());
+            assert!(!backend.files.contains_key(backup));
+            assert!(!runtime.settings().is_dirty());
+            let mut next_session = AppRuntime::default();
+            next_session.load_settings(decode_settings_xml(&backend.files[SETTINGS_PATH]).unwrap());
+            assert!(!next_session.settings().current().sideways_remotes);
+        }
+    }
+
+    #[test]
+    fn settings_failure_before_rename_keeps_the_previous_baseline() {
+        use crate::{
+            runtime::{AppRuntime, ExitSettingsOutcome, HomeSettingsSaveError, SettingsSaveError},
+            settings::{SETTINGS_PATH, encode_settings_xml},
+        };
+
+        let mut runtime = AppRuntime::default();
+        let original = encode_settings_xml(runtime.settings().current()).unwrap();
+        let mut backend = MemoryBackend::default();
+        backend
+            .files
+            .insert(SETTINGS_PATH.into(), original.as_bytes().to_vec());
+        backend.fail_rename_call = Some(2);
+        assert!(runtime.toggle_sideways_remotes());
+        assert_eq!(
+            runtime.save_settings_from_home_with(Ok(true), |settings| {
+                let xml = encode_settings_xml(settings).unwrap();
+                settings_write(&mut backend, SETTINGS_PATH, xml.as_bytes())
+            }),
+            Err(HomeSettingsSaveError::Save(SettingsSaveError::Backend(
+                ReplaceError::Backend(-8)
+            )))
+        );
+        assert!(runtime.settings().is_dirty());
+        assert_eq!(backend.files[SETTINGS_PATH], original.as_bytes());
+        assert!(!backend.files.contains_key("_bak/settings.xml"));
+        assert!(!runtime.toggle_sideways_remotes());
+        assert_eq!(
+            runtime
+                .prepare_settings_for_exit_with::<ReplaceError>(|_| panic!("original XML remains")),
+            Ok(ExitSettingsOutcome::Unchanged)
+        );
     }
 
     #[test]
