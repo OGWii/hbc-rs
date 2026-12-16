@@ -20,6 +20,7 @@ CASE = "about-pixel-crawl"
 CHECKS = {CASE: {
     "HBC-API-ABOUT-SCROLL-01": ["c_rust_compare"],
     "HBC-API-ABOUT-TICK-01": ["c_rust_compare"],
+    "HBC-API-ABOUT-THEME-DESC-01": ["c_rust_compare"],
 }}
 
 # Preserve the original C layout, clipping, and scroll arithmetic. Supply the
