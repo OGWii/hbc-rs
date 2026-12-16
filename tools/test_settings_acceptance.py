@@ -14,6 +14,7 @@ class SettingsAcceptanceTests(unittest.TestCase):
             "browser-description-fallback", "wiiload-transfer-caption",
             "catalog-reconcile-api", "lifecycle-api", "font-api", "runtime-pointer-api",
             "device-availability-api", "metadata-settings", "settings-state",
+            "png-api", "localization-api", "metadata-app", "metadata-theme", "metadata-update",
         ):
             with self.subTest(case=case):
                 self.assertIn(case, acceptance.expected_case_names(acceptance.CASES))
