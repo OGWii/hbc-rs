@@ -267,7 +267,9 @@ CONSOLE_MARKERS = {
         'PASS bubble density refresh and borrowed frame storage',
         'PASS bubble scale center and old-phase sway',
     ),
+    'text-layout-api': ('PASS measured and character memo windows stop at NUL',),
     'render-frame-api': (
+        'PASS frame memo rejects invalid height and resolves ordered rows on retry',
         'PASS frame bubble replacement removes stale commands',
         'PASS frame logical width and inclusive page arrow bounds',
         'PASS frame projection clips and scales visible bounds',

@@ -255,7 +255,7 @@ impl LineCursor {
 /// Keep byte boundaries and apply Reborn's single-line treatment of CR and LF.
 pub(crate) fn line_characters(value: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     // Reborn's decoder treats the first NUL as the end of the string.
-    let value = value.split_once('\0').map_or(value, |(before, _)| before);
+    let value = crate::text_layout::before_nul(value);
     value.char_indices().filter_map(move |(start, character)| {
         let end = start + character.len_utf8();
         match character {

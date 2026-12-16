@@ -97,6 +97,10 @@ pub fn wrap_memo_lines(value: &str, max_chars: usize) -> Vec<String> {
     .expect("character-count metrics always fit a single character")
 }
 
+pub(crate) fn before_nul(value: &str) -> &str {
+    value.split_once('\0').map_or(value, |(before, _)| before)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WrapUnit {
     Pixels,
@@ -113,6 +117,7 @@ fn wrap_memo_text(
 
     // Reborn does not draw carriage returns, wraps on ASCII spaces, and
     // preserves other whitespace, including nonbreaking spaces.
+    let value = before_nul(value);
     let value = if value.contains('\r') {
         Cow::Owned(value.replace('\r', ""))
     } else {
@@ -231,6 +236,21 @@ mod tests {
             wrap_memo_lines("First paragraph\n\nSecond paragraph", 40),
             ["First paragraph", "", "Second paragraph",]
         );
+    }
+
+    #[test]
+    fn memo_stops_at_the_first_nul_without_extra_rows() {
+        let value = "alpha\0ignored\n\nmore";
+        assert_eq!(wrap_memo_lines(value, 16), ["alpha"]);
+        let spec = super::MemoSpec {
+            width: 30.0,
+            height: 10.0,
+            scroll: usize::MAX,
+        };
+        let measured =
+            super::layout_memo(value, spec, 10.0, |text| text.chars().count() as f32).unwrap();
+        assert_eq!(measured.lines, ["alpha"]);
+        assert_eq!(measured.max_scroll, 0);
     }
 
     #[test]

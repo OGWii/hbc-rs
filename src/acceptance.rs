@@ -2576,6 +2576,32 @@ fn text_layout_api() -> i32 {
         return -5;
     }
 
+    let source = "First\nSecond\0unused\nextra";
+    if wrap_memo_lines(source, 40) != ["First", "Second"] {
+        ogc_system::report(format_args!(
+            "FAIL character memo retains text after terminator\n"
+        ));
+        return -6;
+    }
+    let measured = layout_memo(
+        source,
+        MemoSpec {
+            width: 48.0,
+            height: 10.0,
+            scroll: 9,
+        },
+        10.0,
+        |text| text.chars().count() as f32,
+    );
+    if !measured.is_ok_and(|window| window.lines == ["Second"] && window.max_scroll == 1) {
+        ogc_system::report(format_args!(
+            "FAIL measured memo counts text after terminator\n"
+        ));
+        return -6;
+    }
+    ogc_system::report(format_args!(
+        "PASS measured and character memo windows stop at NUL\n"
+    ));
     ogc_system::report(format_args!(
         "PASS text layout measurement, wrapping and scroll boundaries\n"
     ));
@@ -2886,6 +2912,21 @@ fn render_frame_api() -> i32 {
         center_align: false,
         center_cap_height: false,
     });
+    let pending = frame.text_runs.clone();
+    if frame.resolve_memos(|_, _| {
+        Ok(crate::text_layout::MemoLayout {
+            lines: vec![String::from("invalid")],
+            max_scroll: 0,
+            line_height: f32::NAN,
+        })
+    }) != Err(crate::font::FontError::InvalidSize)
+        || frame.text_runs != pending
+    {
+        ogc_system::report(format_args!(
+            "FAIL invalid frame memo changed its pending text\n"
+        ));
+        return -9;
+    }
     let resolved = frame.resolve_memos(|_, _| {
         Ok(crate::text_layout::MemoLayout {
             lines: vec![String::from("memo one"), String::from("memo two")],
@@ -2904,6 +2945,19 @@ fn render_frame_api() -> i32 {
     {
         return -9;
     }
+
+    if frame.text_runs[0].y != 10.0
+        || frame.text_runs[1].y != 20.0
+        || frame.resolve_memos(|_, _| Err(crate::font::FontError::InvalidFont)) != Ok(None)
+    {
+        ogc_system::report(format_args!(
+            "FAIL frame memo retry row positions or callback reuse\n"
+        ));
+        return -9;
+    }
+    ogc_system::report(format_args!(
+        "PASS frame memo rejects invalid height and resolves ordered rows on retry\n"
+    ));
 
     use crate::render::frame_geometry_checks as geometry;
     for (matched, witness) in [

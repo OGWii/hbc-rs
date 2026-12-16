@@ -1188,11 +1188,9 @@ impl Frame {
                 } else {
                     (run, result?)
                 };
+                Self::validate_memo_result(spec, request, &memo)?;
                 let top = if let Some(pixels) = self.about_pixel_remainder {
                     let step = memo.line_height;
-                    if !step.is_finite() || step < 1.0 || step > spec.height {
-                        return Err(crate::font::FontError::InvalidSize);
-                    }
                     let visible = (spec.height / step) as usize;
                     let total = memo
                         .max_scroll
@@ -1236,6 +1234,28 @@ impl Frame {
         self.text_runs = resolved;
         self.about_clip = about_clip;
         Ok(bounds)
+    }
+
+    // Reject inconsistent callback output before changing the pending frame.
+    fn validate_memo_result(
+        spec: MemoSpec,
+        request: MemoSpec,
+        memo: &crate::text_layout::MemoLayout,
+    ) -> Result<(), crate::font::FontError> {
+        let step = memo.line_height;
+        if !step.is_finite()
+            || step < 1.0
+            || step > f32::from(u16::MAX)
+            || !spec.width.is_finite()
+            || spec.width <= 0.0
+            || !spec.height.is_finite()
+            || step > spec.height
+            || memo.lines.len() > (request.height / step) as usize
+            || memo.lines.len().checked_add(memo.max_scroll).is_none()
+        {
+            return Err(crate::font::FontError::InvalidSize);
+        }
+        Ok(())
     }
 
     #[cfg(any(test, target_arch = "powerpc"))]
@@ -4603,6 +4623,56 @@ mod tests {
             let cloned = frame.clone();
             assert_eq!(cloned.line_layout(title), frame.line_layout(title));
         }
+    }
+
+    #[test]
+    fn invalid_memo_layout_keeps_all_frame_runs_until_a_valid_retry() {
+        let mut frame = Frame::default();
+        frame.set_text_style(theme_text_style(None, "memo", Color::rgb(0, 0, 0)));
+        for y in [0.0, 60.0] {
+            frame.text_wrapped_scrolled(
+                (100.0, y),
+                "First\nSecond",
+                1.0,
+                Color::rgb(0, 0, 0),
+                (20, 3, 0),
+                MemoAlign::Left,
+            );
+        }
+        let original = frame.clone();
+        for height in [f32::NAN, 0.5, 65536.0] {
+            let mut n = 0;
+            assert_eq!(
+                frame.resolve_memos(|_, spec| {
+                    n += 1;
+                    if n == 1 {
+                        crate::text_layout::layout_memo("First\nSecond", spec, 10.0, |s| {
+                            s.len() as f32
+                        })
+                    } else {
+                        Ok(crate::text_layout::MemoLayout {
+                            lines: vec![String::from("Invalid")],
+                            max_scroll: 0,
+                            line_height: height,
+                        })
+                    }
+                }),
+                Err(crate::font::FontError::InvalidSize)
+            );
+            assert_eq!(frame, original);
+        }
+        assert_eq!(
+            frame.resolve_memos(|run, spec| crate::text_layout::layout_memo(
+                &run.value,
+                spec,
+                10.0,
+                |s| s.len() as f32
+            )),
+            Ok(Some((0, 10)))
+        );
+        assert_eq!(frame.text_runs.len(), 4);
+        assert!(frame.text_runs.iter().all(|run| run.memo.is_none()));
+        assert_eq!(frame.resolve_memos(|_, _| panic!()), Ok(None));
     }
 
     #[test]

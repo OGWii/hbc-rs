@@ -179,7 +179,7 @@ fn main() {
 """
 
 
-def c_source(reborn: Path) -> str:
+def c_source(reborn: Path, *, driver: str = C_DRIVER) -> str:
     dialogs = rc.pinned(reborn, "dialogs.c")
     widgets = rc.pinned(reborn, "widgets.c")
     theme = rc.pinned(reborn, "theme.c")
@@ -200,7 +200,7 @@ def c_source(reborn: Path) -> str:
         + rc.function(widgets, "bool widget_scroll_memo (")
         + rc.function(dialogs, "void dialog_fade (")
         + rc.function(dialogs, "view * dialog_about (")
-        + C_DRIVER.replace("@STRINGS@", strings).replace("@TICK@", step)
+        + driver.replace("@STRINGS@", strings).replace("@TICK@", step)
     )
 
 
