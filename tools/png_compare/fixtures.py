@@ -128,3 +128,14 @@ def scenes():
 def fixture_bytes():
     return b"HIMG\x01" + b"".join(struct.pack(">BBH",w,h,len(png))+png+raw+gx
                                 for _,w,h,png,raw,gx in scenes())
+
+
+def truecolor_icons():
+    """The same ordinary RGB raster, with and without an explicit color key."""
+    width, height = 128, 48
+    samples = [(x, 5*y, x ^ y) for y in range(height) for x in range(width)]
+    for name, key in (("rgb", None), ("rgb-key-adam7", (17,115,6))):
+        alpha = struct.pack(">HHH",*key) if key else b""
+        png = encode(width,height,2,8,bool(key),samples,transparency=alpha)
+        raw = bytes(c for pixel in samples for c in (*pixel, 0 if pixel == key else 255))
+        yield name, png, tiles(width,height,raw)

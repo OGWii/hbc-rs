@@ -26,14 +26,7 @@ pub(super) fn icon_formats() -> Result<(), &'static str> {
             include_bytes!("../../tests/fixtures/hbc-app-icon-indexed-adam7.png").as_slice(),
         ),
     ] {
-        let texture = decode_hbc_app_icon(bytes).map_err(|_| name)?;
-        if (texture.width, texture.height) != (128, 48)
-            || texture.len() != 128 * 48 * 4
-            || texture.as_ptr() as usize & 31 != 0
-            || crc32fast::hash(texture.as_bytes()) != 0x936d_348a
-        {
-            return Err(name);
-        }
+        verify_icon(bytes, 0x936d_348a).map_err(|_| name)?;
     }
     if !matches!(
         decode_hbc_app_icon(include_bytes!(
@@ -45,6 +38,35 @@ pub(super) fn icon_formats() -> Result<(), &'static str> {
         Err(PngError::InvalidSignature)
     ) {
         return Err("wrong size or signature");
+    }
+    Ok(())
+}
+
+/// Compare opaque RGB and Adam7 RGB with a transparent color key.
+pub(super) fn icon_truecolor() -> Result<(), &'static str> {
+    for (png, crc) in [
+        (
+            include_bytes!("../../tests/fixtures/hbc-app-icon-rgb.png").as_slice(),
+            0x5dfb_b09b,
+        ),
+        (
+            include_bytes!("../../tests/fixtures/hbc-app-icon-rgb-key-adam7.png").as_slice(),
+            0xd94b_5907,
+        ),
+    ] {
+        verify_icon(png, crc).map_err(|_| "truecolor GX tiles")?;
+    }
+    Ok(())
+}
+
+fn verify_icon(bytes: &[u8], expected_crc: u32) -> Result<(), &'static str> {
+    let texture = decode_hbc_app_icon(bytes).map_err(|_| "icon decode")?;
+    if (texture.width, texture.height) != (128, 48)
+        || texture.len() != 128 * 48 * 4
+        || texture.as_ptr() as usize & 31 != 0
+        || crc32fast::hash(texture.as_bytes()) != expected_crc
+    {
+        return Err("icon GX bytes or ownership");
     }
     Ok(())
 }

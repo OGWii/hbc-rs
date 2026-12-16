@@ -71,12 +71,13 @@ class CatalogComparisonTests(unittest.TestCase):
     def test_ordinary_icon_formats_must_have_the_known_complete_gx_layout(self):
         scenes = {scene.name: scene for scene in catalog.scenes()}
         scene = scenes["icon-formats"]
-        self.assertEqual(scene.icons(), {"Adam7", "Indexed", "IndexedAdam7"})
+        self.assertEqual(scene.icons(), {"Adam7", "Indexed", "IndexedAdam7", "Rgb", "RgbKeyAdam7"})
         for name, depth, color, interlace in (
-                ("Adam7", 8, 6, 1), ("Indexed", 2, 3, 0), ("IndexedAdam7", 2, 3, 1)):
+                ("Adam7", 8, 6, 1), ("Indexed", 2, 3, 0), ("IndexedAdam7", 2, 3, 1),
+                ("Rgb", 8, 2, 0), ("RgbKeyAdam7", 8, 2, 1)):
             png = scene.files[name]["icon.png"]
             self.assertEqual(png[24:29], bytes((depth, color, 0, 0, interlace)))
-            self.assertEqual(b"tRNS" in png, color == 3)
+            self.assertEqual(b"tRNS" in png, color == 3 or name == "RgbKeyAdam7")
             one = catalog.Scene("icon-formats", {name: scene.files[name]}, frozenset((name,)), ())
             lines = f"S 1 1 1 1\nE {name} 1 17 0 1\nI {name} ".encode()
             with self.assertRaisesRegex(ValueError, "unexpected GX"):

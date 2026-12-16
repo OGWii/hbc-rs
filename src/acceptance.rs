@@ -5155,6 +5155,11 @@ fn png_api() -> i32 {
     ogc_system::report(format_args!(
         "PASS app icon Adam7 and indexed alpha GX bytes\n"
     ));
+    if let Err(reason) = catalog_assets::icon_truecolor() {
+        ogc_system::report(format_args!("FAIL app icon truecolor texture: {reason}\n"));
+        return -2;
+    }
+    ogc_system::report(format_args!("PASS app icon opaque RGB and keyed Adam7 GX bytes\n"));
     let checks: [(fn() -> Result<(), &'static str>, &str); 8] = [
         (portable_png::decode, "PASS PNG decode exact channels and caller bounds"),
         (portable_png::encode, "PASS PNG encode exact channels and dimension errors"),

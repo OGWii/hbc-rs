@@ -234,6 +234,7 @@ CONSOLE_MARKERS = {
     ),
     'png-api': (
         'PASS app icon Adam7 and indexed alpha GX bytes',
+        'PASS app icon opaque RGB and keyed Adam7 GX bytes',
         'PASS PNG decode exact channels and caller bounds',
         'PASS PNG encode exact channels and dimension errors',
         'PASS GX conversion full tiles and transparent padding',

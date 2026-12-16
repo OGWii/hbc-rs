@@ -125,8 +125,16 @@ def patterned_icon() -> bytes:
 
 # The three 128x48 PNGs encode one four-color pattern. The alpha table
 # sets three values; PNG supplies an opaque alpha for the last index.
-ICON_FORMATS = {"Adam7": "adam7", "Indexed": "indexed", "IndexedAdam7": "indexed-adam7"}
+# The RGB pair has an independent pattern and one explicit color key.
+ICON_FORMATS = {
+    "Adam7": "adam7", "Indexed": "indexed", "IndexedAdam7": "indexed-adam7",
+    "Rgb": "rgb", "RgbKeyAdam7": "rgb-key-adam7",
+}
 ICON_TILES_SHA256 = "e9991de35fcf8786f729f9bd7221ff0a2aa10c776bb6538326ac107fa00c7adc"
+ICON_TRUECOLOR_SHA256 = {
+    "Rgb": "26fe18ee3c9646ccc44fdb5b3876592873b8a44345a2dee3c9024a754a435518",
+    "RgbKeyAdam7": "cf549da2a4449d6e140db6b6bd36adb277282d76d0b1462a49c8a185332a3af9",
+}
 
 
 @cache
@@ -352,7 +360,7 @@ def observe(scene: Scene, output: bytes) -> dict[str, list[bytes]]:
                      and re.fullmatch("[0-9a-f]+", values[1]), "invalid icon output")
 
             if scene.name == "icon-formats":
-                _require(ev.digest(bytes.fromhex(values[1])) == ICON_TILES_SHA256,
+                _require(ev.digest(bytes.fromhex(values[1])) == ICON_TRUECOLOR_SHA256.get(name, ICON_TILES_SHA256),
                          f"unexpected GX texture bytes: {name}")
 
     orders = {}
