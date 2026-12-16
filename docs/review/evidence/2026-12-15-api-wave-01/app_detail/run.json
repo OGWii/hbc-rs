@@ -1,0 +1,56 @@
+{
+  "artifact_sha256": "b565165ede263bd1e0d152160bdc911db238804f269586eaefa6b69c6e1ff90f",
+  "build_id": "reborn-app-detail:b565165ede263bd1",
+  "checks": {
+    "app-buttons": {
+      "HBC-API-APP-CONTROLLER-01": [
+        "c_rust_compare"
+      ]
+    },
+    "app-pointer": {
+      "HBC-API-APP-POINTER-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-POINTER-TARGET-01": [
+        "c_rust_compare"
+      ]
+    },
+    "app-start": {
+      "HBC-API-APP-NEW-01": [
+        "c_rust_compare"
+      ]
+    },
+    "detail-drag": {
+      "HBC-API-APP-POINTER-FRAME-01": [
+        "c_rust_compare"
+      ]
+    },
+    "detail-focus": {
+      "HBC-API-DETAIL-FOCUS-01": [
+        "c_rust_compare"
+      ]
+    },
+    "detail-memo": {
+      "HBC-API-APP-DETAIL-MAX-SCROLL-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-DETAIL-SCROLL-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-MEASURED-MEMO-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-STICK-DETAIL-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-STICK-MEMO-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "abd90c85ecd01fe1229c864c90eec1a48c136204609cdc105bef1cfaa934a5c1",
+  "run_id": "91f8db9b-7845-4156-91fb-d6c127aebc10",
+  "schema": "hbc-parity-v1"
+}

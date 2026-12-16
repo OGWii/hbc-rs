@@ -1,0 +1,29 @@
+{
+  "artifact_sha256": "79cc89c0c6def15fd936bbbb89bdd69ce7697152f65c37358cf3b68edfb07bc1",
+  "build_id": "emulator-acceptance:79cc89c0c6def15f",
+  "cases": [
+    {
+      "case": "ppc_compile",
+      "operation": "ppc_compile",
+      "result": 0,
+      "success": true
+    },
+    {
+      "case": "ppc_link",
+      "operation": "ppc_link",
+      "result": 0,
+      "success": true
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "elf_sha256": "ca50ca846294173bf93524e69cd6d20481e0f9386959bd0def68c6f415f6af82",
+  "executed_at": "2026-12-16T00:55:26+00:00",
+  "platform": "powerpc",
+  "run_id": "1a34c6db-6c38-4d05-9940-a139f0c9e0cd",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "f4bfd1d4ab1149ee130b2b8dbff02b8ee3ef788888d2f827ad21679ed984eec7",
+  "source_revision": "0aa25127d99d23784f8b5ae59003b18c56736547",
+  "success": true
+}

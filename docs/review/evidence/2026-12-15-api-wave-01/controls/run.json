@@ -1,0 +1,49 @@
+{
+  "artifact_sha256": "f97de89aa7fe79836551b30cfbab70cb27f926fcd315341e2806fc4885fb31a9",
+  "build_id": "reborn-controls:f97de89aa7fe7983",
+  "checks": {
+    "browser-edge": {
+      "HBC-INPUT-BROWSER-EDGE-PAGING-01": [
+        "c_rust_compare"
+      ]
+    },
+    "browser-repeat": {
+      "HBC-INPUT-BROWSER-REPEAT-01": [
+        "c_rust_compare"
+      ]
+    },
+    "extension-actions": {
+      "HBC-API-INPUT-EXT-01": [
+        "c_rust_compare"
+      ]
+    },
+    "ir-position": {
+      "HBC-API-IR-POINT-01": [
+        "c_rust_compare"
+      ]
+    },
+    "keyboard-actions": {
+      "HBC-INPUT-USB-KEYBOARD-01": [
+        "c_rust_compare"
+      ]
+    },
+    "pad-remote-actions": {
+      "HBC-API-INPUT-MAP-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-INPUT-RESULT-01": [
+        "c_rust_compare"
+      ]
+    },
+    "sideways-remote": {
+      "HBC-INPUT-SIDEWAYS-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "0dc5ee3dab5e6f6e96840366b1f56cb2c39158fddc9eb23e19547caacd55c4fc",
+  "run_id": "61b7f4eb-de2f-4fca-b478-5191d6349860",
+  "schema": "hbc-parity-v1"
+}

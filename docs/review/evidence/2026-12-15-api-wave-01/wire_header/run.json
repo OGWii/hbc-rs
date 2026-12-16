@@ -1,0 +1,31 @@
+{
+  "artifact_sha256": "35f540d4cc9f6e1f04ff56a1b69b4458c3901f0b4315ec4eac41ca48b392bef3",
+  "build_id": "reborn-wire-header:35f540d4cc9f6e1f",
+  "checks": {
+    "wire-body-length": {
+      "HBC-API-WIILOAD-BODY-LEN-01": [
+        "c_rust_compare"
+      ]
+    },
+    "wire-compressed-state": {
+      "HBC-API-WIILOAD-COMPRESSED-01": [
+        "c_rust_compare"
+      ]
+    },
+    "wire-header-bounds": {
+      "HBC-API-WIILOAD-HEADER-VALIDATE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "wire-header-fields": {
+      "HBC-API-WIILOAD-HEADER-DECODE-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "3010b33e644871b2fcdc48f4538ce7d9c38c580dea73a3bcdf576f2084d78ca5",
+  "run_id": "72e667ee-e8f9-4f2a-98c4-03298a4657a6",
+  "schema": "hbc-parity-v1"
+}

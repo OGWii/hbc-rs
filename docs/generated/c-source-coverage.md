@@ -8,7 +8,7 @@ Reference: `C-sources/hbc-reborn` at `b6d3535c8d98a2ec9aad5c66926db688ca6c0595`.
 Scope: channel/channelapp/{source,stub,banner}, top-level app headers and sdk/. The lexical scan includes inactive branches, duplicate conditional definitions and numeric slot callbacks. It is not a preprocessed build, a complete call graph or evidence that a behavior works.
 
 - Inspected **78 C files**, **85 headers** (13 with definitions) and **4 assembly files**.
-- Found **1590 C definitions** and **47 header definitions**. Without direct ledger anchors: **1436 C** and **42 header**.
+- Found **1590 C definitions** and **47 header definitions**. Without direct ledger anchors: **1435 C** and **42 header**.
 - **484 ledger rows**, including Rust-only APIs and extensions; **465** implemented or partial, **13** out of scope. These are not counts of distinct C behaviors.
 - **6 open or blocked contracts**: `HBC-DATA-MBOARD-01`, `HBC-DEVNET-HBCB-01`, `HBC-DEVNET-HBCD-01`, `HBC-DEVNET-HBCM-01`, `HBC-DEVNET-HBCR-01`, `HBC-EXCLUDE-01`. A single function can own both implemented and missing contracts.
 - **0 unreviewed definitions**; **0 unreviewed condition tokens**: None.
@@ -17,10 +17,10 @@ A disposition identifies what to compare. It never promotes partial coverage, so
 
 | Disposition | Definitions |
 |---|---:|
-| `directly_mapped` | 133 |
-| `covered_by_behavior_contract` | 1138 |
+| `directly_mapped` | 135 |
+| `covered_by_behavior_contract` | 1137 |
 | `shared_rust_implementation` | 9 |
-| `safety_difference` | 12 |
+| `safety_difference` | 11 |
 | `bug_fix` | 1 |
 | `implementation_detail` | 250 |
 | `missing` | 94 |
@@ -435,9 +435,10 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 
 | Disposition | Contract / rationale | Definitions |
 |---|---|---|
-| `covered_by_behavior_contract` | `HBC-HOME-SLOT-01` (reviewed entry) | `pick:53`, `exit_choice:93`, `save:114`, `on_frame:133`, `home_init:182` |
-| `directly_mapped` | `HBC-API-MAIN-BOOTMII-GET-01`, `HBC-API-MAIN-BOOTMII-SET-01`, `HBC-API-RUNTIME-BOOTMII-SET-01`, `HBC-BOOTMII-01`, `HBC-BOOTMII-02` (ledger anchor) | `bootmii_is_installed:160` |
+| `covered_by_behavior_contract` | `HBC-HOME-SLOT-01` (reviewed entry) | `pick:53`, `exit_choice:93`, `save:114`, `on_frame:133` |
+| `directly_mapped` | `HBC-API-MAIN-BOOTMII-GET-01`, `HBC-API-MAIN-BOOTMII-SET-01`, `HBC-BOOTMII-01`, `HBC-BOOTMII-02` (ledger anchor) | `bootmii_is_installed:160` |
 | `directly_mapped` | `HBC-API-MAIN-STATUS-GET-01`, `HBC-API-MAIN-STATUS-SET-01`, `HBC-API-RUNTIME-MAIN-STATUS-SET-01` (ledger anchor) | `home_show:253` |
+| `directly_mapped` | `HBC-API-RUNTIME-BOOTMII-SET-01` (ledger anchor) | `home_init:182` |
 | `directly_mapped` | `HBC-HOME-OVERLAY-01` (ledger anchor) | `home_requested:235` |
 | `safety_difference` | `HBC-MII-SAVE-FACES-01` (ledger anchor) | `save_mii_faces:60` |
 
@@ -483,21 +484,21 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 
 | Disposition | Contract / rationale | Definitions |
 |---|---|---|
-| `covered_by_behavior_contract` | `HBC-API-ARGV-01`, `HBC-API-EXEC-LOAD-FINISH-01`, `HBC-API-EXEC-LOAD-SHOW-01`, `HBC-API-LOADER-SOURCE-FROM-VEC-01`, `HBC-API-LOADER-SOURCE-MUT-01`, `HBC-API-LOADER-STAGE-01`, `HBC-API-LOADER-TRANSFER-01`, `HBC-API-LOCALE-ZIP-01`, `HBC-API-RUNTIME-EXEC-LOAD-FINISH-01`, `HBC-API-RUNTIME-EXEC-LOAD-SHOW-01`, `HBC-API-RUNTIME-WIILOAD-INSTALL-FINISH-01`, `HBC-API-RUNTIME-WIILOAD-INSTALL-START-01`, `HBC-API-RUNTIME-WIILOAD-PROGRESS-GET-01`, `HBC-API-RUNTIME-WIILOAD-RECEIVE-FINISH-01`, `HBC-API-RUNTIME-WIILOAD-REQUEST-01`, `HBC-API-RUNTIME-WIILOAD-TEXT-01`, `HBC-API-WIILOAD-CONFIRM-REQUEST-01`, `HBC-API-WIILOAD-INSTALL-FINISH-01`, `HBC-API-WIILOAD-INSTALL-START-01`, `HBC-API-WIILOAD-RECEIVE-FINISH-01`, `HBC-API-WIILOAD-TAKE-PAYLOAD-01`, `HBC-LAUNCH-01`, `HBC-WIILOAD-01` (local call) | `ld_error:985 ← loader_load:993` |
-| `covered_by_behavior_contract` | `HBC-API-ARGV-01`, `HBC-API-EXEC-LOAD-FINISH-01`, `HBC-API-EXEC-LOAD-SHOW-01`, `HBC-API-LOADER-SOURCE-FROM-VEC-01`, `HBC-API-LOADER-SOURCE-MUT-01`, `HBC-API-RUNTIME-EXEC-LOAD-FINISH-01`, `HBC-API-RUNTIME-EXEC-LOAD-SHOW-01`, `HBC-WIILOAD-01` (local call) | `loader_signal_threads:647 ← loader_load:993`, `loader_gecko_initialized:686 ← loader_signal_threads:647`, `ld_close_source:974 ← loader_load:993` |
+| `covered_by_behavior_contract` | `HBC-API-ARGV-01`, `HBC-API-EXEC-LOAD-FINISH-01`, `HBC-API-EXEC-LOAD-SHOW-01`, `HBC-API-LOADER-SOURCE-FROM-VEC-01`, `HBC-API-LOADER-SOURCE-MUT-01`, `HBC-API-LOADER-STAGE-01`, `HBC-API-LOADER-TRANSFER-01`, `HBC-API-LOCALE-ZIP-01`, `HBC-API-RUNTIME-EXEC-LOAD-FINISH-01`, `HBC-API-RUNTIME-EXEC-LOAD-SHOW-01`, `HBC-API-RUNTIME-WIILOAD-PROGRESS-GET-01`, `HBC-API-RUNTIME-WIILOAD-RECEIVE-FINISH-01`, `HBC-API-RUNTIME-WIILOAD-RECEIVE-START-01`, `HBC-API-RUNTIME-WIILOAD-REQUEST-01`, `HBC-API-RUNTIME-WIILOAD-TEXT-01`, `HBC-API-WIILOAD-CONFIRM-REQUEST-01`, `HBC-API-WIILOAD-INSTALL-FINISH-01`, `HBC-API-WIILOAD-INSTALL-START-01`, `HBC-API-WIILOAD-RECEIVE-FINISH-01`, `HBC-API-WIILOAD-TAKE-PAYLOAD-01`, `HBC-LAUNCH-01`, `HBC-WIILOAD-01` (local call) | `ld_error:985 ← loader_load:993` |
+| `covered_by_behavior_contract` | `HBC-API-ARGV-01`, `HBC-API-EXEC-LOAD-FINISH-01`, `HBC-API-EXEC-LOAD-SHOW-01`, `HBC-API-LOADER-SOURCE-FROM-VEC-01`, `HBC-API-LOADER-SOURCE-MUT-01`, `HBC-API-RUNTIME-EXEC-LOAD-FINISH-01`, `HBC-API-RUNTIME-EXEC-LOAD-SHOW-01`, `HBC-API-RUNTIME-WIILOAD-RECEIVE-FINISH-01`, `HBC-API-RUNTIME-WIILOAD-RECEIVE-START-01`, `HBC-WIILOAD-01` (local call) | `loader_signal_threads:647 ← loader_load:993`, `loader_gecko_initialized:686 ← loader_signal_threads:647`, `ld_close_source:974 ← loader_load:993` |
 | `covered_by_behavior_contract` | `HBC-API-LOADER-STAGE-01`, `HBC-API-LOADER-TRANSFER-01`, `HBC-LAUNCH-01` (local call) | `usb_guard:1261 ← loader_load_executable:1287` |
-| `covered_by_behavior_contract` | `HBC-API-RUNTIME-WIILOAD-RECEIVE-START-01`, `HBC-API-WIILOAD-BODY-DECODE-01`, `HBC-API-WIILOAD-BODY-LEN-01`, `HBC-API-WIILOAD-COMPRESSED-01`, `HBC-API-WIILOAD-HEADER-DECODE-01`, `HBC-API-WIILOAD-HEADER-VALIDATE-01`, `HBC-API-WIILOAD-RECEIVE-START-01` (local call) | `discover_stop:186 ← ld_tcp_func:239`, `tcp_net_deinit:205 ← ld_tcp_func:239` |
-| `covered_by_behavior_contract` | `HBC-API-RUNTIME-WIILOAD-RECEIVE-START-01`, `HBC-API-WIILOAD-BODY-DECODE-01`, `HBC-API-WIILOAD-BODY-LEN-01`, `HBC-API-WIILOAD-COMPRESSED-01`, `HBC-API-WIILOAD-HEADER-DECODE-01`, `HBC-API-WIILOAD-HEADER-VALIDATE-01`, `HBC-API-WIILOAD-RECEIVE-START-01`, `HBC-WIILOAD-01` (local call) | `buf_u16:48 ← ld_gecko_func:80`, `buf_u32:52 ← ld_gecko_func:80` |
+| `covered_by_behavior_contract` | `HBC-API-WIILOAD-BODY-DECODE-01`, `HBC-API-WIILOAD-BODY-LEN-01`, `HBC-API-WIILOAD-COMPRESSED-01`, `HBC-API-WIILOAD-HEADER-DECODE-01`, `HBC-API-WIILOAD-HEADER-VALIDATE-01`, `HBC-API-WIILOAD-RECEIVE-START-01` (local call) | `discover_stop:186 ← ld_tcp_func:239`, `tcp_net_deinit:205 ← ld_tcp_func:239` |
+| `covered_by_behavior_contract` | `HBC-API-WIILOAD-BODY-DECODE-01`, `HBC-API-WIILOAD-BODY-LEN-01`, `HBC-API-WIILOAD-COMPRESSED-01`, `HBC-API-WIILOAD-HEADER-DECODE-01`, `HBC-API-WIILOAD-HEADER-VALIDATE-01`, `HBC-API-WIILOAD-RECEIVE-START-01`, `HBC-WIILOAD-01` (local call) | `buf_u16:48 ← ld_gecko_func:80`, `buf_u32:52 ← ld_gecko_func:80` |
 | `covered_by_behavior_contract` | `HBC-DEVNET-STATUS-01` (reviewed entry) | `loader_net_starts:235`, `loader_tcp_stack_used:696` |
 | `covered_by_behavior_contract` | `HBC-WIILOAD-01` (reviewed entry) | `ld_gecko_func:80`, `loader_init:488`, `loader_tcp_park:617`, `loader_tcp_initializing:690`, `loader_handshaked:708`, `ld_load_func:827` |
 | `covered_by_behavior_contract` | `HBC-WIILOAD-02` (reviewed entry) | `ld_tcp_inflate:766` |
-| `directly_mapped` | `HBC-API-ARGV-01`, `HBC-API-EXEC-LOAD-FINISH-01`, `HBC-API-EXEC-LOAD-SHOW-01`, `HBC-API-LOADER-SOURCE-FROM-VEC-01`, `HBC-API-LOADER-SOURCE-MUT-01`, `HBC-API-RUNTIME-EXEC-LOAD-FINISH-01`, `HBC-API-RUNTIME-EXEC-LOAD-SHOW-01`, `HBC-WIILOAD-01` (ledger anchor) | `loader_load:993` |
+| `directly_mapped` | `HBC-API-ARGV-01`, `HBC-API-EXEC-LOAD-FINISH-01`, `HBC-API-EXEC-LOAD-SHOW-01`, `HBC-API-LOADER-SOURCE-FROM-VEC-01`, `HBC-API-LOADER-SOURCE-MUT-01`, `HBC-API-RUNTIME-EXEC-LOAD-FINISH-01`, `HBC-API-RUNTIME-EXEC-LOAD-SHOW-01`, `HBC-API-RUNTIME-WIILOAD-RECEIVE-FINISH-01`, `HBC-API-RUNTIME-WIILOAD-RECEIVE-START-01`, `HBC-WIILOAD-01` (ledger anchor) | `loader_load:993` |
 | `directly_mapped` | `HBC-API-LOADER-STAGE-01`, `HBC-API-LOADER-TRANSFER-01`, `HBC-LAUNCH-01` (ledger anchor) | `loader_load_executable:1287` |
-| `directly_mapped` | `HBC-API-LOCALE-ZIP-01`, `HBC-API-RUNTIME-WIILOAD-INSTALL-FINISH-01`, `HBC-API-RUNTIME-WIILOAD-INSTALL-START-01`, `HBC-API-RUNTIME-WIILOAD-PROGRESS-GET-01`, `HBC-API-RUNTIME-WIILOAD-RECEIVE-FINISH-01`, `HBC-API-RUNTIME-WIILOAD-REQUEST-01`, `HBC-API-RUNTIME-WIILOAD-TEXT-01`, `HBC-API-WIILOAD-CONFIRM-REQUEST-01`, `HBC-API-WIILOAD-INSTALL-FINISH-01`, `HBC-API-WIILOAD-INSTALL-START-01`, `HBC-API-WIILOAD-RECEIVE-FINISH-01`, `HBC-API-WIILOAD-TAKE-PAYLOAD-01` (ledger anchor) | `loader_handle_zip_app:1323` |
+| `directly_mapped` | `HBC-API-LOCALE-ZIP-01`, `HBC-API-RUNTIME-WIILOAD-PROGRESS-GET-01`, `HBC-API-RUNTIME-WIILOAD-REQUEST-01`, `HBC-API-RUNTIME-WIILOAD-TEXT-01`, `HBC-API-WIILOAD-CONFIRM-REQUEST-01`, `HBC-API-WIILOAD-INSTALL-FINISH-01`, `HBC-API-WIILOAD-INSTALL-START-01`, `HBC-API-WIILOAD-RECEIVE-FINISH-01`, `HBC-API-WIILOAD-TAKE-PAYLOAD-01` (ledger anchor) | `loader_handle_zip_app:1323` |
 | `directly_mapped` | `HBC-API-NETWORK-CHECK-NEW-01`, `HBC-API-NETWORK-CHECK-POLL-01`, `HBC-API-NETWORK-RESTART-01` (ledger anchor) | `loader_tcp_restart:640` |
 | `directly_mapped` | `HBC-API-NETWORK-CLOCK-01` (ledger anchor) | `ld_tcp_inflate_run:786` |
 | `directly_mapped` | `HBC-API-NETWORK-START-01`, `HBC-API-WIILOAD-START-01` (ledger anchor) | `loader_tcp_init:622` |
-| `directly_mapped` | `HBC-API-RUNTIME-WIILOAD-RECEIVE-START-01`, `HBC-API-WIILOAD-BODY-DECODE-01`, `HBC-API-WIILOAD-BODY-LEN-01`, `HBC-API-WIILOAD-COMPRESSED-01`, `HBC-API-WIILOAD-HEADER-DECODE-01`, `HBC-API-WIILOAD-HEADER-VALIDATE-01`, `HBC-API-WIILOAD-RECEIVE-START-01` (ledger anchor) | `ld_tcp_func:239` |
+| `directly_mapped` | `HBC-API-WIILOAD-BODY-DECODE-01`, `HBC-API-WIILOAD-BODY-LEN-01`, `HBC-API-WIILOAD-COMPRESSED-01`, `HBC-API-WIILOAD-HEADER-DECODE-01`, `HBC-API-WIILOAD-HEADER-VALIDATE-01`, `HBC-API-WIILOAD-RECEIVE-START-01` (ledger anchor) | `ld_tcp_func:239` |
 | `directly_mapped` | `HBC-API-WIILOAD-STATUS-01` (ledger anchor) | `loader_tcp_initialized:704` |
 | `directly_mapped` | `HBC-API-WIILOAD-STOP-01` (ledger anchor) | `loader_deinit:546` |
 
@@ -541,7 +542,7 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | `directly_mapped` | `HBC-API-ARCHIVE-EXTRACT-01`, `HBC-API-EXTRACTION-OPERATIONS-01`, `HBC-API-FAT-EXTRACT-ARCHIVE`, `HBC-API-FAT-EXTRACT-ARCHIVE-WITH-PROGRESS`, `HBC-API-THEME-EXTRACT-01`, `HBC-API-ZIP-INSTALL-ERROR-01`, `HBC-INSTALL-01`, `HBC-INSTALL-02`, `HBC-STORAGE-ZIP-TRANSACTION-01` (ledger anchor) | `manage_extract_zip:331` |
 | `directly_mapped` | `HBC-API-EXTRACTION-PLAN-01`, `HBC-API-EXTRACTION-TOTAL-01`, `HBC-ZIP-01` (ledger anchor) | `manage_check_zip_app:141` |
 | `directly_mapped` | `HBC-API-FAT-ENSURE-DIRECTORY` (ledger anchor) | `mkdir_hier:37` |
-| `safety_difference` | `HBC-API-INSTALL-COMMIT-01`, `HBC-API-INSTALL-ROLLBACK-01` (ledger anchor) | `manage_run:482` |
+| `directly_mapped` | `HBC-API-INSTALL-COMMIT-01`, `HBC-API-INSTALL-ROLLBACK-01`, `HBC-API-RUNTIME-WIILOAD-INSTALL-FINISH-01`, `HBC-API-RUNTIME-WIILOAD-INSTALL-START-01` (ledger anchor) | `manage_run:482` |
 
 ### `channel/channelapp/source/miipick.c`
 

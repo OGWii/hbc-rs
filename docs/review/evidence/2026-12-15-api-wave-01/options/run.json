@@ -1,0 +1,37 @@
+{
+  "artifact_sha256": "cdd98bf63bccac8a2cf2e1befeabca42a7c80879bd69de8af7e0f344867f2d09",
+  "build_id": "options:cdd98bf63bccac8a",
+  "checks": {
+    "options-button-bounds": {
+      "HBC-API-OPTIONS-FRAME-01": [
+        "c_rust_compare"
+      ]
+    },
+    "options-neighbours": {
+      "HBC-API-OPTIONS-FOCUS-01": [
+        "c_rust_compare"
+      ]
+    },
+    "options-pending-device": {
+      "HBC-API-OPTIONS-ACTIVE-SET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-OPTIONS-PENDING-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-ACTIVE-DEVICE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "options-pending-sort": {
+      "HBC-API-OPTIONS-SORT-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "bcdede3822f5f5ea6f6e430bf952c4cf7e9aff81f98394e9f6e75bca6bab26d9",
+  "run_id": "deea4b33-3dd9-48c5-89a5-17e5f3ab465b",
+  "schema": "hbc-parity-v1"
+}
