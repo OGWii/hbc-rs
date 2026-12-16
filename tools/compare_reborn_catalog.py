@@ -42,6 +42,7 @@ CHECKS = {
         "HBC-API-CATALOG-READ-FILE-01", "HBC-API-RUNTIME-CATALOG-GET-01",
     ),
     "catalog-metadata": ("HBC-API-DATE-01",),
+    "catalog-encoded-metadata": ("HBC-CATALOG-01", "HBC-API-CATALOG-SCAN-01"),
     "catalog-icon": ("HBC-API-APP-ICON-01",),
     "catalog-order": ("HBC-API-CATALOG-VISIBLE-01", "HBC-API-APP-VISIBLE-01"),
     "catalog-browser": (
@@ -137,6 +138,12 @@ ICON_TRUECOLOR_SHA256 = {
 }
 
 
+ENCODED_METADATA = {
+    "Utf16Little": ("le", "東京 Café"),
+    "Utf16Big": ("be", "台北 Rété"),
+}
+
+
 @cache
 def format_icons() -> dict[str, bytes]:
     return {name: (parity.ROOT / f"tests/fixtures/hbc-app-icon-{kind}.png").read_bytes()
@@ -217,6 +224,15 @@ def scenes():
 
     formats = {name: {"boot.dol": 17, "icon.png": image} for name, image in format_icons().items()}
     yield Scene("icon-formats", formats, frozenset(formats))
+
+    # Ordinary BOM-marked documents retain metadata and launch policy.
+    encoded = {
+        name: {"boot.dol": 17, "meta.xml": (
+            parity.ROOT / f"tests/fixtures/catalog-meta-utf16{suffix}.xml"
+        ).read_bytes()}
+        for name, (suffix, _) in ENCODED_METADATA.items()
+    }
+    yield Scene("encoded-metadata", encoded, frozenset(encoded), (0, 2))
 
     # Mini-XML looks one level below its first node. Both sides keep
     # the executable even if the optional document has no app at that level.
@@ -354,6 +370,13 @@ def observe(scene: Scene, output: bytes) -> dict[str, list[bytes]]:
                      and set(values[3:5]) <= {"0", "1"}
                      and all(re.fullmatch(r"-|(?:[0-9a-f]{2})+", field) for field in values[5:]),
                      "invalid metadata row")
+            if scene.name == "encoded-metadata":
+                _, expected_name = ENCODED_METADATA[name]
+                _require(values[1:] == [
+                    "-", "7", "1", "1", expected_name.encode().hex(), "-", "-",
+                    "Feature 日本語".encode().hex(), "-", "arg-Ω & x".encode().hex(),
+                ], f"encoded metadata fields or launch flags: {name}")
+                groups["catalog-encoded-metadata"].append(groups["catalog-metadata"][-1])
         if name in icons:
             values = take("I", name)
             _require(len(values) == 2 and len(values[1]) == 128 * 48 * 4 * 2
@@ -472,7 +495,7 @@ def run(reborn: Path, mxml: Path, output: Path | None, trace: Path | None) -> bo
         _require([ev.digest(exe.read_bytes()) for exe in (c, rust)] == artifacts,
                  "executable changed during comparison")
     expected = [*sd.SCENARIOS, "candidate-priority", "mixed-order", "icon-formats",
-                "document-levels", "calendar-origin", "metadata-edges"]
+                "encoded-metadata", "document-levels", "calendar-origin", "metadata-edges"]
     _require(executed == expected and calendar is not None, "incomplete catalog scenario set")
     _require(drivers == driver_hashes() and library == ev.digest((mxml / "libmxml.a").read_bytes()),
              "comparison input changed")

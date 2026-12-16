@@ -68,6 +68,21 @@ class CatalogComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "optional file outcome"):
             catalog.observe(one, row.replace(b"17 0 0", b"17 1 0"))
 
+    def test_encoded_metadata_requires_exact_names_arguments_and_both_launch_flags(self):
+        scene = next(scene for scene in catalog.scenes() if scene.name == "encoded-metadata")
+        for name, bom in (("Utf16Little", b"\xff\xfe"), ("Utf16Big", b"\xfe\xff")):
+            self.assertTrue(scene.files[name]["meta.xml"].startswith(bom))
+            one = catalog.Scene(scene.name, {name: scene.files[name]}, frozenset((name,)), ())
+            label = catalog.ENCODED_METADATA[name][1].encode().hex()
+            desc = "Feature 日本語".encode().hex()
+            args = "arg-Ω & x".encode().hex()
+            row = f"M {name} - 7 1 1 {label} - - {desc} - {args}\n".encode()
+            prefix = f"S 1 1 1 1\nE {name} 1 17 1 0\n".encode()
+            result = catalog.observe(one, prefix + row)
+            self.assertEqual(result["catalog-encoded-metadata"], [b"encoded-metadata " + row])
+            with self.assertRaisesRegex(ValueError, "encoded metadata fields or launch flags"):
+                catalog.observe(one, prefix + row.replace(b" 7 1 1 ", b" 7 0 1 "))
+
     def test_ordinary_icon_formats_must_have_the_known_complete_gx_layout(self):
         scenes = {scene.name: scene for scene in catalog.scenes()}
         scene = scenes["icon-formats"]

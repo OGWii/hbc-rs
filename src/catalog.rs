@@ -198,9 +198,7 @@ fn scan_apps_with_limits<S: CatalogStorage>(
                     break;
                 };
                 limits.metadata_input = input_left;
-                core::str::from_utf8(&bytes)
-                    .ok()
-                    .and_then(|xml| crate::metadata::parse_app_xml(xml).ok())
+                crate::metadata::parse_app_xml_bytes(&bytes).ok()
             } else {
                 None
             };
@@ -1034,6 +1032,49 @@ mod tests {
         assert!(!apps.complete);
         assert!(apps.entries.is_empty());
         assert!(fs.active_dir.is_none());
+    }
+
+    #[test]
+    fn scan_preserves_utf16_metadata_and_launch_flags() {
+        for (bytes, name) in [
+            (
+                include_bytes!("../tests/fixtures/catalog-meta-utf16le.xml").as_slice(),
+                "東京 Café",
+            ),
+            (
+                include_bytes!("../tests/fixtures/catalog-meta-utf16be.xml").as_slice(),
+                "台北 Rété",
+            ),
+        ] {
+            let mut storage = MemoryStorage {
+                directories: BTreeMap::from([(
+                    "apps".into(),
+                    vec![DirectoryEntry {
+                        name: "demo".into(),
+                        is_directory: true,
+                    }],
+                )]),
+                sizes: BTreeMap::from([("apps/demo/boot.dol".into(), 4)]),
+                files: BTreeMap::from([("apps/demo/meta.xml".into(), bytes.to_vec())]),
+                ..MemoryStorage::default()
+            };
+            let entries = scan_apps(&mut storage, "apps", 4, 2).unwrap();
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].directory, "demo");
+            let metadata = entries[0]
+                .metadata
+                .as_ref()
+                .expect("encoded metadata missing");
+            assert_eq!(metadata.name.as_deref(), Some(name));
+            assert_eq!(
+                metadata.short_description.as_deref(),
+                Some("Feature 日本語")
+            );
+            assert_eq!(metadata.arguments, ["arg-Ω & x"]);
+            assert_eq!(metadata.sort_id, Some(7));
+            assert!(metadata.ahb_access && metadata.no_ios_reload);
+            assert!(storage.active_dir.is_none());
+        }
     }
 
     #[test]

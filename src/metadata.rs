@@ -100,6 +100,38 @@ pub struct ThemeMetadata {
     pub fonts: Vec<(Vec<String>, ThemeFont)>,
 }
 
+/// Decode the on-disk encodings read by Reborn's Mini-XML loader.
+pub(crate) fn parse_app_xml_bytes(bytes: &[u8]) -> Result<AppMetadata, String> {
+    if bytes.len() > MAX_XML_BYTES {
+        return Err("XML exceeds size limit".into());
+    }
+    let (bytes, code_unit): (&[u8], fn([u8; 2]) -> u16) = match bytes {
+        [0xff, 0xfe, rest @ ..] => (rest, u16::from_le_bytes),
+        [0xfe, 0xff, rest @ ..] => (rest, u16::from_be_bytes),
+        _ => return parse_app_xml(core::str::from_utf8(bytes).map_err(|_| "invalid UTF-8 XML")?),
+    };
+    let units = bytes.chunks_exact(2);
+    if !units.remainder().is_empty() {
+        return Err("incomplete UTF-16 XML code unit".into());
+    }
+    let mut text = String::new();
+    // Each input unit yields at most three UTF-8 bytes. Supplementary
+    // characters use two units and produce only four bytes.
+    text.try_reserve_exact((units.len() * 3).min(MAX_XML_BYTES))
+        .map_err(|_| "XML decoding allocation failed")?;
+    for scalar in core::char::decode_utf16(units.map(|unit| code_unit([unit[0], unit[1]]))) {
+        let scalar = scalar.map_err(|_| "invalid UTF-16 XML code unit")?;
+        if scalar == '\0' {
+            return Err("invalid XML character".into());
+        }
+        if text.len() + scalar.len_utf8() > MAX_XML_BYTES {
+            return Err("decoded XML exceeds size limit".into());
+        }
+        text.push(scalar);
+    }
+    parse_app_xml(&text)
+}
+
 pub fn parse_app_xml(xml: &str) -> Result<AppMetadata, String> {
     let root = parse_xml(xml)?;
     let app = root
@@ -812,6 +844,29 @@ mod tests {
         let unicode_space = parse_app_xml("<app><sort_id>\u{a0}4</sort_id></app>").unwrap();
         assert_eq!(unicode_space.sort_id, None);
     }
+    #[test]
+    fn app_xml_file_decoding_keeps_raw_and_decoded_limits() {
+        let oversized_utf8 = vec![b' '; MAX_XML_BYTES + 1];
+        assert_eq!(
+            parse_app_xml_bytes(&oversized_utf8),
+            Err("XML exceeds size limit".into()),
+        );
+        // One common three-byte UTF-8 scalar expands from two UTF-16 bytes.
+        let mut expanded = vec![0xff, 0xfe];
+        for _ in 0..MAX_XML_BYTES / 3 + 1 {
+            expanded.extend_from_slice(&0x6771u16.to_le_bytes());
+        }
+        assert!(expanded.len() < MAX_XML_BYTES);
+        assert_eq!(
+            parse_app_xml_bytes(&expanded),
+            Err("decoded XML exceeds size limit".into()),
+        );
+        assert_eq!(
+            parse_app_xml_bytes(&[0xfe, 0xff, 0]),
+            Err("incomplete UTF-16 XML code unit".into()),
+        );
+    }
+
     #[test]
     fn parses_app_metadata_entities_dates_arguments_and_flags() {
         let m=parse_app_xml("<app><name>A &amp; B</name><coder>fallback</coder><release_date>20240203112233</release_date><arguments><wrapper><arg>nested ignored</arg></wrapper><arg>x</arg><arg>two &lt; three</arg></arguments><no_ios_reload/></app>").unwrap();

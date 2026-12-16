@@ -5080,8 +5080,77 @@ fn catalog() -> i32 {
     ogc_system::report(format_args!(
         "PASS catalog visible ordering by name, date, custom and filter\n"
     ));
+    if !catalog_encoded_metadata() {
+        ogc_system::report(format_args!(
+            "FAIL catalog encoded metadata and launch flags\n"
+        ));
+        return -3;
+    }
+    ogc_system::report(format_args!(
+        "PASS catalog byte-order-marked UTF-16 metadata and launch flags\n"
+    ));
     ogc_system::report(format_args!("PASS catalog scan and sort\n"));
     0
+}
+
+fn catalog_encoded_metadata() -> bool {
+    use crate::catalog::{DirectoryEntry, Filter, SortOrder, scan_apps, visible_entries};
+
+    const SOURCES: [(&str, &str, &[u8]); 2] = [
+        (
+            "little",
+            "東京 Café",
+            include_bytes!("../tests/fixtures/catalog-meta-utf16le.xml"),
+        ),
+        (
+            "big",
+            "台北 Rété",
+            include_bytes!("../tests/fixtures/catalog-meta-utf16be.xml"),
+        ),
+    ];
+    let mut storage = MemoryCatalogStorage {
+        folders: SOURCES
+            .iter()
+            .map(|(folder, _, _)| DirectoryEntry {
+                name: (*folder).into(),
+                is_directory: true,
+            })
+            .collect(),
+        next_folder: 0,
+        files: BTreeMap::new(),
+        file_directories: Vec::new(),
+        fail_next_entry_at: None,
+        directory_closed: true,
+        read_limits: BTreeMap::new(),
+    };
+    for (folder, _, xml) in SOURCES {
+        storage
+            .files
+            .insert(alloc::format!("apps/{folder}/boot.dol"), b"dol".to_vec());
+        storage
+            .files
+            .insert(alloc::format!("apps/{folder}/meta.xml"), xml.to_vec());
+    }
+    let Ok(entries) = scan_apps(&mut storage, "apps", 5, 3) else {
+        return false;
+    };
+    storage.directory_closed
+        && entries.len() == SOURCES.len()
+        && visible_entries(&entries, Filter::MetadataOnly, SortOrder::Name).len() == SOURCES.len()
+        && entries
+            .iter()
+            .zip(SOURCES)
+            .all(|(entry, (folder, name, _))| {
+                entry.directory == folder
+                    && entry.metadata.as_ref().is_some_and(|metadata| {
+                        metadata.name.as_deref() == Some(name)
+                            && metadata.short_description.as_deref() == Some("Feature 日本語")
+                            && metadata.arguments == ["arg-Ω & x"]
+                            && metadata.sort_id == Some(7)
+                            && metadata.ahb_access
+                            && metadata.no_ios_reload
+                    })
+            })
 }
 
 fn theme_package() -> i32 {

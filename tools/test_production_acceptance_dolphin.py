@@ -203,7 +203,10 @@ CONSOLE_MARKERS = {
         'PASS app-deletion No and Back return to the same browser entry',
         'PASS app-deletion path safety and Yes/No confirmation API',
     ),
-    'catalog': ('PASS catalog visible ordering by name, date, custom and filter',),
+    'catalog': (
+        'PASS catalog visible ordering by name, date, custom and filter',
+        'PASS catalog byte-order-marked UTF-16 metadata and launch flags',
+    ),
     'app-notice-contracts': (
         'PASS AppController::show_notice generic text and return',
         'PASS AppController::show_notice_with_kind resets and selects notice',
