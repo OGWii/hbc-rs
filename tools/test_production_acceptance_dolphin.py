@@ -328,6 +328,8 @@ CONSOLE_MARKERS = {
     ),
     'wiiload-policy': (
         'PASS Wiiload dialog rounds 1/8 to 13, 2/3 to 67 and 199/200 to 100',
+        'PASS subnet decision uses the two supplied IPv4 prefix bytes',
+        'PASS receiver status and supplied Gecko readiness produce independent indicators',
         'PASS wiiload-policy helpers',
     ),
     'wiiload-controller': (

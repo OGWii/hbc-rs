@@ -1842,6 +1842,39 @@ fn wiiload_policy() -> i32 {
     ogc_system::report(format_args!(
         "PASS Wiiload dialog rounds 1/8 to 13, 2/3 to 67 and 199/200 to 100\n"
     ));
+    // The local console is a supplied word in this case; no listener opens.
+    if !same_local_subnet_16(0xc0a8_ffff, 0xc0a8_0000)
+        || same_local_subnet_16(0xc0a9_0000, 0xc0a8_ffff)
+        || !same_local_subnet_16(0xac10_ff01, 0xac10_0001)
+        || same_local_subnet_16(0x0a00_0000, 0x0a01_0000)
+    {
+        return -3;
+    }
+    for (status, network) in [
+        (ReceiverStatus::Listening, true),
+        (ReceiverStatus::Receiving, true),
+        (ReceiverStatus::PayloadReady, true),
+        (ReceiverStatus::InvalidUpload, true),
+        (ReceiverStatus::MemoryError, true),
+        (ReceiverStatus::Starting, false),
+        (ReceiverStatus::Stopped, false),
+        (ReceiverStatus::ListenerError, false),
+        (ReceiverStatus::CleanupError, false),
+        (ReceiverStatus::NetworkUnavailable, false),
+    ] {
+        for gecko in [false, true] {
+            let observed = indicator_state(status, gecko);
+            if observed.network_active != network || observed.gecko_active != gecko {
+                return -4;
+            }
+        }
+    }
+    ogc_system::report(format_args!(
+        "PASS subnet decision uses the two supplied IPv4 prefix bytes\n"
+    ));
+    ogc_system::report(format_args!(
+        "PASS receiver status and supplied Gecko readiness produce independent indicators\n"
+    ));
     ogc_system::report(format_args!("PASS wiiload-policy helpers\n"));
     0
 }

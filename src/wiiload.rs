@@ -2355,6 +2355,14 @@ mod tests {
     }
 
     #[test]
+    fn subnet_decision_compares_both_prefix_bytes() {
+        assert!(same_local_subnet_16(0xc0a8_ffff, 0xc0a8_0000));
+        assert!(same_local_subnet_16(0xac10_ff01, 0xac10_0001));
+        assert!(!same_local_subnet_16(0xc0a9_0000, 0xc0a8_ffff));
+        assert!(!same_local_subnet_16(0x0a00_0000, 0x0a01_0000));
+    }
+
+    #[test]
     fn maps_receiver_status_and_gecko_readiness_to_indicators() {
         for status in [
             ReceiverStatus::Stopped,
