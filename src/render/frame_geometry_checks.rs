@@ -143,8 +143,151 @@ pub(crate) fn throbber() -> bool {
     })
 }
 
+pub(crate) fn localized_options() -> bool {
+    use crate::{app::Input, localization::Language};
+
+    let names = [
+        "Options",
+        "Device:",
+        "SD card",
+        "USB 1",
+        "USB 2",
+        "SDGecko A",
+        "SDGecko B",
+        "Sort applications by:",
+        "Progress:",
+        "Grid edges:",
+        "App badges:",
+        "Name",
+        "Date",
+        "Custom",
+        "Percent",
+        "Circle",
+        "Wrap rows",
+        "Turn page",
+        "Off",
+        "On",
+        "Ok",
+        "Back",
+    ];
+    let mut controller = AppController::new();
+    controller.handle(Input::OpenOptions, &[]);
+    for width in [640, 852] {
+        for language in [
+            Language::English,
+            Language::German,
+            Language::Spanish,
+            Language::French,
+            Language::Italian,
+            Language::Dutch,
+            Language::Japanese,
+        ] {
+            let frame =
+                crate::render::browser_frame_with_language(&controller, &[], None, width, language);
+            if !frame
+                .text_runs
+                .iter()
+                .filter(|run| run.value != language.text("Network setup"))
+                .map(|run| run.value.as_str())
+                .eq(names.map(|source| language.text(source)))
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+pub(crate) fn theme_font_slots() -> bool {
+    use crate::{
+        app::Screen,
+        app_badges::Badge,
+        metadata::{ThemeFont, ThemeMetadata},
+    };
+
+    let mut app = AppController::new();
+    let theme = ThemeMetadata {
+        default_font: ThemeFont {
+            size: Some(14),
+            ..ThemeFont::default()
+        },
+        ..ThemeMetadata::default()
+    };
+    let mut tinted = theme.clone();
+    tinted.fonts.push((
+        alloc::vec!["memo".into()],
+        ThemeFont {
+            color: Some(crate::metadata::Rgba(0x13, 0x57, 0x75, 0xa3)),
+            ..ThemeFont::default()
+        },
+    ));
+    for width in [640, 852] {
+        let mut about = AppController::new();
+        about.screen = Screen::About;
+        for (style, expected) in [
+            (&theme, super::REBORN_TEXT),
+            (
+                &tinted,
+                super::Color {
+                    red: 0x13,
+                    green: 0x57,
+                    blue: 0x75,
+                    alpha: 0xa3,
+                },
+            ),
+        ] {
+            let frame = browser_frame_with_viewport(&about, &[], Some(style), width);
+            if !frame
+                .text_runs
+                .iter()
+                .any(|run| run.memo.is_some() && run.color == expected)
+            {
+                return false;
+            }
+        }
+    }
+    let catalog = [AppEntry {
+        directory: "badge-fixture".into(),
+        kind: AppKind::Dol,
+        size: 1,
+        has_icon: false,
+        metadata: None,
+    }];
+    app.set_app_badges_enabled(true);
+    app.replace_app_badges([("badge-fixture".into(), Badge::New)].into_iter().collect());
+    let badge_size = |theme: &ThemeMetadata| {
+        super::browser_frame_with_theme(&app, &catalog, Some(theme))
+            .text_runs
+            .into_iter()
+            .find(|run| run.value == "New")
+            .map(|run| run.size)
+    };
+    if badge_size(&theme) != Some(12) {
+        return false;
+    }
+    let mut role = theme;
+    role.fonts.push((
+        alloc::vec!["badge".into()],
+        ThemeFont {
+            size: Some(11),
+            ..ThemeFont::default()
+        },
+    ));
+    badge_size(&role) == Some(11)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn theme_memo_and_badge_select_their_reference_font_defaults() {
+        assert!(super::theme_font_slots());
+    }
+
+    #[test]
+    fn localized_options_routes_all_original_caption_slots() {
+        assert!(super::localized_options());
+    }
+
     #[test]
     fn viewport_selects_matching_width_and_page_edges() {
         assert!(super::viewport());

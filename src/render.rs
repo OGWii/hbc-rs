@@ -2703,7 +2703,7 @@ pub fn browser_frame_with_mii_resources<'a>(
             let art = rect(202, dialog.y + 16.0, 236, 104);
             frame.theme_art(dialog, ThemeArt::Dialog, false);
             frame.theme_art(art, ThemeArt::About, false);
-            frame.set_text_style(theme_text_style(theme, "memo", text_color));
+            frame.set_text_style(theme_text_style(theme, "memo", REBORN_TEXT));
             let mut credits = String::new();
             // The static English text already has the separator before the postscript.
             if let Some(index) = ABOUT_CREDITS.find("\n\nPowered by devkitPPC") {
@@ -2730,7 +2730,7 @@ pub fn browser_frame_with_mii_resources<'a>(
                 (dialog.x + 32.0, top),
                 &credits,
                 1.0,
-                text_color,
+                REBORN_TEXT,
                 MemoSpec {
                     width: dialog.width - 64.0,
                     height: dialog.bottom() - 24.0 - top,
@@ -3487,6 +3487,7 @@ fn color_from_rgba(Rgba(red, green, blue, alpha): Rgba) -> Color {
 fn theme_text_style(theme: Option<&ThemeMetadata>, target: &str, fallback: Color) -> TextStyle {
     let (default_file, default_size) = match target {
         "memo" => (crate::font::DEFAULT_REGULAR_FONT_KEY, 16),
+        "badge" => (crate::font::DEFAULT_BOLD_FONT_KEY, 12),
         "button_desel" => (crate::font::DEFAULT_REGULAR_FONT_KEY, 20),
         "dlgtitle" | "appname" | "button" => (crate::font::DEFAULT_BOLD_FONT_KEY, 20),
         _ => (crate::font::DEFAULT_BOLD_FONT_KEY, 16),
@@ -3502,7 +3503,8 @@ fn theme_text_style(theme: Option<&ThemeMetadata>, target: &str, fallback: Color
     });
     let size = specific
         .and_then(|font| font.size)
-        .or_else(|| default.and_then(|font| font.size))
+        // Reborn uses its built-in badge size unless that slot has a size.
+        .or_else(|| default.filter(|_| target != "badge").and_then(|font| font.size))
         .or(Some(default_size));
     // Keep theme sizes inside the fixed HBC layout and the font rasterizer's
     // supported range.

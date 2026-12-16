@@ -13,6 +13,7 @@ import argparse
 import gettext
 from itertools import product
 import json
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -27,6 +28,16 @@ THEMES = ("", "ja", "ko", "ko,ja", "ko, ja", " ja,zh", ",,zh,ja", "ja-JP", "zh j
 IDS = (-(2**31), -1, *range(11), 99, 2**31 - 1)
 SIZES = (0, 1, 1023, 1024, 2048, 1_023_999, 1_024_000, 1_048_576, 1_100_000,
          1_179_648, 1_441_792, 16_777_217, 2**32 - 1)
+# Caption slots in frame order: Options headings, device rows, setting
+# values and footer. Reborn's widget draw order differs from the Rust frame
+# order; the slot contents are the observation, not the draw queue order.
+OPTION_FIELDS = (
+    "options", "device", "device_names[0]", "device_names[1]", "device_names[4]",
+    "device_names[2]", "device_names[3]", "sort_by", "progress", "edges", "badges",
+    "sort_name", "sort_date", "sort_custom", "progress_percent", "progress_circle",
+    "edge_wrap", "edge_page", "badge_off", "badge_on", "ok", "back",
+)
+
 CHECKS = {
     "locale-select": {"HBC-API-LOCALE-SELECT-01": ["c_rust_compare"],
                       "HBC-LOCALE-01": ["c_rust_compare"]},
@@ -34,6 +45,7 @@ CHECKS = {
                     "HBC-LOCALE-01": ["c_rust_compare"]},
     "locale-theme": {"HBC-THEME-RUNTIME-MO-01": ["c_rust_compare"]},
     "locale-zip": {"HBC-API-LOCALE-ZIP-01": ["c_rust_compare"]},
+    "locale-options-frame": {"HBC-API-RENDER-FRAME-LANGUAGE-01": ["c_rust_compare"]},
 }
 
 # The Wii stores 32-bit offsets, not native host pointers, in the MO header.
@@ -100,6 +112,14 @@ int main(void) {
             @ABOUT_STRINGS@
             @ABOUT_COMPOSE@
             out = string_about_gen;
+        } else if (kind == 4) {
+            if (value > 1 || overwrite) return 6;
+            buf[0] = 0;
+            for (unsigned i = 0; i < sizeof(options_src)/sizeof(*options_src); ++i) {
+                if (i) strcat(buf, "\037");
+                strcat(buf, i18n(options_src[i]));
+            }
+            out = buf;
         }
         if (!out || !*out) return 3;
         printf("%u ", index);
@@ -137,6 +157,17 @@ fn main() {
                 controller.screen = Screen::About;
                 let frame = browser_frame_with_language(&controller, &[], Some(&theme), 640, lang);
                 frame.text_runs.into_iter().find(|run| run.memo.is_some()).unwrap().value
+            }
+            4 => {
+                use hbc_rs::{app::{AppController, Input}, render::browser_frame_with_language};
+                let mut controller = AppController::new();
+                controller.handle(Input::OpenOptions, &[]);
+                let width = if v[4] == 0 { 640 } else { 852 };
+                let frame = browser_frame_with_language(&controller, &[], Some(&theme), width, lang);
+                // The separately documented Network setup button is Rust-only.
+                frame.text_runs.into_iter().filter_map(|run| {
+                    (run.value != lang.text("Network setup")).then_some(run.value)
+                }).collect::<Vec<_>>().join("\u{1f}")
             }
             _ => panic!("unknown locale operation"),
         };
@@ -187,6 +218,13 @@ def drivers(work: Path, reborn: Path) -> tuple[Path, Path, int]:
     xml = rc.pinned(reborn, "xml.c")
     langs = rc.between(xml, "if (l && l[0]) {", "\n\ttheme.description =")
     dialogs = rc.pinned(reborn, "dialogs.c")
+    captions = []
+    for field in OPTION_FIELDS:
+        matches = re.findall(r"caption_" + re.escape(field) + r' = _\("([^"]+)"\);', dialogs)
+        if len(matches) != 1:
+            raise ValueError(f"missing Reborn caption: {field}")
+        captions.extend(matches)
+    captions = ", ".join(map(json.dumps, captions))
     about_strings = rc.between(dialogs, "string_about_pre =", "if (string_about_gen)")
     about_compose = rc.between(dialogs, "strcpy(string_about_gen,", "v = view_new (")
     prefix = """#include <stdio.h>
@@ -204,7 +242,8 @@ typedef uint32_t u32;
     (work / "reference.c").write_text(
         prefix + arrays + "\n" + layout + C_ADAPTER + lookup + selection
         + f"static const char *themes[] = {{{themes}}};\n"
-        + f"static const char *messages[] = {{{entries}}};\n" + main, encoding="utf-8")
+        + f"static const char *messages[] = {{{entries}}};\n"
+        + f"static const char *options_src[] = {{{captions}}};\n" + main, encoding="utf-8")
     subprocess.run(["cc", "-std=c11", "reference.c", "-o", "reference"], cwd=work, check=True)
     rust = RUST_MAIN.replace("@MESSAGES@", entries).replace("@THEMES@", themes)
     return work / "reference", rc.build_candidate(work, rust), len(sources)
@@ -216,6 +255,8 @@ def fixtures(messages: int) -> dict[str, list[tuple[int, ...]]]:
         "locale-text": [(1, lang, 1, key, 0) for lang, key in product(range(7), range(messages))],
         "locale-theme": [(3, lang, flag, desc, 0)
                          for lang, flag, desc in product(range(7), range(len(THEMES)), range(3))],
+        "locale-options-frame": [(4, lang, flag, wide, 0)
+                                 for lang, flag, wide in product(range(7), range(len(THEMES)), range(2))],
         "locale-zip": [(2, lang, 1, size, warn)
                        for lang, size, warn in product(range(7), SIZES, (0, 1))],
     }

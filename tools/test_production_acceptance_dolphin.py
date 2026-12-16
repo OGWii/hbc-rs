@@ -270,6 +270,8 @@ CONSOLE_MARKERS = {
     ),
     'text-layout-api': ('PASS measured and character memo windows stop at NUL',),
     'render-frame-api': (
+        'PASS theme frame keeps white memo and independent badge size',
+        'PASS localized Options frame preserves 22 original caption slots',
         'PASS frame memo rejects invalid height and resolves ordered rows on retry',
         'PASS frame bubble replacement removes stale commands',
         'PASS frame logical width and inclusive page arrow bounds',

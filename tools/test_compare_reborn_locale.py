@@ -15,6 +15,12 @@ class LocaleProbeTests(unittest.TestCase):
     def test_all_language_and_size_pairs_have_both_overwrite_states(self):
         fixtures = locale.fixtures(3)
         self.assertEqual(set(fixtures), set(locale.CHECKS))
+        options = fixtures["locale-options-frame"]
+        self.assertEqual(len(options), 140)
+        self.assertEqual(len(locale.OPTION_FIELDS), 22)
+        self.assertIn((4, 0, 1, 0, 0), options)  # Japanese, ja theme, standard
+        self.assertIn((4, 0, 3, 1, 0), options)  # Japanese, ko/ja theme, wide
+
         for tests in fixtures.values():
             self.assertEqual(len(set(tests)), len(tests))
         for language in range(7):

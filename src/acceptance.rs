@@ -2969,6 +2969,14 @@ fn render_frame_api() -> i32 {
     use crate::render::frame_geometry_checks as geometry;
     for (matched, witness) in [
         (
+            geometry::theme_font_slots(),
+            "theme frame keeps white memo and independent badge size",
+        ),
+        (
+            geometry::localized_options(),
+            "localized Options frame preserves 22 original caption slots",
+        ),
+        (
             geometry::viewport(),
             "frame logical width and inclusive page arrow bounds",
         ),
