@@ -120,3 +120,105 @@ mod tests {
         assert_eq!(super::check_supplied_plan(), Ok(()));
     }
 }
+
+fn write_u32(input: &mut [u8], offset: usize, value: u32) {
+    input[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
+}
+
+pub(crate) fn check_dol_parser() -> bool {
+    let mut input = [0u8; 512];
+    for (offset, value) in [
+        (12, 0xe4),
+        (0x20, 0x180),
+        (0x54, 0x8000_4000),
+        (0x68, 0x8000_8000),
+        (0x9c, 12),
+        (0xb0, 7),
+        (0xd8, 0x8000_a000),
+        (0xdc, 32),
+        (0xe0, 0x8000_4004),
+    ] {
+        write_u32(&mut input, offset, value);
+    }
+    let bounds = super::EXECUTABLE_MEMORY;
+    let Ok(plan) = super::parse_dol(&input, Some(bounds.clone())) else {
+        return false;
+    };
+    let [text, data] = plan.segments.as_slice() else {
+        return false;
+    };
+    let matches = plan.entry == 0x8000_4004
+        && plan.bss == Some(0x8000_a000..0x8000_a020)
+        && text.file_range == (0xe4..0xf0)
+        && text.address == 0x8000_4000
+        && text.file_size == 12
+        && text.memory_size == 12
+        && text.executable
+        && data.file_range == (0x180..0x187)
+        && data.address == 0x8000_8000
+        && data.file_size == 7
+        && data.memory_size == 7
+        && !data.executable;
+    write_u32(&mut input, 0xe0, 0x8000_5000);
+    matches && super::parse_dol(&input, Some(bounds)).is_err()
+}
+
+pub(crate) fn check_elf_parser() -> bool {
+    let mut input = [0u8; 512];
+    input[..7].copy_from_slice(b"\x7fELF\x01\x02\x01");
+    for (offset, value) in [(16, 2u16), (18, 20), (40, 52), (42, 32), (44, 3)] {
+        input[offset..offset + 2].copy_from_slice(&value.to_be_bytes());
+    }
+    for (offset, value) in [
+        (20, 1),
+        (24, 0x4004),
+        (28, 52),
+        (52, 1),
+        (56, 0xe4),
+        (64, 0x4000),
+        (68, 12),
+        (72, 12),
+        (76, 1),
+        (116, 1),
+        (120, 0x180),
+        (128, 0x8000),
+        (132, 7),
+        (136, 38),
+        (140, 2),
+    ] {
+        write_u32(&mut input, offset, value);
+    }
+    let bounds = super::EXECUTABLE_MEMORY;
+    let Ok(plan) = super::parse_elf32_ppc(&input, Some(bounds.clone())) else {
+        return false;
+    };
+    let [text, data] = plan.segments.as_slice() else {
+        return false;
+    };
+    let matches = plan.entry == 0x8000_4004
+        && plan.bss.is_none()
+        && text.file_range == (0xe4..0xf0)
+        && text.address == 0x8000_4000
+        && text.file_size == 12
+        && text.memory_size == 12
+        && text.executable
+        && data.file_range == (0x180..0x187)
+        && data.address == 0x8000_8000
+        && data.file_size == 7
+        && data.memory_size == 38
+        && !data.executable;
+    write_u32(&mut input, 136, 6);
+    matches && super::parse_elf32_ppc(&input, Some(bounds)).is_err()
+}
+
+#[cfg(test)]
+#[test]
+fn supplied_dol_copy_plan_preserves_section_types_and_bss() {
+    assert!(check_dol_parser());
+}
+
+#[cfg(test)]
+#[test]
+fn supplied_elf_copy_plan_maps_addresses_and_keeps_the_zero_tail_extent() {
+    assert!(check_elf_parser());
+}

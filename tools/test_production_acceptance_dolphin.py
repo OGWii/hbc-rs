@@ -328,6 +328,8 @@ CONSOLE_MARKERS = {
         'PASS Options rescan waits for a probe and refreshes the mounted catalog',
     ),
     'loader-helpers': (
+        'PASS DOL parser section types and BSS plan',
+        'PASS ELF parser remapping and segment sizes',
         'PASS loader policies, arguments, and plan validation',
         'PASS supplied load plan source destination BSS and executable membership',
     ),

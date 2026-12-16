@@ -6403,6 +6403,17 @@ fn about_api() -> i32 {
 }
 
 fn loader_helpers() -> i32 {
+    if !crate::loader::plan_probe::check_dol_parser() {
+        ogc_system::report(format_args!("FAIL DOL parser section and BSS plan\n"));
+        return -11;
+    }
+    ogc_system::report(format_args!("PASS DOL parser section types and BSS plan\n"));
+    if !crate::loader::plan_probe::check_elf_parser() {
+        ogc_system::report(format_args!("FAIL ELF parser remapping and segment sizes\n"));
+        return -12;
+    }
+    ogc_system::report(format_args!("PASS ELF parser remapping and segment sizes\n"));
+
     use crate::loader::{
         IosLaunchPolicy, ParseError, app_ios_launch_policy,
         build_launch_arguments, ios_launch_policy, parse_dol,
