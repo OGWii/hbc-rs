@@ -1,5 +1,22 @@
 # Installed OHBC qualification
 
+## Physical SD child return on 2026-12-16
+
+The installed channel launched Rust Watchdog A from the SD browser.
+The child reported 14 passes and zero failures for run
+`heartbeat-a-70e2b24164`. Its DOL SHA-256 was
+`70e2b24164c4cf7c237eebd792a2f69a235b9982582f20d83ba0f08d9e160ec4`.
+
+The child requested a normal return. The HBC session changed from 760 to
+761. The new session answered a browser query with the same app selected.
+Video capture and the operator confirmed the browser. HBC then removed
+ten test apps from SD. The browser retained HackMii Installer and YAWM
+ModMii Edition.
+
+This verifies one normal SD child return on the observed console. The HBC
+protocol supplied no hash for the running channel. Exact WAD qualification,
+direct upload behavior and watchdog expiry remain separate checks.
+
 ## Unattended runs
 
 `tools/test_channel_wad_dolphin.py` does not start the Dolphin GUI by default.

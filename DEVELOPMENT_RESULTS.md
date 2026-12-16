@@ -1,5 +1,11 @@
 # Development results
 
+## 2026-12-16 physical Wii browser return
+
+[Installed OHBC](docs/ohbc-qualification.md) returned to a responsive
+browser after the SDK diagnostic child from `de68cf3d` passed 14/14.
+The recorded DOL hash identifies the child only. No HBC code changed.
+
 ## Existing contract closure checkpoint (2026-12-15)
 
 The clean HBC `cd6440c` and SDK `ae022325` candidate passed all 69
