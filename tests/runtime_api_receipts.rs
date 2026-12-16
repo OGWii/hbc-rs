@@ -373,7 +373,11 @@ fn runtime_defaults_preserve_its_supplied_catalog_and_clean_state() {
     assert_eq!(runtime.controller().screen, Screen::Browser);
     assert_eq!(runtime.settings().current(), &UserSettings::default());
     assert!(!runtime.settings().is_dirty());
-    let runtime = fixture();
+    let mut runtime = fixture();
+    let owner: *const _ = runtime.controller();
+    runtime.set_main_menu_status("IOS58 v24.32".into(), "Ready".into());
+    assert!(core::ptr::eq(owner, runtime.controller()));
+    assert_eq!(runtime.controller().main_menu_status(), ("IOS58 v24.32", "Ready"));
     assert_eq!(runtime.catalog().len(), 1);
     assert_eq!(runtime.catalog()[0].directory, "Demo");
     assert!(!runtime.settings().is_dirty());

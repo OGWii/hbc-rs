@@ -2082,6 +2082,34 @@ fn runtime_modal_api() -> i32 {
         return -1;
     }
     ogc_system::report(format_args!("PASS runtime modal initially has a browser, empty catalog and clean defaults\n"));
+
+    use crate::catalog::{AppEntry, AppKind};
+    let mut populated = AppRuntime::new(
+        ["Zulu", "Alpha"]
+            .into_iter()
+            .map(|directory| AppEntry {
+                directory: String::from(directory),
+                kind: AppKind::Dol,
+                size: 1,
+                has_icon: false,
+                metadata: None,
+            })
+            .collect(),
+    );
+    let owner: *const _ = populated.controller();
+    populated.set_main_menu_status(String::from("IOS58 v24.32"), String::from("Ready"));
+    if populated.catalog().iter().map(|row| row.directory.as_str()).ne(["Zulu", "Alpha"])
+        || populated.settings().is_dirty()
+        || populated.controller().screen != Screen::Browser
+        || populated.controller().selected_app.is_some()
+        || !core::ptr::eq(owner, populated.controller())
+        || populated.controller().main_menu_status() != ("IOS58 v24.32", "Ready")
+    {
+        return -15;
+    }
+    ogc_system::report(format_args!(
+        "PASS runtime constructor keeps supplied rows and borrows its own controller\n"
+    ));
     for available in [false, true, false] {
         runtime.set_bootmii_available(available);
         if runtime.controller().bootmii_available() != available {

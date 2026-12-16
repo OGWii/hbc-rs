@@ -132,6 +132,7 @@ CONSOLE_MARKERS = {
         'PASS runtime modal generic and typed messages retain exact text and restore their parent',
         'PASS runtime modal Warning and Error dismiss only on idle frame 300',
         'PASS runtime modal initially has a browser, empty catalog and clean defaults',
+        'PASS runtime constructor keeps supplied rows and borrows its own controller',
         'PASS runtime modal executable opens at zero progress',
         'PASS runtime modal executable completion restores the browser after notice',
         'PASS runtime modal receive opens at zero progress',
