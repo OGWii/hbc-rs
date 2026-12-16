@@ -7070,6 +7070,29 @@ fn launch(elf: bool) -> i32 {
         return -26;
     }
 
+    ogc_system::report(format_args!(
+        "PASS launch source Arena2 alignment, byte views and release\n"
+    ));
+
+    let owner = alloc::vec![2, 4, 8, 16, 32];
+    let original_address = owner.as_ptr();
+    let mut adopted = loader::LaunchSource::from_vec(owner);
+    let owned_range_unchanged =
+        adopted.as_slice().as_ptr() == original_address && adopted.as_slice() == [2, 4, 8, 16, 32];
+    adopted.as_mut_slice()[2] = 3;
+    if !owned_range_unchanged
+        || !adopted.try_into_vec().is_ok_and(|out| {
+            out.as_ptr() == original_address && out == [2, 4, 3, 16, 32]
+        })
+        || ogc_system::get_arena2_hi() != arena_hi_before
+    {
+        ogc_system::report(format_args!("FAIL adopted launch buffer ownership\n"));
+        return -27;
+    }
+    ogc_system::report(format_args!(
+        "PASS launch source adopts original allocation without touching Arena2\n"
+    ));
+
     let mut bytes = alloc::vec![0; 0x204];
     if elf {
         bytes[..7].copy_from_slice(b"\x7fELF\x01\x02\x01");

@@ -116,7 +116,13 @@ GRAPHICS_MARKERS = {
         'PASS drawing uses measured glyph advances and preserves leading spaces',
     ),
 }
+LAUNCH_SOURCE_MARKERS = (
+    'PASS launch source Arena2 alignment, byte views and release',
+    'PASS launch source adopts original allocation without touching Arena2',
+)
 CONSOLE_MARKERS = {
+    'launch-dol': LAUNCH_SOURCE_MARKERS,
+    'launch-elf': LAUNCH_SOURCE_MARKERS,
     'runtime-modal-api': (
         'PASS runtime modal BootMii availability follows true and false inputs',
         'PASS runtime modal fresh IOS and network labels replace prior values',

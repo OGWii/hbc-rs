@@ -82,13 +82,19 @@ impl LaunchSource {
     }
 
     /// Keep a payload that already owns its input bytes, such as WiiLoad data.
-    #[cfg(target_arch = "powerpc")]
     pub fn from_vec(bytes: Vec<u8>) -> Self {
-        Self {
-            length: bytes.len(),
-            pointer: None,
-            previous_arena_hi: None,
-            bytes: Some(bytes),
+        #[cfg(target_arch = "powerpc")]
+        {
+            Self {
+                length: bytes.len(),
+                pointer: None,
+                previous_arena_hi: None,
+                bytes: Some(bytes),
+            }
+        }
+        #[cfg(not(target_arch = "powerpc"))]
+        {
+            Self { bytes }
         }
     }
 
@@ -101,15 +107,22 @@ impl LaunchSource {
     }
 
     /// ZIP consumers still own a Vec. Do not make this copy for executables.
-    #[cfg(target_arch = "powerpc")]
-    pub fn try_into_vec(mut self) -> Result<Vec<u8>, alloc::collections::TryReserveError> {
-        if let Some(bytes) = self.bytes.take() {
-            return Ok(bytes);
+    pub fn try_into_vec(self) -> Result<Vec<u8>, alloc::collections::TryReserveError> {
+        #[cfg(target_arch = "powerpc")]
+        {
+            let mut source = self;
+            if let Some(bytes) = source.bytes.take() {
+                return Ok(bytes);
+            }
+            let mut bytes = Vec::new();
+            bytes.try_reserve_exact(source.length)?;
+            bytes.extend_from_slice(source.as_slice());
+            Ok(bytes)
         }
-        let mut bytes = Vec::new();
-        bytes.try_reserve_exact(self.length)?;
-        bytes.extend_from_slice(self.as_slice());
-        Ok(bytes)
+        #[cfg(not(target_arch = "powerpc"))]
+        {
+            Ok(self.bytes)
+        }
     }
 
     pub fn as_slice(&self) -> &[u8] {
@@ -196,6 +209,26 @@ mod tests {
         let low = 0x9000_0000;
         assert!(launch_blob_bounds(low, low + ARENA2_MIN_SLACK + 64, 0).is_none());
         assert!(launch_blob_bounds(low, low + ARENA2_MIN_SLACK + 64, 65).is_none());
+    }
+
+    #[test]
+    fn adopted_source_retains_original_allocation_and_slice_bytes() {
+        let owned = alloc::vec![2, 4, 8, 16, 32];
+        let address = owned.as_ptr();
+        let mut source = LaunchSource::from_vec(owned);
+        assert_eq!(source.as_slice(), [2, 4, 8, 16, 32]);
+        assert_eq!(source.as_slice().as_ptr(), address);
+        source.as_mut_slice()[2] = 3;
+        let out = source.try_into_vec().unwrap();
+        assert_eq!(out.as_ptr(), address);
+        assert_eq!(out, [2, 4, 3, 16, 32]);
+    }
+
+    #[test]
+    fn adopted_empty_vec_stays_empty_without_allocating() {
+        let source = LaunchSource::from_vec(alloc::vec![]);
+        assert_eq!(source.as_slice().len(), 0);
+        assert_eq!(source.try_into_vec().unwrap(), []);
     }
 
     #[test]
