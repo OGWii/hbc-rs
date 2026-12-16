@@ -4014,6 +4014,28 @@ fn archive_api() -> i32 {
         ogc_system::report(format_args!("FAIL archive API observable results\n"));
         return -1;
     }
+    // Compare each local integrity field of the stored theme.xml with its
+    // directory record. No filesystem operation takes place in this case.
+    if entries[0].local_header_offset != 0 || entries[0].flags & 8 != 0 {
+        ogc_system::report(format_args!("FAIL archive API stored fixture shape\n"));
+        return -1;
+    }
+    for field in [14, 18, 22] {
+        let mut other = bytes.to_vec();
+        other[field] ^= 1;
+        if ZipArchive::parse(&other) != Err(ZipError::InvalidEntry)
+            || ZipArchive::parse_limited(&other, 2) != Err(ZipError::InvalidEntry)
+            || archive.extract(&other, "theme.xml", 1024) != Err(ZipError::InvalidEntry)
+        {
+            ogc_system::report(format_args!(
+                "FAIL archive API local integrity field {field}\n"
+            ));
+            return -1;
+        }
+    }
+    ogc_system::report(format_args!(
+        "PASS archive API local CRC and sizes checked on parse and extraction\n"
+    ));
     if validate_archive_path("../escape") != Err(ArchivePathError::InvalidComponent) {
         ogc_system::report(format_args!("FAIL archive API traversal rejection\n"));
         return -1;

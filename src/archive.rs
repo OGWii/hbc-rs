@@ -10,6 +10,7 @@ const MAX_ARCHIVE_ENTRIES: usize = 4096;
 const END_OF_CENTRAL_DIRECTORY: u32 = 0x0605_4b50;
 const CENTRAL_DIRECTORY_FILE_HEADER: u32 = 0x0201_4b50;
 const LOCAL_FILE_HEADER: u32 = 0x0403_4b50;
+const DATA_DESCRIPTOR: u16 = 1 << 3;
 const END_OF_CENTRAL_DIRECTORY_SIZE: usize = 22;
 const CENTRAL_DIRECTORY_FILE_HEADER_SIZE: usize = 46;
 const MAX_ZIP_COMMENT_BYTES: usize = u16::MAX as usize;
@@ -154,17 +155,7 @@ impl ZipArchive {
             let is_directory = name.ends_with('/');
             let is_supported_type =
                 zip_entry_type_supported(version_made_by, external_attributes, is_directory);
-            let _ = local_compressed_range(
-                data,
-                directory_start,
-                local_header_offset,
-                flags,
-                compression_method,
-                compressed_size,
-                name.as_bytes(),
-            )?;
-
-            entries.push(ZipEntry {
+            let entry = ZipEntry {
                 name: String::from(name),
                 flags,
                 compression_method,
@@ -174,7 +165,9 @@ impl ZipArchive {
                 local_header_offset,
                 is_directory,
                 is_supported_type,
-            });
+            };
+            local_compressed_range(data, directory_start, &entry)?;
+            entries.push(entry);
             cursor = variable_end;
         }
 
@@ -223,15 +216,8 @@ impl ZipArchive {
         if expected_size > max_output_size {
             return Err(ZipError::OutputTooLarge);
         }
-        let (compressed_start, compressed_end) = local_compressed_range(
-            data,
-            self.directory_start,
-            entry.local_header_offset,
-            entry.flags,
-            entry.compression_method,
-            entry.compressed_size,
-            entry.name.as_bytes(),
-        )?;
+        let (compressed_start, compressed_end) =
+            local_compressed_range(data, self.directory_start, entry)?;
         let compressed = data
             .get(compressed_start..compressed_end)
             .ok_or(ZipError::InvalidEntry)?;
@@ -371,21 +357,27 @@ fn read_u16(data: &[u8], offset: usize) -> Result<u16, ZipError> {
 fn local_compressed_range(
     data: &[u8],
     directory_start: usize,
-    local_header_offset: u32,
-    flags: u16,
-    compression_method: u16,
-    compressed_size: u32,
-    central_name: &[u8],
+    entry: &ZipEntry,
 ) -> Result<(usize, usize), ZipError> {
-    let start = local_header_offset as usize;
+    let start = entry.local_header_offset as usize;
     let fixed_end = start.checked_add(30).ok_or(ZipError::InvalidEntry)?;
     if fixed_end > directory_start {
         return Err(ZipError::InvalidEntry);
     }
     let fixed = data.get(start..fixed_end).ok_or(ZipError::InvalidEntry)?;
     if read_u32(fixed, 0)? != LOCAL_FILE_HEADER
-        || read_u16(fixed, 6)? != flags
-        || read_u16(fixed, 8)? != compression_method
+        || read_u16(fixed, 6)? != entry.flags
+        || read_u16(fixed, 8)? != entry.compression_method
+    {
+        return Err(ZipError::InvalidEntry);
+    }
+
+    // A streaming writer can defer all three fields to a data descriptor.
+    // Always check the decoded size and CRC against the directory on extract.
+    if entry.flags & DATA_DESCRIPTOR == 0
+        && (read_u32(fixed, 14)? != entry.crc32
+            || read_u32(fixed, 18)? != entry.compressed_size
+            || read_u32(fixed, 22)? != entry.uncompressed_size)
     {
         return Err(ZipError::InvalidEntry);
     }
@@ -400,9 +392,9 @@ fn local_compressed_range(
         .checked_add(name_length)
         .ok_or(ZipError::InvalidEntry)?;
     let data_end = data_start
-        .checked_add(compressed_size as usize)
+        .checked_add(entry.compressed_size as usize)
         .ok_or(ZipError::InvalidEntry)?;
-    if data_end > directory_start || data.get(fixed_end..name_end) != Some(central_name) {
+    if data_end > directory_start || data.get(fixed_end..name_end) != Some(entry.name.as_bytes()) {
         return Err(ZipError::InvalidEntry);
     }
     Ok((data_start, data_end))
@@ -551,6 +543,44 @@ mod tests {
     }
 
     #[test]
+    fn local_crc_and_sizes_must_match_before_use_unless_streamed() {
+        // Compare the directory record against a normal stored file. This
+        // also checks extraction after the caller supplies a different slice.
+        let data = zip_with_payload("note.txt", b"123456789", 0, 0);
+        let archive = ZipArchive::parse(&data).unwrap();
+        for field in [14, 18, 22] {
+            let mut other = data.clone();
+            other[field] ^= 1;
+            assert_eq!(ZipArchive::parse(&other), Err(ZipError::InvalidEntry));
+            assert_eq!(
+                ZipArchive::parse_limited(&other, 1),
+                Err(ZipError::InvalidEntry)
+            );
+            assert_eq!(
+                archive.extract(&other, "note.txt", 9),
+                Err(ZipError::InvalidEntry)
+            );
+        }
+
+        // A streaming writer stores the CRC and sizes after the file data.
+        let mut streamed = zip_with_payload("note.txt", b"123456789", 0, 8);
+        streamed[14..26].fill(0);
+        let directory = 30 + "note.txt".len() + 9;
+        let descriptor = [
+            0x50, 0x4b, 0x07, 0x08, 0x26, 0x39, 0xf4, 0xcb, 9, 0, 0, 0, 9, 0, 0, 0,
+        ];
+        streamed.splice(directory..directory, descriptor);
+        let directory = directory + descriptor.len();
+        let end = streamed.len() - END_OF_CENTRAL_DIRECTORY_SIZE;
+        streamed[end + 16..end + 20].copy_from_slice(&(directory as u32).to_le_bytes());
+        let stream = ZipArchive::parse(&streamed).unwrap();
+        assert_eq!(
+            stream.extract(&streamed, "note.txt", 9),
+            Ok(b"123456789".to_vec())
+        );
+    }
+
+    #[test]
     fn extraction_enforces_limit_encryption_size_and_crc() {
         let stored = zip_with_payload("apps/demo/data", b"payload", 0, 0);
         let archive = ZipArchive::parse(&stored).unwrap();
@@ -570,6 +600,9 @@ mod tests {
         let eocd_offset = bad_crc.len() - END_OF_CENTRAL_DIRECTORY_SIZE;
         let directory_offset = read_u32(&bad_crc, eocd_offset + 16).unwrap() as usize;
         bad_crc[directory_offset + 16] ^= 0x80;
+        assert_eq!(ZipArchive::parse(&bad_crc), Err(ZipError::InvalidEntry));
+        // Matching headers are not proof of valid content.
+        bad_crc[14] ^= 0x80;
         let archive = ZipArchive::parse(&bad_crc).unwrap();
         assert_eq!(
             archive.extract(&bad_crc, "apps/demo/data", 32),
