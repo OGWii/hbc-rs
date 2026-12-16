@@ -3358,22 +3358,44 @@ pub fn map_rect(
     target_width: u16,
     target_height: u16,
 ) -> Option<Rect> {
-    if logical_width == 0 || logical_height == 0 || target_width == 0 || target_height == 0 {
+    project_rect(
+        bounds,
+        [logical_width, logical_height],
+        [target_width, target_height],
+        true,
+    )
+}
+
+/// Keep the glyph texture scale at a viewport edge. GX clips the quad;
+/// reducing the vertices instead would squeeze the entire glyph mask.
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) fn map_text_quad(
+    bounds: Rect,
+    logical_width: u16,
+    width: u16,
+    height: u16,
+) -> Option<Rect> {
+    project_rect(
+        bounds,
+        [logical_width, LOGICAL_HEIGHT],
+        [width, height],
+        false,
+    )
+}
+
+fn project_rect(bounds: Rect, logical: [u16; 2], target: [u16; 2], clip: bool) -> Option<Rect> {
+    if logical.contains(&0) || target.contains(&0) {
         return None;
     }
-    let visible = bounds.intersect(rect(
-        0,
-        0,
-        f32::from(logical_width),
-        f32::from(logical_height),
-    ))?;
-    let sx = f32::from(target_width) / f32::from(logical_width);
-    let sy = f32::from(target_height) / f32::from(logical_height);
+    let visible = bounds.intersect(rect(0, 0, f32::from(logical[0]), f32::from(logical[1])))?;
+    let bounds = if clip { visible } else { bounds };
+    let sx = f32::from(target[0]) / f32::from(logical[0]);
+    let sy = f32::from(target[1]) / f32::from(logical[1]);
     Some(Rect {
-        x: visible.x * sx,
-        y: visible.y * sy,
-        width: visible.width * sx,
-        height: visible.height * sy,
+        x: bounds.x * sx,
+        y: bounds.y * sy,
+        width: bounds.width * sx,
+        height: bounds.height * sy,
     })
 }
 
@@ -4900,6 +4922,29 @@ mod tests {
                 .iter()
                 .any(|run| run.value.contains("Water"))
         );
+    }
+
+    #[test]
+    fn partially_visible_glyph_keeps_its_full_quad_and_mask_scale() {
+        for logical_width in [640, 852] {
+            let scale = 640.0 / f32::from(logical_width);
+            for glyph in [
+                rect(-4, 30, 12, 14),
+                rect(28, -5, 11, 15),
+                rect(f32::from(logical_width) - 3.0, 141, 14, 15),
+                rect(360, 475, 10, 16),
+            ] {
+                let mapped = map_text_quad(glyph, logical_width, 640, 480).unwrap();
+                assert_eq!(
+                    mapped,
+                    rect(glyph.x * scale, glyph.y, glyph.width * scale, glyph.height)
+                );
+                assert_ne!(Some(mapped), map_rect(glyph, logical_width, 480, 640, 480));
+            }
+            assert!(map_text_quad(rect(-12, 30, 10, 10), logical_width, 640, 480).is_none());
+            assert!(map_text_quad(rect(f32::NAN, 1, 1, 1), logical_width, 640, 480).is_none());
+            assert!(map_text_quad(rect(1, 1, 1, 1), logical_width, 0, 480).is_none());
+        }
     }
 
     #[test]

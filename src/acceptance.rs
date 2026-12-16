@@ -2993,6 +2993,79 @@ fn renderer_draw_frame_api() -> i32 {
     ogc_system::report(format_args!(
         "PASS Reborn linear artwork edge and nearest explicit texture sampling\n"
     ));
+    // Render the same glyph on a uniform field at the center and at each
+    // viewport edge. The visible texels must be translated, not rescaled.
+    let background = theme.background.take();
+    let matched_clips = (|| {
+        use crate::render::{Color, FillRect, Frame, Rect};
+
+        let clear = [13, 25, 47, 255];
+        let mut scene = Frame::default();
+        scene.hide_logo = true;
+        scene.fills.push(FillRect {
+            bounds: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 640.0,
+                height: 480.0,
+            },
+            color: Color::rgb(clear[0], clear[1], clear[2]),
+        });
+        let mut run = fixtures::font_memo("g", 40.0, 40.0);
+        run.memo = None;
+        run.x = 64.0;
+        run.y = 64.0;
+        run.size = 24;
+        scene.text_runs.push(run);
+        let capture = |scene: &Frame| {
+            unsafe { renderer::draw_frame(&video, scene, |_| None, &theme) }
+                .and_then(|()| video.capture_efb_rgba())
+        };
+        let reference = capture(&scene).ok()?;
+        let region = || (56..100).flat_map(|y| (56..96).map(move |x| (x, y)));
+        let full = region()
+            .filter(|&(x, y)| pixel(&reference, x, y) != Some(clear))
+            .count();
+        if full == 0 {
+            return None;
+        }
+        for (dx, dy) in [(-70, 0), (570, 0), (0, -79), (0, 401)] {
+            scene.text_runs[0].x = 64.0 + dx as f32;
+            scene.text_runs[0].y = 64.0 + dy as f32;
+            let clipped = capture(&scene).ok()?;
+            let mut visible = 0;
+            for (x, y) in region() {
+                let (cx, cy) = (x as i32 + dx, y as i32 + dy);
+                if !(0..640).contains(&cx) || !(0..480).contains(&cy) {
+                    continue;
+                }
+                let expected = pixel(&reference, x, y)?;
+                let actual = pixel(&clipped, cx as usize, cy as usize)?;
+                if expected != actual {
+                    ogc_system::report(format_args!(
+                        "FAIL glyph clip shift=({dx},{dy}) sample=({cx},{cy}) {actual:?} != {expected:?}\n"
+                    ));
+                    return None;
+                }
+                visible += usize::from(actual != clear);
+            }
+            if visible == 0 || visible == full {
+                ogc_system::report(format_args!(
+                    "FAIL glyph clip did not split ink shift=({dx},{dy}) visible={visible}/{full}\n"
+                ));
+                return None;
+            }
+        }
+        Some(())
+    })();
+    theme.background = background;
+    if matched_clips.is_none() {
+        video::shutdown();
+        return -12;
+    }
+    ogc_system::report(format_args!(
+        "PASS glyph viewport clipping preserves the mask scale\n"
+    ));
     // Nine pixels into the first row, the top of "Credits" lies outside
     // the stationary memo clip. Compare to the same dialog without text.
     let mut about = crate::app::AppController::new();

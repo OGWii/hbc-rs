@@ -10,7 +10,7 @@ use crate::{
     },
     render::{
         ButtonSize, DialogIcon, Frame, FrameCommand, LOGICAL_HEIGHT, LineBaseline, LineLayout,
-        StatusIndicator, ThemeArt, map_rect,
+        StatusIndicator, ThemeArt, map_rect, map_text_quad,
     },
 };
 
@@ -563,7 +563,7 @@ unsafe fn draw_contents<'a>(
                 let texture = &textures[cached].texture;
                 let x = cursor_x + glyph.xmin as f32 * run.scale;
                 let y = baseline - (glyph.ymin + i32::from(glyph.height)) as f32 * run.scale;
-                if let Some(bounds) = map_rect(
+                if let Some(bounds) = map_text_quad(
                     crate::render::Rect {
                         x,
                         y,
@@ -571,7 +571,6 @@ unsafe fn draw_contents<'a>(
                         height: f32::from(glyph.height) * run.scale,
                     },
                     frame.logical_width(),
-                    LOGICAL_HEIGHT,
                     info.width,
                     info.height,
                 ) {
