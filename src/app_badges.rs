@@ -5,6 +5,8 @@
 use alloc::{format, string::String, vec::Vec};
 use core::fmt::Write as _;
 
+use crate::catalog::{AppEntry, AppKind};
+
 pub(crate) const HISTORY: &str = "hbc/apps_seen.txt";
 pub(crate) const BACKUP: &str = "hbc/apps_seen.txt.bak";
 pub(crate) const TEMP: &str = "hbc/apps_seen.txt.part";
@@ -60,7 +62,11 @@ impl History {
             };
             // Backslash is forbidden in folder names. Only the leading
             // comment marker has an escape, leaving all legacy rows intact.
-            let name = if name.starts_with("\\#") { &name[1..] } else { name };
+            let name = if name.starts_with("\\#") {
+                &name[1..]
+            } else {
+                name
+            };
             if !valid_name(name) || history.find(name).is_some() {
                 continue;
             }
@@ -149,6 +155,26 @@ impl History {
         current
             .filter(|stamp| !same_stamp(stamp, &self.0[index].stamp))
             .map(|_| Badge::Updated)
+    }
+
+    /// Judge one catalog entry. The callback takes a snapshot only when
+    /// there is prior launch history to compare.
+    pub(crate) fn scan_entry<E>(
+        &mut self,
+        entry: &AppEntry,
+        snapshot: impl FnOnce(&str) -> Result<Option<AppStamp>, E>,
+    ) -> Result<Option<Badge>, E> {
+        // In Reborn only an executable marks an old launch record as seen.
+        let name = &entry.directory;
+        if entry.kind == AppKind::Theme || !valid_name(name) {
+            return Ok(None);
+        }
+        let current = if self.has_run(name) {
+            snapshot(name)?
+        } else {
+            None
+        };
+        Ok(self.classify(name, current))
     }
 
     /// Only complete scans count; require two consecutive misses before removal.
@@ -360,6 +386,51 @@ mod tests {
             assert_eq!(restored.classify(name, Some(stamp)), None, "{name}");
         }
         assert_eq!(restored.encode(), encoded);
+    }
+
+    #[test]
+    fn theme_only_folder_does_not_keep_old_executable_badge_history() {
+        let stamp = [
+            FileStamp::File {
+                size: 7,
+                modified: 314,
+                hash: None,
+            },
+            FileStamp::Missing,
+            FileStamp::Missing,
+            FileStamp::Missing,
+        ];
+        let mut history = History::default();
+        assert!(history.record_run("Demo", stamp));
+        let mut entry = AppEntry {
+            directory: "Demo".into(),
+            kind: AppKind::Theme,
+            size: 7,
+            has_icon: false,
+            metadata: None,
+        };
+        let mut calls = 0;
+        for expected_history in [true, false] {
+            let mut fresh = History::decode(history.encode().as_bytes()).unwrap();
+            assert_eq!(
+                fresh.scan_entry(&entry, |_| {
+                    calls += 1;
+                    Ok::<_, ()>(None)
+                }),
+                Ok(None)
+            );
+            assert!(fresh.finish_scan(true));
+            assert_eq!(fresh.has_run("Demo"), expected_history);
+            history = fresh;
+        }
+        assert_eq!(calls, 0, "theme entries do not request executable history");
+        entry.kind = AppKind::Dol;
+        assert_eq!(
+            history.scan_entry(&entry, |_| -> Result<_, ()> {
+                panic!("a new executable does not need an old stamp");
+            }),
+            Ok(Some(Badge::New))
+        );
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use super::storage::{FatStorage, StorageError};
 use crate::{
     app_badges::{self, AppStamp, Badge, FileStamp, History},
-    catalog::{AppKind, CatalogScan, CatalogStorage},
+    catalog::{CatalogScan, CatalogStorage},
 };
 use alloc::{collections::BTreeMap, string::String};
 
@@ -111,26 +111,12 @@ pub(super) fn scan(storage: &mut FatStorage, apps: &CatalogScan, enabled: bool) 
     let mut badges = Badges::new();
     let mut complete = apps.complete && storage.path_is_directory("apps") == Ok(true);
     for entry in &apps.entries {
-        let name = &entry.directory;
-        if !app_badges::valid_name(name) {
-            continue;
-        }
-        let current = if history.has_run(name) {
-            match snapshot(storage, name) {
-                Ok(stamp) => stamp,
-                Err(_) => {
-                    complete = false;
-                    None
-                }
+        match history.scan_entry(entry, |name| snapshot(storage, name)) {
+            Ok(Some(badge)) => {
+                badges.insert(entry.directory.clone(), badge);
             }
-        } else {
-            None
-        };
-        let badge = history.classify(name, current);
-        if entry.kind != AppKind::Theme
-            && let Some(badge) = badge
-        {
-            badges.insert(name.clone(), badge);
+            Ok(None) => {}
+            Err(_) => complete = false,
         }
     }
     if let Some(source) = source
