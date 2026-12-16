@@ -8,7 +8,8 @@ import test_production_acceptance_dolphin as runner
 class AppDetailComparisonTests(unittest.TestCase):
     def test_c_and_rust_plan_has_named_vectors_for_each_scope(self):
         expected = {"app-start": 1, "app-buttons": 108, "app-pointer": 11,
-                    "detail-focus": 162, "detail-memo": 540, "detail-drag": 135}
+                    "detail-focus": 162, "detail-memo": 540, "detail-drag": 135,
+                    "notice-content": 9, "notice-memo": 108}
         self.assertEqual(set(detail.CHECKS), set(expected))
         for case, count in expected.items():
             with self.subTest(case=case):

@@ -20,6 +20,9 @@ CHECKS = {
                     "HBC-API-APP-DETAIL-SCROLL-01", "HBC-API-APP-STICK-DETAIL-01",
                     "HBC-API-APP-STICK-MEMO-01"),
     "detail-drag": ("HBC-API-APP-POINTER-FRAME-01",),
+    "notice-content": ("HBC-API-NOTICE-SHOW-01", "HBC-API-NOTICE-SHOW-KIND-01",
+                       "HBC-API-NOTICE-GET-01", "HBC-API-NOTICE-KIND-01"),
+    "notice-memo": ("HBC-API-NOTICE-SCROLL-01", "HBC-API-NOTICE-SCROLL-MAX-01"),
 }
 
 
@@ -36,6 +39,10 @@ def inputs(case):
         return list(product((9, 12, 20), (0, 1, 4, 16), (0, 1, 9), (-32, -1, 0, 1, 32), range(3)))
     if case == "detail-drag":
         return list(product((9, 12, 20), (0, 1, 4), (0, 1, 9), (-3, -1, 0, 1, 3)))
+    if case == "notice-content":
+        return list(product(range(3), range(3)))
+    if case == "notice-memo":
+        return list(product((9, 12, 20), (0, 1, 4, 16), (0, 1, 9), (-1, 0, 1)))
     raise ValueError(f"unknown app case: {case}")
 
 
@@ -68,6 +75,13 @@ def build(work, reborn):
     detail = rc.between(main, "if (v_current == v_detail) {", "widget_scroll_memo_deco (&v_detail")
     (work / "detail_inputs.inc").write_text(rc.between(detail, "mm = 0;", "\n\n\t\t\tif (view_back") + "\n")
     (work / "drag.inc").write_text(rc.between(view, "if (v->drag_btn) {", "\n\n\tc = v->cursor;") + "\n")
+    notice = rc.between(dialogs, "static view *dialog_message(", "\ns8 show_message (")
+    (work / "notice_fields.inc").write_text(
+        rc.between(notice, "switch (type) {", "\n\n\twidget_image (&v->widgets[1]") + "\n"
+        + rc.between(notice, "widget_memo_deco (&v->widgets[3]", "\n\n\tswitch (buttons)") + "\n")
+    notice_step = rc.between(dialogs, "s8 show_message_timed (", "// The device buttons:")
+    (work / "notice_scroll.inc").write_text(
+        rc.between(notice_step, "mm = 0;", "\n\n\t\twidget_scroll_memo_deco") + "\n")
     (work / "limits.inc").write_text(
         rc.between(widgets, "w->memo.y_max = w->coords.y;", "\n") + "\n"
         + rc.between(widgets, "w->memo.y_min = w->memo.y_max - oy + height;", "\n") + "\n")
@@ -96,7 +110,7 @@ def observe(work, candidate, case, reference_hash):
     a = subprocess.check_output([work / "reference", case], input=data, cwd=work, timeout=90)
     b = rc.run_private(work, candidate, "app::app_detail_compare::observe", case, data)
     fields = {"app-start": 3, "app-buttons": 3, "app-pointer": 3, "detail-focus": 2,
-              "detail-memo": 3, "detail-drag": 3}[case]
+              "detail-memo": 3, "detail-drag": 3, "notice-content": 18, "notice-memo": 2}[case]
     ref, rust = (validate(raw, fields, len(vectors)) for raw in (a, b))
     item = rc.comparison(case, reference_hash, a, b, len(vectors), inputs=data)
     for args, left, right in zip(vectors, ref, rust, strict=True):

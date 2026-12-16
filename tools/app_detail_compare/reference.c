@@ -80,6 +80,56 @@ static void set_memo(widget *w, int max, int unit) {
     w->cur = CUR_DRAG;
 #include "limits.inc"
 }
+static const char *message_text[3] = {"Ready.", "Caf\xc3\xa9\n\xe8\xa8\xad\xe5\xae\x9a", ""};
+enum { DLGMT_INFO, DLGMT_CONFIRM, DLGMT_WARNING, DLGMT_ERROR,
+       THEME_DLG_INFO, THEME_DLG_CONFIRM, THEME_DLG_WARNING, THEME_DLG_ERROR, THEME_DIALOG,
+       FA_CENTERED=0 };
+typedef struct { int kind, w; } gfx_entity;
+static gfx_entity notice_icons[] = {
+    [THEME_DLG_INFO] = {0, 32}, [THEME_DLG_CONFIRM] = {-1, 32},
+    [THEME_DLG_WARNING] = {1, 32}, [THEME_DLG_ERROR] = {2, 32},
+    [THEME_DIALOG] = {-1, 400},
+};
+static gfx_entity *theme_gfx[] = {
+    &notice_icons[0], &notice_icons[1], &notice_icons[2], &notice_icons[3],
+    &notice_icons[4], &notice_icons[5], &notice_icons[6], &notice_icons[7],
+    &notice_icons[8],
+};
+static const char *observed_text;
+static void widget_memo_deco(widget *w, int x, int y, int z, int width, int height,
+                             const char *text, int align) {
+    if (!w || x != 32 || y < 0 || z != 1 || width <= 0 || height <= 0 || align != FA_CENTERED)
+        abort();
+    observed_text = text;
+}
+
+static int notice_fields(int kind, int sample, int ordinal) {
+    view item = {0}, *v = &item;
+    v->widgets = v->storage;
+    const char *caption_info = "Information", *caption_confirm = "Confirmation";
+    const char *caption_warning = "Warning", *caption_error = "Error";
+    const char *caption = NULL, *text = message_text[sample];
+    gfx_entity *icon = NULL;
+    int ym = 55, hm = 160;
+    int type = (int[]){ DLGMT_INFO, DLGMT_WARNING, DLGMT_ERROR }[kind];
+    observed_text = NULL;
+#include "notice_fields.inc"
+    if (!caption || !icon || !observed_text) abort();
+    size_t n = strlen(observed_text);
+    if (n > 16) abort();
+    printf("%d %d %zu", ordinal, icon->kind, n);
+    for (size_t i = 0; i < 16; ++i) printf(" %d", i < n ? (unsigned char)observed_text[i] : 0);
+    putchar('\n');
+    return 0;
+}
+
+static void notice_scroll(view *v, unsigned bd, int fhw) {
+    int mm;
+    sticky = 0;
+#include "notice_scroll.inc"
+    widget_scroll_memo(&v->widgets[4], mm);
+}
+
 static int scroll(view *v_current, int sticky_value, unsigned bd, int fhw) {
     int mm;
     sticky = sticky_value;
@@ -203,6 +253,20 @@ int main(int argc, char **argv) {
             drag(&v, 0, 0, 1);
             scroll(&v, 0, 0, a);
             printf("%d %d %d %d\n", ++ordinal, v.drag_widget, held_scroll,
+                   (w->memo.y_max - w->coords.y) / a);
+        }
+    } else if (!strcmp(c, "notice-content")) {
+        while ((fields = scanf("%d %d", &a, &b)) == 2)
+            notice_fields(a, b, ++ordinal);
+    } else if (!strcmp(c, "notice-memo")) {
+        while ((fields = scanf("%d %d %d %d", &a, &b, &d, &e)) == 4) {
+            view v = {0};
+            v.widgets = v.storage;
+            widget *w = &v.widgets[4];
+            set_memo(w, b, a);
+            widget_scroll_memo(w, -d * a);
+            notice_scroll(&v, e < 0 ? PADS_UP : e > 0 ? PADS_DOWN : 0, a);
+            printf("%d %d %d\n", ++ordinal, (w->memo.y_max - w->memo.y_min) / a,
                    (w->memo.y_max - w->coords.y) / a);
         }
     } else return 1;

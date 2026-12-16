@@ -259,6 +259,9 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
     if case == b"remote-input-api" {
         return remote_input_api();
     }
+    if case == b"app-notice-contracts" {
+        return crate::app::notice_api_checks::run();
+    }
     if case == b"app-notice-api" {
         return app_notice_api();
     }

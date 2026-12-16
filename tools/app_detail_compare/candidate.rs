@@ -1,6 +1,6 @@
 // Temporary access to the production controller, not a separate policy.
 use super::{
-    AppController, Input, PointerTarget, Screen,
+    AppController, Input, NoticeKind, PointerTarget, Screen,
     detail_api_checks::{catalog, details},
 };
 use std::io::{self, BufRead, Write};
@@ -139,6 +139,39 @@ fn observe() {
                 let held = c.detail_description_scroll();
                 c.handle_pointer_frame(None, None, false, false, &entries);
                 write!(out, " 6 {held} {}", c.detail_description_scroll()).unwrap();
+            }
+            ("notice-content", [kind, item]) => {
+                let mut c = AppController::new();
+                let text = ["Ready.", "Café\n設定", ""][*item as usize];
+                match kind {
+                    0 => c.show_notice(text.into()),
+                    1 => c.show_notice_with_kind(text.into(), NoticeKind::Warning),
+                    2 => c.show_notice_with_kind(text.into(), NoticeKind::Error),
+                    _ => unreachable!(),
+                }
+                let notice = c.notice().unwrap().as_bytes();
+                let kind = match c.notice_kind() {
+                    NoticeKind::Generic => 0,
+                    NoticeKind::Warning => 1,
+                    NoticeKind::Error => 2,
+                    _ => panic!("unexpected diagnostic kind"),
+                };
+                write!(out, " {kind} {}", notice.len()).unwrap();
+                for i in 0..16 {
+                    write!(out, " {}", notice.get(i).copied().unwrap_or(0)).unwrap();
+                }
+            }
+            ("notice-memo", [unit, max, start, delta]) => {
+                let mut c = AppController::new();
+                c.show_notice("Synthetic measured memo".into());
+                c.set_measured_memo(*max as usize, *unit as u16);
+                for _ in 0..*start {
+                    c.handle(Input::Down, &entries);
+                }
+                if *delta != 0 {
+                    c.handle(if *delta < 0 { Input::Up } else { Input::Down }, &entries);
+                }
+                write!(out, " {} {}", c.notice_scroll_max(), c.notice_scroll()).unwrap();
             }
             _ => panic!("unexpected fixture: {case} {input:?}"),
         }

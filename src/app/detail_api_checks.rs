@@ -11,7 +11,7 @@ macro_rules! require {
     };
 }
 
-type Outcome = Result<(), &'static str>;
+pub(super) type Outcome = Result<(), &'static str>;
 
 pub(super) fn catalog(count: usize) -> Vec<AppEntry> {
     (0..count)
@@ -255,6 +255,8 @@ macro_rules! checks {
         }
     };
 }
+
+pub(super) use {checks, require};
 
 checks! {
     constructor => "new default browser",
