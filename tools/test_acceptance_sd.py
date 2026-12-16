@@ -24,8 +24,10 @@ class AcceptanceSdFixtures(unittest.TestCase):
                 acceptance.prepare_sd_fixture(profile, case)
                 apps = profile / "Load/WiiSDSync/apps"
                 self.assertEqual([path.name for path in apps.iterdir()], ["ThemeProbe"])
+                fixture = ("theme-startup-background.zip" if case == "wii-startup-theme-api"
+                           else "theme-valid.zip")
                 self.assertEqual((apps / "ThemeProbe/theme.zip").read_bytes(),
-                                 (acceptance.REPO / "tests/fixtures/theme-valid.zip").read_bytes())
+                                 (acceptance.REPO / "tests/fixtures" / fixture).read_bytes())
 
     def test_playtime_seeds_only_the_disposable_record_with_known_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -74,6 +76,12 @@ class AcceptanceResultChecks(unittest.TestCase):
                               if marker != missing).encode(), result)
                 self.assertFalse(result["success"])
                 self.assertEqual(result["missing_guest_markers"], [missing])
+
+    def test_progress_needs_dialog_controller_and_runtime_observations(self):
+        for case, count in (("wiiload-policy", 2), ("wiiload-controller", 3)):
+            markers = acceptance.CONSOLE_MARKERS[case]
+            self.assertEqual(len(markers), count)
+            self.require_every_marker(case, markers)
 
     def test_startup_and_loading_require_each_specific_observation(self):
         for case in ("wii-startup-state-api", "wii-startup-theme-api", "wii-startup-dol-load-api",

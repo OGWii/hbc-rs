@@ -1736,6 +1736,16 @@ fn wiiload_policy() -> i32 {
         ogc_system::report(format_args!("FAIL wiiload-policy outputs\n"));
         return -1;
     }
+    if progress_percent(1, 8) != 13
+        || progress_percent(2, 3) != 67
+        || progress_percent(199, 200) != 100
+    {
+        ogc_system::report(format_args!("FAIL Wiiload dialog rounding\n"));
+        return -2;
+    }
+    ogc_system::report(format_args!(
+        "PASS Wiiload dialog rounds 1/8 to 13, 2/3 to 67 and 199/200 to 100\n"
+    ));
     ogc_system::report(format_args!("PASS wiiload-policy helpers\n"));
     0
 }
@@ -1879,8 +1889,34 @@ fn wiiload_controller() -> i32 {
         return -1;
     }
 
+    let mut controller = crate::app::AppController::new();
+    controller.show_wiiload_installing();
+    controller.set_wiiload_install_progress(29);
+    if controller.wiiload_install_progress() != 29 {
+        return -2;
+    }
+    controller.set_wiiload_install_progress(255);
+    if controller.wiiload_install_progress() != 100 {
+        return -3;
+    }
+    controller.finish_wiiload_installing();
+    controller.set_wiiload_install_progress(21);
+    if controller.wiiload_install_progress() != 100 || controller.screen != Screen::Browser {
+        return -4;
+    }
+    ogc_system::report(format_args!(
+        "PASS install controller reads 29, clamps at 100 and ignores idle changes\n"
+    ));
+
     runtime.show_wiiload_installing();
+    if runtime.controller().screen != Screen::WiiloadInstalling || runtime.operation_progress() != 0
+    {
+        return -5;
+    }
     runtime.set_wiiload_install_progress(48);
+    if runtime.operation_progress() != 48 {
+        return -6;
+    }
     runtime.finish_wiiload_installing();
     if runtime.controller().screen != Screen::Browser
         || runtime.controller().wiiload_install_progress() != 48
@@ -1888,6 +1924,9 @@ fn wiiload_controller() -> i32 {
         ogc_system::report(format_args!("FAIL wiiload-controller install finish\n"));
         return -1;
     }
+    ogc_system::report(format_args!(
+        "PASS install runtime resets to zero and keeps 48 at finish\n"
+    ));
     runtime.show_wiiload_receiving();
     runtime.finish_wiiload_receiving();
     if runtime.controller().screen != Screen::Browser {
@@ -2278,6 +2317,27 @@ fn wiiload_transfer_caption() -> i32 {
             return -2;
         }
     }
+    if validate_path(b"sd:/books v1.2/cover.png").is_err()
+        || [
+            b"sd:/book.".as_slice(),
+            b"sd:/book ",
+            b"usb2:/notes./cover",
+            b"usb:/notes /",
+        ]
+        .iter()
+        .any(|name| {
+            !matches!(
+                validate_path(name),
+                Err(crate::devfile::RequestError::InvalidPath)
+            )
+        })
+    {
+        ogc_system::report(format_args!("FAIL Reborn FAT name endings\n"));
+        return -6;
+    }
+    ogc_system::report(format_args!(
+        "PASS Reborn FAT component endings without storage access\n"
+    ));
     let path = alloc::format!("sd:/apps/probe/{}終.bin", "x".repeat(217));
     let Ok(path) = validate_path(path.as_bytes()) else { return -3 };
     let Ok(name) = core::str::from_utf8(transfer_display_name(path.bytes)) else { return -4 };
@@ -3663,6 +3723,29 @@ fn wii_startup_theme_api() -> i32 {
     ogc_system::report(format_args!(
         "PASS startup ThemeProbe catalog mounted on SD with sd: prefix\n"
     ));
+    fn uses_custom_tiles(textures: &crate::platform::theme::ThemeTextures) -> bool {
+        let Some(background) = &textures.background else {
+            return false;
+        };
+        background.width == 640
+            && background.height == 480
+            && background.len() == 640 * 480 * 4
+            && background.as_bytes().chunks_exact(64).enumerate().all(|(index, tile)| {
+                let [r, g, b] = if (index / 160 + index % 160) % 2 == 0 {
+                    [0x13, 0x57, 0x9b]
+                } else {
+                    [0x21, 0x43, 0x65]
+                };
+                tile[..32].chunks_exact(2).all(|pixel| pixel == [0xff, r])
+                    && tile[32..].chunks_exact(2).all(|pixel| pixel == [g, b])
+            })
+    }
+    if startup.theme_textures().background.is_none()
+        || uses_custom_tiles(startup.theme_textures())
+    {
+        ogc_system::report(format_args!("FAIL Wii startup theme precondition\n"));
+        return -25;
+    }
     startup
         .runtime_mut()
         .load_settings(crate::metadata::UserSettings {
@@ -3685,13 +3768,14 @@ fn wii_startup_theme_api() -> i32 {
     let persisted_theme = crate::platform::theme::load().ok().flatten();
     if startup.runtime().theme() != Some(&expected_theme)
         || startup.theme_textures().background_width != 640
-        || !matches!(persisted_theme.as_deref(), Some(bytes) if bytes == include_bytes!("../tests/fixtures/theme-valid.zip"))
+        || !uses_custom_tiles(startup.theme_textures())
+        || !matches!(persisted_theme.as_deref(), Some(bytes) if bytes == include_bytes!("../tests/fixtures/theme-startup-background.zip"))
     {
         ogc_system::report(format_args!("FAIL Wii startup apply theme\n"));
         return -23;
     }
     ogc_system::report(format_args!(
-        "PASS startup theme description, width and saved archive match fixture\n"
+        "PASS startup theme description, exact background GX tiles and saved archive match fixture\n"
     ));
     if startup.unmount_storage().is_err()
         || startup.has_storage()
@@ -4565,6 +4649,24 @@ fn font_api() -> i32 {
     }
     ogc_system::report(format_args!(
         "PASS font API signed 26.6 kern and width boundary\n"
+    ));
+    for (flags, kern9, kern56, width) in [
+        (1, 0.0, 2.0 / 64.0, 66.0),
+        (9, 57.0 / 64.0, 5.5, 72.0),
+        (3, -56.0 / 64.0, -350.0 / 64.0, 61.0),
+    ] {
+        let face = crate::font::composite_kern_face(flags);
+        if face.horizontal_kern('A', 'V', 9) != Some(kern9)
+            || face.horizontal_kern('A', 'V', 56) != Some(kern56)
+            || face.horizontal_kern('V', 'A', 56).is_some()
+            || face.measure_width("AV", 56) != width
+        {
+            ogc_system::report(format_args!("FAIL font API composed kern flags {flags}\n"));
+            return -1;
+        }
+    }
+    ogc_system::report(format_args!(
+        "PASS font API composes additive and override kerning before rounding\n"
     ));
     for (tag, offset, value, expected) in [
         (b"hhea", 4, 0, (0.0, -5.0, 5.0)),

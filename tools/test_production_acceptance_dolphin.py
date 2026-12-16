@@ -146,6 +146,7 @@ CONSOLE_MARKERS = {
     'font-api': (
         'PASS font API Reborn pixel spacing',
         'PASS font API signed 26.6 kern and width boundary',
+        'PASS font API composes additive and override kerning before rounding',
         'PASS font API whole hhea and legacy OS/2 metrics',
         'PASS font API metrics, glyphs and memo layout',
     ),
@@ -173,7 +174,7 @@ CONSOLE_MARKERS = {
     ),
     'wii-startup-theme-api': (
         'PASS startup ThemeProbe catalog mounted on SD with sd: prefix',
-        'PASS startup theme description, width and saved archive match fixture',
+        'PASS startup theme description, exact background GX tiles and saved archive match fixture',
         'PASS startup SD unmount clears volume and prefix',
     ),
     'executable-loading-api': (
@@ -199,7 +200,19 @@ CONSOLE_MARKERS = {
         'PASS catalog reconcile identity, page and removal behavior',
     ),
     'browser-description-fallback': ('PASS browser description in English and Spanish',),
-    'wiiload-transfer-caption': ('PASS validated transfer path and full UTF-8 caption',),
+    'wiiload-policy': (
+        'PASS Wiiload dialog rounds 1/8 to 13, 2/3 to 67 and 199/200 to 100',
+        'PASS wiiload-policy helpers',
+    ),
+    'wiiload-controller': (
+        'PASS install controller reads 29, clamps at 100 and ignores idle changes',
+        'PASS install runtime resets to zero and keeps 48 at finish',
+        'PASS wiiload-controller confirmation and progress',
+    ),
+    'wiiload-transfer-caption': (
+        'PASS Reborn FAT component endings without storage access',
+        'PASS validated transfer path and full UTF-8 caption',
+    ),
     'home-overlay-app-api': ('PASS app HOME sideways Remote menu, setting and hit targets',),
     'staged-app-install-api': (
         'PASS staged app install preserved data and updated catalog',
@@ -503,7 +516,9 @@ def prepare_sd_fixture(profile, case):
         theme_fixture.mkdir(parents=True)
         (theme_fixture / 'meta.xml').write_text(
             '<app><name>Theme Probe</name></app>\n', encoding='utf-8')
-        shutil.copyfile(REPO / 'tests/fixtures/theme-valid.zip', theme_fixture / 'theme.zip')
+        fixture = ('theme-startup-background.zip' if case == 'wii-startup-theme-api'
+                   else 'theme-valid.zip')
+        shutil.copyfile(REPO / 'tests/fixtures' / fixture, theme_fixture / 'theme.zip')
     if case == 'wii-startup-theme-api':
         (profile / 'Wii/title/00010001/48424345/data').mkdir(parents=True, exist_ok=True)
     if case == 'wii-startup-dol-load-api':
