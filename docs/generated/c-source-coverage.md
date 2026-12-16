@@ -8,8 +8,8 @@ Reference: `C-sources/hbc-reborn` at `b6d3535c8d98a2ec9aad5c66926db688ca6c0595`.
 Scope: channel/channelapp/{source,stub,banner}, top-level app headers and sdk/. The lexical scan includes inactive branches, duplicate conditional definitions and numeric slot callbacks. It is not a preprocessed build, a complete call graph or evidence that a behavior works.
 
 - Inspected **78 C files**, **85 headers** (13 with definitions) and **4 assembly files**.
-- Found **1590 C definitions** and **47 header definitions**. Without direct ledger anchors: **1435 C** and **42 header**.
-- **484 ledger rows**, including Rust-only APIs and extensions; **465** implemented or partial, **13** out of scope. These are not counts of distinct C behaviors.
+- Found **1590 C definitions** and **47 header definitions**. Without direct ledger anchors: **1432 C** and **42 header**.
+- **487 ledger rows**, including Rust-only APIs and extensions; **468** implemented or partial, **13** out of scope. These are not counts of distinct C behaviors.
 - **6 open or blocked contracts**: `HBC-DATA-MBOARD-01`, `HBC-DEVNET-HBCB-01`, `HBC-DEVNET-HBCD-01`, `HBC-DEVNET-HBCM-01`, `HBC-DEVNET-HBCR-01`, `HBC-EXCLUDE-01`. A single function can own both implemented and missing contracts.
 - **0 unreviewed definitions**; **0 unreviewed condition tokens**: None.
 
@@ -17,10 +17,10 @@ A disposition identifies what to compare. It never promotes partial coverage, so
 
 | Disposition | Definitions |
 |---|---:|
-| `directly_mapped` | 134 |
-| `covered_by_behavior_contract` | 1137 |
+| `directly_mapped` | 136 |
+| `covered_by_behavior_contract` | 1134 |
 | `shared_rust_implementation` | 9 |
-| `safety_difference` | 12 |
+| `safety_difference` | 13 |
 | `bug_fix` | 1 |
 | `implementation_detail` | 250 |
 | `missing` | 94 |
@@ -922,7 +922,8 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | `covered_by_behavior_contract` | `HBC-API-HBCK-MAP-01`, `HBC-API-HBCK-MERGE-01`, `HBC-API-HBCK-PACE-01` (local call) | `hbc_agent_remotes_scanned:290 ← read_input:1541`, `hbc_agent_remote_sideways:298 ← hbc_agent_remote_buttons:302`, `hbc_agent_remote_buttons:302 ← read_input:1541` |
 | `covered_by_behavior_contract` | `HBC-API-HOME-OVERLAY-CHROME-01`, `HBC-API-OVERLAY-CLOSE-01`, `HBC-API-OVERLAY-COMPLETE-01`, `HBC-API-OVERLAY-IS-OPEN-01`, `HBC-API-OVERLAY-OPEN-01`, `HBC-API-OVERLAY-REQUEST-01`, `HBC-HOME-OVERLAY-01`, `HBC-UI-HOME-DIM-01` (local call) | `home_watched:1863 ← hbc_agent_home:1902` |
 | `covered_by_behavior_contract` | `HBC-API-HOME-OVERLAY-CHROME-01`, `HBC-API-OVERLAY-CLOSE-01`, `HBC-API-OVERLAY-COMPLETE-01`, `HBC-API-OVERLAY-IS-OPEN-01`, `HBC-API-OVERLAY-OPEN-01`, `HBC-API-OVERLAY-REQUEST-01`, `HBC-UI-HOME-DIM-01` (local call) | `in_vi_ram:1622 ← hbc_agent_home_fb:1908` |
-| `covered_by_behavior_contract` | `HBC-CONTROLLERS-HOME-01` (local call) | `have_handles:66 ← agent_wpad_handles:266`, `keeper_needed:333 ← keeper_thread:342`, `queued:438 ← agent_remote_diag:477`, `note_value:535 ← snd_make:552`, `snd_make:552 ← snd_init:593`, `fx_rumble:849 ← pulse:932` |
+| `covered_by_behavior_contract` | `HBC-API-SPEAKER-TUNE-01` (local call) | `note_value:535 ← snd_make:552` |
+| `covered_by_behavior_contract` | `HBC-CONTROLLERS-HOME-01` (local call) | `have_handles:66 ← agent_wpad_handles:266`, `keeper_needed:333 ← keeper_thread:342`, `queued:438 ← agent_remote_diag:477`, `fx_rumble:849 ← pulse:932` |
 | `covered_by_behavior_contract` | `HBC-CONTROLLERS-HOME-01` (reviewed entry) | `mp_want:91`, `agent_wpad_handles:266`, `apply_remote:311`, `keeper_thread:342`, `keeper_start:370`, `agent_remote_diag:477`, `snd_init:593`, `wav_load:620` |
 | `covered_by_behavior_contract` | `HBC-CONTROLLERS-HOME-01` (reviewed entry) | `wav_play:866`, `pulse:932`, `hbc_agent_calibration:1031`, `disconnect:1355` |
 | `covered_by_behavior_contract` | `HBC-CONTROLLERS-HOME-01`, `HBC-HOME-DEV-REMOTE-01` (local call) | `remote:72 ← apply_remote:311`, `head_of:396 ← reset_remotes:449` |
@@ -936,6 +937,7 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | `directly_mapped` | `HBC-API-HBCK-MAP-01`, `HBC-API-HBCK-MERGE-01`, `HBC-API-HBCK-PACE-01` (ledger anchor) | `read_input:1541` |
 | `directly_mapped` | `HBC-API-HOME-OVERLAY-CHROME-01`, `HBC-API-OVERLAY-CLOSE-01`, `HBC-API-OVERLAY-COMPLETE-01`, `HBC-API-OVERLAY-IS-OPEN-01`, `HBC-API-OVERLAY-OPEN-01`, `HBC-API-OVERLAY-REQUEST-01`, `HBC-UI-HOME-DIM-01` (ledger anchor) | `hbc_agent_home_fb:1908` |
 | `directly_mapped` | `HBC-API-HOME-OVERLAY-SCREENSHOT-01` (ledger anchor) | `screenshot:1041` |
+| `directly_mapped` | `HBC-API-SPEAKER-TUNE-01` (ledger anchor) | `snd_make:552` |
 | `directly_mapped` | `HBC-HOME-DEV-REMOTE-01` (ledger anchor) | `reset_remotes:449` |
 | `directly_mapped` | `HBC-HOME-DEV-SNTP-01` (ledger anchor) | `ntp_start:804` |
 | `shared_rust_implementation` | `HBC-API-APP-OVERLAY-COMPLETE-01` (ledger anchor) | `home:1632` |
@@ -1107,8 +1109,12 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 
 | Disposition | Contract / rationale | Definitions |
 |---|---|---|
-| `covered_by_behavior_contract` | `HBC-CONTROLLERS-HOME-01` (local call) | `plausible:59 ← locate_remotes:65`, `locate_remotes:65 ← wiispk_wiimote:93`, `queue_empty:103 ← wiispk_update:340`, `step_part:122 ← encode:126`, `encode:126 ← tick:199`, `controller_full:186 ← tick:199`, `stream:259 ← wiispk_update:340`, `halt:280 ← wiispk_play:321` |
-| `covered_by_behavior_contract` | `HBC-CONTROLLERS-HOME-01` (local call) | `power_up:288 ← wiispk_play:321`, `convert:461 ← wiispk_load_wav:618`, `le32:571 ← wav_read:575` |
-| `covered_by_behavior_contract` | `HBC-CONTROLLERS-HOME-01` (reviewed entry) | `wiispk_wiimote:93`, `wiispk_init:170`, `tick:199`, `wiispk_play:321`, `wiispk_update:340`, `wiispk_stop:377`, `wiispk_busy:384`, `wiispk_set_volume:390` |
-| `covered_by_behavior_contract` | `HBC-CONTROLLERS-HOME-01` (reviewed entry) | `wiispk_off:396`, `wiispk_shutdown:433`, `wiispk_get_stats:444`, `wav_read:575`, `wiispk_load_wav:618` |
+| `covered_by_behavior_contract` | `HBC-API-SPEAKER-ENCODE-01` (local call) | `step_part:122 ← encode:126`, `encode:126 ← tick:199`, `controller_full:186 ← tick:199` |
+| `covered_by_behavior_contract` | `HBC-API-SPEAKER-WAV-01` (local call) | `convert:461 ← wiispk_load_wav:618` |
+| `covered_by_behavior_contract` | `HBC-API-SPEAKER-WAV-01`, `HBC-CONTROLLERS-HOME-01` (local call) | `le32:571 ← wav_read:575` |
+| `covered_by_behavior_contract` | `HBC-CONTROLLERS-HOME-01` (local call) | `plausible:59 ← locate_remotes:65`, `locate_remotes:65 ← wiispk_wiimote:93`, `queue_empty:103 ← wiispk_update:340`, `stream:259 ← wiispk_update:340`, `halt:280 ← wiispk_play:321`, `power_up:288 ← wiispk_play:321` |
+| `covered_by_behavior_contract` | `HBC-CONTROLLERS-HOME-01` (reviewed entry) | `wiispk_wiimote:93`, `wiispk_init:170`, `wiispk_play:321`, `wiispk_update:340`, `wiispk_stop:377`, `wiispk_busy:384`, `wiispk_set_volume:390`, `wiispk_off:396` |
+| `covered_by_behavior_contract` | `HBC-CONTROLLERS-HOME-01` (reviewed entry) | `wiispk_shutdown:433`, `wiispk_get_stats:444`, `wav_read:575` |
+| `directly_mapped` | `HBC-API-SPEAKER-ENCODE-01` (ledger anchor) | `tick:199` |
 | `implementation_detail` | Extra memory resampler entry point; HBC uses WAV loading. | `mem_read:544`, `wiispk_resample:555` |
+| `safety_difference` | `HBC-API-SPEAKER-WAV-01` (ledger anchor) | `wiispk_load_wav:618` |

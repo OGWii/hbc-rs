@@ -1,0 +1,149 @@
+{
+  "artifact_sha256": "d7076fc5edd6407de85cbd6eced672b8ace5c91add32a7d2c1c2bc2ab221247c",
+  "build_id": "cargo-test:acceptance_contracts:d7076fc5edd6407d",
+  "checks": {
+    "a_trailing_space_cannot_push_a_measured_row_past_the_right_edge": {
+      "HBC-API-TEXT-LAYOUT-MEASURED-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-UI-MEMO-WRAP-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "configured_hbc_has_a_distinct_scan_button": {
+      "HBC-API-APP-OVERLAY-COMPLETE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-ENABLED-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-LABEL-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-TICK-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "droid_memo_preserves_break_spaces_and_rejects_invalid_bounds_without_a_partial_frame": {
+      "HBC-API-FONT-LAYOUT-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-FONT-PARSE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-FRAME-MEMO-RESOLVE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-UI-MEMO-PLACEMENT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "failed_app_handoff_stops_at_disc_after_the_receiver_and_storage": {
+      "HBC-API-HANDOFF-CLEANUP-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "generic_overlay_pairs_only_when_enabled_and_restores_controller_focus_on_back": {
+      "HBC-API-APP-OVERLAY-CAPABILITIES-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-COMPLETE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-ENABLED-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-INPUT-FRAME-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-LABEL-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-OPEN-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-PAGE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-SELECTION-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-STATE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-OVERLAY-TICK-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "legacy_paths_are_read_as_text_but_not_saved_as_app_directories": {
+      "HBC-API-SETTINGS-DECODE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-ENCODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "measured_memo_matches_reborn_at_the_pixel_boundary_and_at_each_scroll_position": {
+      "HBC-API-TEXT-LAYOUT-MEASURED-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-UI-MEMO-WRAP-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "reborn_browser_options_and_escaped_selection_survive_save_and_reload": {
+      "HBC-API-RUNTIME-SETTINGS-LOAD-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "settings_fixture_saves_exact_bytes_and_reloads_the_selected_directory": {
+      "HBC-API-SETTINGS-DECODE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-ENCODE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-STATE-LOAD-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-STATE-SAVE-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "1336c9de0ed8feed6b4f46d039467230ea09ea4f399e53fe8b74762657d2deb6",
+  "run_id": "eecaed4f-4bfd-4d10-95f7-a798c5dc26b9",
+  "schema": "hbc-parity-v1"
+}

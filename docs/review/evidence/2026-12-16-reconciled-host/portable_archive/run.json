@@ -1,0 +1,41 @@
+{
+  "artifact_sha256": "c9bb76eb559b9aca0cd592a3b04e795a04620146f5db1752708480651e378f0e",
+  "build_id": "cargo-test:portable_archive:c9bb76eb559b9aca",
+  "checks": {
+    "archive_extract_checks_exact_bytes_bound_and_missing_name": {
+      "HBC-API-ARCHIVE-EXTRACT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "archive_paths_check_ordinary_names_and_encoding_boundaries": {
+      "HBC-API-ARCHIVE-PATH-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "parse_archive_checks_order_size_and_empty_input": {
+      "HBC-API-ARCHIVE-PARSE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "parse_limited_checks_exact_count_and_both_lower_caps": {
+      "HBC-API-ARCHIVE-PARSE-LIMITED-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "received_zip_routes_deflated_app_and_theme_without_accessing_media": {
+      "HBC-API-WIILOAD-ZIP-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "0a3168ae04b808c88be5cde0a25ddbd73c18585271a569eb663e5fe0f038eb1d",
+  "run_id": "b3d26f95-8789-4d91-9340-02b99258865f",
+  "schema": "hbc-parity-v1"
+}
