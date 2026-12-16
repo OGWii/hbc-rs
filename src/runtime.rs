@@ -17,6 +17,9 @@ use ogc_ui::KeyRepeat;
 #[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
 pub(crate) mod startup_api_checks;
 
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) mod pointer_api_checks;
+
 /// A missing row in a bounded scan isn't evidence that the app was removed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct DeferredSelection {
@@ -77,7 +80,7 @@ impl AppRuntime {
             settings_persistence_enabled: true,
             deferred_selection: None,
             theme: None,
-            // C HBC applies held page buttons once per frame.
+            // Frames without a browser clock retain the explicit-edge path.
             page_repeat: KeyRepeat::new(0, 1),
             browser_repeat: BrowserRepeat::default(),
             hover_anchor: None,
@@ -711,7 +714,7 @@ impl AppRuntime {
             {
                 continue;
             }
-            if browser_timing.is_some() && direction_mask(input) != 0 {
+            if browser_timing.is_some() && (direction_mask(input) != 0 || is_repeatable(input)) {
                 continue;
             }
             if memo_scroll_input == Some(input) && frame.stick_navigation.contains(&input) {
@@ -729,7 +732,21 @@ impl AppRuntime {
                 break;
             }
         }
-        if matches!(
+        if browser_timing.is_some() {
+            self.page_repeat.reset();
+            // Reborn checks Previous then Next after movement and A. A held
+            // page button does not require a new edge when the browser opens.
+            if !screen_changed {
+                for input in [Input::PreviousPage, Input::NextPage] {
+                    if frame.pressed.contains(&input) || frame.held.contains(&input) {
+                        push_action(
+                            &mut actions,
+                            self.controller.handle(input, self.catalog.view()),
+                        );
+                    }
+                }
+            }
+        } else if matches!(
             self.controller.screen,
             Screen::MiiPicker | Screen::MiiPlayground
         ) {
@@ -1468,6 +1485,51 @@ mod tests {
                 runtime.controller().selected_app
             );
         }
+    }
+
+    #[test]
+    fn timed_browser_page_uses_held_buttons_without_an_edge() {
+        let catalog = (0..12).map(|n| app(&format!("app-{n:02}"))).collect();
+        let mut runtime = AppRuntime::new(catalog);
+        let frame = |ms, pressed, held| InputFrame {
+            monotonic_ms: Some(ms),
+            pressed,
+            held,
+            ..InputFrame::default()
+        };
+        assert_eq!(
+            runtime.update(&frame(10, vec![], vec![Input::NextPage])),
+            vec![Action::NextPage]
+        );
+        assert_eq!(runtime.controller().page_start(), 5);
+        assert_eq!(
+            runtime.update(&frame(11, vec![Input::NextPage], vec![Input::NextPage])),
+            vec![Action::NextPage]
+        );
+        assert_eq!(runtime.controller().page_start(), 10);
+        assert!(
+            runtime
+                .update(&frame(12, vec![], vec![Input::NextPage]))
+                .is_empty()
+        );
+        assert_eq!(runtime.controller().page_start(), 10);
+        assert_eq!(
+            runtime.update(&frame(13, vec![Input::NextPage], vec![Input::PreviousPage])),
+            [Action::PreviousPage, Action::NextPage]
+        );
+        assert_eq!(runtime.controller().page_start(), 10);
+        assert_eq!(
+            runtime.update(&frame(14, vec![], vec![Input::PreviousPage])),
+            [Action::PreviousPage]
+        );
+        assert_eq!(runtime.controller().page_start(), 5);
+        assert!(
+            runtime
+                .update(&frame(15, vec![Input::Confirm], vec![Input::NextPage]))
+                .is_empty()
+        );
+        assert_eq!(runtime.controller().screen, Screen::AppDetails);
+        assert_eq!(runtime.controller().selected_index(), 5);
     }
 
     #[test]

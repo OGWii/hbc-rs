@@ -48,6 +48,7 @@ CASES = (
     'runtime-state-api',
     'runtime-modal-api',
     'runtime-pointer-api',
+    'runtime-input-contracts',
     'runtime-measured-memo-api',
     'text-layout-api',
     'render-frame-api',
@@ -326,6 +327,12 @@ CONSOLE_MARKERS = {
     'about-api': (
         'PASS About measured pixel crawl at 640 and 852',
         'PASS about API delay, manual scroll and theme bound',
+    ),
+    'runtime-input-contracts': (
+        'PASS AppRuntime::update_pointer changes local focus and activates the target',
+        'PASS AppRuntime::update_pointer_frame activates and releases a local memo drag',
+        'PASS AppRuntime::update applies held page buttons in order before a new frame',
+        'PASS AppRuntime::update_frame_with_pointer gives app click priority and ends on screen change',
     ),
     'runtime-pointer-api': (
         'PASS runtime browser step precedes click only when due',
