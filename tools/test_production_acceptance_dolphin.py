@@ -117,17 +117,35 @@ CONSOLE_MARKERS = {
         'PASS browser API list and grid indices, layout, exact page slices and endpoints',
         'PASS browser API Reborn edge vectors with opt-in ragged page transitions',
     ),
+    'input-mapping': ('PASS input mapping isolated PAD, Remote, Classic and empty mask',),
     'remote-input-api': (
         'PASS remote input Sideways pose vote and logical press, hold and release',
     ),
-    'device-availability-api': ('PASS device preference preserves saved selection',),
+    'device-availability-api': (
+        'PASS device preference preserves saved selection',
+        'PASS runtime detach and replacement preserve preference',
+    ),
+    'render-hit-test': (
+        'PASS Options device centers, skip disabled, sort commit and cancel, Network shortcut',
+        'PASS Options no active mount with saved or automatic choice',
+    ),
     'metadata-settings': ('PASS metadata-settings direct Reborn fields',),
     'settings-state': (
         'PASS settings-state Reborn switches',
         'PASS settings-state dirty, save and load',
     ),
+    'png-api': (
+        'PASS app icon Adam7 and indexed alpha GX bytes',
+        'PASS PNG API encode, decode and GX texture',
+    ),
+    'localization-api': ('PASS theme language changes select embedded About credits',),
+    'metadata-app': ('PASS metadata-app declared wrapper rejected',),
+    'metadata-theme': ('PASS metadata-theme direct fields and hint',),
+    'metadata-update': ('PASS metadata-update direct fields and bounded dates',),
     'font-api': (
         'PASS font API Reborn pixel spacing',
+        'PASS font API signed 26.6 kern and width boundary',
+        'PASS font API whole hhea and legacy OS/2 metrics',
         'PASS font API metrics, glyphs and memo layout',
     ),
     'runtime-state-api': (

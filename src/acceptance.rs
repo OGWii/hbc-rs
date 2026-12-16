@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::{vec, vec::Vec};
 
 mod browser_catalog;
+mod catalog_assets;
 mod fixtures;
 mod remote_input_fixture;
 mod loader_poll;
@@ -805,6 +806,20 @@ fn device_availability_api() -> i32 {
         ogc_system::report(format_args!("FAIL active device priority\n"));
         return -3;
     }
+    runtime.set_device_availability([true, true, false, false, true]);
+    runtime.set_active_device(None);
+    if runtime.controller().pending_device() != -1 || runtime.controller().preferred_device() != 1 {
+        ogc_system::report(format_args!("FAIL detached device used the saved preference\n"));
+        return -6;
+    }
+    runtime.set_active_device(Some(0));
+    if runtime.controller().pending_device() != 0 || runtime.settings().current().device != 1 {
+        ogc_system::report(format_args!("FAIL replacement device changed saved preference\n"));
+        return -7;
+    }
+    ogc_system::report(format_args!(
+        "PASS runtime detach and replacement preserve preference\n"
+    ));
     ogc_system::report(format_args!(
         "PASS device availability, active and preferred device forwarding\n"
     ));
@@ -992,6 +1007,19 @@ fn input_mapping() -> i32 {
             << 16,
         Extension::Classic,
     );
+    for (cube, wii, expansion, expected) in [
+        (0, 0, 0, None),
+        (0x0008, 0, 0, Some(Input::Up)),
+        (0, 0x0400, 0, Some(Input::Down)),
+        (0, 0, 0x0001, Some(Input::Up)),
+    ] {
+        let got = map_buttons(cube, wii | map_extension_buttons(expansion << 16, Extension::Classic));
+        if all_inputs.iter().copied().any(|input| got.contains(input) != (expected == Some(input))) {
+            ogc_system::report(format_args!("FAIL input mapping isolated buttons or empty mask\n"));
+            return -1;
+        }
+    }
+    ogc_system::report(format_args!("PASS input mapping isolated PAD, Remote, Classic and empty mask\n"));
     if all_inputs.iter().any(|input| !pad.contains(*input))
         || all_inputs.iter().any(|input| !remote.contains(*input))
         || all_inputs
@@ -1017,7 +1045,8 @@ fn input_mapping() -> i32 {
 fn render_hit_test() -> i32 {
     use crate::{
         app::{
-            Action, AppController, Input, OPTION_BACK, OPTION_OK, OPTION_SORT_DATE, PointerTarget,
+            Action, AppController, Input, OPTION_BACK, OPTION_NETWORK_SETUP, OPTION_OK,
+            OPTION_SORT_CUSTOM, OPTION_SORT_DATE, PointerTarget,
         },
         catalog::{AppEntry, AppKind},
         render::{Frame, Rect, browser_frame},
@@ -1132,15 +1161,76 @@ fn render_hit_test() -> i32 {
                 reselect_device: true,
             })
         || options.preferred_device() != 4
+        || options.sort != crate::catalog::SortOrder::ReleaseDate
     {
         ogc_system::report(format_args!(
             "FAIL render-hit-test USB 2 selection and apply\n"
         ));
         return -1;
     }
+    // Use the rendered centers, not the D-pad navigation table.
+    let usb1 = options_frame.hit_test(320.0, 132.0);
+    if options.handle(Input::OpenOptions, &catalog) != Action::None
+        || usb2.bounds.x != 417.0
+        || usb2.bounds.y != 108.0
+        || usb1 != Some(PointerTarget::Option(1))
+        || options.handle_pointer(usb1, false, &catalog) != Action::None
+        || options.options_focus() != 1
+        || options.handle(Input::Down, &catalog) != Action::None
+        || options.options_focus() != 3
+    {
+        ogc_system::report(format_args!("FAIL Options USB 1 Down to SDGecko B\n"));
+        return -1;
+    }
+    options.set_device_availability([true, true, false, false, true]);
+    if options.options_focus() != OPTION_BACK
+        || options.handle_pointer(usb2_target, false, &catalog) != Action::None
+        || options.options_focus() != 4
+        || options.handle(Input::Down, &catalog) != Action::None
+        || options.options_focus() != OPTION_SORT_CUSTOM
+        || options.handle(Input::Confirm, &catalog) != Action::None
+        || options.pending_sort() != crate::catalog::SortOrder::Custom
+        || options.handle(Input::Back, &catalog) != Action::None
+        || options.sort != crate::catalog::SortOrder::ReleaseDate
+    {
+        ogc_system::report(format_args!(
+            "FAIL Options skip absent SDGeckos and cancel sort\n"
+        ));
+        return -1;
+    }
+    if options.handle(Input::OpenOptions, &catalog) != Action::None
+        || options.pending_sort() != crate::catalog::SortOrder::ReleaseDate
+        || options.handle(Input::Right, &catalog) != Action::None
+        || options.options_focus() != OPTION_NETWORK_SETUP
+        || options.handle(Input::Confirm, &catalog) != Action::LoadNetworkConfig
+    {
+        ogc_system::report(format_args!("FAIL Options Network setup shortcut\n"));
+        return -1;
+    }
+    ogc_system::report(format_args!(
+        "PASS Options device centers, skip disabled, sort commit and cancel, Network shortcut\n"
+    ));
     let mut unavailable = AppController::new();
     unavailable.set_device_availability([true, false, false, false, false]);
-    unavailable.handle(Input::OpenOptions, &catalog);
+    if unavailable.handle(Input::OpenOptions, &catalog) != Action::None
+        || unavailable.pending_device() != -1
+        || unavailable.preferred_device() != 0
+    {
+        ogc_system::report(format_args!("FAIL Options selected a saved but unmounted device\n"));
+        return -1;
+    }
+    unavailable.set_preferred_device(-1);
+    if unavailable.pending_device() != -1 || unavailable.preferred_device() != -1 {
+        ogc_system::report(format_args!(
+            "FAIL Options selected an automatic device without a mount\n"
+        ));
+        return -1;
+    }
+    ogc_system::report(format_args!(
+        "PASS Options no active mount with saved or automatic choice\n"
+    ));
+    unavailable.set_preferred_device(0);
+    unavailable.set_active_device(Some(0));
     if unavailable.device_available(4) != Some(false)
         || unavailable.option_enabled(4)
         || unavailable.handle_pointer(Some(PointerTarget::Option(4)), true, &catalog)
@@ -1236,6 +1326,15 @@ fn metadata_date() -> i32 {
 }
 
 fn metadata_update() -> i32 {
+    let nested = crate::metadata::parse_update_xml(
+        "<?xml version='1.0'?><app><extra><date>999</date><version>hidden</version></extra><date>42</date></app>",
+    );
+    if !matches!(nested, Ok(ref item) if item.date == Some(42) && item.version.is_none())
+        || crate::metadata::parse_update_xml("<?xml version='1.0'?><update><app/></update>").is_ok()
+    {
+        ogc_system::report(format_args!("FAIL metadata-update nested fields\n"));
+        return -2;
+    }
     let strings = crate::metadata::parse_update_xml(
         "<update><app><version> v1 </version><notes> first <b>nested</b>last</notes><uri><![CDATA[ignored]]> uri </uri><hash><!--skip--> hash </hash></app></update>",
     );
@@ -1270,6 +1369,9 @@ fn metadata_update() -> i32 {
             return -1;
         }
     }
+    ogc_system::report(format_args!(
+        "PASS metadata-update direct fields and bounded dates\n"
+    ));
     0
 }
 
@@ -3528,6 +3630,17 @@ fn metadata_theme() -> i32 {
         ogc_system::report(format_args!("FAIL metadata-theme parsed fields\n"));
         return -1;
     }
+    let hint = crate::metadata::parse_theme_xml(
+        "<?xml version='1.0'?><theme><extra><description>hidden</description></extra><font target='hint'><size>13</size></font></theme>",
+    );
+    if !matches!(hint, Ok(ref item) if item.description.is_none() && item.fonts.len() == 1
+        && item.fonts[0].0 == ["hint"] && item.fonts[0].1.size == Some(13))
+        || crate::metadata::parse_theme_xml("<?xml version='1.0'?><wrap><theme/></wrap>").is_ok()
+    {
+        ogc_system::report(format_args!("FAIL metadata-theme direct fields or hint\n"));
+        return -3;
+    }
+    ogc_system::report(format_args!("PASS metadata-theme direct fields and hint\n"));
     ogc_system::report(format_args!("PASS metadata-theme atoi and target merge\n"));
     0
 }
@@ -3584,6 +3697,17 @@ fn metadata_app() -> i32 {
         ogc_system::report(format_args!("FAIL metadata-app nested-only text\n"));
         return -3;
     }
+    let declared = "<?xml version='1.0'?><wrap><app><name>hidden</name></app></wrap>";
+    let wrapped = crate::metadata::parse_app_xml("<wrap><app><name>visible</name></app></wrap>");
+    if crate::metadata::parse_app_xml(declared).is_ok()
+        || !matches!(wrapped, Ok(ref item) if item.name.as_deref() == Some("visible"))
+    {
+        ogc_system::report(format_args!("FAIL metadata-app wrapper level\n"));
+        return -5;
+    }
+    ogc_system::report(format_args!(
+        "PASS metadata-app declared wrapper rejected\n"
+    ));
     ogc_system::report(format_args!("PASS metadata-app CData and sort prefix\n"));
     0
 }
@@ -4138,6 +4262,13 @@ fn png_api() -> i32 {
         ogc_system::report(format_args!("FAIL PNG API invalid signature\n"));
         return -1;
     }
+    if let Err(reason) = catalog_assets::icon_formats() {
+        ogc_system::report(format_args!("FAIL app icon texture: {reason}\n"));
+        return -2;
+    }
+    ogc_system::report(format_args!(
+        "PASS app icon Adam7 and indexed alpha GX bytes\n"
+    ));
     ogc_system::report(format_args!("PASS PNG API encode, decode and GX texture\n"));
     0
 }
@@ -4303,6 +4434,65 @@ fn font_api() -> i32 {
             return -1;
         }
     };
+    if kern_face.horizontal_kern('A', 'V', 7) != Some(-0.6875)
+        || kern_face.horizontal_kern('A', 'V', 18) != Some(-1.765625)
+        || kern_face.horizontal_kern('V', 'A', 18).is_some()
+    {
+        ogc_system::report(format_args!("FAIL font API signed negative kern\n"));
+        return -1;
+    }
+    {
+        let mut bytes = include_bytes!("../tests/fixtures/droid-kern-test.ttf").to_vec();
+        if let Err(error) = crate::font::set_table_word(&mut bytes, b"kern", 22, 201) {
+            ogc_system::report(format_args!("FAIL font API kern fixture {error:?}\n"));
+            return -1;
+        }
+        let positive = match ThemeFontFace::parse(String::from("positive.ttf"), bytes) {
+            Ok(face) => face,
+            Err(error) => {
+                ogc_system::report(format_args!("FAIL positive kern parse {error:?}\n"));
+                return -1;
+            }
+        };
+        if positive.horizontal_kern('A', 'V', 56) != Some(5.5)
+            || positive.measure_width("AV", 56) != 72.0
+            || positive.measure_width("AVAV", 56) != 144.0
+        {
+            ogc_system::report(format_args!("FAIL font API positive kern width boundary\n"));
+            return -1;
+        }
+    }
+    ogc_system::report(format_args!(
+        "PASS font API signed 26.6 kern and width boundary\n"
+    ));
+    for (tag, offset, value, expected) in [
+        (b"hhea", 4, 0, (0.0, -5.0, 5.0)),
+        (b"OS/2", 62, 0x00c0, (16.0, -5.0, 21.0)),
+    ] {
+        let mut bytes = include_bytes!("../assets/droid.ttf").to_vec();
+        if let Err(error) = crate::font::set_table_word(&mut bytes, tag, offset, value) {
+            ogc_system::report(format_args!("FAIL font API metric fixture {error:?}\n"));
+            return -1;
+        }
+        let adjusted = match ThemeFontFace::parse(String::from("adjusted.ttf"), bytes) {
+            Ok(face) => face,
+            Err(error) => {
+                ogc_system::report(format_args!("FAIL metric fixture parse {error:?}\n"));
+                return -1;
+            }
+        };
+        if adjusted
+            .horizontal_line_metrics(20)
+            .map(|(a, d, g)| (a, d, a - d + g))
+            != Some(expected)
+        {
+            ogc_system::report(format_args!("FAIL font API whole metric table {tag:?}\n"));
+            return -1;
+        }
+    }
+    ogc_system::report(format_args!(
+        "PASS font API whole hhea and legacy OS/2 metrics\n"
+    ));
     let kern_sweep = include_bytes!("../tests/fixtures/droid-kern-sweep-widths.bin");
     for size in 7..=128u16 {
         for (index, text) in ["AV", "AVA", "AVAV", "A\rV"].into_iter().enumerate() {
@@ -4528,6 +4718,13 @@ fn localization_api() -> i32 {
         ogc_system::report(format_args!("FAIL localization API catalog lookup\n"));
         return -1;
     }
+    if let Err(reason) = catalog_assets::embedded_credits() {
+        ogc_system::report(format_args!("FAIL embedded credits: {reason}\n"));
+        return -4;
+    }
+    ogc_system::report(format_args!(
+        "PASS theme language changes select embedded About credits\n"
+    ));
     let mut checked_translations = 0usize;
     for language in [
         Language::Spanish,
