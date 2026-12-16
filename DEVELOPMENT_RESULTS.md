@@ -1095,3 +1095,56 @@ The current normal DOL has not qualified as an installed WAD. The retained
 C visual replay remains historical: the local C ELF does not match the
 pinned comparison ELF. The guard was not changed. Ordinary installed return
 and physical Wii qualification remain open.
+
+## 2026-12-15: Third contract closure
+
+The 71 reviewed commits through `c60a7d8` were pushed by fast-forward to
+`parity-audit` and verified on GitHub. This next checkpoint uses tested
+source `280839034390e94d5094fc608620b8828112ebda`, dedicated SDK
+`ae02232573573453cb0c2e473f0f73b60259c914`, and pinned Reborn C
+`b6d3535c8d98a2ec9aad5c66926db688ca6c0595`. The SDK branch did not change.
+
+| Measure | c60a7d8 | This checkpoint |
+|---|---:|---:|
+| Existing behavioral contracts | 484 | 484 |
+| Implemented | 135 | 149 |
+| Partial | 330 | 316 |
+| Unresolved differences | 48 | 45 |
+| Host / regression contracts | 249 | 254 |
+| Build / link / Dolphin contracts | 196 | 211 |
+| C/Rust comparison contracts | 103 | 116 |
+| Fully verified public APIs | 65 | 77 |
+| Default public APIs | 778 | 780 |
+| Physical Wii passes | 0 | 0 |
+
+Both new public symbols are platform settings adapters. Neither adds a
+behavioral contract. The independent review routes all 330 previous partial
+IDs and checks the old 76 guest credits. It distinguishes guard-only results
+from positive behavior. The new theme startup check verifies every expected
+nondefault background tile, not just its width. The scan-stage label still
+has a weak nonempty-only witness and needs exact per-stage assertions.
+
+Fixed production behavior includes Reborn dialog rounding without altering
+the developer footer, canceled Delete navigation, FAT filename endings,
+theme package names and validation before NAND save, exclusion of theme
+folders from old executable badge history, composite kerning, viewport
+glyph clipping, native Mii material defaults and avatar transition timing.
+Two successive settings processes show that a post-commit cleanup error
+does not stale the session baseline. A same-session revert restores exact
+bytes, and the next process loads the restored values. The test used only
+the disposable emulated filesystem. No normal installed return is inferred.
+
+All 72 NoGUI cases passed, with no failed, timed out, blocked or skipped
+cases. Full result SHA-256:
+`44d8e59bbe8c9d37589bae3b837729738d3068e34b9bc19cf2c96e85be6011d9`.
+The normal, networking diagnostic and acceptance PowerPC builds linked.
+Host totals are 934 Rust passes with one ignored RFL fixture, and 444 Python
+passes. The 66 exact C/Rust comparisons contain 728,416 fixture observations,
+not distinct contract IDs. Clippy completed with warnings. See
+[the current scoped receipts](docs/review/evidence/2026-12-15-third-closure/).
+
+The current normal installed WAD and ordinary return remain unverified.
+Further work includes committed theme cleanup reconciliation, other
+settings save callers, cross-volume selection protection, and text pen
+geometry. These are not credited to this checkout. Physical Wii testing
+requires separate authorization.
