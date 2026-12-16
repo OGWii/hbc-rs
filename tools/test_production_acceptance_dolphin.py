@@ -323,6 +323,7 @@ CONSOLE_MARKERS = {
     ),
     'loader-helpers': (
         'PASS loader policies, arguments, and plan validation',
+        'PASS supplied load plan source destination BSS and executable membership',
     ),
     'lifecycle-api': (
         'PASS lifecycle deferred restart survives reset',

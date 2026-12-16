@@ -288,6 +288,8 @@ pub use ios::{PreparedIosLaunch, prepare_ios_launch};
 pub use wii::{LaunchImage, stage_launch, transfer_control};
 
 mod launch_source;
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) mod plan_probe;
 #[cfg(any(target_arch = "powerpc", test))]
 pub(crate) mod read_window;
 pub use launch_source::LaunchSource;

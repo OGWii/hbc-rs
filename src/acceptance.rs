@@ -6412,8 +6412,8 @@ fn about_api() -> i32 {
 
 fn loader_helpers() -> i32 {
     use crate::loader::{
-        IosLaunchPolicy, LoadPlan, LoadSegment, ParseError, app_ios_launch_policy,
-        build_launch_arguments, ios_launch_policy, parse_dol, validate_load_plan,
+        IosLaunchPolicy, ParseError, app_ios_launch_policy,
+        build_launch_arguments, ios_launch_policy, parse_dol,
     };
 
     if ios_launch_policy(true)
@@ -6503,30 +6503,13 @@ fn loader_helpers() -> i32 {
         return -1;
     }
 
-    let bytes = [1, 2, 3, 4];
-    let plan = LoadPlan {
-        segments: alloc::vec![LoadSegment {
-            file_range: 0..4,
-            address: 0x8000_3400,
-            file_size: 4,
-            memory_size: 8,
-            executable: true,
-        }],
-        bss: Some(0x8000_3408..0x8000_3410),
-        entry: 0x8000_3400,
-    };
-    if validate_load_plan(&bytes, &plan, &(0x8000_3400..0x8000_4000)).is_err() {
-        return -1;
+    if let Err(reason) = crate::loader::plan_probe::check_supplied_plan() {
+        ogc_system::report(format_args!("FAIL supplied load plan: {reason}\n"));
+        return -3;
     }
-    let mut invalid = plan;
-    invalid.entry = 0x8000_3410;
-    if validate_load_plan(&bytes, &invalid, &(0x8000_3400..0x8000_4000))
-        != Err(ParseError::InvalidFormat(
-            "entry point is outside executable segments",
-        ))
-    {
-        return -1;
-    }
+    ogc_system::report(format_args!(
+        "PASS supplied load plan source destination BSS and executable membership\n"
+    ));
     ogc_system::report(format_args!(
         "PASS loader policies, arguments, and plan validation\n"
     ));
