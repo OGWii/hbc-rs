@@ -24,6 +24,11 @@ CHECKS = {
     "bootmii": ("HBC-API-RUNTIME-BOOTMII-SET-01",),
     "status": ("HBC-API-RUNTIME-MAIN-STATUS-SET-01",),
     "zip-text": ("HBC-API-RUNTIME-WIILOAD-TEXT-01",),
+    "controller-bootmii": ("HBC-API-MAIN-BOOTMII-SET-01", "HBC-API-MAIN-BOOTMII-GET-01"),
+    "controller-status": ("HBC-API-MAIN-STATUS-SET-01", "HBC-API-MAIN-STATUS-GET-01"),
+    "controller-execute": ("HBC-API-EXEC-LOAD-SHOW-01", "HBC-API-EXEC-LOAD-FINISH-01"),
+    "controller-menu-count": ("HBC-API-MAIN-ITEM-COUNT-01",),
+    "controller-menu-focus": ("HBC-API-MAIN-FOCUS-01",),
 }
 
 
@@ -35,8 +40,14 @@ def fixtures():
     zips = [f"{size} {exists} {name}" for size, exists, name in
             product((0, 1023, 1024, 2048, 1023999, 1024000, 1048576, 0xFFFFFFFF),
                     range(2), ("demo", "Café", "日本語", "comma%szip"))]
+    supplied = ["0", "1"]
+    directions = [f"{enabled} {''.join(keys)}" for enabled in range(2)
+                  for length in range(1, 6) for keys in product("udt", repeat=length)]
     return {"execute": progress, "receive": progress, "install": progress,
-            "bootmii": ["0", "1"], "status": labels, "zip-text": zips}
+            "bootmii": supplied, "status": labels, "zip-text": zips,
+            "controller-bootmii": supplied, "controller-status": labels,
+            "controller-execute": progress, "controller-menu-count": supplied,
+            "controller-menu-focus": directions}
 
 
 C_HEAD = r"""
@@ -117,7 +128,7 @@ static void LWP_MutexLock(int mutex) {
 
 
 C_UI = r"""
-static char ios_text[32], network_text[40];
+static char version_text[32], ios_text[32], network_text[40];
 static unsigned ios_version, ios_major, ios_minor;
 static int ready;
 #define IOS_GetVersion() ((int)ios_version)
@@ -125,10 +136,19 @@ static int ready;
 #define IOS_GetRevisionMinor() ((int)ios_minor)
 #define loader_tcp_initialized() ready
 
-enum { BOOTMII_ITEM=4, TITLEID_BOOTMII=254, HBC_AGENT_ITEM_CLOSE=1, HBC_AGENT_ITEM_DISABLED=2 };
-static struct { int flags; } hbc_items[5];
+enum { TITLEID_BOOTMII=254, HBC_AGENT_ITEM_CLOSE=1, HBC_AGENT_ITEM_DISABLED=2 };
+enum { HOME_ABOUT=1, HOME_BOOTMII, HOME_SYSTEM_MENU, HOME_SHUTDOWN, HOME_NETWORK, HOME_PLAYGROUND };
+typedef struct { const char *label; const char *info; void (*callback)(void *);
+                 void *user; int flags; } hbc_agent_item;
+static void pick(void *user) { (void)user; }
+static void save_mii_faces(void *user) { (void)user; }
 static bool available;
 static bool bootmii_is_installed(u32 id) { if (id != TITLEID_BOOTMII) abort(); return available; }
+
+enum { MENU_DEV, MENU_EXIT, MENU_WM, MENU_SLOT0, MENU_SLOT1 };
+enum { ID_SLOT_ITEM=200, K_BUTTON=1, F_FOCUS=1, F_DIS=4 };
+typedef struct { int kind, id, x, y, w, h, flags; } ov_item;
+typedef struct { int menu, focus, n; ov_item items[16]; } ov_ui;
 
 typedef struct { unsigned bytes, data_len; const char *dirname; unsigned char *data; bool remote; } loader_result;
 static const char *text_extract_zip, *text_warn_overwrite, *text_err_extract_zip;
@@ -159,11 +179,60 @@ static int show_message_timed(view *v, int type, int buttons, const char *msg, i
 """
 
 
+C_MENU = r"""
+// The diagnostic AppController menu is one column, not the active agent
+// slot's two columns. Compare the common choices in this equivalent layout.
+// Back is the original overlay's B action, not its own slot button.
+static ov_ui controller_column(bool enabled) {
+    prepare_bootmii(enabled);
+    ov_ui ui = {.menu=MENU_SLOT0, .focus=ID_SLOT_ITEM, .n=1,
+                .items={{K_BUTTON, ID_SLOT_ITEM, 0, 0, 120, 48, F_FOCUS}}};
+    for (unsigned i=0; i<sizeof(hbc_items)/sizeof(hbc_items[0]); ++i) {
+        const hbc_agent_item *item = &hbc_items[i];
+        if (item->callback != pick || item->user == (void *)HOME_PLAYGROUND) continue;
+        const int index = ui.n++;
+        if (ui.n > 16) abort();
+        int flags = F_FOCUS | ((item->flags & HBC_AGENT_ITEM_DISABLED) ? F_DIS : 0);
+        ui.items[index] = (ov_item){K_BUTTON, ID_SLOT_ITEM + index, 0, 60 * index, 120, 48, flags};
+    }
+    return ui;
+}
+"""
+
+
 C_TAIL = r"""
 int main(int argc, char **argv) {
     if (argc != 2) return 1;
     const char *mode = argv[1];
-    if (!strcmp(mode, "bootmii")) {
+    if (!strncmp(mode, "controller-", 11)) mode += 11;
+    if (!strcmp(mode, "menu-count")) {
+        unsigned enabled;
+        while (scanf("%u", &enabled) == 1) {
+            ov_ui ui = controller_column(enabled != 0);
+            printf("%u:%d\n", enabled, ui.n);
+        }
+    } else if (!strcmp(mode, "menu-focus")) {
+        unsigned supplied;
+        char commands[6];
+        while (scanf("%u %5s", &supplied, commands) == 2) {
+            bool enabled = supplied != 0;
+            ov_ui ui = controller_column(enabled);
+            printf("%u %s:", supplied, commands);
+            for (const char *key=commands; *key; ++key) {
+                if (*key == 't') {
+                    int prior = ui.focus;
+                    enabled = !enabled;
+                    ui = controller_column(enabled);
+                    ui.focus = prior;
+                    fix_focus(&ui, ID_SLOT_ITEM);
+                } else {
+                    move_focus(&ui, 0, *key == 'u' ? -1 : 1);
+                }
+                printf("%d", ui.focus - ID_SLOT_ITEM);
+            }
+            putchar('\n');
+        }
+    } else if (!strcmp(mode, "bootmii")) {
         unsigned enabled;
         while (scanf("%u", &enabled) == 1) {
             printf("%u:", enabled);
@@ -209,6 +278,10 @@ def reference(reborn):
     manage = rc.between(rc.pinned(reborn, "manage.c"), "bool manage_run(", "\n}")
     home = rc.pinned(reborn, "home.c")
     dialogs = rc.pinned(reborn, "dialogs.c")
+    overlay = subprocess.check_output(
+        ["git", "-C", str(reborn), "show", f"{parity.REBORN_REVISION}:sdk/hbc_agent/ov_ui.c"],
+        text=True,
+    )
     return "\n".join([
         C_HEAD,
         rc.between(dialogs, "view * dialog_progress (", "\n}") + "\n}",
@@ -223,11 +296,18 @@ def reference(reborn):
         'u32 bytes=100, progress; view *v;',
         rc.between(manage, "const char *text;", "//LWP_SuspendThread(manage_thread);"), "}",
         C_UI,
-        'static void display_bootmii(bool supplied) {'
+        rc.between(home, "static hbc_agent_item hbc_items[]", "// ---- Exit and DEV hooks"),
+        'static bool prepare_bootmii(bool supplied) {'
         'available = supplied; hbc_items[BOOTMII_ITEM].flags = HBC_AGENT_ITEM_CLOSE;',
         rc.between(home, "if (!bootmii_is_installed(TITLEID_BOOTMII))",
                    "// Slot 0 is the button left of Exit."),
-        'printf("%d\\n", (hbc_items[BOOTMII_ITEM].flags & HBC_AGENT_ITEM_DISABLED) == 0); }',
+        'return (hbc_items[BOOTMII_ITEM].flags & HBC_AGENT_ITEM_DISABLED) == 0; }',
+        'static void display_bootmii(bool supplied) { printf("%d\\n", prepare_bootmii(supplied)); }',
+        *(rc.function(overlay, name) for name in (
+            "static bool in_layer(", "static const ov_item *find(", "static bool usable(",
+            "static void fix_focus(", "static void move_focus(",
+        )),
+        C_MENU,
         'static void display_labels(u32 ip) {',
         rc.between(home, 'snprintf(ios_text,', '// HBC buzzes the remote'),
         'hex(ios_text); putchar(\' \'); hex(network_text); putchar(\'\\n\'); }',
@@ -237,25 +317,68 @@ def reference(reborn):
 
 
 RUST = r"""
-use hbc_rs::{app::Screen, localization::Language, runtime::AppRuntime};
+use hbc_rs::{app::{Action, AppController, Input, Screen}, localization::Language, runtime::AppRuntime};
 fn hex(s: &str) {
     for b in s.as_bytes() { print!("{b:02x}"); }
 }
 fn main() {
     let mode = std::env::args().nth(1).unwrap();
     let mut labels = AppRuntime::default();
+    let mut direct_labels = AppController::new();
     for input in std::io::stdin().lines() {
         let input = input.unwrap();
         let word: Vec<_> = input.split_whitespace().collect();
         let num = |i: usize| word[i].parse::<u32>().unwrap();
         print!("{input}:");
         match mode.as_str() {
+            "controller-bootmii" => {
+                let mut app = AppController::new();
+                app.set_bootmii_available(num(0) != 0);
+                println!("{}", u8::from(app.bootmii_available()));
+            }
+            "controller-menu-count" => {
+                let mut app = AppController::new();
+                app.set_bootmii_available(num(0) != 0);
+                println!("{}", app.menu_item_count());
+            }
+            "controller-menu-focus" => {
+                let mut app = AppController::new();
+                let mut enabled = num(0) != 0;
+                app.set_bootmii_available(enabled);
+                assert_eq!(app.handle(Input::Home, &[]), Action::None);
+                for key in word[1].chars() {
+                    match key {
+                        'u' | 'd' => assert_eq!(
+                            app.handle(if key == 'u' { Input::Up } else { Input::Down }, &[]),
+                            Action::None,
+                        ),
+                        't' => { enabled = !enabled; app.set_bootmii_available(enabled); }
+                        _ => unreachable!(),
+                    }
+                    print!("{}", app.menu_focus());
+                }
+                println!();
+            }
+            "controller-execute" => {
+                let mut app = AppController::new();
+                let started = app.screen == Screen::Browser;
+                app.show_executable_loading();
+                let opened = app.screen == Screen::ExecutableLoading;
+                let initial = app.operation_progress();
+                for n in [num(0), num(1)] {
+                    app.set_operation_progress(n.try_into().unwrap());
+                    assert_eq!(app.operation_progress(), n as u8);
+                }
+                app.finish_executable_loading();
+                println!("{} {initial} {} {} {}", u8::from(started), u8::from(opened),
+                         u8::from(app.screen != Screen::ExecutableLoading), u8::from(app.screen == Screen::Browser));
+            }
             "bootmii" => {
                 let mut runtime = AppRuntime::default();
                 runtime.set_bootmii_available(num(0) != 0);
                 println!("{}", u8::from(runtime.controller().bootmii_available()));
             }
-            "status" => {
+            "status" | "controller-status" => {
                 // Match the C reference input domain for these *supplied* labels.
                 // This does not run or compare the live label providers.
                 let ios = format!("IOS{} v{}.{}", num(0), num(1), num(2));
@@ -263,8 +386,13 @@ fn main() {
                     let [a,b,c,d]=num(4).to_be_bytes();
                     format!("{a}.{b}.{c}.{d}")
                 } else { String::from("Not initialized") };
-                labels.set_main_menu_status(ios,network);
-                let (ios,network) = labels.controller().main_menu_status();
+                let (ios,network) = if mode == "controller-status" {
+                    direct_labels.set_main_menu_status(ios,network);
+                    direct_labels.main_menu_status()
+                } else {
+                    labels.set_main_menu_status(ios,network);
+                    labels.controller().main_menu_status()
+                };
                 hex(ios); print!(" "); hex(network); println!();
             }
             "zip-text" | "zip-consent" => {
@@ -315,10 +443,14 @@ def observations(mode, keys, raw):
         "install": r"[01] (0|[1-9][0-9]*) [01] [01] [01]",
         "bootmii": "[01]", "status": r"(?:[0-9a-f]{2})+ (?:[0-9a-f]{2})+",
         "zip-text": r"(?:[0-9a-f]{2})+", "zip-consent": "initial=(yes|no)",
-    }[mode]
+        "menu-count": r"[1-9][0-9]*", "menu-focus": r"[0-5]{1,5}",
+    }[mode.removeprefix("controller-")]
     for key, row in zip(keys, rows, strict=True):
-        if not row.startswith(key + ":") or not re.fullmatch(expected, row[len(key) + 1:]):
+        result = row[len(key) + 1:]
+        if not row.startswith(key + ":") or not re.fullmatch(expected, result):
             raise ValueError(f"{mode}: invalid observation for {key}")
+        if mode == "controller-menu-focus" and len(result) != len(key.split()[1]):
+            raise ValueError(f"{mode}: incomplete focus trace for {key}")
     if "\n".join(rows).encode() + b"\n" != raw:
         raise ValueError(f"{mode}: invalid record data")
     return rows

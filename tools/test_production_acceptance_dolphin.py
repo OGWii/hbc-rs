@@ -134,6 +134,17 @@ LAUNCH_SOURCE_MARKERS = (
 CONSOLE_MARKERS = {
     'launch-dol': LAUNCH_SOURCE_MARKERS,
     'launch-elf': LAUNCH_SOURCE_MARKERS,
+    'main-menu-api': (
+        'PASS AppController::set_bootmii_available disables choice and repairs focus',
+        'PASS AppController::bootmii_available returns supplied state independently',
+        'PASS AppController::menu_item_count retains the disabled BootMii slot',
+        'PASS AppController::menu_focus skips disabled items and does not wrap',
+        'PASS AppController::set_main_menu_status replaces both supplied labels',
+        'PASS AppController::main_menu_status returns the exact ordered labels',
+        'PASS AppController::show_executable_loading resets progress and keeps selection',
+        'PASS AppController::finish_executable_loading clears only its own modal',
+        'PASS AppController::set_about_theme_description invalidates the prior measured credits',
+    ),
     'runtime-modal-api': (
         'PASS runtime modal BootMii availability follows true and false inputs',
         'PASS runtime modal fresh IOS and network labels replace prior values',

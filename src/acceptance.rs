@@ -7133,7 +7133,7 @@ fn main_menu_api() -> i32 {
     ogc_system::report(format_args!(
         "PASS main menu BootMii state, focus clamp and status labels\n"
     ));
-    0
+    crate::app::menu_state_api_checks::run()
 }
 
 fn executable_loading_api() -> i32 {

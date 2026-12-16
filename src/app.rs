@@ -12,6 +12,8 @@ use crate::{
 #[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
 pub(crate) mod detail_api_checks;
 #[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) mod menu_state_api_checks;
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
 pub(crate) mod notice_api_checks;
 #[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
 pub(crate) mod wiiload_api_checks;
@@ -744,6 +746,12 @@ impl AppController {
     }
 
     pub fn set_about_theme_description(&mut self, available: bool) {
+        if self.about_has_theme_description != available
+            && matches!(self.measured_memo, Some((Screen::About, _)))
+        {
+            // Different credit text needs a new font measurement.
+            self.measured_memo = None;
+        }
         self.about_has_theme_description = available;
         self.clamp_about_scroll(self.about_max_scroll());
     }

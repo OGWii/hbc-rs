@@ -31,3 +31,11 @@ class RuntimeModalComparisonTests(unittest.TestCase):
         self.assertNotEqual(c, rust)
         with self.assertRaises(ValueError):
             observations("zip-text", keys, b"2048 1 demo:initial=no\n")
+
+    def test_menu_focus_trace_requires_one_index_per_supplied_action(self):
+        keys = ["0 dd", "1 ddt"]
+        good = b"0 dd:13\n1 ddt:120\n"
+        self.assertEqual(len(observations("controller-menu-focus", keys, good)), 2)
+        for malformed in (b"0 dd:13\n1 ddt:12\n", b"0 dd:73\n1 ddt:120\n"):
+            with self.assertRaises(ValueError):
+                observations("controller-menu-focus", keys, malformed)
