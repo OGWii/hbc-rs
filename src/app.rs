@@ -1348,17 +1348,16 @@ impl AppController {
                     self.delete_confirmation_yes = !self.delete_confirmation_yes;
                     Action::None
                 }
-                Input::Back => {
-                    self.screen = Screen::AppDetails;
-                    Action::None
-                }
-                Input::Confirm if self.delete_confirmation_yes => {
+                Input::Back | Input::Confirm => {
+                    let accepted = input == Input::Confirm && self.delete_confirmation_yes;
+                    self.delete_confirmation_yes = false;
+                    // Reborn closes Details before it shows the confirmation.
                     self.screen = Screen::Browser;
-                    Action::DeleteSelected
-                }
-                Input::Confirm => {
-                    self.screen = Screen::AppDetails;
-                    Action::None
+                    if accepted {
+                        Action::DeleteSelected
+                    } else {
+                        Action::None
+                    }
                 }
                 _ => Action::None,
             },
@@ -2571,9 +2570,10 @@ mod tests {
         assert_eq!(controller.handle(Input::Confirm, &catalog), Action::None);
         assert_eq!(controller.screen, Screen::DeleteConfirm);
         controller.handle(Input::Back, &catalog);
+        assert_eq!(controller.screen, Screen::Browser);
+        assert_eq!(controller.selected_app.as_deref(), Some("two"));
+        controller.handle(Input::Confirm, &catalog);
         assert_eq!(controller.screen, Screen::AppDetails);
-        assert_eq!(controller.detail_focus(), 8);
-        controller.handle(Input::Right, &catalog);
         assert_eq!(controller.detail_focus(), 9);
         controller.handle(Input::Right, &catalog);
         assert_eq!(controller.detail_focus(), 10);
@@ -2944,28 +2944,29 @@ mod tests {
     fn deleting_an_app_requires_an_explicit_yes_confirmation() {
         let catalog = [app("one", "One", true)];
         let mut controller = AppController::new();
-        controller.handle(Input::Confirm, &catalog);
-        controller.handle(Input::Left, &catalog);
-        controller.handle(Input::Left, &catalog);
-        assert_eq!(controller.detail_focus(), 8);
-        assert_eq!(controller.handle(Input::Confirm, &catalog), Action::None);
-        assert_eq!(controller.screen, Screen::DeleteConfirm);
-        assert_eq!(controller.handle(Input::Confirm, &catalog), Action::None);
-        assert_eq!(controller.screen, Screen::AppDetails);
-        assert_eq!(controller.detail_focus(), 8);
-        controller.handle(Input::Confirm, &catalog);
-        assert_eq!(controller.screen, Screen::DeleteConfirm);
-        controller.handle(Input::Back, &catalog);
-        assert_eq!(controller.screen, Screen::AppDetails);
-        assert_eq!(controller.detail_focus(), 8);
-
-        controller.handle(Input::Confirm, &catalog);
+        let open = |controller: &mut AppController| {
+            assert_eq!(controller.handle(Input::Confirm, &catalog), Action::None);
+            assert_eq!(controller.detail_focus(), 9);
+            assert_eq!(controller.handle(Input::Left, &catalog), Action::None);
+            assert_eq!(controller.detail_focus(), 8);
+            assert_eq!(controller.handle(Input::Confirm, &catalog), Action::None);
+            assert_eq!(controller.screen, Screen::DeleteConfirm);
+            assert!(!controller.delete_confirmation_yes());
+        };
+        for key in [Input::Confirm, Input::Back] {
+            open(&mut controller);
+            assert_eq!(controller.handle(key, &catalog), Action::None);
+            assert_eq!(controller.screen, Screen::Browser);
+            assert_eq!(controller.selected_app.as_deref(), Some("one"));
+        }
+        open(&mut controller);
         controller.handle(Input::Right, &catalog);
         assert_eq!(
             controller.handle(Input::Confirm, &catalog),
             Action::DeleteSelected
         );
         assert_eq!(controller.screen, Screen::Browser);
+        assert!(!controller.delete_confirmation_yes());
     }
 
     #[test]

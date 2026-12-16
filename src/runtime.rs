@@ -866,8 +866,8 @@ impl AppRuntime {
         if matches!(
             (screen_before, self.controller.screen),
             (Screen::Browser | Screen::Notice, Screen::Options)
-                | (Screen::Options, Screen::Browser)
-                | (Screen::Browser | Screen::DeleteConfirm | Screen::Notice, Screen::AppDetails)
+                | (Screen::Options | Screen::DeleteConfirm, Screen::Browser)
+                | (Screen::Browser | Screen::Notice, Screen::AppDetails)
                 | (Screen::AppDetails | Screen::Notice, Screen::Browser | Screen::DeleteConfirm)
         ) {
             self.hover_anchor = frame.pointer;
@@ -980,6 +980,38 @@ mod tests {
     }
 
     #[test]
+    fn delete_no_or_back_returns_to_the_same_browser_entry() {
+        let mut list = AppRuntime::new((0..10).map(|i| app(&format!("app-{i}"))).collect());
+        assert!(
+            list.update_pointer(Some(PointerTarget::App(6)), true)
+                .is_empty()
+        );
+        assert!(
+            list.update_pointer(Some(PointerTarget::Detail(8)), true)
+                .is_empty()
+        );
+        assert_eq!(list.controller().screen, Screen::DeleteConfirm);
+        assert!(!list.controller().delete_confirmation_yes());
+        for key in [Input::Confirm, Input::Back] {
+            let mut confirm = list.clone();
+            let actions = confirm.update(&InputFrame {
+                pressed: vec![key],
+                ..InputFrame::default()
+            });
+            assert!(actions.is_empty(), "{key:?} {actions:?}");
+            assert_eq!(confirm.controller().screen, Screen::Browser);
+            assert_eq!(confirm.controller().selected_app.as_deref(), Some("app-6"));
+            assert_eq!(confirm.controller().page_start(), 5);
+            assert_eq!(confirm.catalog().len(), 10);
+        }
+        let actions = list.update_pointer(Some(PointerTarget::DeleteChoice { yes: false }), true);
+        assert!(actions.is_empty());
+        assert_eq!(list.controller().screen, Screen::Browser);
+        assert_eq!(list.controller().selected_app.as_deref(), Some("app-6"));
+        assert!(!list.controller().delete_confirmation_yes());
+    }
+
+    #[test]
     fn opening_delete_does_not_hover_yes_with_the_same_pointer() {
         let mut runtime = AppRuntime::new(vec![app("one")]);
         hover_frame(&mut runtime, 200, 95, Some(Input::Confirm), true);
@@ -995,7 +1027,7 @@ mod tests {
         assert!(!runtime.controller().delete_confirmation_yes());
         let actions = hover_frame(&mut runtime, 156, 350, Some(Input::Confirm), false);
         assert!(actions.is_empty(), "{actions:?}");
-        assert_eq!(runtime.controller().screen, Screen::AppDetails);
+        assert_eq!(runtime.controller().screen, Screen::Browser);
     }
 
     #[test]
@@ -1032,7 +1064,7 @@ mod tests {
 
         // A deliberate click is still valid without motion.
         hover_frame(&mut runtime, 450, 350, Some(Input::Confirm), true);
-        assert_eq!(runtime.controller().screen, Screen::AppDetails);
+        assert_eq!(runtime.controller().screen, Screen::Browser);
     }
 
     fn five_app_list() -> AppRuntime {
@@ -1099,19 +1131,15 @@ mod tests {
         hover_frame(&mut runtime, 150, 350, Some(Input::Confirm), true);
         assert_eq!(runtime.controller().screen, Screen::DeleteConfirm);
 
-        // No overlaps Back. Keep Delete focused when the decision is canceled.
-        hover_frame(&mut runtime, 450, 350, Some(Input::Confirm), true);
-        assert_eq!(runtime.controller().screen, Screen::AppDetails);
-        hover_frame(&mut runtime, 450, 350, None, false);
-        assert_eq!(runtime.controller().detail_focus(), 8);
-
-        // Click Back at the same coordinates. It overlaps the fifth row.
-        hover_frame(&mut runtime, 450, 350, Some(Input::Confirm), true);
+        // No overlaps the fifth row. A stationary pointer does not select it.
+        let actions = hover_frame(&mut runtime, 450, 350, Some(Input::Confirm), true);
+        assert!(actions.is_empty());
         assert_eq!(runtime.controller().screen, Screen::Browser);
         hover_frame(&mut runtime, 450, 350, None, false);
-        assert_eq!(runtime.controller().selected_index(), 0);
+        assert_eq!(runtime.controller().selected_app.as_deref(), Some("app-0"));
+        // Only a new click or sufficient motion may select the other app.
         hover_frame(&mut runtime, 450, 357, None, false);
-        assert_eq!(runtime.controller().selected_index(), 4);
+        assert_eq!(runtime.controller().selected_app.as_deref(), Some("app-4"));
     }
 
     #[test]
@@ -1146,7 +1174,7 @@ mod tests {
         hover_frame(&mut runtime, 156, 340, None, false);
         let actions = hover_frame(&mut runtime, 156, 340, Some(Input::Confirm), false);
         assert!(actions.is_empty(), "unexpected action: {actions:?}");
-        assert_eq!(runtime.controller().screen, Screen::AppDetails);
+        assert_eq!(runtime.controller().screen, Screen::Browser);
     }
 
     #[test]
@@ -1766,7 +1794,7 @@ mod tests {
             assert!(actions.is_empty());
         }
         assert!(runtime.controller().delete_confirmation_yes());
-        check_detail_back(runtime, Screen::AppDetails, Action::DeleteSelected);
+        check_detail_back(runtime, Screen::Browser, Action::DeleteSelected);
     }
 
     #[test]
