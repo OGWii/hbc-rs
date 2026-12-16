@@ -1,5 +1,4 @@
-// Use Reborn's exact memo bounds and scroll operation. Raster sinks observe
-// which synthetic rows intersect the pinned scissor. No GX or assets needed.
+// Execute pinned Reborn memo fragments with synthetic glyph rows. No GX needed.
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -10,21 +9,29 @@ typedef uint16_t u16;
 typedef struct {
     struct { s16 x, y; } coords;
     struct { s16 y_min, y_max; } memo;
-    int height;
 } widget;
 enum { THEME_DIALOG, THEME_BUTTON_TINY, THEME_CONTENT_ARROW_UP,
-       THEME_CONTENT_ARROW_DOWN, APP_ENTRY_ICON_HEIGHT=48, FA_LEFT=0 };
+       THEME_CONTENT_ARROW_DOWN, THEME_ABOUT, APP_ENTRY_ICON_HEIGHT=48,
+       FONT_MEMO=0, FA_LEFT=0, FA_CENTERED=1 };
 typedef struct { int w, h; } texture;
-static texture sizes[] = {{520, 360}, {132, 48}, {32, 8}, {32, 8}};
-static texture *theme_gfx[] = {&sizes[0], &sizes[1], &sizes[2], &sizes[3]};
-static int unit, scroll_top, scroll_height, scroll_x;
+static texture sizes[] = {{520,360}, {132,48}, {32,8}, {32,8}, {236,104}};
+static texture *theme_gfx[] = {&sizes[0], &sizes[1], &sizes[2], &sizes[3], &sizes[4]};
+static int unit, scroll_top, scroll_height, scroll_x, line_count;
+static const char *string_about_gen = "synthetic rows";
+
+static int font_get_y_spacing(int type) {
+    if (type != FONT_MEMO) abort();
+    return unit;
+}
+
 static void widget_memo(widget *w, s16 x, s16 y, s16 z, u16 width, u16 height,
                         const char *text, int align) {
-    if (!text || !width || z != 1 || align != FA_LEFT) abort();
-    int oy = 64 * unit;
+    if (!text || width != 456 || z != 1 || (align != FA_LEFT && align != FA_CENTERED)) abort();
+    int hf = font_get_y_spacing(FONT_MEMO);
+    int count = line_count, ot, cl, oy = line_count * hf;
+#include "memo_center.inc"
     w->coords.x = x;
-    w->coords.y = y;
-    w->height = height;
+    w->coords.y = y + ot;
     scroll_x = x;
     scroll_top = y;
     scroll_height = height;
@@ -37,19 +44,63 @@ static void widget_memo_deco(widget *w, s16 x, s16 y, s16 z, u16 width, u16 heig
 }
 #include "memo_scroll.inc"
 
-int main(int argc, char **argv) {
-    if (argc != 2 || strcmp(argv[1], "detail-interior-pixels")) return 1;
-    int width, a, b, fields, count = 0;
+enum fixture { INVALID, INTERIOR, BOTTOM, NOTICE, ZIP, ABOUT };
+
+static enum fixture scenario(const char *name) {
+    if (!strcmp(name, "detail-interior-pixels")) return INTERIOR;
+    if (!strcmp(name, "detail-bottom-pixels")) return BOTTOM;
+    if (!strcmp(name, "notice-measured-pixels")) return NOTICE;
+    if (!strcmp(name, "zip-confirmation-measured-pixels")) return ZIP;
+    if (!strcmp(name, "about-crawl-measured-pixels")) return ABOUT;
+    return INVALID;
+}
+
+static widget *set_up(widget *slots, enum fixture scenario) {
+    struct { widget *widgets; } scene = {slots}, *v = &scene;
     const char *desc = "synthetic rows";
-    while ((fields = scanf("%d %d %d %d", &width, &unit, &a, &b)) == 4) {
-        struct { widget widgets[11]; } scene = {0}, *v = &scene;
-        int yb, ym, hm;
+    int yb, ym, hm;
+    if (scenario == ABOUT) {
+        int hmn, l, hf;
+#include "about_viewport.inc"
+        return &slots[2];
+    }
+    if (scenario == NOTICE || scenario == ZIP) {
+        // Compare the common decorated memo at a supplied 180-px inner window.
+        // This does not assert title metrics or full message dialog geometry.
+        widget_memo_deco(&slots[3], 32, 0, 1, 456, 212, desc, FA_CENTERED);
+        return &slots[4];
+    }
 #include "detail_viewport.inc"
-        widget *w = &scene.widgets[6];
-        widget_scroll_memo(w, a);
-        widget_scroll_memo(w, b);
+    return &slots[6];
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2) return 1;
+    enum fixture selected = scenario(argv[1]);
+    if (!selected) return 1;
+    int width, a, b, fields, count = 0;
+    for (;;) {
+        if (selected == INTERIOR) {
+            line_count = 64;
+            fields = scanf("%d %d %d %d", &width, &unit, &a, &b);
+            if (fields == EOF) break;
+            if (fields != 4) return 1;
+        } else {
+            fields = scanf("%d %d %d %d %d", &width, &unit, &line_count, &a, &b);
+            if (fields == EOF) break;
+            if (fields != 5) return 1;
+            a = -a;
+            b = -b;
+        }
+        if ((width != 640 && width != 852) || unit < 1 || unit > 151
+            || line_count < 1 || line_count > 64 || abs(a) > 10000 || abs(b) > 10000)
+            return 1;
+        widget slots[11] = {0};
+        widget *w = set_up(slots, selected);
+        widget_scroll_memo(w, (s16)a);
+        widget_scroll_memo(w, (s16)b);
         int first = -1, last = -1, y0 = 0, y1 = 0;
-        for (int row = 0; row < 64; ++row) {
+        for (int row = 0; row < line_count; ++row) {
             int y = w->coords.y + row * unit - scroll_top;
             if (y + unit <= 0 || y >= scroll_height) continue;
             if (first < 0) { first = row; y0 = y; }
@@ -59,5 +110,5 @@ int main(int argc, char **argv) {
         printf("%d %d %d %d %d %d %d %d\n", ++count, (width - sizes[0].w)/2 + scroll_x,
                scroll_height, first, y0, last, y1, last - first + 1);
     }
-    return fields != EOF || ferror(stdin) || fflush(stdout) != 0;
+    return ferror(stdin) || fflush(stdout) != 0;
 }

@@ -3659,6 +3659,30 @@ fn renderer_draw_frame_api() -> i32 {
     ogc_system::report(format_args!(
         "PASS Details fractional reversal draws the preceding row inside a fixed EFB scissor\n"
     ));
+    let memo_witnesses: [(fn(u16) -> Result<(), &'static str>, &str); 3] = [
+        (
+            crate::render::memo_bound_checks::observe_detail_bottom,
+            "Details exact pixel bottom preserves the last row and reverses from the cap",
+        ),
+        (
+            crate::render::memo_bound_checks::observe_message_projection,
+            "Notice and ZIP Confirmation share the centered pixel projection at the measured bottom",
+        ),
+        (
+            crate::render::memo_bound_checks::observe_about_projection,
+            "About centers its full-row scissor and retains fractional crawl",
+        ),
+    ];
+    for (verify, marker) in memo_witnesses {
+        for width in [640, 852] {
+            if let Err(error) = verify(width) {
+                video::shutdown();
+                ogc_system::report(format_args!("FAIL {marker} width={width}: {error}\n"));
+                return -13;
+            }
+        }
+        ogc_system::report(format_args!("PASS {marker}\n"));
+    }
     // A failed HOME screenshot should show the current theme under the strip.
     let mut home = crate::home_overlay_app::AppHomeOverlay::default();
     if home.open_programmatically().is_err() {

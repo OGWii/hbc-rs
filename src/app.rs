@@ -6,7 +6,7 @@ use crate::{
     app_badges::Badge,
     browser_navigation::edge_step,
     catalog::{AppEntry, CatalogView, Filter, SortOrder, VisibleEntries},
-    text_layout::wrap_memo_lines,
+    text_layout::{MemoMeasure, wrap_memo_lines},
 };
 
 #[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
@@ -54,34 +54,22 @@ impl MemoDrag {
     }
 }
 
-/// Clamp the whole position and discard fractional motion past either end.
-fn clamp_memo_scroll(position: &mut usize, remainder: &mut i16, max: usize) {
-    if *position > max {
-        *position = max;
+fn move_memo_lines(position: &mut usize, remainder: &mut i16, lines: i32, bounds: MemoMeasure) {
+    if lines < 0 && (lines.unsigned_abs() as usize) > *position {
+        *position = 0;
         *remainder = 0;
+    } else {
+        *position = position.saturating_add_signed(lines as isize);
+        bounds.clamp(position, remainder);
     }
-    if (*position == 0 && *remainder < 0) || (*position == max && *remainder > 0) {
-        *remainder = 0;
-    }
-}
-
-fn move_memo_lines(position: &mut usize, remainder: &mut i16, lines: i32, max: usize) {
-    *position = position.saturating_add_signed(lines as isize);
-    clamp_memo_scroll(position, remainder, max);
 }
 
 /// Keep fractional motion only when it still lies inside the memo.
-fn move_memo_pixels(
-    position: &mut usize,
-    remainder: &mut i16,
-    pixels: i32,
-    line_height: i16,
-    max: usize,
-) {
+fn move_memo_pixels(position: &mut usize, remainder: &mut i16, pixels: i32, bounds: MemoMeasure) {
     let total = i32::from(*remainder) + pixels;
-    let height = i32::from(line_height);
+    let height = i32::from(bounds.control_step());
     *remainder = (total % height) as i16;
-    move_memo_lines(position, remainder, total / height, max);
+    move_memo_lines(position, remainder, total / height, bounds);
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -309,7 +297,7 @@ pub struct AppController {
     about_scroll: usize,
     about_scroll_ticks: usize,
     about_pixel_remainder: u16,
-    measured_memo: Option<(Screen, usize, u16)>,
+    measured_memo: Option<(Screen, MemoMeasure)>,
     about_has_theme_description: bool,
     detail_scroll_app: Option<String>,
     detail_scroll_pixel_remainder: i16,
@@ -761,8 +749,8 @@ impl AppController {
     }
 
     fn about_max_scroll(&self) -> usize {
-        if let Some((Screen::About, max_scroll, _)) = self.measured_memo {
-            return max_scroll;
+        if let Some((Screen::About, measured)) = self.measured_memo {
+            return measured.max_rows;
         }
         let lines = wrap_memo_lines(ABOUT_CREDITS, ABOUT_MEMO_LINE_WIDTH)
             .len()
@@ -777,41 +765,53 @@ impl AppController {
     }
 
     pub fn set_measured_memo(&mut self, max_scroll: usize, line_height: u16) {
-        self.measured_memo = Some((self.screen, max_scroll, line_height.max(1)));
+        self.set_memo_measurement(MemoMeasure::new(max_scroll, line_height, 0));
+    }
+
+    pub(crate) fn set_memo_measurement(&mut self, measured: MemoMeasure) {
+        self.measured_memo = Some((self.screen, measured));
         match self.screen {
-            Screen::About => self.clamp_about_scroll(max_scroll),
+            Screen::About => self.clamp_about_scroll(measured.max_rows),
             Screen::AppDetails => {
-                self.detail_description_max_scroll = max_scroll;
-                clamp_memo_scroll(
+                self.detail_description_max_scroll = measured.max_rows;
+                measured.clamp(
                     &mut self.detail_description_scroll,
                     &mut self.detail_scroll_pixel_remainder,
-                    max_scroll,
                 );
             }
             Screen::Notice => {
-                self.notice_scroll_max = max_scroll;
-                clamp_memo_scroll(
+                self.notice_scroll_max = measured.max_rows;
+                measured.clamp(
                     &mut self.notice_scroll,
                     &mut self.notice_scroll_pixel_remainder,
-                    max_scroll,
                 );
             }
             Screen::WiiloadConfirm => {
-                self.wiiload_confirmation_max_scroll = max_scroll;
-                clamp_memo_scroll(
+                self.wiiload_confirmation_max_scroll = measured.max_rows;
+                measured.clamp(
                     &mut self.wiiload_confirmation_scroll,
                     &mut self.wiiload_confirmation_scroll_pixel_remainder,
-                    max_scroll,
                 );
             }
             _ => {}
         }
     }
 
-    fn memo_line_height(&self) -> i16 {
+    fn current_memo_measurement(&self) -> Option<MemoMeasure> {
         self.measured_memo
-            .filter(|(screen, _, _)| *screen == self.screen)
-            .map_or(9, |(_, _, height)| height.min(i16::MAX as u16) as i16)
+            .filter(|(screen, _)| *screen == self.screen)
+            .map(|(_, measured)| measured)
+    }
+
+    fn memo_bounds(&self, max_rows: usize) -> MemoMeasure {
+        self.current_memo_measurement()
+            .filter(|bounds| bounds.max_rows == max_rows)
+            .unwrap_or_else(|| MemoMeasure::new(max_rows, self.memo_line_height() as u16, 0))
+    }
+
+    fn memo_line_height(&self) -> i16 {
+        self.current_memo_measurement()
+            .map_or(9, MemoMeasure::control_step)
     }
 
     /// Match the C About memo's delayed, slow upward crawl.
@@ -863,14 +863,13 @@ impl AppController {
         if self.screen != Screen::AppDetails {
             return;
         }
-        let line_height = self.memo_line_height();
+        let bounds = self.memo_bounds(self.detail_description_max_scroll);
         // Details reverses the sign. Widen before negating i16::MIN.
         move_memo_pixels(
             &mut self.detail_description_scroll,
             &mut self.detail_scroll_pixel_remainder,
             -i32::from(pixels),
-            line_height,
-            self.detail_description_max_scroll,
+            bounds,
         );
     }
 
@@ -900,25 +899,31 @@ impl AppController {
         self.notice_scroll_max
     }
 
+    pub(crate) fn notice_scroll_pixel_offset(&self) -> i16 {
+        self.notice_scroll_pixel_remainder
+    }
+
+    pub(crate) fn wiiload_confirmation_scroll_pixel_offset(&self) -> i16 {
+        self.wiiload_confirmation_scroll_pixel_remainder
+    }
+
     fn scroll_notice_by_pixels(&mut self, pixels: i16) {
-        let line_height = self.memo_line_height();
+        let bounds = self.memo_bounds(self.notice_scroll_max);
         move_memo_pixels(
             &mut self.notice_scroll,
             &mut self.notice_scroll_pixel_remainder,
             i32::from(pixels),
-            line_height,
-            self.notice_scroll_max,
+            bounds,
         );
     }
 
     fn scroll_wiiload_confirmation_by_pixels(&mut self, pixels: i16) {
-        let line_height = self.memo_line_height();
+        let bounds = self.memo_bounds(self.wiiload_confirmation_max_scroll);
         move_memo_pixels(
             &mut self.wiiload_confirmation_scroll,
             &mut self.wiiload_confirmation_scroll_pixel_remainder,
             i32::from(pixels),
-            line_height,
-            self.wiiload_confirmation_max_scroll,
+            bounds,
         );
     }
 
@@ -1345,11 +1350,12 @@ impl AppController {
                     Action::None
                 }
                 Input::Up | Input::Down => {
+                    let bounds = self.memo_bounds(self.detail_description_max_scroll);
                     move_memo_lines(
                         &mut self.detail_description_scroll,
                         &mut self.detail_scroll_pixel_remainder,
                         if input == Input::Up { -1 } else { 1 },
-                        self.detail_description_max_scroll,
+                        bounds,
                     );
                     Action::None
                 }
@@ -1412,11 +1418,12 @@ impl AppController {
                     Action::None
                 }
                 Input::Up | Input::Down => {
+                    let bounds = self.memo_bounds(self.wiiload_confirmation_max_scroll);
                     move_memo_lines(
                         &mut self.wiiload_confirmation_scroll,
                         &mut self.wiiload_confirmation_scroll_pixel_remainder,
                         if input == Input::Up { -1 } else { 1 },
-                        self.wiiload_confirmation_max_scroll,
+                        bounds,
                     );
                     Action::None
                 }
@@ -1503,11 +1510,12 @@ impl AppController {
                     Action::None
                 }
                 Input::Up | Input::Down => {
+                    let bounds = self.memo_bounds(self.notice_scroll_max);
                     move_memo_lines(
                         &mut self.notice_scroll,
                         &mut self.notice_scroll_pixel_remainder,
                         if input == Input::Up { -1 } else { 1 },
-                        self.notice_scroll_max,
+                        bounds,
                     );
                     Action::None
                 }
@@ -2249,10 +2257,9 @@ impl AppController {
             wrap_memo_lines(description, DETAIL_DESCRIPTION_LINE_WIDTH)
                 .len()
                 .saturating_sub(DETAIL_DESCRIPTION_VISIBLE_LINES);
-        clamp_memo_scroll(
+        MemoMeasure::new(self.detail_description_max_scroll, 9, 0).clamp(
             &mut self.detail_description_scroll,
             &mut self.detail_scroll_pixel_remainder,
-            self.detail_description_max_scroll,
         );
         self.detail_scroll_app = self.selected_app.clone();
     }

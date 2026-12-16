@@ -1565,6 +1565,24 @@ impl WiiStartup {
         &mut self.runtime
     }
 
+    /// Resolve the active memo with the draw font and retain its measured
+    /// pixel endpoint for the next frame's controller input.
+    pub fn layout_frame_memos(
+        &mut self,
+        frame: &mut crate::render::Frame,
+    ) -> Result<(), super::video::VideoError> {
+        if let Some((max_rows, line_height)) =
+            super::renderer::layout_memos(frame, &self.theme_textures)?
+        {
+            if let Some(measured) = frame.memo_measurement() {
+                self.runtime.set_memo_measurement(measured);
+            } else {
+                self.runtime.set_measured_memo(max_rows, line_height);
+            }
+        }
+        Ok(())
+    }
+
     pub fn start_sd_mii_faces(
         &mut self,
     ) -> Result<super::mii_face_save::FaceSaveJob, &'static str> {

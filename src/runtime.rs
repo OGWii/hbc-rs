@@ -90,6 +90,11 @@ impl AppRuntime {
         self.controller.set_measured_memo(max_scroll, line_height);
     }
 
+    #[cfg(target_arch = "powerpc")]
+    pub(crate) fn set_memo_measurement(&mut self, measured: crate::text_layout::MemoMeasure) {
+        self.controller.set_memo_measurement(measured);
+    }
+
     pub fn request_wiiload_zip_confirmation(&mut self) {
         self.controller.request_wiiload_zip_confirmation();
     }

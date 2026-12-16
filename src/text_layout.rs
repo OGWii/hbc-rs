@@ -16,6 +16,48 @@ pub struct MemoLayout {
     pub line_height: f32,
 }
 
+/// The line-domain API retains its logical row limit. Rendering can supply
+/// the cropped pixels at that limit to preserve the actual scroll endpoint.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct MemoMeasure {
+    pub(crate) max_rows: usize,
+    pub(crate) line_height: u16,
+    bottom_trim: i16,
+}
+
+impl MemoMeasure {
+    pub(crate) fn new(max_rows: usize, line_height: u16, bottom_trim: u16) -> Self {
+        let line_height = line_height.max(1);
+        Self {
+            max_rows,
+            line_height,
+            bottom_trim: if max_rows == 0 {
+                0
+            } else {
+                bottom_trim.min(line_height - 1).min(i16::MAX as u16) as i16
+            },
+        }
+    }
+
+    pub(crate) fn control_step(self) -> i16 {
+        self.line_height.min(i16::MAX as u16) as i16
+    }
+
+    pub(crate) fn clamp(self, row: &mut usize, fraction: &mut i16) {
+        if *row > self.max_rows
+            || (*row == self.max_rows && *fraction > -self.bottom_trim)
+            || (self.max_rows.checked_sub(*row) == Some(1)
+                && i32::from(*fraction)
+                    > i32::from(self.line_height) - i32::from(self.bottom_trim))
+        {
+            *row = self.max_rows;
+            *fraction = -self.bottom_trim;
+        } else if *row == 0 && *fraction < 0 {
+            *fraction = 0;
+        }
+    }
+}
+
 /// Wrap using the same font measurements as drawing, then select complete visible lines.
 pub fn layout_memo(
     value: &str,

@@ -14,11 +14,13 @@ use crate::{
     },
     catalog::{AppEntry, CatalogView},
     metadata::{Rgba, ThemeMetadata},
-    text_layout::{MemoSpec, memo_top_offset, wrap_memo_lines},
+    text_layout::{MemoMeasure, MemoSpec, memo_top_offset, wrap_memo_lines},
 };
 
 #[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
 pub(crate) mod detail_memo_checks;
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) mod memo_bound_checks;
 
 pub(crate) mod transfer_arc;
 #[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
@@ -101,6 +103,18 @@ pub enum StatusIndicator {
     Gecko { active: bool },
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MemoViewport {
+    Exact,
+    WholeRows,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PixelMemo {
+    fraction: i16,
+    viewport: MemoViewport,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct MemoClip {
     rows: core::ops::Range<usize>,
@@ -125,8 +139,8 @@ pub struct Frame {
     pub text_runs: Vec<TextRun>,
     // Match policies by label identity, not mutable public text-run indexes.
     line_layouts: Vec<LineEntry>,
-    about_pixel_remainder: Option<u16>,
-    detail_pixel_offset: Option<i16>,
+    pixel_memo: Option<PixelMemo>,
+    memo_measurement: Option<MemoMeasure>,
     memo_clip: Option<MemoClip>,
     logical_width: u16,
     text_scale: f32,
@@ -1172,29 +1186,30 @@ impl Frame {
         let mut resolved = Vec::new();
         let mut bounds = None;
         let mut memo_clip = None;
+        let mut memo_measurement = None;
         for run in &self.text_runs {
             if let Some(spec) = run.memo {
-                // Request a bounded look-ahead only during a partial row.
-                // The active font determines the row height during this call.
+                // A partial row may expose the previous or following row.
+                // Request only a small window, not the complete text.
                 let mut request = spec;
-                if let Some(offset) = self.detail_pixel_offset {
-                    // Include enough rows for both edges of the scissor.
-                    // A reverse fraction can expose the preceding logical row.
-                    if offset < 0 {
-                        request.scroll = spec.scroll.saturating_sub(1);
-                        request.height *= 3.0;
-                    } else {
+                if let Some(pixels) = self.pixel_memo {
+                    if pixels.viewport == MemoViewport::Exact {
+                        if pixels.fraction < 0 {
+                            request.scroll = spec.scroll.saturating_sub(1);
+                        }
+                        request.height *= if pixels.fraction == 0 { 2.0 } else { 3.0 };
+                    } else if pixels.fraction != 0 {
                         request.height *= 2.0;
                     }
-                } else if self.about_pixel_remainder.is_some_and(|px| px != 0) {
-                    request.height *= 2.0;
                 }
                 let result = layout(run, request);
                 // A custom font can be valid at 128 px but too tall for even
                 // one row. Use the same built-in face for layout and drawing.
                 // During a partial row the taller request can hide this case.
                 let mut fallback;
-                let (run, mut memo) = if self.about_pixel_remainder.is_some()
+                let (run, mut memo) = if self
+                    .pixel_memo
+                    .is_some_and(|memo| memo.viewport == MemoViewport::WholeRows)
                     && run.fallback_file.as_deref() == Some(crate::font::DEFAULT_REGULAR_FONT_KEY)
                     && (run.file != run.fallback_file || run.size != 16)
                     && (matches!(result, Err(crate::font::FontError::InvalidSize))
@@ -1210,78 +1225,17 @@ impl Frame {
                     (run, result?)
                 };
                 Self::validate_memo_result(spec, request, &memo)?;
-                let top = if let Some(pixels) = self.about_pixel_remainder {
-                    let step = memo.line_height;
-                    let visible = (spec.height / step) as usize;
-                    let total = memo
-                        .max_scroll
-                        .checked_add(memo.lines.len())
-                        .ok_or(crate::font::FontError::InvalidSize)?;
-                    let max = total.saturating_sub(visible);
-                    let first = spec.scroll.min(max);
-                    let offset = if first == max {
-                        0.0
-                    } else {
-                        f32::from(pixels).min(step - 1.0)
-                    };
-                    // A longer request can start one or more rows earlier at
-                    // the end of the memo. Restore the requested first line.
-                    let skip = first - spec.scroll.min(memo.max_scroll);
-                    memo.lines.drain(..skip);
-                    memo.lines.truncate(visible + usize::from(offset > 0.0));
-                    memo.max_scroll = max;
-                    let height = visible as f32 * step;
-                    let margin = libm::floorf((spec.height - height) / 2.0);
-                    let clip = rect(run.x - spec.width / 2.0, run.y + margin, spec.width, height);
+                let top = if let Some(pixels) = self.pixel_memo {
+                    let (top, clip, measured) =
+                        Self::project_memo(run, spec, request, &mut memo, pixels)?;
                     memo_clip = Some(MemoClip {
                         rows: resolved.len()..resolved.len() + memo.lines.len(),
                         bounds: clip,
                         anchor_x: run.x,
-                        centered: true,
+                        centered: run.center_align,
                     });
-                    margin + (visible.saturating_sub(total) / 2) as f32 * step - offset
-                } else if let Some(pixels) = self.detail_pixel_offset {
-                    let step = memo.line_height;
-                    if !step.is_finite() || step < 1.0 || step > spec.height {
-                        return Err(crate::font::FontError::InvalidSize);
-                    }
-                    // Derive the complete length from the actual layout request.
-                    // Do not retain the wider request's shorter scroll range.
-                    let total = memo
-                        .max_scroll
-                        .checked_add(memo.lines.len())
-                        .ok_or(crate::font::FontError::InvalidSize)?;
-                    let visible = (spec.height / step) as usize;
-                    let max = total.saturating_sub(visible);
-                    let whole = spec.scroll.min(max);
-                    let fraction = f32::from(pixels).clamp(1.0 - step, step - 1.0);
-                    let (first, offset) = if whole > 0 && fraction < 0.0 {
-                        (whole - 1, step + fraction)
-                    } else if whole < max {
-                        (whole, fraction.max(0.0))
-                    } else {
-                        (whole, 0.0)
-                    };
-                    let skip = first
-                        .checked_sub(request.scroll.min(memo.max_scroll))
-                        .ok_or(crate::font::FontError::InvalidSize)?;
-                    if skip > memo.lines.len() {
-                        return Err(crate::font::FontError::InvalidSize);
-                    }
-                    memo.lines.drain(..skip);
-                    memo.lines.truncate(libm::ceilf((spec.height + offset) / step) as usize);
-                    memo.max_scroll = max;
-                    memo_clip = Some(MemoClip {
-                        rows: resolved.len()..resolved.len() + memo.lines.len(),
-                        bounds: rect(run.x, run.y, spec.width, spec.height),
-                        anchor_x: run.x,
-                        centered: false,
-                    });
-                    if max == 0 {
-                        memo_top_offset(spec.height, step, total)
-                    } else {
-                        -offset
-                    }
+                    memo_measurement = Some(measured);
+                    top
                 } else if memo.max_scroll == 0 {
                     memo_top_offset(spec.height, memo.line_height, memo.lines.len())
                 } else {
@@ -1301,7 +1255,73 @@ impl Frame {
         }
         self.text_runs = resolved;
         self.memo_clip = memo_clip;
+        self.memo_measurement = memo_measurement;
         Ok(bounds)
+    }
+
+    fn project_memo(
+        run: &TextRun,
+        spec: MemoSpec,
+        request: MemoSpec,
+        memo: &mut crate::text_layout::MemoLayout,
+        pixels: PixelMemo,
+    ) -> Result<(f32, Rect, MemoMeasure), crate::font::FontError> {
+        use crate::font::FontError;
+
+        let step = memo.line_height;
+        let visible = (spec.height / step) as usize;
+        let whole_rows_height = visible as f32 * step;
+        let (height, margin) = match pixels.viewport {
+            MemoViewport::Exact => (spec.height, 0.0),
+            MemoViewport::WholeRows => (
+                whole_rows_height,
+                libm::floorf((spec.height - whole_rows_height) / 2.0),
+            ),
+        };
+        let total = memo
+            .max_scroll
+            .checked_add(memo.lines.len())
+            .ok_or(FontError::InvalidSize)?;
+        let max = total.saturating_sub(visible);
+        let measured = MemoMeasure::new(max, step as u16, (height - whole_rows_height) as u16);
+
+        let mut row = spec.scroll;
+        let mut fraction = pixels
+            .fraction
+            .clamp(1 - measured.control_step(), measured.control_step() - 1);
+        measured.clamp(&mut row, &mut fraction);
+        let (first, offset) = if row > 0 && fraction < 0 {
+            (row - 1, step + f32::from(fraction))
+        } else {
+            (row, f32::from(fraction))
+        };
+
+        let skip = first
+            .checked_sub(request.scroll.min(memo.max_scroll))
+            .ok_or(FontError::InvalidSize)?;
+        if skip > memo.lines.len() {
+            return Err(FontError::InvalidSize);
+        }
+        memo.lines.drain(..skip);
+        memo.lines.truncate(libm::ceilf((height + offset) / step) as usize);
+        memo.max_scroll = max;
+        let x = if run.center_align {
+            run.x - spec.width / 2.0
+        } else {
+            run.x
+        };
+        let clip = rect(x, run.y + margin, spec.width, height);
+        let top = if max == 0 {
+            margin + memo_top_offset(height, step, total)
+        } else {
+            margin - offset
+        };
+        Ok((top, clip, measured))
+    }
+
+    #[cfg(any(test, target_arch = "powerpc"))]
+    pub(crate) fn memo_measurement(&self) -> Option<MemoMeasure> {
+        self.memo_measurement
     }
 
     // Reject inconsistent callback output before changing the pending frame.
@@ -2725,7 +2745,10 @@ pub fn browser_frame_with_mii_resources<'a>(
                 credits.push_str(ABOUT_CREDITS);
             }
             let top = art.bottom() + 8.0;
-            frame.about_pixel_remainder = Some(controller.about_pixel_remainder());
+            frame.pixel_memo = Some(PixelMemo {
+                fraction: controller.about_pixel_remainder() as i16,
+                viewport: MemoViewport::WholeRows,
+            });
             frame.text_memo(
                 (dialog.x + 32.0, top),
                 &credits,
@@ -3203,7 +3226,10 @@ pub fn browser_frame_with_mii_resources<'a>(
                     memo_bottom - memo_top,
                 );
                 frame.set_text_style(theme_text_style(theme, "memo", REBORN_TEXT));
-                frame.detail_pixel_offset = Some(controller.detail_scroll_pixel_offset());
+                frame.pixel_memo = Some(PixelMemo {
+                    fraction: controller.detail_scroll_pixel_offset(),
+                    viewport: MemoViewport::Exact,
+                });
                 frame.text_memo(
                     (memo.x, memo.y + 16.0),
                     description,
@@ -3302,6 +3328,10 @@ pub fn browser_frame_with_mii_resources<'a>(
             frame.set_text_style(theme_text_style(theme, "dlgtitle", text_color));
             frame.text(284.0, 76.0, tr("Confirmation"), 1.0, text_color, 12);
             frame.set_text_style(theme_text_style(theme, "memo", text_color));
+            frame.pixel_memo = Some(PixelMemo {
+                fraction: controller.wiiload_confirmation_scroll_pixel_offset(),
+                viewport: MemoViewport::Exact,
+            });
             frame.text_wrapped_scrolled(
                 (92.0, 120.0),
                 tr(controller.wiiload_confirmation_text()),
@@ -3370,6 +3400,10 @@ pub fn browser_frame_with_mii_resources<'a>(
         }
         if let Some(message) = controller.notice() {
             frame.set_text_style(notice_text_style(theme, "memo", text_color, 26));
+            frame.pixel_memo = Some(PixelMemo {
+                fraction: controller.notice_scroll_pixel_offset(),
+                viewport: MemoViewport::Exact,
+            });
             frame.text_wrapped_scrolled(
                 (92.0, 120.0),
                 language.text(message),

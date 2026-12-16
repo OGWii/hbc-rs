@@ -1459,19 +1459,11 @@ fn run_hbc(
         if first_frame {
             ogc_system::report(format_args!("HBC: first memo layout starting\n"));
         }
-        match hbc_rs::platform::renderer::layout_memos(&mut scene, startup.theme_textures()) {
-            Ok(Some((max_scroll, line_height))) => {
-                startup
-                    .runtime_mut()
-                    .set_measured_memo(max_scroll, line_height);
-            }
-            Ok(None) => {}
-            Err(error) => {
-                ogc_system::report(format_args!("HBC: memo layout failed: {error:?}\n"));
-                #[cfg(feature = "startup-diagnostics")]
-                hbc_rs::platform::diagnostics::fail("TEXT LAYOUT ERROR");
-                return -3;
-            }
+        if let Err(error) = startup.layout_frame_memos(&mut scene) {
+            ogc_system::report(format_args!("HBC: memo layout failed: {error:?}\n"));
+            #[cfg(feature = "startup-diagnostics")]
+            hbc_rs::platform::diagnostics::fail("TEXT LAYOUT ERROR");
+            return -3;
         }
         if first_frame {
             ogc_system::report(format_args!("HBC: first memo layout complete\n"));
