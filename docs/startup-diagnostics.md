@@ -87,7 +87,8 @@ setup fails, the screen shows the failing stage (`REPORT NET INIT FAIL`,
 `REPORT SOCKET FAIL`, `REPORT CONNECT FAIL`, or `REPORT WRITE FAIL`) before it
 resets.
 
-Wiiload-RS always saves `result.json` in `target/wii-runs/<run-id>-<wii-ip>/`.
+Use `--output /Volumes/SSD/WiiDev/tmp/wii-runs` for temporary runs.
+Wiiload-rs writes `result.json` in the run directory under that output path.
 It saves `report.wir`, `probe.log`, framebuffer captures, and progress data
 only when the Wii connects and sends those bytes. A timeout with zero accepted
 connections therefore still has a `result.json`, but no report or probe files.

@@ -141,7 +141,7 @@ pause/resume cycles, and Wiiload main-loop completion after GDB disconnect and
 reconnect.
 
 The Reset test is not a pass. Its report and Dolphin log are in
-`Devtools/reports/evidence/2026-10-21-network-gdb-continuation/`. The current
+`Reports/evidence/2026-10-21-network-gdb-continuation/`. The current
 runner uses a copied NAND and never changes the source NAND. Inspect the result
 and guest log before another trial.
 
@@ -152,7 +152,7 @@ caused the production bind call to fail, and queries on 4299 retained operation
 `bind`, IOS error `-3`, and `ever_opened=false`. The normal Dolphin run also
 confirmed diagnostic queries while paused, unchanged authorization/pause state,
 disconnect recovery, five cycles, and Wiiload main-loop completion. Evidence is
-in `Devtools/reports/evidence/2026-10-22-network-gdb-stack-diagnostics/`.
+in `Reports/evidence/2026-10-22-network-gdb-stack-diagnostics/`.
 
 The checked DOL was built with `--no-dev` and has no independent development
 recovery deadline. The recovery procedure in the workspace `DEVELOPER.md` still
