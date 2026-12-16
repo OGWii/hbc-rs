@@ -294,6 +294,8 @@ CONSOLE_MARKERS = {
     ),
     'text-layout-api': ('PASS measured and character memo windows stop at NUL',),
     'render-frame-api': (
+        'PASS settled list and grid place cards, icons and inclusive hits',
+        'PASS black fade applies exact first, last and bounded alpha frames',
         'PASS theme frame keeps white memo and independent badge size',
         'PASS localized Options frame preserves 22 original caption slots',
         'PASS frame memo rejects invalid height and resolves ordered rows on retry',
