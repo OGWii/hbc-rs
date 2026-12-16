@@ -3,8 +3,9 @@
 
 Requires GNU msgconv/msgfmt. Host adapters read fixed-width MO headers,
 supply the language, theme attribute and existing-folder decision, and collect
-text. The About comparison checks the actual translator credit, not the
-surrounding blank lines. No theme ZIP, title or display I/O is performed.
+text. The About comparison checks the entire UTF-8 memo, including blank
+lines, optional theme text and translator credits.
+No theme ZIP, title or display I/O is performed.
 """
 from __future__ import annotations
 
@@ -54,7 +55,7 @@ enum { CONF_LANG_JAPANESE, CONF_LANG_ENGLISH, CONF_LANG_GERMAN, CONF_LANG_FRENCH
        CONF_LANG_SPANISH, CONF_LANG_ITALIAN, CONF_LANG_DUTCH };
 static int console;
 static int CONF_GetLanguage(void) { return console; }
-static struct { int langs; } theme;
+static struct { int langs; const char *description; } theme;
 enum { TLANG_JA = 1, TLANG_KO = 2, TLANG_ZH = 4 };
 static char *pstrdup(const char *s) {
     char *out = malloc(strlen(s) + 1);
@@ -74,7 +75,7 @@ int main(void) {
         @LANGS@
         config_language();
         const char *out = NULL;
-        char buf[1024], buf2[1024];
+        char buf[2048], buf2[1024];
         if (kind == 0) {
             if (!i18n_have_mo()) out = "English";
             @IDENTITIES@
@@ -92,9 +93,13 @@ int main(void) {
             }
             out = buf;
         } else if (kind == 3) {
-            const char *string_about_trans;
-            @TRANSLATOR@
-            out = *string_about_trans ? string_about_trans : "<none>";
+            if (value > 2) return 5;
+            theme.description = value == 0 ? NULL : value == 1 ? "" : "Water %s 日本語";
+            const char *string_about_pre, *string_about_post, *string_about_trans, *string_about_theme;
+            char *string_about_gen = buf;
+            @ABOUT_STRINGS@
+            @ABOUT_COMPOSE@
+            out = string_about_gen;
         }
         if (!out || !*out) return 3;
         printf("%u ", index);
@@ -114,7 +119,7 @@ fn main() {
         let line = line.unwrap();
         let v: Vec<i64> = line.split_whitespace().map(|word| word.parse().unwrap()).collect();
         let xml = format!("<theme langs='{}'/>", themes[v[3] as usize]);
-        let theme = parse_theme_xml(&xml).unwrap();
+        let mut theme = parse_theme_xml(&xml).unwrap();
         let lang = Language::from_console(v[2] as i32, (v[3] != 0).then_some(&theme));
         let result = match v[1] {
             0 => format!("{lang:?}"),
@@ -122,18 +127,16 @@ fn main() {
             2 => lang.received_zip_confirmation("A %s 日本語", v[4] as u64, v[5] != 0),
             3 => {
                 use hbc_rs::{app::{AppController, Screen}, render::browser_frame_with_language};
+                theme.description = match v[4] {
+                    0 => None,
+                    1 => Some(String::new()),
+                    2 => Some("Water %s 日本語".into()),
+                    _ => panic!("unexpected theme description"),
+                };
                 let mut controller = AppController::new();
                 controller.screen = Screen::About;
                 let frame = browser_frame_with_language(&controller, &[], Some(&theme), 640, lang);
-                let memo = &frame.text_runs.iter().find(|run| run.memo.is_some()).unwrap().value;
-                // Only the active translator credit, not surrounding lines or pixel layout.
-                let section = memo.split_once("mha (E404) - update server and hosting").unwrap().1
-                    .split_once("Powered by devkitPPC").unwrap().0;
-                if v[2] == 1 && v[3] == 0 {
-                    eprintln!("English About section separator (not compared): {section:?}");
-                }
-                let credit = section.trim_matches('\n');
-                if credit.is_empty() { "<none>" } else { credit }.to_owned()
+                frame.text_runs.into_iter().find(|run| run.memo.is_some()).unwrap().value
             }
             _ => panic!("unknown locale operation"),
         };
@@ -184,7 +187,8 @@ def drivers(work: Path, reborn: Path) -> tuple[Path, Path, int]:
     xml = rc.pinned(reborn, "xml.c")
     langs = rc.between(xml, "if (l && l[0]) {", "\n\ttheme.description =")
     dialogs = rc.pinned(reborn, "dialogs.c")
-    translator = rc.between(dialogs, 'string_about_trans = _("', "string_about_theme =")
+    about_strings = rc.between(dialogs, "string_about_pre =", "if (string_about_gen)")
+    about_compose = rc.between(dialogs, "strcpy(string_about_gen,", "v = view_new (")
     prefix = """#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -195,7 +199,8 @@ typedef int32_t s32;
 typedef uint32_t u32;
 """
     main = C_MAIN.replace("@IDENTITIES@", identity).replace("@PROMPT@", prompt).replace("@WARNING@", warning)
-    main = main.replace("@LANGS@", langs).replace("@TRANSLATOR@", translator)
+    main = main.replace("@LANGS@", langs).replace("@ABOUT_STRINGS@", about_strings)
+    main = main.replace("@ABOUT_COMPOSE@", about_compose)
     (work / "reference.c").write_text(
         prefix + arrays + "\n" + layout + C_ADAPTER + lookup + selection
         + f"static const char *themes[] = {{{themes}}};\n"
@@ -209,8 +214,8 @@ def fixtures(messages: int) -> dict[str, list[tuple[int, ...]]]:
     return {
         "locale-select": [(0, value, flag, 0, 0) for value, flag in product(IDS, (0, 1, 2))],
         "locale-text": [(1, lang, 1, key, 0) for lang, key in product(range(7), range(messages))],
-        "locale-theme": [(3, lang, flag, 0, 0)
-                         for lang, flag in product(range(7), range(len(THEMES)))],
+        "locale-theme": [(3, lang, flag, desc, 0)
+                         for lang, flag, desc in product(range(7), range(len(THEMES)), range(3))],
         "locale-zip": [(2, lang, 1, size, warn)
                        for lang, size, warn in product(range(7), SIZES, (0, 1))],
     }

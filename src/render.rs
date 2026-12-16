@@ -2459,7 +2459,9 @@ pub fn browser_frame_with_mii_resources<'a>(
             frame.theme_art(rect(202, 60, 236, 104), ThemeArt::About, false);
             frame.set_text_style(theme_text_style(theme, "memo", text_color));
             let mut credits = String::new();
-            if let Some((before_post, post)) = ABOUT_CREDITS.split_once("Powered by devkitPPC") {
+            // The static English text already has the separator before the postscript.
+            if let Some(index) = ABOUT_CREDITS.find("\n\nPowered by devkitPPC") {
+                let (before_post, post) = ABOUT_CREDITS.split_at(index);
                 credits.push_str(before_post);
                 let translation = tr("<YourLanguageHere> translation by <YourNickNameHere>");
                 if translation != "<YourLanguageHere> translation by <YourNickNameHere>" {
@@ -2472,7 +2474,6 @@ pub fn browser_frame_with_mii_resources<'a>(
                 {
                     credits.push_str(&format!("\n\n{} {}", tr("Theme:"), description));
                 }
-                credits.push_str("\n\nPowered by devkitPPC");
                 credits.push_str(post);
             } else {
                 credits.push_str(ABOUT_CREDITS);
@@ -4739,6 +4740,50 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn about_credits_use_one_blank_line_between_sections() {
+        use crate::localization::Language::{English, Spanish};
+
+        let mut controller = AppController::new();
+        controller.screen = Screen::About;
+        for (language, description, expected) in [
+            (English, None, "\n\n"),
+            (English, Some(""), "\n\n"),
+            (English, Some("Water"), "\n\nTheme: Water\n\n"),
+            (Spanish, None, "\n\nTraducción al español - marcan\n\n"),
+            (
+                Spanish,
+                Some("Water"),
+                "\n\nTraducción al español - marcan\n\nTema: Water\n\n",
+            ),
+        ] {
+            let theme = ThemeMetadata {
+                description: description.map(String::from),
+                ..ThemeMetadata::default()
+            };
+            let frame = browser_frame_with_language(
+                &controller,
+                &[],
+                Some(&theme),
+                LOGICAL_WIDTH,
+                language,
+            );
+            let memo = &frame
+                .text_runs
+                .iter()
+                .find(|r| r.memo.is_some())
+                .unwrap()
+                .value;
+            let (_, rest) = memo
+                .split_once("mha (E404) - update server and hosting")
+                .unwrap();
+            assert_eq!(rest.split_once("Powered by devkitPPC").unwrap().0, expected);
+            if language == English && description.is_none() {
+                assert_eq!(memo, ABOUT_CREDITS);
+            }
+        }
     }
 
     #[test]

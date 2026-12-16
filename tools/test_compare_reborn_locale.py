@@ -22,4 +22,5 @@ class LocaleProbeTests(unittest.TestCase):
                 for warning in (0, 1):
                     self.assertIn((2, language, 1, size, warning), fixtures["locale-zip"])
             for flag in range(len(locale.THEMES)):
-                self.assertIn((3, language, flag, 0, 0), fixtures["locale-theme"])
+                for description in range(3):
+                    self.assertIn((3, language, flag, description, 0), fixtures["locale-theme"])
