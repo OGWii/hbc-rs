@@ -13,6 +13,8 @@ use crate::{
 pub(crate) mod detail_api_checks;
 #[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
 pub(crate) mod notice_api_checks;
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) mod wiiload_api_checks;
 
 mod options;
 pub(crate) use options::*;

@@ -143,6 +143,9 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
     if case == b"wiiload-zip" {
         return wiiload_zip();
     }
+    if case == b"app-wiiload-api" {
+        return crate::app::wiiload_api_checks::run();
+    }
     if case == b"wiiload-controller" {
         return wiiload_controller();
     }
