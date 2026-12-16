@@ -15,6 +15,8 @@ class SettingsAcceptanceTests(unittest.TestCase):
             "catalog-reconcile-api", "lifecycle-api", "font-api", "runtime-pointer-api",
             "device-availability-api", "metadata-settings", "settings-state",
             "png-api", "localization-api", "metadata-app", "metadata-theme", "metadata-update",
+            "settings-committed-cleanup", "settings-cleanup-reboot",
+            "theme-package", "theme-storage-api",
         ):
             with self.subTest(case=case):
                 self.assertIn(case, acceptance.expected_case_names(acceptance.CASES))
@@ -172,8 +174,26 @@ class AcceptanceReportTests(unittest.TestCase):
         self.assertTrue(results[-1]["success"])
         self.assertEqual(acceptance.case_summary(
             acceptance.expected_case_names(("settings", "settings-state")), results)["counts"],
-            {"passed": 2, "failed": 1, "blocked": 4, "skipped": 0})
+            {"passed": 2, "failed": 1, "blocked": 6, "skipped": 0})
 
+
+    def test_settings_cleanup_injection_checks_full_fixture_path_first(self):
+        from unittest.mock import Mock
+
+        debug = Mock()
+        debug.command.return_value = "80002000"
+        exact = b"/title/00010001/48424345/data/_bak/settings.xml"
+        debug.memory.return_value = b"/title/00010001/4f484243/data/_bak/settings.xml\0"
+        with self.assertRaisesRegex(RuntimeError, "expected disposable settings path"):
+            acceptance.inject_disposable_settings_denial(debug, 0x80003000, exact)
+        debug.command.assert_called_once_with("p3")
+
+        debug.reset_mock()
+        debug.command.side_effect = ("80002000", "OK", "80004000", "OK")
+        debug.memory.return_value = exact + b"\0"
+        acceptance.inject_disposable_settings_denial(debug, 0x80003000, exact)
+        self.assertEqual(debug.command.call_args_list[-1].args, ("P40=80004000",))
+        self.assertEqual(debug.breakpoint.call_args_list[-1].args, (0x80003000, False))
 
     def test_default_debugger_socket_is_private_to_the_disposable_profile(self):
         from dolphin_test_support import LocalDebuggerEndpoint

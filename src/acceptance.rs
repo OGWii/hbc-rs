@@ -313,7 +313,17 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
     if case == b"disc-stop" {
         return disc_stop();
     }
+    if case == b"settings-committed-cleanup" {
+        return settings_committed_cleanup();
+    }
     let result = match case {
+        b"settings-cleanup-reboot" => settings::load().and_then(|actual| {
+            if actual != expected_settings() {
+                return Err(settings::SettingsIoError::Codec);
+            }
+            ogc_system::report(format_args!("PASS separate direct-DOL process reads exact restored NAND settings\n"));
+            Ok(())
+        }),
         b"settings-save" => settings::save(&expected_settings()),
         b"settings-load" | b"settings-load-recovery" => settings::load().and_then(|actual| {
             if actual == expected_settings() {
@@ -867,57 +877,59 @@ fn app_deletion() -> i32 {
         metadata: None,
     }];
     let mut controller = AppController::new();
-    if controller.delete_confirmation_yes()
-        || controller.handle(Input::Confirm, &catalog) != Action::None
-    {
-        ogc_system::report(format_args!("FAIL app-deletion initial selection\n"));
-        return -1;
+    let open_delete = |controller: &mut AppController| {
+        controller.handle(Input::Confirm, &catalog) == Action::None
+            && controller.screen == Screen::AppDetails
+            && controller.handle(Input::Left, &catalog) == Action::None
+            && controller.handle(Input::Confirm, &catalog) == Action::None
+            && controller.screen == Screen::DeleteConfirm
+            && !controller.delete_confirmation_yes()
+    };
+    for cancel in [Input::Confirm, Input::Back] {
+        if !open_delete(&mut controller)
+            || controller.handle(cancel, &catalog) != Action::None
+            || controller.screen != Screen::Browser
+            || controller.selected_app.as_deref() != Some("demo")
+        {
+            ogc_system::report(format_args!(
+                "FAIL app-deletion cancel retained browser focus\n"
+            ));
+            return -1;
+        }
     }
-    controller.handle(Input::Left, &catalog);
-    controller.handle(Input::Left, &catalog);
-    controller.handle(Input::Confirm, &catalog);
-    if controller.screen != Screen::DeleteConfirm || controller.delete_confirmation_yes() {
-        ogc_system::report(format_args!("FAIL app-deletion default No state\n"));
-        return -1;
-    }
-    if controller.handle(Input::Confirm, &catalog) != Action::None
-        || controller.screen != Screen::AppDetails
-    {
-        ogc_system::report(format_args!("FAIL app-deletion No choice\n"));
-        return -1;
-    }
-    controller.handle(Input::Confirm, &catalog);
-    controller.handle(Input::Right, &catalog);
-    if !controller.delete_confirmation_yes()
-        || controller.handle(Input::Confirm, &catalog) != Action::DeleteSelected
+    if !open_delete(&mut controller)
+        || controller.handle_pointer(
+            Some(PointerTarget::DeleteChoice { yes: false }),
+            true,
+            &catalog,
+        ) != Action::None
         || controller.screen != Screen::Browser
-    {
-        ogc_system::report(format_args!("FAIL app-deletion Yes choice\n"));
-        return -1;
-    }
-
-    let mut pointer_controller = AppController::new();
-    pointer_controller.handle(Input::Confirm, &catalog);
-    pointer_controller.handle(Input::Left, &catalog);
-    pointer_controller.handle(Input::Left, &catalog);
-    pointer_controller.handle(Input::Confirm, &catalog);
-    if pointer_controller.handle_pointer(
-        Some(PointerTarget::DeleteChoice { yes: false }),
-        true,
-        &catalog,
-    ) != Action::None
-        || pointer_controller.delete_confirmation_yes()
+        || controller.selected_app.as_deref() != Some("demo")
     {
         ogc_system::report(format_args!("FAIL app-deletion pointer No choice\n"));
         return -1;
     }
-    pointer_controller.handle(Input::Confirm, &catalog);
-    pointer_controller.handle(Input::Left, &catalog);
-    if pointer_controller.handle_pointer(
-        Some(PointerTarget::DeleteChoice { yes: true }),
-        true,
-        &catalog,
-    ) != Action::DeleteSelected
+    ogc_system::report(format_args!(
+        "PASS app-deletion No and Back return to the same browser entry\n"
+    ));
+    if !open_delete(&mut controller)
+        || controller.handle(Input::Right, &catalog) != Action::None
+        || !controller.delete_confirmation_yes()
+        || controller.handle(Input::Confirm, &catalog) != Action::DeleteSelected
+        || controller.screen != Screen::Browser
+        || controller.delete_confirmation_yes()
+    {
+        ogc_system::report(format_args!("FAIL app-deletion Yes choice\n"));
+        return -1;
+    }
+    if !open_delete(&mut controller)
+        || controller.handle_pointer(
+            Some(PointerTarget::DeleteChoice { yes: true }),
+            true,
+            &catalog,
+        ) != Action::DeleteSelected
+        || controller.screen != Screen::Browser
+        || controller.delete_confirmation_yes()
     {
         ogc_system::report(format_args!("FAIL app-deletion pointer Yes choice\n"));
         return -1;
@@ -4310,6 +4322,34 @@ fn theme_package() -> i32 {
         ogc_system::report(format_args!("FAIL theme package entry validation\n"));
         return -1;
     }
+    let slots = include_bytes!("../tests/fixtures/theme-slot-replaceable.zip");
+    let valid_slots = crate::theme::ThemePackage::parse(slots).is_ok_and(|package| {
+        package.theme_xml_name() == "ThEmE.XmL"
+            && package.metadata.description.as_deref() == Some("Slots")
+            && package.extract_file(slots, "REMOTE_UPRIGHT.PNG", 32).as_deref()
+                == Ok(b"upright".as_slice())
+            && package.extract_file(slots, "remote_sideways.png", 32).as_deref()
+                == Ok(b"sideways".as_slice())
+            && package.extract_file(slots, "A.txt", 32).as_deref() == Ok(b"note".as_slice())
+            && package.extract_file(slots, "a.ttf", 32).as_deref() == Ok(b"font".as_slice())
+    });
+    if !valid_slots
+        || [
+            include_bytes!("../tests/fixtures/theme-slot-reserved-logo.zip").as_slice(),
+            include_bytes!("../tests/fixtures/theme-slot-reserved-about.zip").as_slice(),
+            include_bytes!("../tests/fixtures/theme-slot-no-text-stem.zip").as_slice(),
+            include_bytes!("../tests/fixtures/theme-slot-no-font-stem.zip").as_slice(),
+        ]
+        .into_iter()
+        .any(|bytes| crate::theme::ThemePackage::parse(bytes)
+            != Err(crate::theme::ThemePackageError::InvalidEntry))
+    {
+        ogc_system::report(format_args!("FAIL theme package Reborn file slots\n"));
+        return -1;
+    }
+    ogc_system::report(format_args!(
+        "PASS theme package Reborn slot names and exact extraction\n"
+    ));
     ogc_system::report(format_args!(
         "PASS theme package validation and extraction\n"
     ));
@@ -4362,38 +4402,35 @@ fn theme_textures_api() -> i32 {
 }
 
 fn theme_storage_api() -> i32 {
-    let archive = include_bytes!("../tests/fixtures/theme-texture-override.zip");
-    let archive_is_installed = || matches!(crate::platform::theme::load(), Ok(Some(bytes)) if bytes.as_slice() == archive.as_slice());
-    if crate::theme::ThemePackage::parse(archive).is_err() {
-        ogc_system::report(format_args!("FAIL theme storage fixture validation\n"));
-        return -1;
+    use crate::platform::{settings::SettingsIoError, theme};
+    let first = include_bytes!("../tests/fixtures/theme-texture-override.zip");
+    let second = include_bytes!("../tests/fixtures/theme-slot-replaceable.zip");
+    let archive_is_installed = |expected: &[u8], description: &str| {
+        matches!(theme::load(), Ok(Some(bytes))
+            if bytes == expected
+                && crate::theme::ThemePackage::parse(&bytes).is_ok_and(|package|
+                    package.metadata.description.as_deref() == Some(description)))
+    };
+    for (archive, description) in [(first.as_slice(), "Override"), (second.as_slice(), "Slots")] {
+        if let Err(error) = theme::save(archive) {
+            ogc_system::report(format_args!("FAIL theme storage save {description}: {error:?}\n"));
+            return -1;
+        }
+        if !archive_is_installed(archive, description) {
+            ogc_system::report(format_args!("FAIL theme storage readback {description}\n"));
+            return -1;
+        }
     }
-
-    if let Err(error) = crate::platform::theme::save(archive) {
-        ogc_system::report(format_args!("FAIL theme storage save {error:?}\n"));
-        return -1;
-    }
-    if !archive_is_installed() {
-        ogc_system::report(format_args!("FAIL theme storage saved archive readback\n"));
-        return -1;
-    }
-    if crate::platform::theme::save(archive).is_err() || !archive_is_installed() {
-        ogc_system::report(format_args!("FAIL theme storage replacement readback\n"));
-        return -1;
-    }
-
-    if crate::platform::theme::save(&[])
-        != Err(crate::platform::settings::SettingsIoError::InvalidFileSize)
-        || !archive_is_installed()
+    let invalid = include_bytes!("../tests/fixtures/theme-slot-reserved-logo.zip");
+    if theme::save(&[]) != Err(SettingsIoError::InvalidFileSize)
+        || theme::save(invalid) != Err(SettingsIoError::Codec)
+        || !archive_is_installed(second, "Slots")
     {
-        ogc_system::report(format_args!(
-            "FAIL theme storage invalid-save preservation\n"
-        ));
+        ogc_system::report(format_args!("FAIL theme storage invalid-save preservation\n"));
         return -1;
     }
-
     ogc_system::report(format_args!(
-        "PASS theme storage save, load and invalid-input preservation APIs\n"
+        "PASS theme storage distinct archive readbacks and nonempty invalid save preservation\n"
     ));
     0
 }
@@ -6414,6 +6451,45 @@ fn catalog_reconcile_api() -> i32 {
     ));
     ogc_system::report(format_args!(
         "PASS catalog reconcile identity, page and removal behavior\n"
+    ));
+    0
+}
+
+fn settings_committed_cleanup() -> i32 {
+    use crate::runtime::{AppRuntime, ExitSettingsOutcome};
+
+    let original = expected_settings();
+    if settings::load() != Ok(original.clone()) {
+        ogc_system::report(format_args!("FAIL settings cleanup original fixture\n"));
+        return -1;
+    }
+    let mut runtime = AppRuntime::default();
+    runtime.load_settings(original.clone());
+    let mut changed = original.clone();
+    changed.sideways_remotes = !original.sideways_remotes;
+    if runtime.toggle_sideways_remotes() != changed.sideways_remotes
+        || settings::prepare_for_exit(&mut runtime)
+            != Err(settings::SettingsIoError::CommittedCleanup(-1022))
+        || runtime.settings().is_dirty()
+        || settings::load() != Ok(changed)
+    {
+        ogc_system::report(format_args!("FAIL settings cleanup commit and baseline\n"));
+        return -2;
+    }
+    ogc_system::report(format_args!(
+        "PASS settings commit with cleanup error updates the persisted baseline\n"
+    ));
+    if runtime.toggle_sideways_remotes() != original.sideways_remotes
+        || !runtime.settings().is_dirty()
+        || settings::prepare_for_exit(&mut runtime) != Ok(ExitSettingsOutcome::Saved)
+        || runtime.settings().is_dirty()
+        || settings::load() != Ok(original)
+    {
+        ogc_system::report(format_args!("FAIL settings cleanup same-session revert\n"));
+        return -3;
+    }
+    ogc_system::report(format_args!(
+        "PASS same-session settings revert restores and rereads original NAND value\n"
     ));
     0
 }

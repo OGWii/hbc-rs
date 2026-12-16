@@ -25,6 +25,7 @@ REPO = Path(__file__).resolve().parents[1]
 TEMP_ROOT = Path('/Volumes/SSD/WiiDev/tmp/hbc-production-acceptance')
 EXPECTED_XML = (REPO / 'tests/fixtures/acceptance-settings.xml').read_bytes()
 EXPECTED_BANNER = REPO / 'assets/save_banner.bin'
+DISPOSABLE_SETTINGS_DIR = '/title/00010001/48424345/data'
 
 
 CASES = (
@@ -119,6 +120,10 @@ CONSOLE_MARKERS = {
         'PASS FAT catalog adapter directory lifecycle, bounded reads and app scan',
     ),
     'archive-api': ('PASS archive API local CRC and sizes checked on parse and extraction',),
+    'app-deletion': (
+        'PASS app-deletion No and Back return to the same browser entry',
+        'PASS app-deletion path safety and Yes/No confirmation API',
+    ),
     'catalog': ('PASS catalog visible ordering by name, date, custom and filter',),
     'app-controller': (
         'PASS browser API list and grid indices, layout, exact page slices and endpoints',
@@ -151,6 +156,13 @@ CONSOLE_MARKERS = {
         'PASS runtime theme replacement changes About memo bounds at both widths',
     ),
     'metadata-app': ('PASS metadata-app declared wrapper rejected',),
+    'theme-package': (
+        'PASS theme package Reborn slot names and exact extraction',
+        'PASS theme package validation and extraction',
+    ),
+    'theme-storage-api': (
+        'PASS theme storage distinct archive readbacks and nonempty invalid save preservation',
+    ),
     'metadata-theme': ('PASS metadata-theme direct fields and hint',),
     'metadata-update': ('PASS metadata-update direct fields and bounded dates',),
     'font-api': (
@@ -223,6 +235,11 @@ CONSOLE_MARKERS = {
         'PASS Reborn FAT component endings without storage access',
         'PASS validated transfer path and full UTF-8 caption',
     ),
+    'settings-committed-cleanup': (
+        'PASS settings commit with cleanup error updates the persisted baseline',
+        'PASS same-session settings revert restores and rereads original NAND value',
+    ),
+    'settings-cleanup-reboot': ('PASS separate direct-DOL process reads exact restored NAND settings',),
     'home-overlay-app-api': ('PASS app HOME sideways Remote menu, setting and hit targets',),
     'staged-app-install-api': (
         'PASS staged app install preserved data and updated catalog',
@@ -236,7 +253,8 @@ CONSOLE_MARKERS = {
 }
 SETTINGS_CASES = (
     'settings-direct', 'settings-save', 'settings-load', 'settings-load-recovery',
-    'settings-banner-error', 'settings-banner-retry',
+    'settings-banner-error', 'settings-banner-retry', 'settings-committed-cleanup',
+    'settings-cleanup-reboot',
 )
 
 
@@ -292,6 +310,19 @@ def check_console_result(console, result):
                           missing_guest_markers=missing)
 
 
+def inject_disposable_settings_denial(debug, address, expected):
+    """Refuse one real FS operation on the exact fixture path."""
+    debug.breakpoint(address)
+    debug.send('c')
+    debug.stopped_at(address, 30)
+    path = int(debug.command('p3'), 16)
+    if debug.memory(path, 64).split(b'\0', 1)[0] != expected:
+        raise RuntimeError('Failure injection did not reach the expected disposable settings path')
+    if debug.command('P3=fffffc02') != 'OK' or debug.command('P40=' + debug.command('p43')) != 'OK':
+        raise RuntimeError('Cannot inject ISFS permission failure')
+    debug.breakpoint(address, False)
+
+
 def run_case(dol, names, profile, output, case, port, command):
     result = {'case': case, 'success': False, 'started': False,
               'timed_out': False, 'cleanup': 'not_started', 'log': case + '.log',
@@ -338,18 +369,12 @@ def run_case(dol, names, profile, output, case, port, command):
             target = 0x800100f0 if case.startswith('launch-') else names['hbc_acceptance_complete']
             debug.breakpoint(target)
             if case in ('settings-banner-error', 'settings-banner-retry'):
-                create = names['ogc_filesystem::create_file']
-                debug.breakpoint(create)
-                debug.send('c')
-                debug.stopped_at(create, 30)
-                # The first file creation is banner.bin. Preserve production
-                # settings ordering and error propagation after this boundary.
-                path = int(debug.command('p3'), 16)
-                if b'banner.bin' not in debug.memory(path, 64).split(b'\0', 1)[0]:
-                    raise RuntimeError('Failure injection did not reach the banner')
-                if debug.command('P3=fffffc02') != 'OK' or debug.command('P40=' + debug.command('p43')) != 'OK':
-                    raise RuntimeError('Cannot inject ISFS permission failure')
-                debug.breakpoint(create, False)
+                path = (DISPOSABLE_SETTINGS_DIR + '/banner.bin').encode('ascii')
+                inject_disposable_settings_denial(debug, names['ogc_filesystem::create_file'], path)
+                result['injected_error'] = -1022
+            elif case == 'settings-committed-cleanup':
+                path = (DISPOSABLE_SETTINGS_DIR + '/_bak/settings.xml').encode('ascii')
+                inject_disposable_settings_denial(debug, names['ogc_filesystem::delete'], path)
                 result['injected_error'] = -1022
             debug.send('c')
             debug.stopped_at(target, 45)
@@ -619,7 +644,7 @@ def run_settings_cases(profile, run, results):
             raise RuntimeError(message)
 
     # This is a direct DOL data directory in the runner's disposable copy.
-    data = profile / 'Wii/title/00010001/48424345/data'
+    data = profile / 'Wii' / DISPOSABLE_SETTINGS_DIR.lstrip('/')
     if data.exists():
         shutil.rmtree(data)
     settings = data / 'settings.xml'
@@ -645,9 +670,19 @@ def run_settings_cases(profile, run, results):
             before = settings.read_bytes()
             run('settings-banner-error', lambda: require_bytes(
                 settings, before, 'Failed banner save changed settings'))
-            run('settings-banner-retry', lambda: require_bytes(
-                banner, EXPECTED_BANNER.read_bytes(), 'Banner retry did not commit the required asset bytes'))
-            return
+            def check_reverted():
+                check_saved()
+                if (backup / 'settings.xml').exists() or (data / '_tmp/settings.xml').exists():
+                    raise RuntimeError('Settings revert retained unexpected staging files')
+
+            if not run('settings-banner-retry', lambda: require_bytes(
+                    banner, EXPECTED_BANNER.read_bytes(), 'Banner retry did not commit the required asset bytes')):
+                prerequisite = 'settings-banner-retry'
+            elif not run('settings-committed-cleanup', check_reverted):
+                prerequisite = 'settings-committed-cleanup'
+            else:
+                run('settings-cleanup-reboot', check_reverted)
+                return
     done = {result['case'] for result in results}
     results.extend({'case': name, 'success': False, 'started': False,
                     'error': f'Requires successful {prerequisite}'}
