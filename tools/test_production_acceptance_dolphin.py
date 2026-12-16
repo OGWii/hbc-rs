@@ -36,6 +36,7 @@ CASES = (
     'fat-storage-api',
     'staged-app-install-api',
     'wii-startup-theme-api',
+    'wii-startup-icon-cache-api',
     'wii-startup-dol-load-api',
     'playtime-reset-api',
     'settings-state',
@@ -103,6 +104,7 @@ CASES = (
 )
 SD_CASES = frozenset((
     'fat-storage-api', 'staged-app-install-api', 'wii-startup-theme-api', 'wii-startup-dol-load-api',
+    'wii-startup-icon-cache-api',
 ))
 GRAPHICS_MARKERS = {
     'video-platform-api': (
@@ -329,6 +331,12 @@ CONSOLE_MARKERS = {
         'PASS startup ZIP install refused without storage',
         'PASS startup refresh starts and completes without storage',
         'PASS startup device probe finishes with all five slots absent',
+    ),
+    'wii-startup-icon-cache-api': (
+        'PASS icon cache accessor reads exact preloaded tiles and suppresses a wrong-size icon',
+        'PASS icon cache cancel joins without publishing and preserves the deferred candidate',
+        'PASS icon cache refresh and poll publish exact deferred-page GX bytes',
+        'PASS icon cache deferred invalid icon updates catalog without renumbering a loaded icon',
     ),
     'wii-startup-theme-api': (
         'PASS startup ThemeProbe catalog mounted on SD with sd: prefix',
@@ -723,6 +731,16 @@ def prepare_sd_fixture(profile, case):
         shutil.copyfile(REPO / 'tests/fixtures' / fixture, theme_fixture / 'theme.zip')
     if case == 'wii-startup-theme-api':
         (profile / 'Wii/title/00010001/48424345/data').mkdir(parents=True, exist_ok=True)
+    if case == 'wii-startup-icon-cache-api':
+        apps = profile / 'Load/WiiSDSync/apps'
+        for index in range(42):
+            folder = apps / f'Icon{index:02d}'
+            folder.mkdir(parents=True)
+            # The icon test uses only folder discovery. No DOL is launched.
+            (folder / 'boot.dol').write_bytes(b'icon catalog entry')
+            fixture = ('hbc-app-icon-wrong-size.png' if index in (0, 41)
+                       else 'hbc-app-icon-adam7.png')
+            shutil.copyfile(REPO / 'tests/fixtures' / fixture, folder / 'icon.png')
     if case == 'wii-startup-dol-load-api':
         apps = profile / 'Load/WiiSDSync/apps'
         valid_app = apps / 'AValidDOL'

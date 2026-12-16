@@ -194,6 +194,9 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
     if case == b"wii-startup-theme-api" {
         return wii_startup_theme_api();
     }
+    if case == b"wii-startup-icon-cache-api" {
+        return wii_startup_icon_cache_api();
+    }
     if case == b"background-animation-api" {
         return background_animation_api();
     }
@@ -4371,6 +4374,113 @@ fn fat_storage_api() -> i32 {
     ogc_system::report(format_args!(
         "PASS FAT storage SD APIs, extraction and cleanup\n"
     ));
+    0
+}
+
+fn wii_startup_icon_cache_api() -> i32 {
+    use crate::platform::startup::WiiStartup;
+    let mut startup = WiiStartup::initialize(crate::render::LOGICAL_WIDTH, crate::render::LOGICAL_HEIGHT);
+    let tick = || ogc_lwp::sys::sleep_ticks((ogc_lwp::sys::TICKS_PER_SECOND / 1_000).max(1));
+    let mut scanned = false;
+    for _ in 0..5_000 {
+        if startup.poll_storage_scan() {
+            scanned = true;
+            break;
+        }
+        tick();
+    }
+    if !scanned || startup.storage_prefix() != Some("sd:") || startup.runtime().catalog().len() != 42 {
+        ogc_system::report(format_args!("FAIL icon cache SD candidate scan\n"));
+        return -1;
+    }
+    let index = |name| startup.runtime().catalog().iter().position(|entry| entry.directory == name);
+    let (Some(bad_early), Some(good), Some(deferred), Some(bad_late)) = (
+        index("Icon00"), index("Icon01"), index("Icon40"), index("Icon41")
+    ) else {
+        ogc_system::report(format_args!("FAIL icon cache exact candidate identity\n"));
+        return -2;
+    };
+    let is_good = |startup: &WiiStartup, raw_index| startup.icon_texture(raw_index).is_some_and(|tex| {
+        (tex.width, tex.height) == (128, 48)
+            && tex.len() == 128 * 48 * 4
+            && crc32fast::hash(tex.as_bytes()) == 0x936d_348a
+    });
+    if startup.runtime().catalog()[bad_early].has_icon
+        || startup.icon_texture(bad_early).is_some()
+        || !is_good(&startup, good)
+        || startup.icon_texture(deferred).is_some()
+        || !startup.runtime().catalog()[bad_late].has_icon
+    {
+        ogc_system::report(format_args!("FAIL icon cache preload validity or exact tiles\n"));
+        return -3;
+    }
+    ogc_system::report(format_args!(
+        "PASS icon cache accessor reads exact preloaded tiles and suppresses a wrong-size icon\n"
+    ));
+
+    startup.runtime_mut().load_settings(UserSettings {
+        device: 0,
+        selected_app: Some(String::from("Icon40")),
+        ..UserSettings::default()
+    });
+    if startup.runtime().controller().selected_app.as_deref() != Some("Icon40")
+        || !startup.visible_icons_pending()
+    {
+        ogc_system::report(format_args!("FAIL icon cache deferred selected page\n"));
+        return -4;
+    }
+    fn join_icon(startup: &mut WiiStartup) -> bool {
+        for _ in 0..2_000 {
+            startup.poll_icon_load();
+            if !startup.icon_load_pending() {
+                return true;
+            }
+            ogc_lwp::sys::sleep_ticks((ogc_lwp::sys::TICKS_PER_SECOND / 1_000).max(1));
+        }
+        false
+    }
+    startup.refresh_visible_icons();
+    if !startup.icon_load_pending() {
+        ogc_system::report(format_args!("FAIL icon cache did not create a worker\n"));
+        return -5;
+    }
+    startup.cancel_icon_load();
+    if !join_icon(&mut startup) || startup.icon_texture(deferred).is_some()
+        || !startup.visible_icons_pending() || !startup.runtime().catalog()[deferred].has_icon
+    {
+        ogc_system::report(format_args!("FAIL icon cache canceled result was published\n"));
+        return -6;
+    }
+    ogc_system::report(format_args!(
+        "PASS icon cache cancel joins without publishing and preserves the deferred candidate\n"
+    ));
+
+    startup.refresh_visible_icons();
+    if !startup.icon_load_pending() || !join_icon(&mut startup) || !is_good(&startup, deferred) {
+        ogc_system::report(format_args!("FAIL icon cache refresh did not produce exact deferred tiles\n"));
+        return -7;
+    }
+    ogc_system::report(format_args!(
+        "PASS icon cache refresh and poll publish exact deferred-page GX bytes\n"
+    ));
+    startup.refresh_visible_icons();
+    if !startup.icon_load_pending()
+        || !join_icon(&mut startup)
+        || startup.runtime().catalog()[bad_late].has_icon
+        || startup.icon_texture(bad_late).is_some()
+        || startup.visible_icons_pending()
+        || !is_good(&startup, deferred)
+    {
+        ogc_system::report(format_args!("FAIL icon cache deferred malformed outcome or stable texture\n"));
+        return -8;
+    }
+    ogc_system::report(format_args!(
+        "PASS icon cache deferred invalid icon updates catalog without renumbering a loaded icon\n"
+    ));
+    if startup.unmount_storage().is_err() || startup.has_storage() {
+        ogc_system::report(format_args!("FAIL icon cache storage cleanup\n"));
+        return -9;
+    }
     0
 }
 

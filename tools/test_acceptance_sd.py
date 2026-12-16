@@ -29,6 +29,21 @@ class AcceptanceSdFixtures(unittest.TestCase):
                 self.assertEqual((apps / "ThemeProbe/theme.zip").read_bytes(),
                                  (acceptance.REPO / "tests/fixtures" / fixture).read_bytes())
 
+    def test_icon_fixture_spans_preload_and_deferred_pages_with_two_bad_sizes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            acceptance.prepare_sd_fixture(profile, "wii-startup-icon-cache-api")
+            apps = profile / "Load/WiiSDSync/apps"
+            self.assertEqual(sorted(path.name for path in apps.iterdir()),
+                             [f"Icon{i:02d}" for i in range(42)])
+            valid = (acceptance.REPO / "tests/fixtures/hbc-app-icon-adam7.png").read_bytes()
+            invalid = (acceptance.REPO / "tests/fixtures/hbc-app-icon-wrong-size.png").read_bytes()
+            self.assertNotEqual(valid, invalid)
+            for i in range(42):
+                app = apps / f"Icon{i:02d}"
+                self.assertEqual((app / "boot.dol").read_bytes(), b"icon catalog entry")
+                self.assertEqual((app / "icon.png").read_bytes(), invalid if i in (0,41) else valid)
+
     def test_playtime_seeds_only_the_disposable_record_with_known_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
             profile = Path(directory)
@@ -86,6 +101,7 @@ class AcceptanceResultChecks(unittest.TestCase):
 
     def test_startup_and_loading_require_each_specific_observation(self):
         for case in ("wii-startup-state-api", "wii-startup-theme-api", "wii-startup-dol-load-api",
+                     "wii-startup-icon-cache-api",
                      "executable-loading-api", "loader-helpers"):
             markers = acceptance.CONSOLE_MARKERS[case]
             self.assertTrue(markers)
