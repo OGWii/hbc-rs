@@ -12,31 +12,33 @@ controllers. A physical button with no HBC binding has no menu action.
 
 ## Use the sender
 
-Run these commands from `RustPorts/hbc-rs`:
+Before hardware use, follow the workspace DEVELOPER.md procedure.
+In Terminal, set WII_IP to the verified Wii address. Run each example
+separately from `WeeToolz/hbc-rs`.
 
 ```sh
 # Open HOME with a Wii Remote HOME button.
-python3 tools/hbc-input.py --wii 10.0.0.242 --kind wiimote home
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" --kind wiimote home
 
 # Press a logical HBC direction or confirm button.
-python3 tools/hbc-input.py --wii 10.0.0.242 down
-python3 tools/hbc-input.py --wii 10.0.0.242 a
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" down
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" a
 
 # Hold a combination for one second, then release it automatically.
-python3 tools/hbc-input.py --wii 10.0.0.242 --kind gamecube --hold-ms 1000 l+r
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" --kind gamecube --hold-ms 1000 l+r
 
 # Move the pointer to logical screen coordinates and click.
-python3 tools/hbc-input.py --wii 10.0.0.242 --pointer 320 240 a
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" --pointer 320 240 a
 
 # Send normalized sticks and analog triggers.
-python3 tools/hbc-input.py --wii 10.0.0.242 --kind generic \
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" --kind generic \
   --left-stick 0 20000 --right-stick 0 -16000 --triggers 0 200
 
 # Release all network input immediately. Local controls remain active.
-python3 tools/hbc-input.py --wii 10.0.0.242 --release
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" --release
 
 # Request the normal HBC screenshot operation.
-python3 tools/hbc-input.py --wii 10.0.0.242 --screenshot
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" --screenshot
 ```
 
 The default hold is 120 ms. A hold can be 1 through 2000 ms. Refresh the

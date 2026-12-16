@@ -15,7 +15,7 @@ From an agent, open the file through Terminal:
 
 ```sh
 /usr/bin/open -a /System/Applications/Utilities/Terminal.app \
-  /Volumes/SSD/projects/Wii/wiidev/RustWii/RustPorts/hbc-rs/tools/hbc-terminal.command
+  /Volumes/SSD/WiiDev/WeeToolz/hbc-rs/tools/hbc-terminal.command
 ```
 
 `tools/hbc-restart.command` sends one direct restart request without a DOL.
@@ -24,19 +24,20 @@ updated HBC build. It uses reference Wiiload and then waits for the new command
 service. Do not use the old `run-reset-to-menu.command` to test this service;
 that file uploads a diagnostic application.
 
-In a normal Terminal session, run from `RustPorts/hbc-rs`:
+Before hardware use, follow the workspace DEVELOPER.md procedure.
+In Terminal, set WII_IP to the verified Wii address. Run each example
+separately from `WeeToolz/hbc-rs`.
 
 ```sh
-python3 tools/hbc-control.py --wii 10.0.0.242 status
-python3 tools/hbc-control.py --wii 10.0.0.242 restart
-python3 tools/hbc-control.py --wii 10.0.0.242 reset
-python3 tools/hbc-control.py --wii 10.0.0.242 power-off
-python3 tools/hbc-control.py --wii 10.0.0.242 eject
-python3 tools/hbc-control.py --wii 10.0.0.242 sync
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP first}" status
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP first}" restart
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP first}" reset
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP first}" power-off
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP first}" eject
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP first}" sync
 ```
 
-The default Wii address is `10.0.0.242`. `HBC_WII`, `WII_IP`, or `--wii`
-can supply another address. `--wii`, `--port`, and `--timeout` go before the
+Use `--wii` to override `HBC_WII`, `WII_IP`, and the legacy default. `--wii`, `--port`, and `--timeout` go before the
 command. `status` reads the last retained request and its result. `wait` waits
 for this Rust command service; it does not submit hardware work.
 

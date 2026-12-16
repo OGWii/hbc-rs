@@ -28,7 +28,7 @@ This is not an automatically qualified hardware recovery build. No physical uplo
 Build the host tools from the SDK:
 
 ```sh
-cd /Volumes/SSD/WiiDev/Devtools/libogc-rs
+cd /Volumes/SSD/WiiDev/WeeToolz/libogc-rs
 cargo build -p gc-wad -p xtask
 ```
 
