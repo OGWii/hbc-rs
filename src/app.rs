@@ -676,6 +676,11 @@ impl AppController {
         self.detail_description_scroll
     }
 
+    /// Fractional movement relative to the current logical Details row.
+    pub(crate) fn detail_scroll_pixel_offset(&self) -> i16 {
+        self.detail_scroll_pixel_remainder
+    }
+
     pub fn detail_description_max_scroll(&self) -> usize {
         self.detail_description_max_scroll
     }

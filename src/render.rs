@@ -17,6 +17,9 @@ use crate::{
     text_layout::{MemoSpec, memo_top_offset, wrap_memo_lines},
 };
 
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) mod detail_memo_checks;
+
 pub(crate) mod transfer_arc;
 #[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
 pub(crate) mod frame_geometry_checks;
@@ -98,6 +101,14 @@ pub enum StatusIndicator {
     Gecko { active: bool },
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct MemoClip {
+    rows: core::ops::Range<usize>,
+    bounds: Rect,
+    anchor_x: f32,
+    centered: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Frame {
     pub fills: Vec<FillRect>,
@@ -115,7 +126,8 @@ pub struct Frame {
     // Match policies by label identity, not mutable public text-run indexes.
     line_layouts: Vec<LineEntry>,
     about_pixel_remainder: Option<u16>,
-    about_clip: Option<(core::ops::Range<usize>, Rect)>,
+    detail_pixel_offset: Option<i16>,
+    memo_clip: Option<MemoClip>,
     logical_width: u16,
     text_scale: f32,
     text_color: Option<Color>,
@@ -1159,13 +1171,22 @@ impl Frame {
         }
         let mut resolved = Vec::new();
         let mut bounds = None;
-        let mut about_clip = None;
+        let mut memo_clip = None;
         for run in &self.text_runs {
             if let Some(spec) = run.memo {
                 // Request a bounded look-ahead only during a partial row.
                 // The active font determines the row height during this call.
                 let mut request = spec;
-                if self.about_pixel_remainder.is_some_and(|px| px != 0) {
+                if let Some(offset) = self.detail_pixel_offset {
+                    // Include enough rows for both edges of the scissor.
+                    // A reverse fraction can expose the preceding logical row.
+                    if offset < 0 {
+                        request.scroll = spec.scroll.saturating_sub(1);
+                        request.height *= 3.0;
+                    } else {
+                        request.height *= 2.0;
+                    }
+                } else if self.about_pixel_remainder.is_some_and(|px| px != 0) {
                     request.height *= 2.0;
                 }
                 let result = layout(run, request);
@@ -1212,8 +1233,55 @@ impl Frame {
                     let height = visible as f32 * step;
                     let margin = libm::floorf((spec.height - height) / 2.0);
                     let clip = rect(run.x - spec.width / 2.0, run.y + margin, spec.width, height);
-                    about_clip = Some((resolved.len()..resolved.len() + memo.lines.len(), clip));
+                    memo_clip = Some(MemoClip {
+                        rows: resolved.len()..resolved.len() + memo.lines.len(),
+                        bounds: clip,
+                        anchor_x: run.x,
+                        centered: true,
+                    });
                     margin + (visible.saturating_sub(total) / 2) as f32 * step - offset
+                } else if let Some(pixels) = self.detail_pixel_offset {
+                    let step = memo.line_height;
+                    if !step.is_finite() || step < 1.0 || step > spec.height {
+                        return Err(crate::font::FontError::InvalidSize);
+                    }
+                    // Derive the complete length from the actual layout request.
+                    // Do not retain the wider request's shorter scroll range.
+                    let total = memo
+                        .max_scroll
+                        .checked_add(memo.lines.len())
+                        .ok_or(crate::font::FontError::InvalidSize)?;
+                    let visible = (spec.height / step) as usize;
+                    let max = total.saturating_sub(visible);
+                    let whole = spec.scroll.min(max);
+                    let fraction = f32::from(pixels).clamp(1.0 - step, step - 1.0);
+                    let (first, offset) = if whole > 0 && fraction < 0.0 {
+                        (whole - 1, step + fraction)
+                    } else if whole < max {
+                        (whole, fraction.max(0.0))
+                    } else {
+                        (whole, 0.0)
+                    };
+                    let skip = first
+                        .checked_sub(request.scroll.min(memo.max_scroll))
+                        .ok_or(crate::font::FontError::InvalidSize)?;
+                    if skip > memo.lines.len() {
+                        return Err(crate::font::FontError::InvalidSize);
+                    }
+                    memo.lines.drain(..skip);
+                    memo.lines.truncate(libm::ceilf((spec.height + offset) / step) as usize);
+                    memo.max_scroll = max;
+                    memo_clip = Some(MemoClip {
+                        rows: resolved.len()..resolved.len() + memo.lines.len(),
+                        bounds: rect(run.x, run.y, spec.width, spec.height),
+                        anchor_x: run.x,
+                        centered: false,
+                    });
+                    if max == 0 {
+                        memo_top_offset(spec.height, step, total)
+                    } else {
+                        -offset
+                    }
                 } else if memo.max_scroll == 0 {
                     memo_top_offset(spec.height, memo.line_height, memo.lines.len())
                 } else {
@@ -1232,7 +1300,7 @@ impl Frame {
             }
         }
         self.text_runs = resolved;
-        self.about_clip = about_clip;
+        self.memo_clip = memo_clip;
         Ok(bounds)
     }
 
@@ -1260,10 +1328,10 @@ impl Frame {
 
     #[cfg(any(test, target_arch = "powerpc"))]
     pub(crate) fn text_clip(&self, index: usize) -> Option<Rect> {
-        let (rows, clip) = self.about_clip.as_ref()?;
+        let clip = self.memo_clip.as_ref()?;
         let run = self.text_runs.get(index)?;
-        (rows.contains(&index) && run.center_align && run.x == clip.x + clip.width / 2.0)
-            .then_some(*clip)
+        (clip.rows.contains(&index) && run.center_align == clip.centered && run.x == clip.anchor_x)
+            .then_some(clip.bounds)
     }
 
     fn set_text_style(&mut self, style: TextStyle) {
@@ -3135,6 +3203,7 @@ pub fn browser_frame_with_mii_resources<'a>(
                     memo_bottom - memo_top,
                 );
                 frame.set_text_style(theme_text_style(theme, "memo", REBORN_TEXT));
+                frame.detail_pixel_offset = Some(controller.detail_scroll_pixel_offset());
                 frame.text_memo(
                     (memo.x, memo.y + 16.0),
                     description,

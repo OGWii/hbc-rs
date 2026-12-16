@@ -112,6 +112,7 @@ GRAPHICS_MARKERS = {
         'PASS production GX frame and known background EFB pixel',
         'PASS Reborn linear artwork edge and nearest explicit texture sampling',
         'PASS About EFB clips moving text inside fixed memo',
+        'PASS Details fractional reversal draws the preceding row inside a fixed EFB scissor',
         'PASS glyph viewport clipping preserves the mask scale',
         'PASS drawing uses measured glyph advances and preserves leading spaces',
     ),

@@ -3597,6 +3597,21 @@ fn renderer_draw_frame_api() -> i32 {
         "PASS About EFB clips moving text inside fixed memo\n"
     ));
     drop((plain, ink));
+    for width in [640, 852] {
+        if let Err(error) = crate::render::detail_memo_checks::observe(width) {
+            video::shutdown();
+            ogc_system::report(format_args!("FAIL Details fractional memo {width}: {error}\n"));
+            return -13;
+        }
+    }
+    if let Err(error) = crate::render::detail_memo_checks::verify_efb(&video, &theme) {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL Details fractional memo EFB: {error}\n"));
+        return -13;
+    }
+    ogc_system::report(format_args!(
+        "PASS Details fractional reversal draws the preceding row inside a fixed EFB scissor\n"
+    ));
     // A failed HOME screenshot should show the current theme under the strip.
     let mut home = crate::home_overlay_app::AppHomeOverlay::default();
     if home.open_programmatically().is_err() {
