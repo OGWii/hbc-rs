@@ -670,7 +670,6 @@ fn recover_app_install_artifacts(storage: &mut FatStorage) -> Result<(), ZipInst
     let mut directories = BTreeSet::new();
     for entry in entries.into_iter().filter(|entry| entry.is_directory) {
         if let Some(directory) = crate::management::AppInstallPaths::artifact_directory(&entry.name)
-            && crate::management::plan_app_deletion(directory).is_ok()
         {
             directories.insert(String::from(directory));
         }

@@ -161,6 +161,9 @@ CONSOLE_MARKERS = {
         'PASS extraction preflight accepts the fixture and rejects an explicit count limit',
         'PASS extraction operations name the parent and both archive sources',
         'PASS extraction total sums ten bytes from two planned files',
+        'PASS app-install backup and staging names share the install budget',
+        'PASS app-install commit calls supplied renames in order and reports both errors',
+        'PASS app-install rollback stops after error and handles both previous states',
     ),
     'archive-api': (
         'PASS archive API local CRC and sizes checked on parse and extraction',
@@ -170,6 +173,7 @@ CONSOLE_MARKERS = {
         'PASS archive path components and UTF-8 byte bounds',
     ),
     'app-deletion': (
+        'PASS app-deletion plan preserves one supplied catalog folder',
         'PASS app-deletion No and Back return to the same browser entry',
         'PASS app-deletion path safety and Yes/No confirmation API',
     ),

@@ -884,31 +884,12 @@ fn app_deletion() -> i32 {
     use crate::{
         app::{Action, AppController, Input, PointerTarget, Screen},
         catalog::{AppEntry, AppKind},
-        management::plan_app_deletion,
     };
-
-    let Ok(plan) = plan_app_deletion("demo") else {
-        ogc_system::report(format_args!("FAIL app-deletion valid folder\n"));
-        return -1;
-    };
-    if plan.directory != "demo" {
-        ogc_system::report(format_args!("FAIL app-deletion folder result\n"));
+    if let Err(reason) = crate::management::api_checks::deletion_names() {
+        ogc_system::report(format_args!("FAIL app-deletion pure name policy: {reason}\n"));
         return -1;
     }
-    for name in [
-        "../other",
-        "demo/nested",
-        ".hidden",
-        "demo.",
-        "demo ",
-        "demo\\nested",
-        "C:",
-    ] {
-        if plan_app_deletion(name).is_ok() {
-            ogc_system::report(format_args!("FAIL app-deletion accepted unsafe name\n"));
-            return -1;
-        }
-    }
+    ogc_system::report(format_args!("PASS app-deletion plan preserves one supplied catalog folder\n"));
 
     let catalog = [AppEntry {
         directory: String::from("demo"),
@@ -5079,10 +5060,7 @@ fn png_api() -> i32 {
 fn management_api() -> i32 {
     use crate::{
         archive::ZipArchive,
-        management::{
-            DirectoryCommitError, ExtractionLimits, ExtractionOperation, commit_staged_directory,
-            plan_extraction, rollback_staged_directory,
-        },
+        management::{ExtractionLimits, ExtractionOperation, api_checks, plan_extraction},
     };
 
     let bytes = include_bytes!("../tests/fixtures/wiiload-app.zip");
@@ -5143,63 +5121,17 @@ fn management_api() -> i32 {
     ogc_system::report(format_args!(
         "PASS extraction total sums ten bytes from two planned files\n"
     ));
-    let target = "apps/Demo";
-    let stage = "apps/.Demo.hbc-stage";
-    let backup = "apps/.Demo.hbc-backup";
-    let mut commit_calls = Vec::new();
-    if !matches!(
-        commit_staged_directory(true, target, stage, backup, |from, to| {
-            commit_calls.push((String::from(from), String::from(to)));
-            Ok::<(), ()>(())
-        }),
-        Ok(())
-    ) || commit_calls
-        != [
-            (String::from(target), String::from(backup)),
-            (String::from(stage), String::from(target)),
-        ]
-    {
-        ogc_system::report(format_args!("FAIL management API commit order\n"));
-        return -1;
-    }
-
-    let mut failure_calls = Vec::new();
-    let failure = commit_staged_directory(true, target, stage, backup, |from, to| {
-        failure_calls.push((String::from(from), String::from(to)));
-        if from == stage {
-            Err("stage rename failed")
-        } else {
-            Ok(())
+    for (check, name) in [
+        (api_checks::artifact_names(), "app-install backup and staging names share the install budget"),
+        (api_checks::commit_callbacks(), "app-install commit calls supplied renames in order and reports both errors"),
+        (api_checks::rollback_callbacks(), "app-install rollback stops after error and handles both previous states"),
+    ] {
+        if let Err(reason) = check {
+            ogc_system::report(format_args!("FAIL {name}: {reason}\n"));
+            return -1;
         }
-    });
-    if failure != Err(DirectoryCommitError::Install("stage rename failed"))
-        || failure_calls
-            != [
-                (String::from(target), String::from(backup)),
-                (String::from(stage), String::from(target)),
-                (String::from(backup), String::from(target)),
-            ]
-    {
-        ogc_system::report(format_args!("FAIL management API commit rollback\n"));
-        return -1;
+        ogc_system::report(format_args!("PASS {name}\n"));
     }
-
-    let mut rollback_calls = Vec::new();
-    if rollback_staged_directory(true, target, stage, backup, |from, to| {
-        rollback_calls.push((String::from(from), String::from(to)));
-        Ok::<(), ()>(())
-    })
-    .is_err()
-        || rollback_calls
-            != [
-                (String::from(target), String::from(stage)),
-                (String::from(backup), String::from(target)),
-            ]
-    {
-        ogc_system::report(format_args!("FAIL management API rollback order\n"));
-        return -1;
-    }
-
     ogc_system::report(format_args!(
         "PASS management API planning and staged rename policy\n"
     ));
