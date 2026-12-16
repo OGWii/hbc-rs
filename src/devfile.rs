@@ -115,6 +115,10 @@ pub fn validate_path(path: &[u8]) -> Result<ValidatedPath<'_>, RequestError> {
         || path.contains(&b'\\')
         || path[colon + 1..].contains(&b':')
         || path.iter().any(|byte| *byte < 0x20)
+        // FAT drops these suffixes. Do not silently select a different name.
+        || path[colon + 2..]
+            .split(|byte| *byte == b'/')
+            .any(|part| matches!(part.last(), Some(b'.' | b' ')))
     {
         return Err(RequestError::InvalidPath);
     }
@@ -365,6 +369,32 @@ mod tests {
             assert!(parsed.trailing_slash);
         }
         assert!(validate_path(b"sd:/").unwrap().trailing_slash);
+    }
+
+    #[test]
+    fn fat_component_endings_match_reborn_without_trimming_names() {
+        for device in ["sd", "usb", "usb2", "carda", "cardb"] {
+            for tail in [
+                "book.",
+                "book ",
+                "notes./cover",
+                "notes /cover",
+                "book./",
+                "book /",
+            ] {
+                let path = alloc::format!("{device}:/{tail}");
+                assert_eq!(
+                    validate_path(path.as_bytes()),
+                    Err(RequestError::InvalidPath)
+                );
+            }
+            for tail in ["", "notes/", "book.txt", ".hidden", "game v1.2/café.txt"] {
+                let path = alloc::format!("{device}:/{tail}");
+                let validated = validate_path(path.as_bytes()).unwrap();
+                assert_eq!(validated.bytes, path.as_bytes());
+                assert_eq!(validated.trailing_slash, path.ends_with('/'));
+            }
+        }
     }
 
     #[test]
