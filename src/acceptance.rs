@@ -10,6 +10,7 @@ mod portable_archive;
 mod fixtures;
 mod remote_input_fixture;
 mod loader_poll;
+mod local_keys;
 mod retained_diagnostics;
 mod sideways_choice;
 mod storage_install;
@@ -307,6 +308,9 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
     }
     if case == b"input-policy" {
         return input_policy();
+    }
+    if case == b"local-keys-api" {
+        return local_keys::run();
     }
     if case == b"input-mapping" {
         return input_mapping();

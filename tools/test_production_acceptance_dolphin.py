@@ -92,6 +92,7 @@ CASES = (
     'device-availability-api',
     'app-deletion',
     'input-policy',
+    'local-keys-api',
     'input-mapping',
     'render-hit-test',
     'mii-native-model-api',
@@ -132,6 +133,11 @@ CONSOLE_MARKERS = {
     'mii-native-model-api': (
         'PASS synthetic Mii materials geometry and wrapping match C',
         'PASS synthetic Mii expression masks match C at 64 and 128 pixels',
+    ),
+    'local-keys-api': (
+        'PASS local key header and logical mappings match Reborn',
+        'PASS local key FIFO pace capacity and close match Reborn',
+        'PASS HOME merges one key or sound without retaining stale HOME',
     ),
     'fat-storage-api': (
         'PASS FAT catalog adapter directory lifecycle, bounded reads and app scan',

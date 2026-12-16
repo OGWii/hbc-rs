@@ -549,6 +549,54 @@ pub fn merge_reborn_keys(
 #[cfg(feature = "debugger-network")]
 pub static COOPERATIVE_CONTROL: CooperativeControl = CooperativeControl::new();
 
+#[cfg(feature = "emulator-acceptance")]
+pub(crate) fn validate_key_merge_for_acceptance() -> Result<(), &'static str> {
+    use crate::{
+        app::Input,
+        platform::input::InputFrame,
+        reborn_keys::KeyPacer,
+        remote_speaker::{Sound, TestFormat},
+    };
+
+    let mut frame = InputFrame::default();
+    let mut pace = KeyPacer::default();
+    // This case has no started network worker and keeps all fixtures in memory.
+    if with_reborn_keys(|queue| queue.push(b"dahahu1")).is_none() {
+        return Err("prepare HOME visit");
+    }
+    if merge_reborn_keys(&mut pace, false, &mut frame).is_some()
+        || frame.pressed.as_slice() != [Input::Home]
+    {
+        return Err("closed HOME delivery");
+    }
+    frame.pressed.push(Input::Confirm);
+    if merge_reborn_keys(&mut pace, true, &mut frame).is_some()
+        || frame.pressed.as_slice() != [Input::Home, Input::Confirm]
+    {
+        return Err("do not duplicate an existing Confirm");
+    }
+    // HOME and the later keys are still queued. Neither may cross the visit.
+    clear_reborn_keys_after_home();
+    frame.pressed.clear();
+    if merge_reborn_keys(&mut pace, false, &mut frame).is_some() || !frame.pressed.is_empty() {
+        return Err("stale HOME delivery");
+    }
+    if with_reborn_keys(|queue| queue.push(b"1")).is_none() {
+        return Err("prepare audio key");
+    }
+    for _ in 0..12 {
+        if merge_reborn_keys(&mut pace, true, &mut frame).is_some() {
+            return Err("speaker action due early");
+        }
+    }
+    if merge_reborn_keys(&mut pace, true, &mut frame) != Some(Sound::Tune(TestFormat::Adpcm))
+        || !frame.pressed.is_empty()
+    {
+        return Err("route audio key without a logical press");
+    }
+    Ok(())
+}
+
 pub fn merge_remote_input(
     state: &mut crate::remote_input::RemoteState,
     frame: &mut crate::platform::input::InputFrame,
