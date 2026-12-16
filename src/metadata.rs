@@ -103,7 +103,7 @@ pub struct ThemeMetadata {
 pub fn parse_app_xml(xml: &str) -> Result<AppMetadata, String> {
     let root = parse_xml(xml)?;
     let app = root
-        .document_element(xml, "app")
+        .reborn_metadata_element(xml, "app")
         .ok_or("missing app element")?;
     let text = |name| app.child(name).and_then(XmlNode::raw_value);
     Ok(AppMetadata {
@@ -162,7 +162,7 @@ fn parse_sort_id(value: &str) -> Option<i32> {
 pub fn parse_update_xml(xml: &str) -> Result<UpdateMetadata, String> {
     let root = parse_xml(xml)?;
     let app = root
-        .document_element(xml, "app")
+        .reborn_metadata_element(xml, "app")
         .ok_or("missing app element")?;
     Ok(UpdateMetadata {
         version: app.raw_text("version"),
@@ -251,7 +251,7 @@ pub(crate) fn truncate_utf8_bytes(value: &str, max_bytes: usize) -> String {
 pub fn parse_theme_xml(xml: &str) -> Result<ThemeMetadata, String> {
     let root = parse_xml(xml)?;
     let node = root
-        .document_element(xml, "theme")
+        .reborn_metadata_element(xml, "theme")
         .ok_or("missing theme element")?;
     let mut theme = ThemeMetadata::default();
     if let Some(langs) = node.attrs.get("langs") {
@@ -561,6 +561,18 @@ impl XmlNode {
             // Keep Rust's support for a bare root without a declaration.
             return Some(self);
         }
+        self.reborn_document_child(xml, name)
+    }
+
+    fn reborn_metadata_element(&self, xml: &str, name: &str) -> Option<&XmlNode> {
+        // An undeclared wrapper may itself have the metadata element's
+        // name. Reborn still reads its direct child first. Use the bare
+        // root extension only when C has no document child to read.
+        self.reborn_document_child(xml, name)
+            .or_else(|| (self.name == name).then_some(self))
+    }
+
+    fn reborn_document_child(&self, xml: &str, name: &str) -> Option<&XmlNode> {
         let input = xml.strip_prefix('\u{feff}').unwrap_or(xml);
         input.strip_prefix('<')?.strip_prefix(self.name.as_str())?;
         self.child(name)

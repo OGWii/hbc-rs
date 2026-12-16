@@ -42,6 +42,74 @@ fn document_roots_follow_reborn_and_retain_the_bare_root_extension() {
 }
 
 #[test]
+fn app_metadata_selects_reborn_document_child_and_preserves_bare_root() {
+    let body = concat!(
+        "<app><name>Outer</name><app><name>Inner</name>",
+        "<release_date>20200102</release_date></app></app>"
+    );
+    for prefix in ["", "\u{feff}"] {
+        let parsed = parse_app_xml(&format!("{prefix}{body}")).unwrap();
+        assert_eq!(parsed.name.as_deref(), Some("Inner"));
+        assert_eq!(parsed.release_date, Some(20200202010000));
+    }
+    let declared = format!("<?xml version='1.0'?>{body}");
+    assert_eq!(
+        parse_app_xml(&declared).unwrap().name.as_deref(),
+        Some("Outer")
+    );
+    assert_eq!(
+        parse_app_xml("<app><name>Plain</name></app>")
+            .unwrap()
+            .name
+            .as_deref(),
+        Some("Plain")
+    );
+}
+
+#[test]
+fn update_metadata_selects_reborn_document_child_values() {
+    let wrapped = "<app><date>11</date><app><date>17</date><version>Inner</version></app></app>";
+    for prefix in ["", "\u{feff}"] {
+        let parsed = parse_update_xml(&format!("{prefix}{wrapped}")).unwrap();
+        assert_eq!(parsed.version.as_deref(), Some("Inner"));
+        assert_eq!(parsed.date, Some(17));
+    }
+    let declared = format!("<?xml version='1.0'?>{wrapped}");
+    assert_eq!(parse_update_xml(&declared).unwrap().date, Some(11));
+    assert_eq!(
+        parse_update_xml("<app><version>Plain</version></app>")
+            .unwrap()
+            .version
+            .as_deref(),
+        Some("Plain")
+    );
+}
+
+#[test]
+fn theme_metadata_selects_reborn_document_child_flags_and_text() {
+    let wrapped = concat!(
+        "<theme><description>Outer</description><theme langs='ja'>",
+        "<description>Inner</description></theme></theme>"
+    );
+    for prefix in ["", "\u{feff}"] {
+        let parsed = parse_theme_xml(&format!("{prefix}{wrapped}")).unwrap();
+        assert_eq!(parsed.description.as_deref(), Some("Inner"));
+        assert_eq!(parsed.languages, ["ja"]);
+    }
+    let declared = format!("<?xml version='1.0'?>{wrapped}");
+    let parsed = parse_theme_xml(&declared).unwrap();
+    assert_eq!(parsed.description.as_deref(), Some("Outer"));
+    assert!(parsed.languages.is_empty());
+    assert_eq!(
+        parse_theme_xml("<theme><description>Plain</description></theme>")
+            .unwrap()
+            .description
+            .as_deref(),
+        Some("Plain")
+    );
+}
+
+#[test]
 fn update_fields_are_not_read_from_extensions() {
     let metadata = parse_update_xml(concat!(
         "<?xml version=\"1.0\"?><app>",

@@ -211,7 +211,10 @@ CONSOLE_MARKERS = {
         'PASS theme language changes select embedded About credits',
         'PASS runtime theme replacement changes About memo bounds at both widths',
     ),
-    'metadata-app': ('PASS metadata-app declared wrapper rejected',),
+    'metadata-app': (
+        'PASS metadata-app declared wrapper rejected',
+        'PASS metadata-app Reborn same-name document child',
+    ),
     'theme-package': (
         'PASS theme package Reborn slot names and exact extraction',
         'PASS theme package validation and extraction',
@@ -219,8 +222,14 @@ CONSOLE_MARKERS = {
     'theme-storage-api': (
         'PASS theme storage distinct archive readbacks and nonempty invalid save preservation',
     ),
-    'metadata-theme': ('PASS metadata-theme direct fields and hint',),
-    'metadata-update': ('PASS metadata-update direct fields and bounded dates',),
+    'metadata-theme': (
+        'PASS metadata-theme direct fields and hint',
+        'PASS metadata-theme Reborn same-name document child',
+    ),
+    'metadata-update': (
+        'PASS metadata-update direct fields and bounded dates',
+        'PASS metadata-update Reborn same-name document child',
+    ),
     'render-frame-api': (
         'PASS frame logical width and inclusive page arrow bounds',
         'PASS frame projection clips and scales visible bounds',

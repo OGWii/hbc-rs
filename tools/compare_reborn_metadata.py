@@ -75,6 +75,15 @@ def documents(mode: str) -> list[tuple[bytes, bool]]:
             doc = prefix + "<wrapper>" * depth + base + "</wrapper>" * depth
             result.append((doc.encode(), depth == level))
 
+    # An undeclared outer element is the C document node, even when it
+    # has the same name as the direct child selected by Mini-XML.
+    inner = (base if mode == "theme" else "<app><date>17</date><version>Inner</version></app>")
+    outer = ("<description>Outer</description>" if mode == "theme"
+             else "<date>11</date><version>Outer</version>")
+    document = f"<{root}>{outer}{inner}</{root}>"
+    result.extend((prefix.encode()+document.encode(), True)
+                  for prefix in ("", "\ufeff", DECL, "\ufeff"+DECL))
+
     def add(body, attrs=""):
         result.append((f"{DECL}<{root}{attrs}>{body}</{root}>".encode(), True))
 

@@ -250,6 +250,11 @@ def scenes():
         "NoDigits": document("<sort_id>--17</sort_id><name>Élan</name>"),
         "MinID": document("<sort_id>-2147483648</sort_id><name>élan</name>"),
     })
+    examples["SameRoot"] = {
+        "boot.dol": 9,
+        "meta.xml": b"<app><name>Outer</name><app><name>Inner</name>"
+                    b"<release_date>20200102</release_date></app></app>",
+    }
     yield Scene("metadata-edges", examples, frozenset(examples), (0, 2))
 
 

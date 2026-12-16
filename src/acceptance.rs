@@ -1397,6 +1397,15 @@ fn metadata_update() -> i32 {
             return -1;
         }
     }
+    let same_name = "<app><date>11</date><app><date>17</date><version>Inner</version></app></app>";
+    if !matches!(
+        crate::metadata::parse_update_xml(same_name),
+        Ok(value) if value.date == Some(17) && value.version.as_deref() == Some("Inner"))
+    {
+        ogc_system::report(format_args!("FAIL metadata-update same-name wrapper\n"));
+        return -3;
+    }
+    ogc_system::report(format_args!("PASS metadata-update Reborn same-name document child\n"));
     ogc_system::report(format_args!(
         "PASS metadata-update direct fields and bounded dates\n"
     ));
@@ -4192,6 +4201,18 @@ fn metadata_theme() -> i32 {
         ogc_system::report(format_args!("FAIL metadata-theme direct fields or hint\n"));
         return -3;
     }
+    let same_name = concat!(
+        "<theme><description>Outer</description><theme langs='ja'>",
+        "<description>Inner</description></theme></theme>"
+    );
+    if !matches!(
+        crate::metadata::parse_theme_xml(same_name),
+        Ok(value) if value.description.as_deref() == Some("Inner") && value.languages == ["ja"])
+    {
+        ogc_system::report(format_args!("FAIL metadata-theme same-name wrapper\n"));
+        return -3;
+    }
+    ogc_system::report(format_args!("PASS metadata-theme Reborn same-name document child\n"));
     ogc_system::report(format_args!("PASS metadata-theme direct fields and hint\n"));
     ogc_system::report(format_args!("PASS metadata-theme atoi and target merge\n"));
     0
@@ -4257,6 +4278,18 @@ fn metadata_app() -> i32 {
         ogc_system::report(format_args!("FAIL metadata-app wrapper level\n"));
         return -5;
     }
+    let same_name = concat!(
+        "<app><name>Outer</name><app><name>Inner</name>",
+        "<release_date>20200102</release_date></app></app>"
+    );
+    if !matches!(
+        crate::metadata::parse_app_xml(same_name),
+        Ok(value) if value.name.as_deref() == Some("Inner") && value.release_date == Some(20200202010000))
+    {
+        ogc_system::report(format_args!("FAIL metadata-app same-name wrapper\n"));
+        return -3;
+    }
+    ogc_system::report(format_args!("PASS metadata-app Reborn same-name document child\n"));
     ogc_system::report(format_args!(
         "PASS metadata-app declared wrapper rejected\n"
     ));
