@@ -1,0 +1,17 @@
+{
+  "artifact_sha256": "cf3aa56bf5eabd2f9fef5b1fd722087debc3007d2c8bd8a87a46d21bb7c84c1f",
+  "build_id": "cargo-test:lib:cf3aa56bf5eabd2f",
+  "checks": {
+    "platform::input::tests::keyboard_aliases_share_one_edge_until_release": {
+      "HBC-INPUT-USB-KEYBOARD-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "6d8700f2891e5b997f615c49fc305cc3f09875773f8ef50d7377b0cf1d3692db",
+  "run_id": "ae4176e4-006a-4a83-bc8d-0c92a5787fb8",
+  "schema": "hbc-parity-v1"
+}

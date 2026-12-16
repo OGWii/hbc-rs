@@ -1,0 +1,16 @@
+{
+  "artifact_sha256": "e81c04971b402fe2ad491a019e4d61b71fd521cd82ebc830d56a908f824db6f4",
+  "build_id": "reborn-delete:e81c04971b402fe2",
+  "checks": {
+    "delete-confirm-return": {
+      "HBC-API-APP-DELETE-CONFIRM-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "c5e24e090573c0d63544ddf77b54106543ca78fa430c4c034bfb59fcad83a890",
+  "run_id": "654652c0-c030-46f3-9ccb-91db9c611515",
+  "schema": "hbc-parity-v1"
+}

@@ -1,0 +1,57 @@
+{
+  "artifact_sha256": "bbabe66fd6ba209f3d3fda6fe6b1b78d28550b649b06542d02cbd7d71d7a7262",
+  "build_id": "reborn-metadata:bbabe66fd6ba209f",
+  "cases": [
+    {
+      "c_artifact_sha256": "fb3fe8635261036a169dc67d582ac9ae2cf93e86b803ab0ceef2eab2088fc121",
+      "c_output_sha256": "020c7b0be88a3720b268478bc1bb67b4c5679d749e439b9fa10d9fc812ebf0d3",
+      "case": "metadata-theme",
+      "comparator": "sha256-equal",
+      "drivers": {
+        "compare_reborn_metadata.py": "0c85e281a5a680ee6d611fdaf205567acaefb7fb1e6c41ca7a5ca6dd0ecb25a3",
+        "compare_reborn_settings.py": "9098e675744d191105f98f83a4dbf150743b372af0069cab6ea3933ee91d8750",
+        "libmxml.a": "4ff3a4bd6a2b9ff6e4f8e3c2367f07945f2818569f1b77542e626f58bc55d478",
+        "reborn_metadata_probe.c": "e924fe1ee4c34bdd9c2078bd4acb3757e6e6495d8e43fa23ca467b424a0cc35b",
+        "reborn_metadata_probe.rs": "c3a2ddd4be732037117464cc1df55eff2851c016461a2149797af93d21d6a45a",
+        "reborn_xml.py": "7e4e4b2aea48de209f6b1da1b9e6e10c5a9a80817cda27a7040ac8fa0c25aa2d"
+      },
+      "fixtures": 76,
+      "input_sha256": "8a60829136a151a6dbc21f37da830d8abd22b0a79e9772442b2c4e561984132a",
+      "result": 0,
+      "rust_output_sha256": "020c7b0be88a3720b268478bc1bb67b4c5679d749e439b9fa10d9fc812ebf0d3",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "fb3fe8635261036a169dc67d582ac9ae2cf93e86b803ab0ceef2eab2088fc121",
+      "c_output_sha256": "4299dea9e0b10a89c2f8f59c53b2908b4858dd67a0417cd568221173728f0c99",
+      "case": "metadata-update",
+      "comparator": "sha256-equal",
+      "drivers": {
+        "compare_reborn_metadata.py": "0c85e281a5a680ee6d611fdaf205567acaefb7fb1e6c41ca7a5ca6dd0ecb25a3",
+        "compare_reborn_settings.py": "9098e675744d191105f98f83a4dbf150743b372af0069cab6ea3933ee91d8750",
+        "libmxml.a": "4ff3a4bd6a2b9ff6e4f8e3c2367f07945f2818569f1b77542e626f58bc55d478",
+        "reborn_metadata_probe.c": "e924fe1ee4c34bdd9c2078bd4acb3757e6e6495d8e43fa23ca467b424a0cc35b",
+        "reborn_metadata_probe.rs": "c3a2ddd4be732037117464cc1df55eff2851c016461a2149797af93d21d6a45a",
+        "reborn_xml.py": "7e4e4b2aea48de209f6b1da1b9e6e10c5a9a80817cda27a7040ac8fa0c25aa2d"
+      },
+      "fixtures": 49,
+      "input_sha256": "8cda31b8cd88d9f3f8fd66889a0298fec0865bf36a01973875f85a73cda6de7f",
+      "result": 0,
+      "rust_output_sha256": "4299dea9e0b10a89c2f8f59c53b2908b4858dd67a0417cd568221173728f0c99",
+      "success": true
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T00:34:19.492059+00:00",
+  "harness_sha256": "c9ac4cdcdd0cf446c31d7f1cd0bceec8c95c26ee62e7a689c443d4b9c89a2381",
+  "platform": "c_rust",
+  "probe_sha256": "0c85e281a5a680ee6d611fdaf205567acaefb7fb1e6c41ca7a5ca6dd0ecb25a3",
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "run_id": "48d5019b-f3be-471a-8f16-118bed41b506",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "68ccaab2e2e362e9982a02707fe3f4da82babb1cdeb208ca68cc33205dac6df8",
+  "source_revision": "280839034390e94d5094fc608620b8828112ebda",
+  "success": true
+}

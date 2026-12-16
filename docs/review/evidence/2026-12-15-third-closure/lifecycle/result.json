@@ -1,0 +1,55 @@
+{
+  "artifact_sha256": "848923701e06a4fda49902e0544024db56cbbf8ed8f1490e581bc28b55c04599",
+  "build_id": "lifecycle:848923701e06a4fd",
+  "cases": [
+    {
+      "c_artifact_sha256": "15aff9d9f8cbeb7652681606791bc70f71e97372e8fb687c6e9379259d1b999e",
+      "c_output_sha256": "874099e4d86202431f0aaac79a891c90b6a81d8046a4e5266b5b05e359238af8",
+      "case": "exit-signal",
+      "comparator": "sha256-equal",
+      "differences": [],
+      "fixtures": 127,
+      "input_sha256": "8d5c3fc5a5cf38fc83f31a0257a1f78571d7cc802f4d6227f2ecd12c9ed6d879",
+      "result": 0,
+      "rust_output_sha256": "874099e4d86202431f0aaac79a891c90b6a81d8046a4e5266b5b05e359238af8",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "15aff9d9f8cbeb7652681606791bc70f71e97372e8fb687c6e9379259d1b999e",
+      "c_output_sha256": "29164c23e8a5c8292e3139bd77ab0d6b64806a6b83c1e956ef66bb72cb8ba3fd",
+      "case": "deferred-exit",
+      "comparator": "sha256-equal",
+      "differences": [],
+      "fixtures": 508,
+      "input_sha256": "a0d18ce59ebaa7ca1368810ab0d7aeb738a3d4a9fa7509cad6951697cee113be",
+      "result": 0,
+      "rust_output_sha256": "29164c23e8a5c8292e3139bd77ab0d6b64806a6b83c1e956ef66bb72cb8ba3fd",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "15aff9d9f8cbeb7652681606791bc70f71e97372e8fb687c6e9379259d1b999e",
+      "c_output_sha256": "bd08692d8e4954a5eee85fea4014d21335a0db28eb4dd14c9286398dc055de1f",
+      "case": "return-target",
+      "comparator": "sha256-equal",
+      "differences": [],
+      "fixtures": 16,
+      "input_sha256": "5aa3b3580d7f261ae065c84e66ab8537cd07dc6f4c58c3003a944a1d24e29433",
+      "result": 0,
+      "rust_output_sha256": "bd08692d8e4954a5eee85fea4014d21335a0db28eb4dd14c9286398dc055de1f",
+      "success": true
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T00:33:18.421576+00:00",
+  "harness_sha256": "c9ac4cdcdd0cf446c31d7f1cd0bceec8c95c26ee62e7a689c443d4b9c89a2381",
+  "platform": "c_rust",
+  "probe_sha256": "744290b911d1561f8d375244bba2dfd2bb0fe4d9ba9fec7d45dbdfd6f6d83f49",
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "run_id": "9d1ef52f-586c-47f6-9f24-83315f4538e7",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "68ccaab2e2e362e9982a02707fe3f4da82babb1cdeb208ca68cc33205dac6df8",
+  "source_revision": "280839034390e94d5094fc608620b8828112ebda",
+  "success": true
+}

@@ -1,0 +1,16 @@
+{
+  "artifact_sha256": "d07282f3438521c066dc4c00cbbca273fb6ee686e976d9ea6cae8536fb0b954f",
+  "build_id": "reborn-line-metrics:d07282f3438521c0",
+  "checks": {
+    "reborn-line-metrics": {
+      "HBC-API-FONT-LINE-METRICS-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "3e0ff7a3238cbd7ab8afceb42cdeedb8b0297ba1cf078849bc49728a8c977638",
+  "run_id": "8943cc62-d15f-454f-b103-45b2f53c3252",
+  "schema": "hbc-parity-v1"
+}

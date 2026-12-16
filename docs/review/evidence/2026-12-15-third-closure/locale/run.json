@@ -1,0 +1,37 @@
+{
+  "artifact_sha256": "8b8251f876c5a0b436b85126946ae1dacda0ca104c6aa87086366d3a9a37f2da",
+  "build_id": "reborn-locale:8b8251f876c5a0b4",
+  "checks": {
+    "locale-select": {
+      "HBC-API-LOCALE-SELECT-01": [
+        "c_rust_compare"
+      ],
+      "HBC-LOCALE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "locale-text": {
+      "HBC-API-LOCALE-TEXT-01": [
+        "c_rust_compare"
+      ],
+      "HBC-LOCALE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "locale-theme": {
+      "HBC-THEME-RUNTIME-MO-01": [
+        "c_rust_compare"
+      ]
+    },
+    "locale-zip": {
+      "HBC-API-LOCALE-ZIP-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "25dbef3623b5d3f274c1960caeb380c687839adde6273ca512e212633872b273",
+  "run_id": "d197a769-052f-42c8-b9ab-2646dcd50806",
+  "schema": "hbc-parity-v1"
+}

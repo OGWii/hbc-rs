@@ -1,0 +1,667 @@
+{
+  "artifact_sha256": "792a8379c540d4ce2960574b80866769ccd78d345315096200b8d7cd266ea363",
+  "build_id": "emulator-acceptance:792a8379c540d4ce",
+  "cases": [
+    {
+      "case": "settings-save",
+      "cleanup": "terminated",
+      "console_sha256": "cbb5e687ca30ef7993f852be6bea104a9f20a4933f6463ee0bc182a68713b175",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "settings-load",
+      "cleanup": "terminated",
+      "console_sha256": "89a4201ea9d4f72f1f1dc82f5269badb2763d58b1f80c65a8e767a830f3e4e36",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-RUNTIME-SETTINGS-EXIT-01": "PASS settings commit with cleanup error updates the persisted baseline",
+        "HBC-API-SETTINGS-NAND-SAVE-01": "PASS same-session settings revert restores and rereads original NAND value",
+        "HBC-API-SETTINGS-STATE-MARK-01": "PASS settings commit with cleanup error updates the persisted baseline",
+        "HBC-SETTINGS-02": "PASS same-session settings revert restores and rereads original NAND value"
+      },
+      "case": "settings-committed-cleanup",
+      "cleanup": "terminated",
+      "console_sha256": "f6f3c3d9135085c6bab720396b5ad9d35bab9dc27ba506b4291245be7e717c8b",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-SETTINGS-NAND-LOAD-01": "PASS separate direct-DOL process reads exact restored NAND settings",
+        "HBC-SETTINGS-01": "PASS separate direct-DOL process reads exact restored NAND settings"
+      },
+      "case": "settings-cleanup-reboot",
+      "cleanup": "terminated",
+      "console_sha256": "40a555e804a4ca92921d4a8ad6ceb604a6e3ebed92b4548eaf5ea8f3825c6be5",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-THEME-STORAGE-LOAD-01": "PASS theme storage distinct archive readbacks and nonempty invalid save preservation",
+        "HBC-API-THEME-STORAGE-SAVE-01": "PASS theme storage distinct archive readbacks and nonempty invalid save preservation"
+      },
+      "case": "theme-storage-api",
+      "cleanup": "terminated",
+      "console_sha256": "4be7d230cf9c92ddf076a84eae0a483f898f0e1c8767498bd4a2d0f3b361e85e",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-CATALOG-CLOSE-DIR-01": "PASS FAT catalog adapter directory lifecycle, bounded reads and app scan",
+        "HBC-API-CATALOG-FILE-SIZE-01": "PASS FAT catalog adapter directory lifecycle, bounded reads and app scan",
+        "HBC-API-CATALOG-NEXT-DIR-01": "PASS FAT catalog adapter directory lifecycle, bounded reads and app scan",
+        "HBC-API-CATALOG-OPEN-DIR-01": "PASS FAT catalog adapter directory lifecycle, bounded reads and app scan",
+        "HBC-API-CATALOG-READ-FILE-01": "PASS FAT catalog adapter directory lifecycle, bounded reads and app scan",
+        "HBC-API-CATALOG-SCAN-01": "PASS FAT catalog adapter directory lifecycle, bounded reads and app scan"
+      },
+      "case": "fat-storage-api",
+      "cleanup": "terminated",
+      "console_sha256": "a24c619c87ae911ee0be32d995c4d1d117b3e2c45989718945465fc33f1e910f",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "staged-app-install-api",
+      "cleanup": "terminated",
+      "console_sha256": "17ad2bdad0cdfb136b39127d1db831d51849e73d3ef260de61bfb45e8d47728d",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-STARTUP-HAS-STORAGE": "PASS startup ThemeProbe catalog mounted on SD with sd: prefix",
+        "HBC-API-STARTUP-MOUNTED-VOLUME": "PASS startup ThemeProbe catalog mounted on SD with sd: prefix",
+        "HBC-API-STARTUP-PREPARE-SELECTED-THEME": "PASS startup theme description, exact background GX tiles and saved archive match fixture",
+        "HBC-API-STARTUP-STORAGE-PREFIX": "PASS startup ThemeProbe catalog mounted on SD with sd: prefix",
+        "HBC-API-STARTUP-THEME-APPLY-01": "PASS startup theme description, exact background GX tiles and saved archive match fixture",
+        "HBC-API-STARTUP-THEME-PREPARE-01": "PASS startup theme description, exact background GX tiles and saved archive match fixture",
+        "HBC-API-STARTUP-UNMOUNT-STORAGE": "PASS startup SD unmount clears volume and prefix"
+      },
+      "case": "wii-startup-theme-api",
+      "cleanup": "terminated",
+      "console_sha256": "46e09c76cb1aab511933e6239083ae57a12e315cdadd6e73346f22dcff4569c8",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-STARTUP-APPLY-OPTIONS": "PASS Options rescan waits for a probe and refreshes the mounted catalog"
+      },
+      "case": "wii-startup-dol-load-api",
+      "cleanup": "terminated",
+      "console_sha256": "0fe01057366a1248e6c308754959685cd14cd2a01de9469dacbd317a741890d4",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "playtime-reset-api",
+      "cleanup": "terminated",
+      "console_sha256": "eb3b36382b4d78f5367961cdd9114a9b06a448c3e2357e814d650d08e5564a81",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "settings-state",
+      "cleanup": "terminated",
+      "console_sha256": "10d9aa866bb44d349b4119e3b326e2fa4af35caca441d3a6b0adb489ce54f70d",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-WIILOAD-PROGRESS-01": "PASS Wiiload dialog rounds 1/8 to 13, 2/3 to 67 and 199/200 to 100"
+      },
+      "case": "wiiload-policy",
+      "cleanup": "terminated",
+      "console_sha256": "1971eabe266d89ad480bc6cc7bc66967b777b9acb81a0fc684ba49fbc55cf43a",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-RUNTIME-WIILOAD-INSTALL-PROGRESS-SET-01": "PASS install runtime resets to zero and keeps 48 at finish",
+        "HBC-API-WIILOAD-INSTALL-PROGRESS-GET-01": "PASS install controller reads 29, clamps at 100 and ignores idle changes",
+        "HBC-API-WIILOAD-INSTALL-PROGRESS-SET-01": "PASS install controller reads 29, clamps at 100 and ignores idle changes"
+      },
+      "case": "wiiload-controller",
+      "cleanup": "terminated",
+      "console_sha256": "a62c15ed99122091499f88794ee77929de0646f4b130c22c4aae8288bc784412",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-RUNTIME-CATALOG-GET-01": "PASS runtime catalog replacement changes entries and retains the selected folder",
+        "HBC-API-RUNTIME-CATALOG-REPLACE-01": "PASS runtime catalog replacement changes entries and retains the selected folder"
+      },
+      "case": "runtime-state-api",
+      "cleanup": "terminated",
+      "console_sha256": "41f341bcd6a89f419286c6686e93fdb7535ef8454a4b37d7b8c9c665a9c8ef77",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "runtime-pointer-api",
+      "cleanup": "terminated",
+      "console_sha256": "2950750373ab880fd690e86e63123fb758e5425b735936a7949a3ddb0feb7c49",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "text-layout-api",
+      "cleanup": "terminated",
+      "console_sha256": "c85a50f9c4eee59a87dd455c5be337c8df71f761f8d74b82431d4c4735d6df2e",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "video-platform-api",
+      "cleanup": "terminated",
+      "console_sha256": "61743fcd952898a3628f29343ffca6a37b84e7a812685c59b20db9042814b6fa",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-FONT-RASTERIZE-01": "PASS glyph viewport clipping preserves the mask scale"
+      },
+      "case": "renderer-draw-frame-api",
+      "cleanup": "terminated",
+      "console_sha256": "84c1c246c45ee78016ee41173736ca346d4f6d77412b63243a22d32f358a23c9",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "browser-description-fallback",
+      "cleanup": "terminated",
+      "console_sha256": "e8cc8544431c85a5c98cd8d3f57968ad848b39003c2cc1f8ceb126e6f8f604f4",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-DEVNET-FILE-PROTO9-01": "PASS Reborn FAT component endings without storage access"
+      },
+      "case": "wiiload-transfer-caption",
+      "cleanup": "terminated",
+      "console_sha256": "451d636d24e4808a3eb96118f11b3fca9125cb2a3e6149a9a9a290ee4704ce16",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-STARTUP-01": "PASS startup scan pending with 640 display and default texture",
+        "HBC-API-STARTUP-DELETE-SELECTED-APP": "PASS startup rejects delete and theme without selection; ZIP and PNG need storage",
+        "HBC-API-STARTUP-DEVICE-PROBE-PENDING": "PASS startup device probe finishes with all five slots absent",
+        "HBC-API-STARTUP-ICON-TEXTURES": "PASS startup empty icon refresh has no texture at index zero",
+        "HBC-API-STARTUP-LOGICAL-WIDTH": "PASS startup scan pending with 640 display and default texture",
+        "HBC-API-STARTUP-POLL-DEVICE-AVAILABILITY": "PASS startup device probe finishes with all five slots absent",
+        "HBC-API-STARTUP-POLL-RECEIVED-ZIP-INSTALL": "PASS startup stage label present, ZIP and device workers idle",
+        "HBC-API-STARTUP-POLL-STORAGE-SCAN": "PASS startup scan completes once and clears pending state",
+        "HBC-API-STARTUP-PREPARE-SELECTED-THEME": "PASS startup rejects delete and theme without selection; ZIP and PNG need storage",
+        "HBC-API-STARTUP-RECEIVED-ZIP-DESTINATION-EXISTS": "PASS startup rejects delete and theme without selection; ZIP and PNG need storage",
+        "HBC-API-STARTUP-RECEIVED-ZIP-INSTALL-PENDING": "PASS startup stage label present, ZIP and device workers idle",
+        "HBC-API-STARTUP-RECEIVED-ZIP-INSTALL-PROGRESS": "PASS startup stage label present, ZIP and device workers idle",
+        "HBC-API-STARTUP-REFRESH-DEVICE-AVAILABILITY": "PASS startup device probe finishes with all five slots absent",
+        "HBC-API-STARTUP-REFRESH-STORAGE": "PASS startup refresh starts and completes without storage",
+        "HBC-API-STARTUP-REFRESH-VISIBLE-ICONS": "PASS startup empty icon refresh has no texture at index zero",
+        "HBC-API-STARTUP-RUNTIME": "PASS startup mutable and shared runtime expose both status labels",
+        "HBC-API-STARTUP-RUNTIME-MUT": "PASS startup mutable and shared runtime expose both status labels",
+        "HBC-API-STARTUP-SAVE-SCREENSHOT-PNG": "PASS startup rejects delete and theme without selection; ZIP and PNG need storage",
+        "HBC-API-STARTUP-START-RECEIVED-ZIP": "PASS startup ZIP install refused without storage",
+        "HBC-API-STARTUP-STORAGE-SCAN-PENDING": "PASS startup scan completes once and clears pending state",
+        "HBC-API-STARTUP-STORAGE-SCAN-STAGE-LABEL": "PASS startup stage label present, ZIP and device workers idle",
+        "HBC-API-STARTUP-THEME-TEXTURES": "PASS startup scan pending with 640 display and default texture"
+      },
+      "case": "wii-startup-state-api",
+      "cleanup": "terminated",
+      "console_sha256": "7a032aa5074cd1a049b67871c2c480b8065408c05e3eee555935d54dbbade169",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "renderer-layout-memos-api",
+      "cleanup": "terminated",
+      "console_sha256": "430ecc51e056425071e83c26d38a58eec33504c8c1b3442a150ba1d672e80156",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "lifecycle-api",
+      "cleanup": "terminated",
+      "console_sha256": "a504d91f4f29ba480a90b86c42ffabea1e953e5f63e6fa67e7d30a2958db3019",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-DATE-01": "PASS metadata-date all 27 pinned PPC date boundaries"
+      },
+      "case": "metadata-date",
+      "cleanup": "terminated",
+      "console_sha256": "d26e0594b1873b298adf00c2306de7f6cc5035450f8a72570aee218c7c40bec7",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-UPDATE-01": "PASS metadata-update direct fields and bounded dates"
+      },
+      "case": "metadata-update",
+      "cleanup": "terminated",
+      "console_sha256": "6f77d90171b77c64172534bd9999c75b56508c8242ae426af8fd14687ebda26f",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "metadata-settings",
+      "cleanup": "terminated",
+      "console_sha256": "c68170d0b6acc66638ef08f66e4f821808593f19cd35609d1772976a58e80bb3",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-THEME-01": "PASS metadata-theme direct fields and hint"
+      },
+      "case": "metadata-theme",
+      "cleanup": "terminated",
+      "console_sha256": "62b338975bb1948d51f6bde32021b48eda95ee9283676bafaa87faec1de7f864",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-DATE-01": "PASS metadata-app declared wrapper rejected"
+      },
+      "case": "metadata-app",
+      "cleanup": "terminated",
+      "console_sha256": "59417e2e0db5483c9d08c0d691910f20ed266c921c44a6a581b3dd72700ffe5d",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-CATALOG-VISIBLE-01": "PASS catalog visible ordering by name, date, custom and filter"
+      },
+      "case": "catalog",
+      "cleanup": "terminated",
+      "console_sha256": "48637e801db25cc1f3ec9313ed98c7dabd2131b2274be90283ebcbd1e0c39bf1",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-THEME-EXTRACT-01": "PASS theme package Reborn slot names and exact extraction",
+        "HBC-API-THEME-NAME-01": "PASS theme package Reborn slot names and exact extraction",
+        "HBC-API-THEME-PACKAGE-01": "PASS theme package Reborn slot names and exact extraction"
+      },
+      "case": "theme-package",
+      "cleanup": "terminated",
+      "console_sha256": "d39acec3c3bdc74e397c7844378ab2c28a2da61f86d67ca8d77677dde7d63689",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-ARCHIVE-EXTRACT-01": "PASS archive API local CRC and sizes checked on parse and extraction",
+        "HBC-API-ARCHIVE-PARSE-01": "PASS archive API local CRC and sizes checked on parse and extraction",
+        "HBC-API-ARCHIVE-PARSE-LIMITED-01": "PASS archive API local CRC and sizes checked on parse and extraction"
+      },
+      "case": "archive-api",
+      "cleanup": "terminated",
+      "console_sha256": "ac50ae879e7b99f432f25bced202cd05255a1cb4718c61a3edab0cd9e91c5000",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-APP-ICON-01": "PASS app icon Adam7 and indexed alpha GX bytes"
+      },
+      "case": "png-api",
+      "cleanup": "terminated",
+      "console_sha256": "84defb36c575e14e9fe581a2a2319757f98623dd49105d864f3a137bf2a51f4f",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-FONT-KERN-01": "PASS font API composes additive and override kerning before rounding",
+        "HBC-API-FONT-LINE-METRICS-01": "PASS font API whole hhea and legacy OS/2 metrics",
+        "HBC-API-FONT-MEASURE-01": "PASS font API composes additive and override kerning before rounding"
+      },
+      "case": "font-api",
+      "cleanup": "terminated",
+      "console_sha256": "e296483b7ac979aaa0c53cc826a37297c4b00ce8953f5b019d480e97f73a2043",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-RUNTIME-THEME-GET-01": "PASS runtime theme replacement changes About memo bounds at both widths",
+        "HBC-API-RUNTIME-THEME-SET-01": "PASS runtime theme replacement changes About memo bounds at both widths",
+        "HBC-LOCALE-01": "PASS theme language changes select embedded About credits",
+        "HBC-THEME-RUNTIME-MO-01": "PASS theme language changes select embedded About credits"
+      },
+      "case": "localization-api",
+      "cleanup": "terminated",
+      "console_sha256": "588dac3a30be562d14502cd1d158bffeafed6bad1dc8d3ac7c7e441766df463a",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "home-overlay-app-api",
+      "cleanup": "terminated",
+      "console_sha256": "8e1baffaf8a377abf3666749f0f6dc2f5bea6c909cff7f96c535a7615caea8f4",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-INPUT-SIDEWAYS-01": "PASS remote input Sideways pose vote and logical press, hold and release"
+      },
+      "case": "remote-input-api",
+      "cleanup": "terminated",
+      "console_sha256": "06f8b0bf2aa0c0378608d7225a58f6725c7773fdc93ade11f915da4cff79d10c",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-ABOUT-SCROLL-01": "PASS About measured pixel crawl at 640 and 852",
+        "HBC-API-ABOUT-THEME-DESC-01": "PASS About measured pixel crawl at 640 and 852",
+        "HBC-API-ABOUT-TICK-01": "PASS About measured pixel crawl at 640 and 852"
+      },
+      "case": "about-api",
+      "cleanup": "terminated",
+      "console_sha256": "bfbf4f2e9fcc2cf5d957a52da56c6ce0c81d1486560e872b752cd183f6fef254",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-LOAD-VALIDATE-01": "PASS loader policies, arguments, and plan validation"
+      },
+      "case": "loader-helpers",
+      "cleanup": "terminated",
+      "console_sha256": "c68239c80b4a8e6c214620e5d932003664474295ca8bcf1f4f8dfacd81f356cc",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-APP-GRID-COLUMNS-01": "PASS browser API list and grid indices, layout, exact page slices and endpoints",
+        "HBC-API-APP-LAYOUT-01": "PASS browser API list and grid indices, layout, exact page slices and endpoints",
+        "HBC-API-APP-LAYOUT-SET-01": "PASS browser API list and grid indices, layout, exact page slices and endpoints",
+        "HBC-API-APP-PAGE-01": "PASS browser API list and grid indices, layout, exact page slices and endpoints",
+        "HBC-API-APP-PAGE-HAS-NEXT-01": "PASS browser API list and grid indices, layout, exact page slices and endpoints",
+        "HBC-API-APP-PAGE-HAS-PREVIOUS-01": "PASS browser API list and grid indices, layout, exact page slices and endpoints",
+        "HBC-API-APP-PAGE-START-01": "PASS browser API list and grid indices, layout, exact page slices and endpoints",
+        "HBC-API-APP-SELECTED-INDEX-01": "PASS browser API list and grid indices, layout, exact page slices and endpoints",
+        "HBC-API-APP-VISIBLE-01": "PASS browser API list and grid indices, layout, exact page slices and endpoints",
+        "HBC-API-APP-VISIBLE-PAGE-01": "PASS browser API list and grid indices, layout, exact page slices and endpoints",
+        "HBC-INPUT-BROWSER-EDGE-PAGING-01": "PASS browser API Reborn edge vectors with opt-in ragged page transitions"
+      },
+      "case": "app-controller",
+      "cleanup": "terminated",
+      "console_sha256": "0faaf491c62250ba3e6a0189124a7ab5ea677f9b271b6d08d52dd7db22899fcf",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-EXEC-LOAD-FINISH-01": "PASS controller repeated loading finish stays in browser",
+        "HBC-API-EXEC-LOAD-SHOW-01": "PASS controller loading opens with zero progress",
+        "HBC-API-RUNTIME-EXEC-LOAD-FINISH-01": "PASS runtime loading finish returns to browser",
+        "HBC-API-RUNTIME-EXEC-LOAD-SHOW-01": "PASS runtime loading opens with zero progress",
+        "HBC-API-RUNTIME-WIILOAD-PROGRESS-GET-01": "PASS runtime loading progress 56, then clamped to 100",
+        "HBC-API-RUNTIME-WIILOAD-PROGRESS-SET-01": "PASS runtime loading progress 56, then clamped to 100",
+        "HBC-API-WIILOAD-PROGRESS-GET-01": "PASS controller loading progress 43, then clamped to 100",
+        "HBC-API-WIILOAD-PROGRESS-SET-01": "PASS controller loading progress 43, then clamped to 100"
+      },
+      "case": "executable-loading-api",
+      "cleanup": "terminated",
+      "console_sha256": "3e019b21df27b4552713d8422eae93df6bb24a29a953339ffee79224d1e8197d",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "catalog-reconcile-api",
+      "cleanup": "terminated",
+      "console_sha256": "3c51167df11c1382b9d180b7b52da83bbed009090c7bd8bc85c8d3ec5b0cd03d",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "case": "storage-volumes",
+      "cleanup": "terminated",
+      "console_sha256": "d4ad7b7b45bdd480ddb007c8930305309c5fbe07777c11a7213ee958462510b0",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-RUNTIME-ACTIVE-DEVICE-01": "PASS runtime detach and replacement preserve preference"
+      },
+      "case": "device-availability-api",
+      "cleanup": "terminated",
+      "console_sha256": "571ac014ef835effee9bd8400a93db0bf2b1d11543cce7f9e76a7beb451a3a17",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-APP-DELETE-CONFIRM-01": "PASS app-deletion No and Back return to the same browser entry"
+      },
+      "case": "app-deletion",
+      "cleanup": "terminated",
+      "console_sha256": "c07544ae0fe66add710bc04262e2a41a5b0e856c313323130312b41697fefc6e",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-INPUT-EXT-01": "PASS input mapping isolated PAD, Remote, Classic and empty mask",
+        "HBC-API-INPUT-MAP-01": "PASS input mapping isolated PAD, Remote, Classic and empty mask",
+        "HBC-API-INPUT-RESULT-01": "PASS input mapping isolated PAD, Remote, Classic and empty mask"
+      },
+      "case": "input-mapping",
+      "cleanup": "terminated",
+      "console_sha256": "470714bd0be61a46ea6c227c2fc7815363ab69fcfe3c6acbee5b25ba42c350bf",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-API-OPTIONS-ACTIVE-SET-01": "PASS Options no active mount with saved or automatic choice",
+        "HBC-API-OPTIONS-DEVICE-STATE-01": "PASS Options no active mount with saved or automatic choice",
+        "HBC-API-OPTIONS-FOCUS-01": "PASS Options device centers, skip disabled, sort commit and cancel, Network shortcut",
+        "HBC-API-OPTIONS-FRAME-01": "PASS Options device centers, skip disabled, sort commit and cancel, Network shortcut",
+        "HBC-API-OPTIONS-PENDING-01": "PASS Options device centers, skip disabled, sort commit and cancel, Network shortcut",
+        "HBC-API-OPTIONS-SORT-01": "PASS Options device centers, skip disabled, sort commit and cancel, Network shortcut"
+      },
+      "case": "render-hit-test",
+      "cleanup": "terminated",
+      "console_sha256": "d683ce0bc03d09625c788efd8364a2f4df939d34db6b93baf90f200ef9511331",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    },
+    {
+      "assertion_witnesses": {
+        "HBC-MII-NATIVE-RENDER-01": "PASS synthetic Mii materials geometry and wrapping match C"
+      },
+      "case": "mii-native-model-api",
+      "cleanup": "terminated",
+      "console_sha256": "32709f9be5a346fafbb485d0421acfb4c57e6add5e1588e4c34b2f9c070e9d14",
+      "process_exit_code": 0,
+      "result": 0,
+      "started": true,
+      "success": true,
+      "timed_out": false
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "elf_sha256": "39c96177cd4fb761d649bcd1975f628f6745289ae5a5b981190a6330f3ac78c0",
+  "emulator_sha256": "473e21311073edacd1b411d874c9a9e62b7a96bb9c2966c0f5e21077206005a8",
+  "executed_at": "2026-12-16T00:34:56+00:00",
+  "physical_wii_tested": false,
+  "platform": "dolphin",
+  "run_id": "e7da2daa-83c3-42e9-a19d-858d3bc35293",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "68ccaab2e2e362e9982a02707fe3f4da82babb1cdeb208ca68cc33205dac6df8",
+  "source_revision": "280839034390e94d5094fc608620b8828112ebda",
+  "success": true,
+  "unfiltered_result_sha256": "44d8e59bbe8c9d37589bae3b837729738d3068e34b9bc19cf2c96e85be6011d9",
+  "verified_plan_counts": {
+    "blocked": 0,
+    "failed": 0,
+    "passed": 72,
+    "skipped": 0
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "artifact_sha256": "734d27585233f2e6b8bc9db929b081dc5f72667e6dc2554e96fdbe5b3486be09",
+  "build_id": "cargo-test:runtime_api_receipts:734d27585233f2e6",
+  "checks": {
+    "runtime_never_restores_a_completed_operation_or_closes_the_wrong_one": {
+      "HBC-API-RUNTIME-WIILOAD-INSTALL-PROGRESS-SET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-PROGRESS-GET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-PROGRESS-SET-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "1fc23a264cec90f90f78ac2e8d7e18900de99c335ee9e49e098a18311ec01380",
+  "run_id": "011b21ed-ec01-4345-99da-7418c07ede62",
+  "schema": "hbc-parity-v1"
+}

@@ -1,0 +1,41 @@
+{
+  "artifact_sha256": "0d9ba018846483092ad3717c8b496fd1c55fe7b2a7ded8a1a70c38685a31f651",
+  "build_id": "reborn-transfer-labels:0d9ba01884648309",
+  "cases": [
+    {
+      "c_artifact_sha256": "57f03c731ac1403fa018aa247003ba4b7dd28ea7178b8a2795043cbacad9c417",
+      "c_output_sha256": "45ac97a4b476702175a9ecd5dc3606d5d0f752df62808219c4bdc4bc9cb77008",
+      "case": "reborn-transfer-display-name",
+      "comparator": "sha256-equal",
+      "fixtures": 61,
+      "input_sha256": "a6994d3041b9a9eea1ffeb10dcb13e9a5cd0f4ae09140d6f1c0acfd3ce4eee8e",
+      "result": 0,
+      "rust_output_sha256": "45ac97a4b476702175a9ecd5dc3606d5d0f752df62808219c4bdc4bc9cb77008",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "57f03c731ac1403fa018aa247003ba4b7dd28ea7178b8a2795043cbacad9c417",
+      "c_output_sha256": "39b018510dd69e96005f2e329f91679e78f60eff766300de1e35b1744cc4c534",
+      "case": "reborn-file-name-endings",
+      "comparator": "sha256-equal",
+      "fixtures": 160,
+      "input_sha256": "076ed83d22d96a0dd5c28d9f4084c72764e347a21b2debae51b8a832b4f66f23",
+      "result": 0,
+      "rust_output_sha256": "39b018510dd69e96005f2e329f91679e78f60eff766300de1e35b1744cc4c534",
+      "success": true
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T00:34:46.168917+00:00",
+  "harness_sha256": "c9ac4cdcdd0cf446c31d7f1cd0bceec8c95c26ee62e7a689c443d4b9c89a2381",
+  "platform": "c_rust",
+  "probe_sha256": "ca80e697fc4ad90770625ed117cbb30ccae2ab8f17e5f0bcfde992a563121b78",
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "run_id": "bfa6fbb5-bd78-4b63-9e63-52a770edd85d",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "68ccaab2e2e362e9982a02707fe3f4da82babb1cdeb208ca68cc33205dac6df8",
+  "source_revision": "280839034390e94d5094fc608620b8828112ebda",
+  "success": true
+}
