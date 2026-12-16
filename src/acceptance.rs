@@ -2967,6 +2967,9 @@ fn wii_startup_state_api() -> i32 {
         return -1;
     }
 
+    ogc_system::report(format_args!(
+        "PASS startup scan pending with 640 display and default texture\n"
+    ));
     startup.runtime_mut().set_main_menu_status(
         alloc::string::String::from("IOS acceptance"),
         alloc::string::String::from("Network acceptance"),
@@ -2976,13 +2979,23 @@ fn wii_startup_state_api() -> i32 {
         ogc_system::report(format_args!("FAIL Wii startup runtime accessors\n"));
         return -2;
     }
+    ogc_system::report(format_args!(
+        "PASS startup mutable and shared runtime expose both status labels\n"
+    ));
     if startup.storage_scan_stage_label().is_empty()
         || startup.received_zip_install_pending()
         || startup.received_zip_install_progress().is_some()
         || startup.poll_received_zip_install().is_some()
         || startup.device_probe_pending()
         || startup.poll_device_availability().unwrap_or(true)
-        || startup.executable_load_pending()
+    {
+        ogc_system::report(format_args!("FAIL startup stage label or idle workers\n"));
+        return -3;
+    }
+    ogc_system::report(format_args!(
+        "PASS startup stage label present, ZIP and device workers idle\n"
+    ));
+    if startup.executable_load_pending()
         || !matches!(startup.advance_selected_executable_load(), Ok(None))
         || startup.delete_selected_app() != Err(StartupError::NoSelection)
         || startup.begin_selected_executable_load() != Err(StartupError::ExecutableLoadPending)
@@ -2999,6 +3012,9 @@ fn wii_startup_state_api() -> i32 {
         return -3;
     }
 
+    ogc_system::report(format_args!(
+        "PASS startup rejects delete and theme without selection; ZIP and PNG need storage\n"
+    ));
     let mut storage_scan_finished = false;
     for _ in 0..500 {
         if startup.poll_storage_scan() {
@@ -3018,12 +3034,18 @@ fn wii_startup_state_api() -> i32 {
         ogc_system::report(format_args!("FAIL Wii startup storage scan completion\n"));
         return -4;
     }
+    ogc_system::report(format_args!(
+        "PASS startup scan completes once and clears pending state\n"
+    ));
     startup.refresh_visible_icons();
-    if !startup.icon_cache_is_empty() {
+    if !startup.icon_cache_is_empty() || startup.icon_texture(0).is_some() {
         ogc_system::report(format_args!("FAIL Wii startup empty icon refresh\n"));
         return -5;
     }
 
+    ogc_system::report(format_args!(
+        "PASS startup empty icon refresh has no texture at index zero\n"
+    ));
     let zip = include_bytes!("../tests/fixtures/wiiload-app.zip").to_vec();
     if startup.start_received_zip(zip) != Err(StartupError::NoStorage) {
         ogc_system::report(format_args!(
@@ -3032,6 +3054,9 @@ fn wii_startup_state_api() -> i32 {
         return -6;
     }
 
+    ogc_system::report(format_args!(
+        "PASS startup ZIP install refused without storage\n"
+    ));
     if startup.refresh_storage() != Ok(true) {
         ogc_system::report(format_args!("FAIL Wii startup storage refresh request\n"));
         return -7;
@@ -3051,6 +3076,9 @@ fn wii_startup_state_api() -> i32 {
         return -8;
     }
 
+    ogc_system::report(format_args!(
+        "PASS startup refresh starts and completes without storage\n"
+    ));
     if startup.refresh_device_availability() != Ok(true) || !startup.device_probe_pending() {
         ogc_system::report(format_args!("FAIL Wii startup device probe request\n"));
         return -9;
@@ -3079,6 +3107,9 @@ fn wii_startup_state_api() -> i32 {
         return -10;
     }
 
+    ogc_system::report(format_args!(
+        "PASS startup device probe finishes with all five slots absent\n"
+    ));
     if startup.apply_options(0, false) != Ok(false)
         || startup.has_storage()
         || startup.mounted_volume().is_some()
@@ -3568,6 +3599,8 @@ fn wii_startup_theme_api() -> i32 {
     }
     if !storage_scan_finished
         || !startup.has_storage()
+        || startup.mounted_volume() != Some(crate::platform::storage::Volume::Sd)
+        || startup.storage_prefix() != Some("sd:")
         || !startup.runtime().catalog().iter().any(|entry| {
             entry.directory == "ThemeProbe" && entry.kind == crate::catalog::AppKind::Theme
         })
@@ -3575,6 +3608,9 @@ fn wii_startup_theme_api() -> i32 {
         ogc_system::report(format_args!("FAIL Wii startup theme catalog scan\n"));
         return -21;
     }
+    ogc_system::report(format_args!(
+        "PASS startup ThemeProbe catalog mounted on SD with sd: prefix\n"
+    ));
     startup
         .runtime_mut()
         .load_settings(crate::metadata::UserSettings {
@@ -3598,11 +3634,24 @@ fn wii_startup_theme_api() -> i32 {
     if startup.runtime().theme() != Some(&expected_theme)
         || startup.theme_textures().background_width != 640
         || !matches!(persisted_theme.as_deref(), Some(bytes) if bytes == include_bytes!("../tests/fixtures/theme-valid.zip"))
-        || startup.unmount_storage().is_err()
     {
         ogc_system::report(format_args!("FAIL Wii startup apply theme\n"));
         return -23;
     }
+    ogc_system::report(format_args!(
+        "PASS startup theme description, width and saved archive match fixture\n"
+    ));
+    if startup.unmount_storage().is_err()
+        || startup.has_storage()
+        || startup.mounted_volume().is_some()
+        || startup.storage_prefix().is_some()
+    {
+        ogc_system::report(format_args!("FAIL startup theme SD unmount state\n"));
+        return -24;
+    }
+    ogc_system::report(format_args!(
+        "PASS startup SD unmount clears volume and prefix\n"
+    ));
     ogc_system::report(format_args!(
         "PASS Wii startup theme preparation and apply APIs\n"
     ));
@@ -5817,6 +5866,9 @@ fn executable_loading_api() -> i32 {
         ogc_system::report(format_args!("FAIL executable loading initial state\n"));
         return -1;
     }
+    ogc_system::report(format_args!(
+        "PASS controller loading opens with zero progress\n"
+    ));
     controller.set_operation_progress(43);
     if controller.operation_progress() != 43 {
         ogc_system::report(format_args!("FAIL executable loading progress\n"));
@@ -5827,6 +5879,9 @@ fn executable_loading_api() -> i32 {
         ogc_system::report(format_args!("FAIL executable loading progress bound\n"));
         return -1;
     }
+    ogc_system::report(format_args!(
+        "PASS controller loading progress 43, then clamped to 100\n"
+    ));
     controller.finish_executable_loading();
     if controller.screen != crate::app::Screen::Browser {
         ogc_system::report(format_args!("FAIL executable loading finish\n"));
@@ -5838,18 +5893,42 @@ fn executable_loading_api() -> i32 {
         return -1;
     }
 
+    ogc_system::report(format_args!(
+        "PASS controller repeated loading finish stays in browser\n"
+    ));
     let mut runtime = AppRuntime::default();
     runtime.show_executable_loading();
-    if runtime.controller().screen != crate::app::Screen::ExecutableLoading {
+    if runtime.controller().screen != crate::app::Screen::ExecutableLoading
+        || runtime.operation_progress() != 0
+    {
         ogc_system::report(format_args!("FAIL executable loading runtime start\n"));
         return -1;
     }
+    ogc_system::report(format_args!(
+        "PASS runtime loading opens with zero progress\n"
+    ));
+    runtime.set_operation_progress(56);
+    if runtime.operation_progress() != 56 {
+        ogc_system::report(format_args!("FAIL executable runtime progress\n"));
+        return -1;
+    }
+    runtime.set_operation_progress(201);
+    if runtime.operation_progress() != 100 {
+        ogc_system::report(format_args!("FAIL executable runtime progress bound\n"));
+        return -1;
+    }
+    ogc_system::report(format_args!(
+        "PASS runtime loading progress 56, then clamped to 100\n"
+    ));
     runtime.finish_executable_loading();
     if runtime.controller().screen != crate::app::Screen::Browser {
         ogc_system::report(format_args!("FAIL executable loading runtime finish\n"));
         return -1;
     }
 
+    ogc_system::report(format_args!(
+        "PASS runtime loading finish returns to browser\n"
+    ));
     ogc_system::report(format_args!(
         "PASS executable loading start, progress and finish APIs\n"
     ));

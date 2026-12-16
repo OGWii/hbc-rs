@@ -63,11 +63,21 @@ class AcceptanceResultChecks(unittest.TestCase):
         case = "staged-app-install-api"
         markers = acceptance.CONSOLE_MARKERS[case]
         self.assertEqual(len(markers), 7)
+        self.require_every_marker(case, markers)
+
+    def require_every_marker(self, case, markers):
         for missing in markers:
-            with self.subTest(missing=missing):
+            with self.subTest(case=case, missing=missing):
                 result = {"case": case, "success": True, "result": 0}
                 acceptance.check_console_result(
                     "\n".join("[OSREPORT]: " + marker for marker in markers
                               if marker != missing).encode(), result)
                 self.assertFalse(result["success"])
                 self.assertEqual(result["missing_guest_markers"], [missing])
+
+    def test_startup_and_loading_require_each_specific_observation(self):
+        for case in ("wii-startup-state-api", "wii-startup-theme-api", "wii-startup-dol-load-api",
+                     "executable-loading-api", "loader-helpers"):
+            markers = acceptance.CONSOLE_MARKERS[case]
+            self.assertTrue(markers)
+            self.require_every_marker(case, markers)

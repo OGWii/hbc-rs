@@ -155,6 +155,36 @@ CONSOLE_MARKERS = {
         'PASS runtime browser step precedes click only when due',
         'PASS runtime pointer focus, activation and frame ordering',
     ),
+    'wii-startup-state-api': (
+        'PASS startup scan pending with 640 display and default texture',
+        'PASS startup mutable and shared runtime expose both status labels',
+        'PASS startup stage label present, ZIP and device workers idle',
+        'PASS startup rejects delete and theme without selection; ZIP and PNG need storage',
+        'PASS startup scan completes once and clears pending state',
+        'PASS startup empty icon refresh has no texture at index zero',
+        'PASS startup ZIP install refused without storage',
+        'PASS startup refresh starts and completes without storage',
+        'PASS startup device probe finishes with all five slots absent',
+    ),
+    'wii-startup-theme-api': (
+        'PASS startup ThemeProbe catalog mounted on SD with sd: prefix',
+        'PASS startup theme description, width and saved archive match fixture',
+        'PASS startup SD unmount clears volume and prefix',
+    ),
+    'executable-loading-api': (
+        'PASS controller loading opens with zero progress',
+        'PASS controller loading progress 43, then clamped to 100',
+        'PASS controller repeated loading finish stays in browser',
+        'PASS runtime loading opens with zero progress',
+        'PASS runtime loading progress 56, then clamped to 100',
+        'PASS runtime loading finish returns to browser',
+    ),
+    'wii-startup-dol-load-api': (
+        'PASS Options rescan waits for a probe and refreshes the mounted catalog',
+    ),
+    'loader-helpers': (
+        'PASS loader policies, arguments, and plan validation',
+    ),
     'lifecycle-api': (
         'PASS lifecycle deferred restart survives reset',
         'PASS lifecycle requests, debugger defaults, callbacks and cleanup ordering',
