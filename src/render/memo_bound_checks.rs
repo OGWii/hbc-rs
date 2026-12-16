@@ -128,14 +128,14 @@ fn setup(
     Ok((controller, apps))
 }
 
-pub(super) fn trace(
+pub(super) fn trace_frame(
     screen: Screen,
     width: u16,
     count: usize,
     unit: u16,
     before: i16,
     after: i16,
-) -> Result<(Rect, [(usize, f32); 2]), &'static str> {
+) -> Result<Frame, &'static str> {
     let (mut controller, apps) = setup(screen, width, count, unit)?;
     for movement in [before, after] {
         match screen {
@@ -150,7 +150,18 @@ pub(super) fn trace(
             }
         }
     }
-    rows(&projected(&controller, &apps, width, unit)?)
+    projected(&controller, &apps, width, unit)
+}
+
+pub(super) fn trace(
+    screen: Screen,
+    width: u16,
+    count: usize,
+    unit: u16,
+    before: i16,
+    after: i16,
+) -> Result<(Rect, [(usize, f32); 2]), &'static str> {
+    rows(&trace_frame(screen, width, count, unit, before, after)?)
 }
 
 pub(crate) fn observe_detail_bottom(width: u16) -> Result<(), &'static str> {

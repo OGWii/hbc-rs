@@ -21,6 +21,8 @@ use crate::{
 pub(crate) mod detail_memo_checks;
 #[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
 pub(crate) mod memo_bound_checks;
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) mod memo_arrow_checks;
 
 pub(crate) mod transfer_arc;
 #[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
@@ -113,6 +115,14 @@ enum MemoViewport {
 struct PixelMemo {
     fraction: i16,
     viewport: MemoViewport,
+}
+
+struct MemoProjection {
+    top: f32,
+    clip: Rect,
+    measured: MemoMeasure,
+    above: bool,
+    below: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1187,6 +1197,7 @@ impl Frame {
         let mut bounds = None;
         let mut memo_clip = None;
         let mut memo_measurement = None;
+        let mut memo_arrows = None;
         for run in &self.text_runs {
             if let Some(spec) = run.memo {
                 // A partial row may expose the previous or following row.
@@ -1226,16 +1237,18 @@ impl Frame {
                 };
                 Self::validate_memo_result(spec, request, &memo)?;
                 let top = if let Some(pixels) = self.pixel_memo {
-                    let (top, clip, measured) =
-                        Self::project_memo(run, spec, request, &mut memo, pixels)?;
+                    let projection = Self::project_memo(run, spec, request, &mut memo, pixels)?;
                     memo_clip = Some(MemoClip {
                         rows: resolved.len()..resolved.len() + memo.lines.len(),
-                        bounds: clip,
+                        bounds: projection.clip,
                         anchor_x: run.x,
                         centered: run.center_align,
                     });
-                    memo_measurement = Some(measured);
-                    top
+                    memo_measurement = Some(projection.measured);
+                    if pixels.viewport == MemoViewport::Exact {
+                        memo_arrows = Some((projection.clip, projection.above, projection.below));
+                    }
+                    projection.top
                 } else if memo.max_scroll == 0 {
                     memo_top_offset(spec.height, memo.line_height, memo.lines.len())
                 } else {
@@ -1256,6 +1269,9 @@ impl Frame {
         self.text_runs = resolved;
         self.memo_clip = memo_clip;
         self.memo_measurement = memo_measurement;
+        if let Some((clip, above, below)) = memo_arrows {
+            draw_memo_scroll_arrows(self, clip, above, below);
+        }
         Ok(bounds)
     }
 
@@ -1265,7 +1281,7 @@ impl Frame {
         request: MemoSpec,
         memo: &mut crate::text_layout::MemoLayout,
         pixels: PixelMemo,
-    ) -> Result<(f32, Rect, MemoMeasure), crate::font::FontError> {
+    ) -> Result<MemoProjection, crate::font::FontError> {
         use crate::font::FontError;
 
         let step = memo.line_height;
@@ -1316,7 +1332,13 @@ impl Frame {
         } else {
             margin - offset
         };
-        Ok((top, clip, measured))
+        Ok(MemoProjection {
+            top,
+            clip,
+            measured,
+            above: first != 0 || offset > 0.0,
+            below: (total - first) as f32 * step > height + offset,
+        })
     }
 
     #[cfg(any(test, target_arch = "powerpc"))]
@@ -3242,13 +3264,6 @@ pub fn browser_frame_with_mii_resources<'a>(
                     },
                     MemoAlign::Left,
                 );
-                draw_memo_scroll_arrows(
-                    &mut frame,
-                    controller.detail_description_scroll(),
-                    controller.detail_description_max_scroll(),
-                    memo.y,
-                    memo.bottom() - 8.0,
-                );
                 frame.hit_target(
                     PointerTarget::DetailMemo,
                     rect(memo.x - 4.0, memo.y - 4.0, memo.width + 8.0, memo.height),
@@ -3344,13 +3359,6 @@ pub fn browser_frame_with_mii_resources<'a>(
                 ),
                 MemoAlign::Center,
             );
-            draw_memo_scroll_arrows(
-                &mut frame,
-                controller.wiiload_confirmation_scroll(),
-                controller.wiiload_confirmation_max_scroll(),
-                104.0,
-                308.0,
-            );
             frame.hit_target(PointerTarget::WiiloadMemo, rect(88, 116, 464, 200));
             let no_countdown = controller
                 .wiiload_confirmation_seconds()
@@ -3416,13 +3424,6 @@ pub fn browser_frame_with_mii_resources<'a>(
                 ),
                 MemoAlign::Center,
             );
-            draw_memo_scroll_arrows(
-                &mut frame,
-                controller.notice_scroll(),
-                controller.notice_scroll_max(),
-                104.0,
-                308.0,
-            );
             frame.hit_target(PointerTarget::NoticeMemo, rect(88, 116, 464, 200));
         }
         let bounds = frame.button(
@@ -3484,19 +3485,26 @@ fn notice_presentation(kind: NoticeKind) -> (&'static str, DialogIcon) {
 
 /// Show the same directional scroll cues as HBC's decorated memo widget.
 /// The renderer resolves each cue through the active theme's image set.
-fn draw_memo_scroll_arrows(
-    frame: &mut Frame,
-    offset: usize,
-    max_offset: usize,
-    top: f32,
-    bottom: f32,
-) {
-    if offset < max_offset {
-        frame.theme_art(rect(304.0, top, 32.0, 8.0), ThemeArt::MemoArrowUp, false);
-    }
-    if offset > 0 {
+fn draw_memo_scroll_arrows(frame: &mut Frame, clip: Rect, above: bool, below: bool) {
+    const ARROW_WIDTH: f32 = 32.0;
+    const ARROW_HEIGHT: f32 = 8.0;
+    const ARROW_GAP: f32 = 8.0;
+    let x = clip.x + (clip.width - ARROW_WIDTH) / 2.0;
+    if above {
         frame.theme_art(
-            rect(304.0, bottom, 32.0, 8.0),
+            rect(
+                x,
+                clip.y - ARROW_HEIGHT - ARROW_GAP,
+                ARROW_WIDTH,
+                ARROW_HEIGHT,
+            ),
+            ThemeArt::MemoArrowUp,
+            false,
+        );
+    }
+    if below {
+        frame.theme_art(
+            rect(x, clip.bottom() + ARROW_GAP, ARROW_WIDTH, ARROW_HEIGHT),
             ThemeArt::MemoArrowDown,
             false,
         );
@@ -4124,18 +4132,19 @@ mod tests {
     use alloc::{string::String, vec};
 
     #[test]
-    fn memo_theme_arrows_follow_scroll_bounds() {
+    fn memo_theme_arrows_use_the_scissor_edges_and_selected_artwork() {
         let mut frame = Frame::default();
-        draw_memo_scroll_arrows(&mut frame, 0, 4, 140.0, 300.0);
+        let clip = rect(92.0, 156.0, 456.0, 136.0);
+        draw_memo_scroll_arrows(&mut frame, clip, false, true);
         assert!(matches!(
             frame.commands.as_slice(),
             [FrameCommand::ThemeArt {
-                art: ThemeArt::MemoArrowUp,
+                art: ThemeArt::MemoArrowDown,
                 ..
             }]
         ));
         frame.commands.clear();
-        draw_memo_scroll_arrows(&mut frame, 2, 4, 140.0, 300.0);
+        draw_memo_scroll_arrows(&mut frame, clip, true, true);
         assert!(matches!(
             frame.commands.as_slice(),
             [
@@ -4150,16 +4159,16 @@ mod tests {
             ]
         ));
         frame.commands.clear();
-        draw_memo_scroll_arrows(&mut frame, 4, 4, 140.0, 300.0);
+        draw_memo_scroll_arrows(&mut frame, clip, true, false);
         assert!(matches!(
             frame.commands.as_slice(),
             [FrameCommand::ThemeArt {
-                art: ThemeArt::MemoArrowDown,
+                art: ThemeArt::MemoArrowUp,
                 ..
             }]
         ));
         frame.commands.clear();
-        draw_memo_scroll_arrows(&mut frame, 0, 0, 140.0, 300.0);
+        draw_memo_scroll_arrows(&mut frame, clip, false, false);
         assert!(frame.commands.is_empty(), "no arrows for short content");
     }
 

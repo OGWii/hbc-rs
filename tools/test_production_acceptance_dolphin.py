@@ -121,6 +121,7 @@ GRAPHICS_MARKERS = {
         'PASS Details exact pixel bottom preserves the last row and reverses from the cap',
         'PASS Notice and ZIP Confirmation share the centered pixel projection at the measured bottom',
         'PASS About centers its full-row scissor and retains fractional crawl',
+        'PASS Decorated memo Up and Down arrows follow the measured content at both endpoints',
         'PASS glyph viewport clipping preserves the mask scale',
         'PASS drawing uses measured glyph advances and preserves leading spaces',
     ),

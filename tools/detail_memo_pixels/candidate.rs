@@ -1,5 +1,5 @@
 // Temporary observation module, attached to the production renderer copy.
-use super::{Rect, Screen, detail_memo_checks, memo_bound_checks};
+use super::{Rect, Screen, detail_memo_checks, memo_arrow_checks, memo_bound_checks};
 use std::io::{self, BufRead, Write};
 
 fn interior(width: u16, unit: u16, before: i16, after: i16) -> (Rect, [(usize, f32); 2]) {
@@ -19,7 +19,9 @@ fn interior(width: u16, unit: u16, before: i16, after: i16) -> (Rect, [(usize, f
 fn observe() {
     let case = std::env::var("HBC_COMPARE_CASE").unwrap();
     let screen = match case.as_str() {
-        "detail-interior-pixels" | "detail-bottom-pixels" => Screen::AppDetails,
+        "detail-interior-pixels" | "detail-bottom-pixels" | "memo-directional-arrows" => {
+            Screen::AppDetails
+        }
         "notice-measured-pixels" => Screen::Notice,
         "zip-confirmation-measured-pixels" => Screen::WiiloadConfirm,
         "about-crawl-measured-pixels" => Screen::About,
@@ -32,6 +34,45 @@ fn observe() {
             .split_whitespace()
             .map(|f| f.parse().unwrap())
             .collect();
+        if case == "memo-directional-arrows" {
+            let [kind, width, unit, count, before, after] = values[..] else {
+                panic!("bad decorated memo observation");
+            };
+            let (screen, top, height) = match kind {
+                0 => (Screen::AppDetails, 167, 152),
+                1 => (Screen::Notice, 120, 180),
+                2 => (Screen::WiiloadConfirm, 120, 180),
+                _ => panic!("unknown decorated memo"),
+            };
+            let [up, down] = memo_arrow_checks::trace(
+                screen,
+                width as u16,
+                count as usize,
+                unit as u16,
+                before,
+                after,
+            )
+            .unwrap();
+            if let (Some(up), Some(down)) = (up, down) {
+                assert_eq!(up.x, down.x);
+            }
+            for arrow in [up, down].into_iter().flatten() {
+                assert_eq!((arrow.width, arrow.height), (32.0, 8.0));
+            }
+            writeln!(
+                output,
+                "{} {} {height} {} {} {} {} {}",
+                index + 1,
+                (width - 520) / 2 + 32,
+                usize::from(up.is_some()),
+                usize::from(down.is_some()),
+                up.or(down).map_or(-1, |r| r.x as i16),
+                up.map_or(-1, |r| r.y as i16 - top),
+                down.map_or(-1, |r| r.y as i16 - top),
+            )
+            .unwrap();
+            continue;
+        }
         let (clip, [(first, y0), (last, y1)]) = match values[..] {
             [width, unit, before, after] if case == "detail-interior-pixels" => {
                 interior(width as u16, unit as u16, before, after)

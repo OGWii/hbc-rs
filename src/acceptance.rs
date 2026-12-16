@@ -3698,6 +3698,16 @@ fn renderer_draw_frame_api() -> i32 {
         }
         ogc_system::report(format_args!("PASS {marker}\n"));
     }
+    for width in [640, 852] {
+        if let Err(error) = crate::render::memo_arrow_checks::observe(width) {
+            video::shutdown();
+            ogc_system::report(format_args!("FAIL measured memo arrows width={width}: {error}\n"));
+            return -13;
+        }
+    }
+    ogc_system::report(format_args!(
+        "PASS Decorated memo Up and Down arrows follow the measured content at both endpoints\n"
+    ));
     // A failed HOME screenshot should show the current theme under the strip.
     let mut home = crate::home_overlay_app::AppHomeOverlay::default();
     if home.open_programmatically().is_err() {

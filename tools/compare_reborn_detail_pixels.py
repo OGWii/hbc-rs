@@ -15,9 +15,18 @@ DETAIL_BOTTOM = "detail-bottom-pixels"
 NOTICE = "notice-measured-pixels"
 ZIP = "zip-confirmation-measured-pixels"
 ABOUT = "about-crawl-measured-pixels"
+ARROWS = "memo-directional-arrows"
 
 
 def fixtures(case):
+    if case == ARROWS:
+        for kind, width, unit, rows in product(range(3), (640, 852), (9, 11, 19, 151), (1, 16, 24)):
+            height = 152 if kind == 0 else 180
+            cap = max(0, rows * unit - height)
+            for before, after in ((0, 0), (1, 0), (max(0, cap-1), 0), (cap, 0),
+                                  (cap + unit, 0), (cap + unit, -1), (cap + unit, -cap-unit)):
+                yield kind, width, unit, rows, before, after
+        return
     if case == INTERIOR:
         for width, unit, whole in product((640, 852), (9, 11, 19, 79, 151), (1, 2, 4)):
             for partial in range(1, unit):
@@ -50,7 +59,10 @@ def build(work, reborn):
     (work / "about_viewport.inc").write_text(
         rc.between(about, "yb = theme_gfx[THEME_DIALOG]->h - 16;", "\n\n\tv->widgets[2].cur") + "\n")
     (work / "decorate.inc").write_text(
-        rc.between(widgets, "widget_memo (&w[1],", "\n\twidget_image (&w[2],") + "\n")
+        rc.between(widgets, "widget_image (&w[0], x + (width - theme_gfx[THEME_CONTENT_ARROW_UP]->w)",
+                   "\n}") + "\n")
+    (work / "memo_deco_scroll.inc").write_text(
+        rc.function(widgets, "bool widget_scroll_memo_deco ("))
     (work / "memo_center.inc").write_text(
         rc.between(widget_memo, "ot = 0;", "\n\n\twidget_init") + "\n")
     (work / "memo_limits.inc").write_text(
@@ -72,6 +84,16 @@ def validate(raw, vectors, case):
         if len(fields) != 8:
             raise ValueError(f"inaccurate observation: {index}")
         seq, x, height, first, y0, last, y1, rows = fields
+        if case == ARROWS:
+            _, width, *_ = vector
+            if seq != index or x != (width - 520) // 2 + 32 or height not in (152, 180):
+                raise ValueError(f"incorrect decorated viewport: {index}")
+            if first not in (0, 1) or y0 not in (0, 1):
+                raise ValueError(f"invalid arrow state: {index}")
+            if (last, y1, rows) != (x + 212 if first or y0 else -1,
+                                    -16 if first else -1, height + 8 if y0 else -1):
+                raise ValueError(f"invalid arrow placement: {index}")
+            continue
         width, step, *_ = vector
         total = 64 if case == INTERIOR else vector[2]
         if seq != index or x != (width - 520) // 2 + 32:
@@ -114,6 +136,7 @@ def main():
         NOTICE: frame,
         ZIP: frame,
         ABOUT: frame | {"HBC-API-ABOUT-TICK-01": ["c_rust_compare"]},
+        ARROWS: frame | {"HBC-UI-MEMO-PLACEMENT-01": ["c_rust_compare"]},
     }
     return rc.private_probe("detail-memo-pixels", args.output, Path(__file__), DRIVERS, checks,
                             lambda work: build(work, args.reborn), observe)
