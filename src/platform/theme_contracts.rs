@@ -68,14 +68,26 @@ pub(crate) fn texture_load_wide() -> Result<(), &'static str> {
 
     let only_standard = include_bytes!("../../tests/fixtures/theme-startup-background.zip");
     let package = ThemePackage::parse(only_standard).map_err(|_| "standard-only fixture")?;
-    let wide = ThemeTextures::load_for_viewport(Some((&package, only_standard)), true);
+    // Extract a reference into the existing bounded source buffer so the
+    // two complete texture atlases never coexist. The guest copy resides in
+    // Arena2; the host adapter uses an owned buffer.
     let default = ThemeTextures::load_for_viewport(None, true);
+    let expected = default.background.as_ref().ok_or("native wide art missing")?;
+    if default.background_width != 852 || (expected.width, expected.height) != (852, 480) {
+        return Err("native wide dimensions");
+    }
+    let mut saved = crate::loader::LaunchSource::try_allocate(expected.len())
+        .ok_or("wide reference buffer unavailable")?;
+    saved.as_mut_slice().copy_from_slice(expected.as_bytes());
+    drop(default);
+
+    let wide = ThemeTextures::load_for_viewport(Some((&package, only_standard)), true);
     let Some(background) = &wide.background else {
         return Err("wide fallback missing");
     };
-    if default.background_width != 852
+    if wide.background_width != 852
         || (background.width, background.height) != (852, 480)
-        || default.background.as_ref().map(GxRgba8Texture::as_bytes) != Some(background.as_bytes())
+        || saved.as_slice() != background.as_bytes()
     {
         return Err("wide fallback incorrectly used the standard override");
     }

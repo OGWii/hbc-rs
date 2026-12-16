@@ -5101,6 +5101,7 @@ fn theme_textures_api() -> i32 {
         return -1;
     }
     drop(themed);
+    drop(fallback_card);
 
     let widescreen = crate::platform::theme::ThemeTextures::load_for_viewport(None, true);
     if widescreen.background_width != 852
