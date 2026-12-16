@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Compare Reborn's CPU speaker samples, not audio-device behavior."""
+import argparse
+from itertools import product
+from pathlib import Path
+import random
+import struct
+import subprocess
+
+import parity
+import reborn_compare as rc
+
+HERE = Path(__file__).resolve()
+DRIVERS = HERE.with_name("speaker_compare")
+CHECKS = {
+    "speaker-tune": {"HBC-DEVNET-KEY-01": ["c_rust_compare"]},
+    "speaker-pcm": {"HBC-DEVNET-KEY-01": ["c_rust_compare"]},
+    "speaker-adpcm": {"HBC-DEVNET-KEY-01": ["c_rust_compare"]},
+    "speaker-wav-input": {"HBC-DEVNET-KEY-01": ["c_rust_compare"]},
+}
+TEST = "remote_speaker::speaker_compare::observe"
+HEAD = r"""
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <math.h>
+typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32;
+typedef int8_t s8; typedef int16_t s16; typedef int32_t s32;
+"""
+# Use the real C WAV container parser and raw sample reader. A file-backed
+# adapter observes samples before resampling; no audio frames are presented.
+OBSERVE_CONVERT = r"""
+typedef int (*reader)(void *ctx, float *dst, int max);
+static s16 *convert(reader read, void *ctx, int in, int out, u32 max, u32 *count) {
+    float samples[257];
+    int got;
+    (void)in; (void)out; (void)max;
+    while ((got = read(ctx, samples, 257)) > 0) {
+        for (int i = 0; i < got; ++i) {
+            u32 word;
+            memcpy(&word, &samples[i], sizeof(word));
+            printf("%08x", word);
+        }
+    }
+    *count = 0;
+    return calloc(1, sizeof(s16));
+}
+"""
+
+
+def source(reborn, path):
+    return subprocess.check_output(["git", "-C", reborn, "show",
+        f"{parity.REBORN_REVISION}:sdk/{path}"], text=True)
+
+
+def build(work, reborn):
+    overlay = source(reborn, "hbc_agent/overlay.c")
+    audio = source(reborn, "wiispk/wiispk.c")
+    config = source(reborn, "wiispk/wiispk.h")
+    defs = "\n".join(line for line in config.splitlines()
+                     if line.startswith(("#define WIISPK_ADPCM", "#define WIISPK_PCM")))
+    codec = rc.between(audio, "typedef struct {\n\tint predicted, step;", "// ---- Per-remote state")
+    synth = rc.between(overlay, "// ---- Sounds for the remote's speaker", "// Find's chime")
+    notes = rc.between(overlay, "static const snd_note test_notes[]", "#define COUNT")
+    open_wav = rc.between(audio, "// ---- WAV files", "/*\n * Copyright")
+    complete = "\n".join((HEAD, defs, codec, synth, notes, OBSERVE_CONVERT, open_wav,
+                          (DRIVERS / "reference.c").read_text()))
+    (work / "reference.c").write_text(complete)
+    subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                    "-ffp-contract=off", "reference.c", "-lm", "-o", "reference"], cwd=work,
+                   check=True)
+    return rc.build_private_candidate(work, "src/remote_speaker.rs", DRIVERS / "candidate.rs",
+                                      "speaker_compare")
+
+
+def chunk(tag, data):
+    return tag + struct.pack("<I", len(data)) + data + bytes(len(data) % 2)
+
+
+def wav(case, width, chans, rate, frames, extra=False):
+    rng = random.Random(619 * rate + chans)
+    align = chans * width
+    encoding = 1 if case != "float" else 3
+    fmt = struct.pack("<HHIIHH", 0xfffe if extra else encoding, chans, rate, rate * align,
+                      align, width * 8)
+    if extra:
+        fmt += struct.pack("<HHIH", 22, width * 8, 0, encoding) + bytes.fromhex("000000001000800000aa00389b71")
+    if encoding == 3:
+        samples = b"".join(struct.pack("<f", rng.randint(-32768, 32768) / 32768.0)
+                           for _ in range(chans * frames))
+    else:
+        samples = rng.randbytes(align * frames)
+    file = b"WAVE" + chunk(b"fmt ", fmt) + chunk(b"JUNK", b"pad") + chunk(b"data", samples)
+    return b"RIFF" + struct.pack("<I", len(file)) + file
+
+
+def observe(work, candidate, case, c_hash):
+    if case == "speaker-tune":
+        data = b""
+        expected_count = (8701, 4351)
+        argv = []
+    elif case == "speaker-wav-input":
+        expected_count = []
+        argv = []
+        for i, (coding, chans, rate, count, ext) in enumerate(product(
+            (("pcm", 1), ("pcm", 2), ("pcm", 3), ("pcm", 4), ("float", 4)), (1, 2, 6),
+            (6000, 11025, 44100, 192000), (1, 33, 1057), (False, True),
+        )):
+            name = f"fixture-{i}.wav"
+            (work / name).write_bytes(wav(*coding, chans, rate, count, ext))
+            argv.append(name)
+            expected_count.append(count)
+        data = ("\n".join(argv) + "\n").encode()
+    else:
+        rng = random.Random(6017)
+        n = list(range(41)) + [48, 57, 81, 1024, 8096]
+        samples = [str(k) + " " + " ".join(str(rng.randrange(-32768, 32768)) for _ in range(k)) for k in n]
+        data = ("\n".join(samples) + "\n").encode()
+        expected_count = n
+        argv = []
+    reference = subprocess.check_output([work / "reference", case, *argv], input=data, cwd=work,
+                                        timeout=90)
+    actual = rc.run_private(work, candidate, TEST, case, data)
+    for result in reference, actual:
+        rows = result.splitlines()
+        if len(rows) != len(expected_count):
+            raise ValueError("missing audio observations")
+        for i, (row, n) in enumerate(zip(rows, expected_count), 1):
+            if case in ("speaker-pcm", "speaker-adpcm"):
+                ident, code = row.split(b" ")
+                sample_count = n if case == "speaker-pcm" else (n + 1) // 2
+                if int(ident) != i or not code.endswith(b"-") or len(bytes.fromhex(code[:-1].decode())) != sample_count:
+                    raise ValueError("incomplete payload")
+            elif len(bytes.fromhex(row.decode())) != n * (4 if case == "speaker-wav-input" else 2):
+                raise ValueError("incomplete samples")
+    if reference != actual:
+        first = next((a,b) for a,b in zip(reference.splitlines(), actual.splitlines()) if a != b)
+        print(case, "byte mismatches", sum(x != y for x,y in zip(*first)))
+    print(case, len(expected_count), "match" if reference == actual else "DIFFER")
+    evidence_input = data + b"".join((work / path).read_bytes() for path in argv)
+    return rc.comparison(case, c_hash, reference, actual, len(expected_count), inputs=evidence_input)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reborn", required=True, type=Path)
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    raise SystemExit(0 if rc.private_probe("reborn-speaker", args.output, HERE, DRIVERS, CHECKS,
+                                          lambda w: build(w, args.reborn), observe) else 1)

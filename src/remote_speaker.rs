@@ -125,41 +125,66 @@ pub fn encode_samples(
     Ok(output)
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) mod qualification {
     use super::*;
 
-    #[test]
-    fn remote_volume_scales_samples_with_bounded_symmetric_gain() {
+    pub(crate) fn bounded_volume() -> Result<(), &'static str> {
         let mut samples = [-32768, -5, 0, 5, 32767];
         scale_samples(&mut samples, 11);
-        assert_eq!(samples, [-32768, -5, 0, 5, 32767]);
+        if samples != [-32768, -5, 0, 5, 32767] {
+            return Err("gain exceeded full volume");
+        }
         scale_samples(&mut samples, 5);
-        assert_eq!(samples, [-16384, -3, 0, 3, 16384]);
+        if samples != [-16384, -3, 0, 3, 16384] {
+            return Err("half gain is not symmetric");
+        }
         scale_samples(&mut samples, 0);
-        assert_eq!(samples, [0; 5]);
+        if samples != [0; 5] {
+            return Err("mute left nonzero samples");
+        }
+        Ok(())
     }
 
-    #[test]
-    fn encodes_pcm_and_reborn_adpcm_samples() {
-        assert_eq!(
-            encode_samples(TestFormat::Pcm, &[-32768, -1, 0, 32767]).unwrap(),
-            [0x80, 0xff, 0, 0x7f]
-        );
-        assert_eq!(encode_samples(TestFormat::Adpcm, &[0, 0]).unwrap(), [0x08]);
-        assert_eq!(encode_samples(TestFormat::Adpcm, &[0]).unwrap(), [0x00]);
-        assert_eq!(
-            encode_samples(
+    pub(crate) fn known_codec_samples() -> Result<(), &'static str> {
+        for (format, input, expected) in [
+            (
+                TestFormat::Pcm,
+                &[-32768, -1, 0, 32767][..],
+                &[0x80, 0xff, 0, 0x7f][..],
+            ),
+            (TestFormat::Adpcm, &[0, 0][..], &[0x08][..]),
+            (TestFormat::Adpcm, &[0][..], &[0x00][..]),
+            (
                 TestFormat::Adpcm,
                 &[
-                    0, 1000, -1000, 30000, -30000, 10000, 20000, -12345, 32767, -32768
-                ]
-            )
-            .unwrap(),
-            [0x07, 0xf7, 0xf7, 0x5f, 0x7f]
-        );
+                    0, 1000, -1000, 30000, -30000, 10000, 20000, -12345, 32767, -32768,
+                ][..],
+                &[0x07, 0xf7, 0xf7, 0x5f, 0x7f][..],
+            ),
+        ] {
+            if encode_samples(format, input).map_err(|_| "cannot allocate codec samples")?
+                != expected
+            {
+                return Err("encoded sample bytes differ from Reborn");
+            }
+        }
+        Ok(())
     }
 
+    #[cfg(test)]
+    #[test]
+    fn remote_volume_scales_samples_with_bounded_symmetric_gain() {
+        bounded_volume().unwrap();
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn encodes_pcm_and_reborn_adpcm_samples() {
+        known_codec_samples().unwrap();
+    }
+
+    #[cfg(test)]
     #[test]
     fn test_tunes_have_reborn_rates_and_bounded_samples() {
         for (format, expected_length) in [(TestFormat::Adpcm, 8701), (TestFormat::Pcm, 4351)] {
@@ -173,8 +198,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_tune_matches_samples_from_reborn_c() {
+    pub(crate) fn known_tune_samples() -> Result<(), &'static str> {
         let positions = [0, 10, 60, 123, 600, 1200, 2550, 4000];
         for (format, expected) in [
             (
@@ -183,107 +207,235 @@ mod tests {
             ),
             (TestFormat::Pcm, [0, -2855, 3979, 5608, 0, 0, 0, -6502]),
         ] {
-            let samples = test_tune(format).unwrap();
+            let samples = test_tune(format).map_err(|_| "cannot allocate tune samples")?;
+            let expected_len = [4351, 8701][usize::from(format == TestFormat::Adpcm)];
+            if samples.len() != expected_len {
+                return Err("tune length differs from Reborn");
+            }
             for (position, value) in positions.into_iter().zip(expected) {
-                assert!((i32::from(samples[position]) - value).abs() <= 2);
+                if (i32::from(samples[position]) - value).abs() > 2 {
+                    return Err("tune sample differs from Reborn");
+                }
             }
         }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn test_tune_matches_samples_from_reborn_c() {
+        known_tune_samples().unwrap();
     }
 }
 
-/// Decode a little-endian PCM WAVE file to mono samples at 6 kHz.
-/// Input is limited to one minute to bound memory use on the Wii.
+const WAVE_SUBTYPE_SUFFIX: [u8; 14] = [0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71];
+
+struct ParsedWav<'a> {
+    bytes: &'a [u8],
+    encoding: u16,
+    rate: u32,
+    width: usize,
+    channels: usize,
+    block: usize,
+}
+
+fn u16le(bytes: &[u8]) -> u16 {
+    u16::from_le_bytes(bytes[..2].try_into().unwrap())
+}
+
+fn u32le(bytes: &[u8]) -> u32 {
+    u32::from_le_bytes(bytes[..4].try_into().unwrap())
+}
+
+impl<'a> ParsedWav<'a> {
+    fn parse(input: &'a [u8]) -> Result<Self, &'static str> {
+        if input.len() < 12 || &input[..4] != b"RIFF" || &input[8..12] != b"WAVE" {
+            return Err("Not a WAVE file");
+        }
+        let end = (u32le(&input[4..]) as usize)
+            .checked_add(8)
+            .ok_or("Invalid length")?;
+        let input = input
+            .get(..end)
+            .filter(|b| b.len() >= 12)
+            .ok_or("Truncated WAVE file")?;
+        let mut pos = 12usize;
+        let mut format = None;
+        let mut data = None;
+        while let Some(hdr) = input.get(pos..).and_then(|rest| rest.get(..8)) {
+            let len = u32le(&hdr[4..]) as usize;
+            let start = pos + 8;
+            let stop = start
+                .checked_add(len)
+                .filter(|&n| n <= end)
+                .ok_or("Truncated chunk")?;
+            pos = stop
+                .checked_add(len & 1)
+                .filter(|&n| n <= end)
+                .ok_or("Truncated chunk padding")?;
+            match &hdr[..4] {
+                b"fmt " if len >= 16 => format = Some(&input[start..stop]),
+                b"fmt " => return Err("Short WAVE format"),
+                b"data" => {
+                    data = Some(&input[start..stop]);
+                    // Reborn reads the first data chunk using the preceding format.
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let f = format.ok_or("Missing format")?;
+        let bytes = data.ok_or("Missing samples")?;
+        let mut encoding = u16le(f);
+        let channels = usize::from(u16le(&f[2..]));
+        let rate = u32le(&f[4..]);
+        let block = usize::from(u16le(&f[12..]));
+        let bits = u16le(&f[14..]);
+        let width = usize::from(bits / 8);
+        if encoding == 0xfffe {
+            // Check the full PCM/float GUID. A matching low word alone is
+            // not proof that this format contains these samples.
+            if f.len() < 40
+                || u16le(&f[16..]) < 22
+                || usize::from(u16le(&f[16..])) > f.len() - 18
+                || u16le(&f[18..]) == 0
+                || u16le(&f[18..]) > bits
+                || f[26..40] != WAVE_SUBTYPE_SUFFIX
+            {
+                return Err("Unsupported WAVE format");
+            }
+            encoding = u16le(&f[24..]);
+        }
+        if channels == 0
+            || channels > 8
+            || !(1000..=192000).contains(&rate)
+            || !matches!((encoding, bits), (1, 8 | 16 | 24 | 32) | (3, 32))
+            || block != channels * width
+            || !bytes.len().is_multiple_of(block)
+        {
+            return Err("Unsupported WAVE format");
+        }
+        Ok(Self {
+            bytes,
+            encoding,
+            rate,
+            width,
+            channels,
+            block,
+        })
+    }
+
+    fn frames(&self) -> usize {
+        self.bytes.len() / self.block
+    }
+
+    fn mono_sample(&self, frame: usize) -> Result<f32, &'static str> {
+        let start = frame * self.block;
+        let mut sum = 0.;
+        for b in self.bytes[start..start + self.block].chunks_exact(self.width) {
+            let sample = match (self.encoding, self.width) {
+                (1, 1) => (f32::from(b[0]) - 128.) * 256.,
+                (1, 2) => f32::from(i16::from_le_bytes([b[0], b[1]])),
+                (1, 3) => i32::from_le_bytes([0, b[0], b[1], b[2]]) as f32 / 65536.,
+                (1, 4) => i32::from_le_bytes(b.try_into().unwrap()) as f32 / 65536.,
+                (3, 4) => {
+                    let v = f32::from_bits(u32le(b));
+                    if !v.is_finite() {
+                        return Err("Invalid floating-point sample");
+                    }
+                    v.clamp(-1., 1.) * 32768.
+                }
+                _ => unreachable!("format was validated"),
+            };
+            sum += sample;
+        }
+        Ok(sum / self.channels as f32)
+    }
+}
+
+/// Decode a bounded PCM or float WAVE file to mono at 6 kHz.
+/// This path uses the nearest source frame. Reborn's filtered conversion
+/// requires a cancellable worker before it can run without stalling HOME.
 pub fn decode_wav(bytes: &[u8]) -> Result<Vec<i16>, &'static str> {
-    fn u16le(b: &[u8]) -> u16 {
-        u16::from_le_bytes([b[0], b[1]])
-    }
-    fn u32le(b: &[u8]) -> u32 {
-        u32::from_le_bytes([b[0], b[1], b[2], b[3]])
-    }
-    if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
-        return Err("Not a WAVE file");
-    }
-    let end = (u32le(&bytes[4..8]) as usize)
-        .checked_add(8)
-        .ok_or("Invalid length")?;
-    if end > bytes.len() || end < 12 {
-        return Err("Truncated WAVE file");
-    }
-    let mut pos = 12usize;
-    let mut format = None;
-    let mut data = None;
-    while pos.checked_add(8).is_some_and(|n| n <= end) {
-        let len = u32le(&bytes[pos + 4..pos + 8]) as usize;
-        let start = pos + 8;
-        let stop = start
-            .checked_add(len)
-            .filter(|&n| n <= end)
-            .ok_or("Truncated chunk")?;
-        if &bytes[pos..pos + 4] == b"fmt " && len >= 16 {
-            format = Some(&bytes[start..stop]);
-        }
-        if &bytes[pos..pos + 4] == b"data" {
-            data = Some(&bytes[start..stop]);
-        }
-        pos = stop.checked_add(len & 1).ok_or("Invalid chunk")?;
-        if pos > end {
-            return Err("Truncated chunk padding");
-        }
-    }
-    let f = format.ok_or("Missing format")?;
-    let data = data.ok_or("Missing samples")?;
-    let encoding = u16le(f);
-    let channels = usize::from(u16le(&f[2..]));
-    let rate = u32le(&f[4..]);
-    let block = usize::from(u16le(&f[12..]));
-    let bits = u16le(&f[14..]);
-    if channels == 0
-        || channels > 8
-        || !(1000..=192000).contains(&rate)
-        || !matches!((encoding, bits), (1, 8 | 16 | 24 | 32) | (3, 32))
-        || block != channels * usize::from(bits / 8)
-        || data.len() % block != 0
-    {
-        return Err("Unsupported WAVE format");
-    }
-    let frames = data.len() / block;
-    let count = ((frames as u64 * 6000) / u64::from(rate)).min(360_000) as usize;
+    let wav = ParsedWav::parse(bytes)?;
+    let rate = TestFormat::Adpcm.sample_rate();
+    let count = ((wav.frames() as u64 * u64::from(rate)) / u64::from(wav.rate))
+        .min(60 * u64::from(rate)) as usize;
     if count == 0 {
         return Err("Empty WAVE file");
     }
     let mut out = Vec::new();
     out.try_reserve_exact(count).map_err(|_| "Out of memory")?;
     for n in 0..count {
-        let frame = (n as u64 * u64::from(rate) / 6000) as usize;
-        let mut sum = 0i64;
-        for channel in 0..channels {
-            let at = frame * block + channel * usize::from(bits / 8);
-            let b = &data[at..];
-            let sample = match (encoding, bits) {
-                (1, 8) => (i32::from(b[0]) - 128) << 8,
-                (1, 16) => i32::from(i16::from_le_bytes([b[0], b[1]])),
-                (1, 24) => i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 16,
-                (1, 32) => i32::from_le_bytes([b[0], b[1], b[2], b[3]]) >> 16,
-                (3, 32) => {
-                    let v = f32::from_bits(u32le(b));
-                    if !v.is_finite() {
-                        return Err("Invalid floating-point sample");
-                    }
-                    (v.clamp(-1.0, 1.0) * 32767.0) as i32
-                }
-                _ => unreachable!(),
-            };
-            sum += i64::from(sample);
-        }
-        out.push((sum / channels as i64) as i16);
+        let frame = (n as u64 * u64::from(wav.rate) / u64::from(rate)) as usize;
+        out.push(wav.mono_sample(frame)?.clamp(-32768., 32767.) as i16);
     }
     Ok(out)
 }
 
-#[cfg(test)]
-mod wav_tests {
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) mod wav_tests {
     use super::*;
 
+    fn wave(tag: u16, bits: u16, extensible: bool, data: &[u8]) -> Vec<u8> {
+        let mut format = Vec::new();
+        let align = bits / 8;
+        format.extend_from_slice(&(if extensible { 0xfffe } else { tag }).to_le_bytes());
+        format.extend_from_slice(&1_u16.to_le_bytes());
+        format.extend_from_slice(&6000_u32.to_le_bytes());
+        format.extend_from_slice(&(6000 * u32::from(align)).to_le_bytes());
+        format.extend_from_slice(&align.to_le_bytes());
+        format.extend_from_slice(&bits.to_le_bytes());
+        if extensible {
+            format.extend_from_slice(&22_u16.to_le_bytes());
+            format.extend_from_slice(&bits.to_le_bytes());
+            format.extend_from_slice(&0_u32.to_le_bytes());
+            format.extend_from_slice(&tag.to_le_bytes());
+            format.extend_from_slice(&WAVE_SUBTYPE_SUFFIX);
+        }
+        let mut riff = Vec::from(&b"RIFF\0\0\0\0WAVE"[..]);
+        for (tag, payload) in [
+            (b"fmt ", format.as_slice()),
+            (b"JUNK", &b"odd"[..]),
+            (b"data", data),
+        ] {
+            riff.extend_from_slice(tag);
+            riff.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            riff.extend_from_slice(payload);
+            if payload.len() % 2 == 1 {
+                riff.push(0);
+            }
+        }
+        let size = (riff.len() - 8) as u32;
+        riff[4..8].copy_from_slice(&size.to_le_bytes());
+        riff
+    }
+
+    pub(crate) fn valid_extensible_samples() -> Result<(), &'static str> {
+        let pcm = wave(1, 16, true, &[0, 0x80, 0xff, 0x7f]);
+        if decode_wav(&pcm)? != [-32768, 32767] {
+            return Err("extensible PCM sample differs");
+        }
+        let value = (0.5_f32).to_le_bytes();
+        let float = wave(3, 32, true, &value);
+        if decode_wav(&float)? != [16384] {
+            return Err("extensible float sample differs");
+        }
+        let mut forged = pcm;
+        forged[59] ^= 1;
+        if decode_wav(&forged) != Err("Unsupported WAVE format") {
+            return Err("invalid extensible subtype was accepted");
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn extensible_pcm_and_float_use_their_validated_subtype() {
+        valid_extensible_samples().unwrap();
+    }
+
+    #[cfg(test)]
     #[test]
     fn decodes_mono_pcm_and_rejects_truncated_files() {
         let mut wav = alloc::vec::Vec::from(&b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x70\x17\0\0\xe0\x2e\0\0\x02\0\x10\0data\x04\0\0\0\0\x80\xff\x7f"[..]);

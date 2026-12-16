@@ -94,6 +94,7 @@ CASES = (
     'app-deletion',
     'input-policy',
     'local-keys-api',
+    'speaker-cpu-api',
     'input-mapping',
     'render-hit-test',
     'mii-native-model-api',
@@ -135,6 +136,12 @@ CONSOLE_MARKERS = {
     'mii-native-model-api': (
         'PASS synthetic Mii materials geometry and wrapping match C',
         'PASS synthetic Mii expression masks match C at 64 and 128 pixels',
+    ),
+    'speaker-cpu-api': (
+        'PASS speaker tune selected C samples at both Reborn rates',
+        'PASS speaker PCM and fresh ADPCM bytes including odd input',
+        'PASS speaker WAV extensible PCM and float with subtype check',
+        'PASS speaker session gain is symmetric and bounded',
     ),
     'local-keys-api': (
         'PASS local key header and logical mappings match Reborn',
