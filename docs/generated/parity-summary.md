@@ -9,16 +9,16 @@ Previous values are the 2026-12-15 handoff, before evidence review. They are not
 | Metric | Previous | Current |
 |---|---:|---:|
 | Behavior contracts | 476 | 484 |
-| Implemented | 43 | 123 |
-| Partial | 412 | 342 |
+| Implemented | 43 | 135 |
+| Partial | 412 | 330 |
 | Open | 6 | 4 |
 | Blocked | 2 | 2 |
 | Out of scope | 13 | 13 |
-| Safety differences | 33 | 44 |
+| Safety differences | 33 | 48 |
 | Bug fixes | 4 | 8 |
 | DRY implementations | 44 | 45 |
 | Added features | 21 | 20 |
-| Unresolved differences | 59 | 52 |
+| Unresolved differences | 59 | 48 |
 
 ## Evidence by contract
 
@@ -26,13 +26,13 @@ Only named, applicable results count. See [the evidence index](parity-evidence.c
 
 | Dimension | Previous pass claims | Current passes | Current failures | Pending |
 |---|---:|---:|---:|---:|
-| host | 434 | 246 | 0 | 226 |
-| ppc_compile | 474 | 120 | 0 | 362 |
-| ppc_link | 474 | 120 | 0 | 362 |
-| dolphin | 399 | 120 | 0 | 350 |
-| c_rust_compare | 6 | 87 | 0 | 382 |
-| wii | 0 | 0 | 0 | 411 |
-| regression | 437 | 246 | 0 | 227 |
+| host | 434 | 249 | 0 | 223 |
+| ppc_compile | 474 | 196 | 0 | 286 |
+| ppc_link | 474 | 196 | 0 | 286 |
+| dolphin | 399 | 196 | 0 | 274 |
+| c_rust_compare | 6 | 103 | 0 | 366 |
+| wii | 0 | 0 | 0 | 407 |
+| regression | 437 | 249 | 0 | 224 |
 
 ## API coverage
 
@@ -41,10 +41,10 @@ Stale records are unresolved public API references or mismatched ledger links, n
 | Metric | Previous | Current |
 |---|---:|---:|
 | Default public APIs | 768 | 778 |
-| Verified | 0 | 49 |
-| Partial | 335 | 205 |
+| Verified | 0 | 65 |
+| Partial | 335 | 218 |
 | Blocked | 0 | 0 |
-| Unverified | 310 | 401 |
+| Unverified | 310 | 372 |
 | Extensions | 123 | 123 |
 | Feature-gated APIs | 26 | 26 |
 | SDK re-exports in the default library | 146 | 148 |
@@ -53,8 +53,8 @@ Stale records are unresolved public API references or mismatched ledger links, n
 | SDK crates with referenced or exported APIs | Unknown | 30 |
 | SDK crates associated with host tests | 9 | 7 |
 | SDK crates associated with Dolphin probes | 31 | 4 |
-| SDK crates requiring hardware | 10 | 23 |
-| SDK API entries | Unknown | 544 |
+| SDK crates requiring hardware | 10 | 24 |
+| SDK API entries | Unknown | 545 |
 | SDK API entries with host evidence | Unknown | 25 |
 | SDK API entries with Dolphin evidence | Unknown | 17 |
 
