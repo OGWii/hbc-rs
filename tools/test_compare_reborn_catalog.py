@@ -56,6 +56,20 @@ class CatalogComparisonTests(unittest.TestCase):
             with self.subTest(), self.assertRaises(ValueError):
                 catalog.observe(scene, bad)
 
+    def test_ordinary_icon_formats_must_have_the_known_complete_gx_layout(self):
+        scenes = {scene.name: scene for scene in catalog.scenes()}
+        scene = scenes["icon-formats"]
+        self.assertEqual(scene.icons(), {"Adam7", "Indexed", "IndexedAdam7"})
+        for name, depth, color, interlace in (
+                ("Adam7", 8, 6, 1), ("Indexed", 2, 3, 0), ("IndexedAdam7", 2, 3, 1)):
+            png = scene.files[name]["icon.png"]
+            self.assertEqual(png[24:29], bytes((depth, color, 0, 0, interlace)))
+            self.assertEqual(b"tRNS" in png, color == 3)
+            one = catalog.Scene("icon-formats", {name: scene.files[name]}, frozenset((name,)), ())
+            lines = f"S 1 1 1 1\nE {name} 1 17 0 1\nI {name} ".encode()
+            with self.assertRaisesRegex(ValueError, "unexpected GX"):
+                catalog.observe(one, lines + b"ef" * (128 * 48 * 4) + b"\n")
+
     def test_same_size_mutation_and_unexpected_paths_invalidate_the_input(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

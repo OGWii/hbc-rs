@@ -123,6 +123,18 @@ def patterned_icon() -> bytes:
             + frames.png_chunk(b"IDAT", zlib.compress(rows)) + frames.png_chunk(b"IEND", b""))
 
 
+# The three 128x48 PNGs encode one four-color pattern. The alpha table
+# sets three values; PNG supplies an opaque alpha for the last index.
+ICON_FORMATS = {"Adam7": "adam7", "Indexed": "indexed", "IndexedAdam7": "indexed-adam7"}
+ICON_TILES_SHA256 = "e9991de35fcf8786f729f9bd7221ff0a2aa10c776bb6538326ac107fa00c7adc"
+
+
+@cache
+def format_icons() -> dict[str, bytes]:
+    return {name: (parity.ROOT / f"tests/fixtures/hbc-app-icon-{kind}.png").read_bytes()
+            for name, kind in ICON_FORMATS.items()}
+
+
 @dataclass(frozen=True)
 class Scene:
     name: str
@@ -135,7 +147,7 @@ class Scene:
                 if self.files[name].get("meta.xml") not in (None, sd.BROKEN_XML)}
 
     def icons(self) -> set[str]:
-        valid = (sd.icon_fixture(), patterned_icon())
+        valid = (sd.icon_fixture(), patterned_icon(), *format_icons().values())
         return {name for name in self.accepted
                 if self.files[name].get("icon.png") in valid}
 
@@ -192,6 +204,9 @@ def scenes():
     grid["NoMetadata"]["icon.png"] = sd.icon_fixture()
     grid["Tool02"]["icon.png"] = (parity.ROOT / "tests/fixtures/hbc-app-icon-wrong-size.png").read_bytes()
     yield Scene("mixed-order", grid, frozenset(grid))
+
+    formats = {name: {"boot.dol": 17, "icon.png": image} for name, image in format_icons().items()}
+    yield Scene("icon-formats", formats, frozenset(formats))
 
     # Treat this calendar boundary separately. On Darwin, direct libc mktime
     # returns -1 for year zero; devkitPPC returns an in-range negative epoch.
@@ -312,6 +327,10 @@ def observe(scene: Scene, output: bytes) -> dict[str, list[bytes]]:
             _require(len(values) == 2 and len(values[1]) == 128 * 48 * 4 * 2
                      and re.fullmatch("[0-9a-f]+", values[1]), "invalid icon output")
 
+            if scene.name == "icon-formats":
+                _require(ev.digest(bytes.fromhex(values[1])) == ICON_TILES_SHA256,
+                         f"unexpected GX texture bytes: {name}")
+
     orders = {}
     for request in scene.requests():
         sort, width, target = request.split()
@@ -420,7 +439,8 @@ def run(reborn: Path, mxml: Path, output: Path | None, trace: Path | None) -> bo
                     result[group].extend(rows[group])
         _require([ev.digest(exe.read_bytes()) for exe in (c, rust)] == artifacts,
                  "executable changed during comparison")
-    expected = [*sd.SCENARIOS, "candidate-priority", "mixed-order", "calendar-origin", "metadata-edges"]
+    expected = [*sd.SCENARIOS, "candidate-priority", "mixed-order", "icon-formats",
+                "calendar-origin", "metadata-edges"]
     _require(executed == expected and calendar is not None, "incomplete catalog scenario set")
     _require(drivers == driver_hashes() and library == ev.digest((mxml / "libmxml.a").read_bytes()),
              "comparison input changed")
