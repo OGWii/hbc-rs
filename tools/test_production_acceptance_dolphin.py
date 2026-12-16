@@ -97,12 +97,14 @@ CASES = (
     'input-policy',
     'local-keys-api',
     'speaker-cpu-api',
+    'speaker-worker-api',
     'input-mapping',
     'render-hit-test',
     'mii-native-model-api',
     'disc-stop',
 )
 SD_CASES = frozenset((
+    'speaker-worker-api',
     'fat-storage-api', 'staged-app-install-api', 'wii-startup-theme-api', 'wii-startup-dol-load-api',
     'wii-startup-icon-cache-api',
 ))
@@ -150,6 +152,11 @@ CONSOLE_MARKERS = {
     'mii-native-model-api': (
         'PASS synthetic Mii materials geometry and wrapping match C',
         'PASS synthetic Mii expression masks match C at 64 and 128 pixels',
+    ),
+    'speaker-worker-api': (
+        'PASS speaker worker encodes pinned C bytes and restores the SD owner',
+        'PASS speaker worker explicit cancellation joins without delivery',
+        'PASS speaker worker rejects replacement generation and permits clean unmount',
     ),
     'speaker-cpu-api': (
         'PASS speaker tune selected C samples at both Reborn rates',
@@ -717,6 +724,16 @@ def prepare_sd_fixture(profile, case):
         raise ValueError(f'No SD fixture for {case}')
     if case == 'staged-app-install-api':
         return prepare_staged_install_fixture(profile)
+    if case == 'speaker-worker-api':
+        sd_fixture = profile / 'Load/WiiSDSync'
+        sd_fixture.mkdir(parents=True)
+        fmt = struct.pack('<HHIIHH', 1, 1, 6000, 12000, 2, 16)
+        data = struct.pack('<hh', -32768, 32767)
+        wave = b'WAVEfmt ' + struct.pack('<I', len(fmt)) + fmt
+        wave += b'data' + struct.pack('<I', len(data)) + data
+        (sd_fixture / 'speaker.wav').write_bytes(b'RIFF' + struct.pack('<I', len(wave)) + wave)
+        return
+
     if case == 'fat-storage-api':
         sd_fixture = profile / 'Load/WiiSDSync/acceptance'
         sd_fixture.mkdir(parents=True)

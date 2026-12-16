@@ -12,12 +12,12 @@ import reborn_compare as rc
 
 HERE = Path(__file__).resolve()
 DRIVERS = HERE.with_name("speaker_compare")
-CHECKS = {
-    "speaker-tune": {"HBC-DEVNET-KEY-01": ["c_rust_compare"]},
-    "speaker-pcm": {"HBC-DEVNET-KEY-01": ["c_rust_compare"]},
-    "speaker-adpcm": {"HBC-DEVNET-KEY-01": ["c_rust_compare"]},
-    "speaker-wav-input": {"HBC-DEVNET-KEY-01": ["c_rust_compare"]},
-}
+# These are separate CPU observations. They are not whole-contract
+# evidence for the transport or playback portions of a broad ledger row.
+CHECKS = {case: {} for case in (
+    "speaker-tune", "speaker-pcm", "speaker-adpcm", "speaker-wav-input",
+    "speaker-wav-output",
+)}
 TEST = "remote_speaker::speaker_compare::observe"
 HEAD = r"""
 #include <stdbool.h>
@@ -33,8 +33,8 @@ typedef int8_t s8; typedef int16_t s16; typedef int32_t s32;
 # Use the real C WAV container parser and raw sample reader. A file-backed
 # adapter observes samples before resampling; no audio frames are presented.
 OBSERVE_CONVERT = r"""
-typedef int (*reader)(void *ctx, float *dst, int max);
-static s16 *convert(reader read, void *ctx, int in, int out, u32 max, u32 *count) {
+static bool trace_samples;
+static s16 *observe_input(reader read, void *ctx, int in, int out, u32 max, u32 *count) {
     float samples[257];
     int got;
     (void)in; (void)out; (void)max;
@@ -65,8 +65,13 @@ def build(work, reborn):
     codec = rc.between(audio, "typedef struct {\n\tint predicted, step;", "// ---- Per-remote state")
     synth = rc.between(overlay, "// ---- Sounds for the remote's speaker", "// Find's chime")
     notes = rc.between(overlay, "static const snd_note test_notes[]", "#define COUNT")
+    conversion = rc.between(audio, "typedef int (*reader)", "typedef struct {\n\tconst s16 *p;")
     open_wav = rc.between(audio, "// ---- WAV files", "/*\n * Copyright")
-    complete = "\n".join((HEAD, defs, codec, synth, notes, OBSERVE_CONVERT, open_wav,
+    call = "out = convert(wav_read,"
+    if open_wav.count(call) != 1:
+        raise ValueError("Missing one pinned WAV conversion call")
+    open_wav = open_wav.replace(call, "out = (trace_samples ? observe_input : convert)(wav_read,")
+    complete = "\n".join((HEAD, defs, codec, synth, notes, conversion, OBSERVE_CONVERT, open_wav,
                           (DRIVERS / "reference.c").read_text()))
     (work / "reference.c").write_text(complete)
     subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
@@ -102,17 +107,30 @@ def observe(work, candidate, case, c_hash):
         data = b""
         expected_count = (8701, 4351)
         argv = []
-    elif case == "speaker-wav-input":
+    elif case in ("speaker-wav-input", "speaker-wav-output"):
         expected_count = []
         argv = []
         for i, (coding, chans, rate, count, ext) in enumerate(product(
             (("pcm", 1), ("pcm", 2), ("pcm", 3), ("pcm", 4), ("float", 4)), (1, 2, 6),
-            (6000, 11025, 44100, 192000), (1, 33, 1057), (False, True),
+            (1000, 6000, 11025, 44100, 192000), (1, 33, 1057), (False, True),
         )):
             name = f"fixture-{i}.wav"
             (work / name).write_bytes(wav(*coding, chans, rate, count, ext))
             argv.append(name)
-            expected_count.append(count)
+            if case == "speaker-wav-input":
+                expected_count.append(count)
+            else:
+                import math
+                rate_out = 6000
+                half = math.ceil(4 / (0.45 * min(rate, rate_out) / rate))
+                stop = count + half - 1
+                ratio = rate / rate_out
+                n = min(60 * rate_out, math.ceil(stop / ratio))
+                while n and int((n-1) * ratio) >= stop:
+                    n -= 1
+                while n < 60 * rate_out and int(n * ratio) < stop:
+                    n += 1
+                expected_count.append(n)
         data = ("\n".join(argv) + "\n").encode()
     else:
         rng = random.Random(6017)
@@ -147,7 +165,6 @@ def observe(work, candidate, case, c_hash):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reborn", required=True, type=Path)
-    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    raise SystemExit(0 if rc.private_probe("reborn-speaker", args.output, HERE, DRIVERS, CHECKS,
+    raise SystemExit(0 if rc.private_probe("reborn-speaker", None, HERE, DRIVERS, CHECKS,
                                           lambda w: build(w, args.reborn), observe) else 1)

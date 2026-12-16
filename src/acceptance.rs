@@ -13,6 +13,7 @@ mod remote_input_fixture;
 mod loader_poll;
 mod local_keys;
 mod speaker_cpu;
+mod speaker_worker;
 mod retained_diagnostics;
 mod sideways_choice;
 mod storage_install;
@@ -319,6 +320,9 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
     }
     if case == b"input-policy" {
         return input_policy();
+    }
+    if case == b"speaker-worker-api" {
+        return speaker_worker::run();
     }
     if case == b"speaker-cpu-api" {
         return speaker_cpu::run();

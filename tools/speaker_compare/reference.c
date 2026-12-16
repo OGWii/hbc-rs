@@ -35,11 +35,14 @@ int main(int argc, char **argv) {
             free(sound.pcm);
             putchar('\n');
         }
-    } else if (!strcmp(argv[1], "speaker-wav-input")) {
+    } else if (!strcmp(argv[1], "speaker-wav-input") || !strcmp(argv[1], "speaker-wav-output")) {
+        trace_samples = !strcmp(argv[1], "speaker-wav-input");
         for (int i = 2; i < argc; ++i) {
             u32 count = 0;
             s16 *dummy = wiispk_load_wav(argv[i], 60, &count);
             if (!dummy) return 4;
+            if (!trace_samples)
+                for (u32 j = 0; j < count; ++j) print_sample(dummy[j]);
             free(dummy);
             putchar('\n');
         }

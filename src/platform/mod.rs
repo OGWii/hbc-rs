@@ -74,6 +74,8 @@ pub mod control;
 
 #[cfg(target_arch = "powerpc")]
 pub mod remote_speaker;
+#[cfg(target_arch = "powerpc")]
+mod speaker_job;
 
 /// Keep startup IPC buffers resident until IOS has finished with them.
 #[cfg(target_arch = "powerpc")]

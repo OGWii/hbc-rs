@@ -969,6 +969,7 @@ pub struct WiiStartup {
     scan_requested_volume: Option<Volume>,
     scan_devfile_gate: Option<super::storage::DevfileMountGuard<'static>>,
     theme_job: Option<super::theme_job::ThemeJob>,
+    speaker_job: Option<super::speaker_job::SpeakerJob>,
     storage_failure_notice: super::storage::StorageFailureNotice<(Volume, StorageError)>,
     device_probe_notice: super::storage::StorageFailureNotice<(Volume, StorageError)>,
     zip_install_thread: WorkerSlot<ogc_lwp::ThreadHandle>,
@@ -1529,6 +1530,7 @@ impl WiiStartup {
             mount_epoch: 0,
             scan_devfile_gate: None,
             theme_job: None,
+            speaker_job: None,
             storage_failure_notice: super::storage::StorageFailureNotice::default(),
             device_probe_notice: super::storage::StorageFailureNotice::default(),
             zip_install_thread: WorkerSlot::new(None),
@@ -1730,55 +1732,95 @@ impl WiiStartup {
             .map_err(StartupError::Storage)
     }
 
-    /// Read the first usable speaker file in SD, then USB order.
+    /// Synchronous compatibility API for callers outside the HOME frame loop.
     pub fn load_speaker_wav(&mut self) -> Result<Vec<i16>, &'static str> {
-        const PATH: &str = "speaker.wav";
-        const MAX_BYTES: usize = 12 * 1024 * 1024;
-        fn load(storage: &mut FatStorage) -> Result<Option<Vec<i16>>, &'static str> {
-            if storage
-                .file_size(PATH)
-                .map_err(|_| "Cannot read speaker.wav")?
-                .is_some_and(|size| size > MAX_BYTES as u64)
-            {
-                return Err("speaker.wav is too large");
-            }
-            storage
-                .read_file(PATH, MAX_BYTES)
-                .map_err(|_| "Cannot read speaker.wav")?
-                .map(|bytes| crate::remote_speaker::decode_wav(&bytes))
-                .transpose()
-        }
-
-        self.poll_storage_scan();
-        self.poll_device_availability()
-            .map_err(|_| "Cannot check storage")?;
-        if self.storage_scan_pending() || self.device_probe_pending() {
+        if self.speaker_storage_busy() {
             return Err("Storage busy. Try again.");
         }
-        let mut failure = "No speaker.wav on SD or USB";
-        for volume in [Volume::Sd, Volume::Usb] {
-            let result = if self.volume == Some(volume) {
-                self.storage.as_mut().map_or(Ok(None), load)
-            } else {
-                match FatStorage::mount(volume) {
-                    Ok(mut storage) => {
-                        let result = load(&mut storage);
-                        storage
-                            .unmount()
-                            .map_err(|_| "Cannot release speaker file volume")?;
-                        result
-                    }
-                    Err(StorageError::Fat(ogc_fat::FatError::DeviceUnavailable)) => continue,
-                    Err(_) => Err("Cannot mount speaker file volume"),
-                }
-            };
-            match result {
-                Ok(Some(samples)) => return Ok(samples),
-                Ok(None) => {}
-                Err(error) => failure = error,
+        let _gate = super::wiiload::try_reserve_devfile_gate().ok_or("Storage busy. Try again.")?;
+        let active = self.volume.zip(self.storage.as_mut());
+        super::speaker_job::read_wav(active, || false)
+    }
+
+    fn speaker_storage_busy(&self) -> bool {
+        self.storage_scan_pending()
+            || self.device_probe_pending()
+            || self.icon_load_pending()
+            || self.executable_load_pending()
+            || self.received_zip_install_pending()
+            || (self.volume.is_some() != self.storage.is_some())
+    }
+
+    /// Reserve media and start a read/decode worker, without a WPAD operation.
+    pub fn begin_home_speaker_wav(
+        &mut self,
+        controller: ogc_controller::ControllerId,
+        volume: u8,
+    ) -> Result<(), &'static str> {
+        if !matches!(controller.source, ogc_controller::ControllerSource::WiiBluetooth(0..=3)) {
+            return Err("No Wii Remote selected");
+        }
+        if self.speaker_storage_busy() {
+            return Err("Storage busy. Try again.");
+        }
+        let gate = super::wiiload::try_reserve_devfile_gate().ok_or("Storage busy. Try again.")?;
+        let active = self.volume.zip(self.storage.take());
+        match super::speaker_job::SpeakerJob::start(active, controller, volume, gate) {
+            Ok(job) => {
+                self.speaker_job = Some(job);
+                Ok(())
+            }
+            Err(active) => {
+                self.storage = active.map(|(_, storage)| storage);
+                Err("Could not start the speaker WAV worker")
             }
         }
-        Err(failure)
+    }
+
+    /// Cancel delivery without blocking the frame or giving up worker ownership.
+    pub fn cancel_home_speaker_wav(&mut self) {
+        if let Some(job) = self.speaker_job.as_mut() {
+            job.cancel();
+        }
+    }
+
+    /// Reap the worker and restore storage. Start WPAD only for the still
+    /// selected connected generation, on the frame thread.
+    pub fn poll_home_speaker_wav(
+        &mut self,
+        selected: Option<ogc_controller::ControllerId>,
+    ) -> Option<Result<super::remote_speaker::Playback, &'static str>> {
+        let result = self.take_home_speaker_wav(selected)?;
+        let controller = match selected {
+            Some(controller) => controller,
+            None => return result.err().map(Err),
+        };
+        let ogc_controller::ControllerSource::WiiBluetooth(channel) = controller.source else {
+            return None;
+        };
+        if !super::input::controller_is_current(controller) {
+            return None;
+        }
+        Some(result.and_then(|bytes| {
+            super::remote_speaker::Playback::start_encoded(
+                channel,
+                crate::remote_speaker::TestFormat::Adpcm,
+                bytes,
+            )
+        }))
+    }
+
+    pub(crate) fn take_home_speaker_wav(
+        &mut self,
+        selected: Option<ogc_controller::ControllerId>,
+    ) -> Option<super::speaker_job::Encoded> {
+        let (active, result) = match self.speaker_job.as_mut()?.poll(selected)? {
+            Ok(result) => result,
+            Err(error) => return Some(Err(error)),
+        };
+        self.storage = active.map(|(_, storage)| storage);
+        self.speaker_job = None;
+        result
     }
 
     pub fn logical_width(&self) -> u16 {
@@ -1832,11 +1874,14 @@ impl WiiStartup {
     }
 
     pub fn storage_scan_pending(&self) -> bool {
-        self.scan_thread.pending() || self.theme_job.is_some()
+        self.scan_thread.pending() || self.theme_job.is_some() || self.speaker_job.is_some()
     }
 
     /// Current storage-worker stage for runtime diagnostics.
     pub fn storage_scan_stage_label(&self) -> &'static str {
+        if self.speaker_job.is_some() {
+            return "Finishing speaker WAV...";
+        }
         storage_stage::label(STORAGE_SCAN_STAGE.load(Ordering::Acquire))
     }
 
@@ -2051,6 +2096,7 @@ impl WiiStartup {
 
     pub fn refresh_device_availability(&mut self) -> Result<bool, StartupError> {
         if self.device_probe_thread.pending()
+            || self.speaker_job.is_some()
             || self.icon_load_pending()
             || self.storage_scan_pending()
             || self.received_zip_install_pending()
@@ -2128,6 +2174,7 @@ impl WiiStartup {
     pub fn held_storage_worker(&self) -> Option<(&'static str, Option<i32>)> {
         self.scan_thread.held("storage scan")
             .or_else(|| self.theme_job.as_ref()?.failure())
+            .or_else(|| self.speaker_job.as_ref()?.failure())
             .or_else(|| self.icon_thread.held("icon reader"))
             .or_else(|| self.device_probe_thread.held("device probe"))
             .or_else(|| self.zip_install_thread.held("ZIP install worker"))

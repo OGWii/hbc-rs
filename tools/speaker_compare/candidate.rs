@@ -14,6 +14,15 @@ fn observe() {
                 writeln!(output).unwrap();
             }
         }
+        "speaker-wav-output" => {
+            for line in std::io::stdin().lock().lines() {
+                let bytes = std::fs::read(line.unwrap()).unwrap();
+                for sample in decode_wav(&bytes).unwrap() {
+                    write!(output, "{:04x}", sample as u16).unwrap();
+                }
+                writeln!(output).unwrap();
+            }
+        }
         "speaker-wav-input" => {
             for line in std::io::stdin().lock().lines() {
                 let bytes = std::fs::read(line.unwrap()).unwrap();

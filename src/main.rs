@@ -683,6 +683,9 @@ fn run_hbc(
             ogc_system::report(format_args!("HBC: first lifecycle poll complete\n"));
         }
 
+        // A canceled HOME WAV reader can finish after the browser returns.
+        // Reap it here without ever delivering audio outside HOME.
+        let _ = startup.poll_home_speaker_wav(None);
         if startup.poll_storage_scan() {
             if !first_icons_done {
                 first_icons_deadline = Some(hbc_rs::platform::network_restart::now_ms().saturating_add(750));
@@ -4512,7 +4515,27 @@ fn run_home_overlay(
                 }
                 if let FrameAction::Perform(request) = request {
                     let outcome = match request {
+                        Request::TestSpeaker(channel, Sound::Wav) => {
+                            drop(speaker.take());
+                            let target = snapshot.controller_id(
+                                ogc_controller::ControllerSource::WiiBluetooth(channel),
+                            );
+                            let result = target.ok_or("No Wii Remote selected").and_then(|id| {
+                                startup.begin_home_speaker_wav(id, dashboard.remote_session(id).volume)
+                            });
+                            match result {
+                                Ok(()) => {
+                                    overlay.set_speaker_status("Loading speaker.wav...");
+                                    Ok(())
+                                }
+                                Err(error) => {
+                                    overlay.set_speaker_status(error);
+                                    Err(error.into())
+                                }
+                            }
+                        }
                         Request::TestSpeaker(channel, sound) => {
+                            startup.cancel_home_speaker_wav();
                             drop(speaker.take());
                             match hbc_rs::platform::remote_speaker::Playback::start(
                                 channel,
@@ -4798,6 +4821,34 @@ fn run_home_overlay(
                     }
                 }
             }
+            // Check after input: a close, different channel, or reconnect in
+            // this frame must not deliver a WAV prepared for the previous visit.
+            let wav_selected = if overlay.is_open()
+                && closing.is_none()
+                && deferred_exit.is_none()
+                && !dashboard_consumed
+            {
+                overlay.speaker_channel()
+                    .filter(|&channel| remotes.get(usize::from(channel)) == Some(&true))
+                    .and_then(|channel| snapshot.controller_id(
+                        ogc_controller::ControllerSource::WiiBluetooth(channel),
+                    ))
+            } else {
+                None
+            };
+            if let Some(result) = startup.poll_home_speaker_wav(wav_selected) {
+                match result {
+                    Ok(stream) => {
+                        overlay.set_speaker_status("Speaker test submitted");
+                        let channel = stream.channel();
+                        ogc_system::report(format_args!(
+                            "HBC_UI_EVENT v=1 name=speaker_test channel={channel} mode=wav submitted=1\n"
+                        ));
+                        speaker = Some(stream);
+                    }
+                    Err(error) => overlay.set_speaker_status(error),
+                }
+            }
             if reported_panel_open != dashboard.is_open() {
                 reported_panel_open = dashboard.is_open();
                 ogc_system::report(format_args!(
@@ -4997,6 +5048,7 @@ fn run_home_overlay(
         face_save_notice(&mut overlay, startup.finish_sd_mii_faces(job, video));
     }
     drop(locator);
+    startup.cancel_home_speaker_wav();
     cancel_home_speaker(speaker);
     let result = hbc_rs::home_overlay_host::finish_overlay(result, || {
         // Without a frozen frame the main loop redraws the browser normally.

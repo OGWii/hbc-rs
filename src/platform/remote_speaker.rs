@@ -23,14 +23,24 @@ impl Playback {
             Sound::Wav => (TestFormat::Adpcm, startup.load_speaker_wav()?),
         };
         scale_samples(&mut samples, volume);
+        Self::start_encoded(
+            channel,
+            format,
+            encode_samples(format, &samples).map_err(|_| "Out of memory")?,
+        )
+    }
+
+    /// Called only by the foreground controller owner after identity checks.
+    pub(super) fn start_encoded(
+        channel: u8,
+        format: TestFormat,
+        bytes: Vec<u8>,
+    ) -> Result<Self, &'static str> {
         let format_on_wire = match format {
             TestFormat::Adpcm => wpad_sys::SpeakerFormat::Adpcm6000,
             TestFormat::Pcm => wpad_sys::SpeakerFormat::Pcm3000,
         };
-        let mut playback = Self {
-            channel,
-            bytes: encode_samples(format, &samples).map_err(|_| "Out of memory")?,
-        };
+        let mut playback = Self { channel, bytes };
         let chan = i32::from(channel);
         if wpad_sys::configure_speaker_stream(chan, format_on_wire) != 0 {
             return Err("Cannot configure Wii Remote speaker");
