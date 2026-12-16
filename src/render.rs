@@ -5019,9 +5019,10 @@ mod tests {
                 .any(|command| matches!(command, FrameCommand::PageArrow { previous: true, .. }))
         );
 
-        for _ in 0..5 {
-            controller.handle(crate::app::Input::Down, &catalog);
-        }
+        assert_eq!(
+            controller.handle(crate::app::Input::NextPage, &catalog),
+            crate::app::Action::NextPage
+        );
         let last_page = browser_frame(&controller, &catalog);
         assert!(last_page.commands.iter().any(|command| matches!(
             command,

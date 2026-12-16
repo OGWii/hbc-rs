@@ -2165,12 +2165,21 @@ impl AppController {
             self.selected_app = None;
             return;
         }
-        self.selected_index = if forward {
-            self.selected_index
-                .saturating_add(step)
-                .min(visible.len() - 1)
+        // Reborn's list direction scans only app widgets on this page.
+        // Explicit page keys and opt-in horizontal paging use separate paths.
+        let (first, last) = if self.layout.columns == 1 {
+            let start = self.page_start();
+            let end = start
+                .saturating_add(self.layout.page_capacity())
+                .min(visible.len());
+            (start, end - 1)
         } else {
-            self.selected_index.saturating_sub(step)
+            (0, visible.len() - 1)
+        };
+        self.selected_index = if forward {
+            self.selected_index.saturating_add(step).min(last)
+        } else {
+            self.selected_index.saturating_sub(step).max(first)
         };
         self.selected_app = Some(visible.get(self.selected_index).unwrap().directory.clone());
     }
@@ -3903,6 +3912,28 @@ mod tests {
         controller.handle(Input::Up, &catalog);
         assert_eq!(controller.selected_app.as_deref(), Some("a"));
         assert_eq!(controller.selected_index(), 0);
+    }
+
+    #[test]
+    fn list_directions_stop_at_visible_page_edges() {
+        let entries = (0..13)
+            .map(|i| app(&format!("app-{i:02}"), "App", false))
+            .collect::<Vec<_>>();
+        let mut c = AppController::new();
+        for enabled in [false, true] {
+            c.set_edge_paging(enabled);
+            c.handle_pointer(Some(PointerTarget::App(4)), false, &entries);
+            for _ in 0..3 {
+                c.handle(Input::Down, &entries);
+                assert_eq!((c.selected_index(), c.page_start()), (4, 0));
+            }
+            assert_eq!(c.handle(Input::NextPage, &entries), Action::NextPage);
+            c.handle(Input::Up, &entries);
+            assert_eq!((c.selected_index(), c.page_start()), (5, 5));
+            c.handle_pointer(Some(PointerTarget::App(12)), false, &entries);
+            c.handle(Input::Down, &entries);
+            assert_eq!((c.selected_index(), c.page_start()), (12, 10));
+        }
     }
 
     #[test]

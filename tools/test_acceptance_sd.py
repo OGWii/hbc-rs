@@ -105,6 +105,12 @@ class AcceptanceResultChecks(unittest.TestCase):
         self.assertEqual(len(markers), 4)
         self.require_every_marker(case, markers)
 
+    def test_browser_input_requires_all_scoped_observations(self):
+        case = "browser-input-parity"
+        markers = acceptance.CONSOLE_MARKERS[case]
+        self.assertEqual(len(markers), 4)
+        self.require_every_marker(case, markers)
+
     def test_startup_and_loading_require_each_specific_observation(self):
         for case in ("wii-startup-state-api", "wii-startup-theme-api", "wii-startup-dol-load-api",
                      "wii-startup-icon-cache-api",

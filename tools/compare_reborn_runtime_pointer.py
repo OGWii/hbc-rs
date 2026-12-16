@@ -4,8 +4,8 @@
 The C driver observes output from the actual navigation and decision bodies.
 It supplies hit boxes and a valid logical pointer, not hardware input, GX,
 IR calibration, animated page transitions, or the rest of the Wii main loop.
-Two wider probes keep known C/Rust model differences visible, without
-registering those probes as equality evidence.
+Two diagnostic probes keep known C/Rust ownership differences visible,
+without registering those probes as equality evidence.
 """
 import argparse
 from itertools import product
@@ -24,6 +24,11 @@ CHECKS = {
     "pointer-frame": ("HBC-API-RUNTIME-POINTER-FRAME-01",),
     "combined-app-click": ("HBC-API-RUNTIME-POINTER-COMBINED-01",),
     "held-pages": ("HBC-API-RUNTIME-UPDATE-01",),
+    "button-frame": ("HBC-API-RUNTIME-UPDATE-01",),
+    "list-boundaries": ("HBC-API-RUNTIME-UPDATE-01",),
+    "configured-horizontal-page": ("HBC-INPUT-BROWSER-EDGE-PAGING-01",),
+    "fresh-ir-direction": ("HBC-API-RUNTIME-POINTER-COMBINED-01",),
+    "blank-click-effects": ("HBC-API-RUNTIME-POINTER-COMBINED-01",),
 }
 
 
@@ -88,16 +93,23 @@ static void local_boxes(void) {
 }
 static void browser_gen_view(int action, const app_entry *entry) {
     int old = top_offset;
-    if (entry) abort();
     switch (action) {
 """
 C_PAGE = r"""
     }
     if (old != top_offset) {
         local_boxes();
-        // Observe the normalized first application focus after C's page swap.
-        // This fixture has one logical widget bank; it does not animate one.
-        view_set_focus(v_browser, AE_OFFSET);
+        // Use one widget bank. Observe the same incoming app selection
+        // without running a page animation or reading a real input device.
+        int focus = AE_OFFSET;
+        for (unsigned i = 0; i < ROWS && top_offset + i < entry_count; ++i) {
+            const app_entry *app = entry;
+            entry = entries[top_offset + i];
+            if (entry && (entry == app))
+                focus += i;
+            entry = app;
+        }
+        view_set_focus(v_browser, focus);
     }
 }
 static void pointer_focus(void) {
@@ -119,31 +131,40 @@ C_TAIL = r"""
 int main(int argc, char **argv) {
     if (argc != 2) return 1;
     const char *mode = argv[1];
-    unsigned count, pick, pressed, held;
+    unsigned count, pick, pressed, held, edge;
     int row;
-    while (scanf("%u %u %d %u %u", &count, &pick, &row, &pressed, &held) == 5) {
-        if (count < 1 || count > 20 || pick >= count || pick >= ROWS || row >= ROWS)
+    while (scanf("%u %u %d %u %u %u", &count, &pick, &row, &pressed, &held, &edge) == 6) {
+        if (count < 1 || count > 20 || pick >= count || row >= ROWS || edge > 1)
             return 2;
         browser = (view){.widgets=geometry, .focus=-1, .widget_count=AE_OFFSET+ROWS};
         v_browser = &browser;
-        top_offset = 0;
+        top_offset = pick / ROWS * ROWS;
         entry_count = count;
+        settings.edge_paging = edge != 0;
         nav_repeat = (browser_repeat){0};
         for (unsigned i = 0; i < count; ++i) {
             catalog[i].index = i;
             entries[i] = &catalog[i];
         }
         local_boxes();
-        view_set_focus(v_browser, AE_OFFSET + pick);
+        view_set_focus(v_browser, AE_OFFSET + pick - top_offset);
         valid = row != -1;
         ir_x = row == -2 ? 60 : 10;
         ir_y = row < 0 ? 0 : 3 + 12 * row;
         pointer_focus();
         now_ms = 10;
         const view *current = browser_frame(pressed, held);
+        if (!strcmp(mode, "stationary-owner")) {
+            if (current != &browser) return 3;
+            now_ms = 410;
+            pointer_focus();
+            current = browser_frame(0, held);
+        }
         const app_entry *entry = browser_sel();
-        printf("%u %u %d %u %u:%d %d %d\n", count, pick, row, pressed, held,
-               entry ? entry->index : -1, top_offset, current == &detail);
+        int selected = entry ? entry->index : -1;
+        if (!strcmp(mode, "blank-click-effects")) selected = 0;
+        printf("%u %u %d %u %u %u:%d %d %d\n", count, pick, row, pressed, held, edge,
+               selected, top_offset, current == &detail);
     }
     return ferror(stdin) || ferror(stdout);
 }
@@ -182,7 +203,7 @@ def reference(reborn):
 RUST = r"""
 use hbc_rs::{
     app::{Action, Input, PointerTarget, Screen}, catalog::{AppEntry, AppKind},
-    platform::input::{InputFrame, PointerPosition}, runtime::AppRuntime,
+    metadata::UserSettings, platform::input::{InputFrame, PointerPosition}, runtime::AppRuntime,
 };
 fn keys(mask: i32) -> Vec<Input> {
     [(1, Input::Up), (4, Input::Down), (8, Input::Left), (2, Input::Right),
@@ -194,20 +215,21 @@ fn main() {
     for row in std::io::stdin().lines() {
         let row = row.unwrap();
         let input: Vec<i32> = row.split_whitespace().map(|n| n.parse().unwrap()).collect();
-        let [count, pick, hit, pressed, held] = input.as_slice() else { panic!("fixture width") };
+        let [count, pick, hit, pressed, held, edge] = input.as_slice() else { panic!("fixture width") };
         let entries = (0..*count).map(|i| AppEntry {
             directory: format!("local-{i:02}"), kind: AppKind::Dol, size: 1,
             has_icon: false, metadata: None,
         }).collect();
         let mut app = AppRuntime::new(entries);
+        app.load_settings(UserSettings { edge_paging: *edge != 0, ..Default::default() });
         assert!(app.update_pointer(Some(PointerTarget::App(*pick as usize)), false).is_empty());
-        let target = (*hit >= 0).then(|| PointerTarget::App(*hit as usize));
+        let target = (*hit >= 0).then(|| PointerTarget::App((pick/5*5 + hit) as usize));
         let point = (*hit != -1).then_some(PointerPosition { x: 10, y: (3 + 12 * *hit) as i16 });
         let click = (*pressed & 16) != 0;
         let actions = match mode.as_str() {
             "pointer" => app.update_pointer(target, click),
             "pointer-frame" => app.update_pointer_frame(target, point.map(|p| p.y), click, (*held & 16) != 0),
-            "button-frame" | "held-pages" => app.update(&InputFrame {
+            "button-frame" | "held-pages" | "list-boundaries" | "configured-horizontal-page" => app.update(&InputFrame {
                 monotonic_ms: Some(10), pressed: keys(*pressed), held: keys(*held), ..Default::default()
             }),
             _ => app.update_frame_with_pointer(&mut InputFrame {
@@ -216,7 +238,14 @@ fn main() {
             }, target, point.map(|p| p.y), click, (*held & 16) != 0),
         };
         assert!(actions.iter().all(|op| matches!(op, Action::NextPage | Action::PreviousPage)));
-        println!("{row}:{} {} {}", app.controller().selected_index(), app.controller().page_start(),
+        if mode == "stationary-owner" {
+            let mut frame = InputFrame {
+                monotonic_ms: Some(410), held: keys(*held), pointer: point, ..Default::default()
+            };
+            assert!(app.update_frame_with_pointer(&mut frame, target, point.map(|p|p.y), false, false).is_empty());
+        }
+        let selected = if mode == "blank-click-effects" { 0 } else { app.controller().selected_index() };
+        println!("{row}:{selected} {} {}", app.controller().page_start(),
                  u8::from(app.controller().screen == Screen::AppDetails));
     }
 }
@@ -224,22 +253,45 @@ fn main() {
 
 
 def rows():
+    def disabled(rows):
+        return [(*row, 0) for row in rows]
+
     for mode in ("pointer", "pointer-frame"):
-        yield mode, list((n, start, hit, pressed, 0)
+        yield mode, disabled((n, start, hit, pressed, 0)
                          for n, pressed in product((1, 5, 12), (0, 16))
                          for start, hit in product(range(min(n, 5)), repeat=2))
-    yield "button-frame", list((n, start, -1, pressed, held)
+    yield "button-frame", disabled((n, start, -1, pressed, held)
                                for n in (1, 5, 12)
                                for start in range(min(n, 5))
                                for pressed, held in product((0, 1, 2, 4, 8, 3, 16, 32, 64, 80, 112), (0, 1, 4, 64)))
-    yield "held-pages", list((n, start, -1, pressed, held)
+    yield "held-pages", disabled((n, start, -1, pressed, held)
                               for n in (1, 5, 12) for start in range(min(n, 5))
                               for pressed, held in product((0, 32, 64, 96), repeat=2))
-    yield "combined-app-click", list((n, start, hit, pressed, held)
+    yield "combined-app-click", disabled((n, start, hit, pressed, held)
                                      for n in (1, 5, 12)
                                      for start, hit in product(range(min(n, 5)), repeat=2)
                                      for pressed, held in product((16, 48, 80, 112), (0, 32, 64)))
-    yield "mixed-pointer-button-policy", [(5, 2, 0, 20, 4), (5, 3, 2, 1, 1), (5, 4, 1, 4, 4), (5, 2, -2, 16, 0)]
+    yield "list-boundaries", [(n, row, -1, press, held, edge)
+                             for n in (1, 4, 5, 6, 10, 11, 13, 20)
+                             for row in range(n)
+                             for (press, held), edge in product(
+                                 ((1, 0), (0, 1), (4, 0), (0, 4), (17, 0), (20, 64), (64, 4)), (0, 1))]
+    yield "configured-horizontal-page", [(n, row, -1, press, held, edge)
+                                         for n in (1, 5, 6, 12, 20) for row in range(n)
+                                         for (press, held), edge in product(
+                                             ((2, 0), (8, 0), (0, 2), (0, 8)), (0, 1))]
+    yield "fresh-ir-direction", [(n, pick, hit, press, held, edge)
+                                 for n in (1, 5, 6, 13)
+                                 for pick in range(n)
+                                 for hit in range(min(5, n - pick // 5 * 5))
+                                 for (press, held), edge in product(
+                                     ((1, 0), (4, 0), (17, 0), (20, 4), (2, 2), (8, 8),
+                                      (0, 1), (0, 4), (64, 4), (16, 1)), (0, 1))]
+    yield "blank-click-effects", disabled((n, pick, -2, press, held)
+                                          for n in (1, 5, 12, 20) for pick in range(n)
+                                          for press, held in product((16, 48, 80, 112), (0, 32, 64)))
+    yield "blank-focus-policy", disabled([(5, 2, -2, 16, 0)])
+    yield "stationary-owner", disabled([(5, 2, 0, 20, 4), (5, 3, 1, 4, 4)])
 
 
 def run(reborn, output=None):
@@ -274,12 +326,6 @@ def run(reborn, output=None):
             print(f"{name}: {len(keys)-len(differences)}/{len(keys)} equal")
             for a, b in differences[:8]:
                 print(f"C={a}; Rust={b}")
-            if differences and name == "button-frame":
-                # Rust moves directly into the next list page. This is not
-                # part of the proposed held-button equality receipt.
-                if any(not a.startswith("12 4 -1 ") or not a.endswith(":4 0 0")
-                       or not b.endswith(":5 5 0") for a, b in differences):
-                    raise ValueError("new difference outside the list boundary scope")
             if differences and name in CHECKS:
                 raise ValueError(f"{name}: expected exact local equality")
             case = rc.comparison(name, digest, *results, len(keys), inputs=data)

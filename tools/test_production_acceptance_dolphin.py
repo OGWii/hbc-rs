@@ -48,6 +48,7 @@ CASES = (
     'runtime-state-api',
     'runtime-modal-api',
     'runtime-pointer-api',
+    'browser-input-parity',
     'runtime-input-contracts',
     'runtime-measured-memo-api',
     'text-layout-api',
@@ -347,6 +348,12 @@ CONSOLE_MARKERS = {
         'PASS AppRuntime::update_pointer_frame activates and releases a local memo drag',
         'PASS AppRuntime::update applies held page buttons in order before a new frame',
         'PASS AppRuntime::update_frame_with_pointer gives app click priority and ends on screen change',
+    ),
+    'browser-input-parity': (
+        'PASS browser input vertical list directions stop at both visible page edges',
+        'PASS browser input configured horizontal paging preserves the row and clamps the last page',
+        'PASS browser input fresh pointer focus precedes a simultaneous browser direction',
+        'PASS browser input blank pointer activation consumes page buttons and never opens an app',
     ),
     'runtime-pointer-api': (
         'PASS runtime browser step precedes click only when due',

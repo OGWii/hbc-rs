@@ -159,6 +159,9 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
     if case == b"runtime-input-contracts" {
         return crate::runtime::pointer_api_checks::run();
     }
+    if case == b"browser-input-parity" {
+        return crate::runtime::browser_input_checks::run();
+    }
     if case == b"runtime-pointer-api" {
         return runtime_pointer_api();
     }

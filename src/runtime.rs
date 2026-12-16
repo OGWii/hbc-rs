@@ -15,6 +15,9 @@ use crate::platform::storage::Volume;
 use ogc_ui::KeyRepeat;
 
 #[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) mod browser_input_checks;
+
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
 pub(crate) mod startup_api_checks;
 
 #[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
@@ -826,6 +829,27 @@ impl AppRuntime {
         pointer_pressed: bool,
         pointer_held: bool,
     ) -> Vec<Action> {
+        let browser_ir = self.controller.screen == Screen::Browser
+            && frame.monotonic_ms.is_some()
+            && frame.pointer.is_some();
+        let moved = frame.pointer.is_some_and(|point| {
+            self.hover_anchor
+                .is_none_or(|anchor| moved_past_pointer_anchor(point, anchor))
+        });
+        // Reborn applies a new app hit before the browser direction. Keep
+        // Rust's existing stationary-pointer ownership after that step.
+        if browser_ir
+            && (pointer_pressed || moved)
+            && matches!(target, Some(PointerTarget::App(_)))
+            && frame
+                .pressed
+                .iter()
+                .chain(&frame.held)
+                .any(|&key| direction_mask(key) != 0)
+        {
+            self.controller
+                .handle_pointer_frame(target, None, false, false, self.catalog.view());
+        }
         // Match HOME: controller navigation owns focus until a click or
         // movement beyond six pixels. Measure from the navigation point so
         // small steps can add up. Keep passing drag and release state below.
@@ -839,12 +863,8 @@ impl AppRuntime {
                     .any(|&key| direction_mask(key) != 0 || is_repeatable(key))
             {
                 self.hover_anchor = Some(point);
-            } else if let Some(anchor) = self.hover_anchor {
-                let dx = i64::from(point.x) - i64::from(anchor.x);
-                let dy = i64::from(point.y) - i64::from(anchor.y);
-                if dx * dx + dy * dy > 36 {
-                    self.hover_anchor = None;
-                }
+            } else if moved {
+                self.hover_anchor = None;
             }
         }
         let target = target.filter(|_| self.hover_anchor.is_none());
@@ -866,10 +886,15 @@ impl AppRuntime {
                     | Screen::WiiloadConfirm
             )
         {
-            // Reborn clears button focus when IR is on empty space. Retain
-            // our navigation focus, but do not turn a missed click into A on
-            // that item. A controller Confirm with no click is not filtered.
-            frame.pressed.retain(|input| *input != Input::Confirm);
+            // Reborn consumes A on empty space before it reaches page keys.
+            // Keep the selected app identity, but do not activate that app or
+            // interpret the missed click as a page command.
+            frame.pressed.retain(|&input| {
+                input != Input::Confirm && (!browser_ir || !is_repeatable(input))
+            });
+            if browser_ir {
+                frame.held.retain(|&input| !is_repeatable(input));
+            }
         }
         let screen_before = self.controller.screen;
         let layout_before = self.controller.browser_layout();
@@ -961,6 +986,12 @@ fn push_action(actions: &mut Vec<Action>, action: Action) {
     if action != Action::None {
         actions.push(action);
     }
+}
+
+fn moved_past_pointer_anchor(point: PointerPosition, anchor: PointerPosition) -> bool {
+    let dx = i64::from(point.x) - i64::from(anchor.x);
+    let dy = i64::from(point.y) - i64::from(anchor.y);
+    dx * dx + dy * dy > 36
 }
 
 fn is_repeatable(input: Input) -> bool {
@@ -1457,7 +1488,75 @@ mod tests {
         runtime.update(&frame(2001, vec![Input::Back], vec![Input::Down]));
         assert_eq!(runtime.controller().screen, Screen::Browser);
         runtime.update(&frame(2002, vec![], vec![Input::Down]));
-        assert_eq!(runtime.controller().selected_index(), 5);
+        assert_eq!(runtime.controller().selected_index(), 4);
+        assert_eq!(runtime.controller().page_start(), 0);
+    }
+
+    #[test]
+    fn browser_dpad_starts_at_a_fresh_pointer_hit() {
+        let entries = (0..5).map(|n| app(&format!("row-{n}"))).collect();
+        let mut runtime = AppRuntime::new(entries);
+        let p = PointerPosition { x: 200, y: 95 };
+        runtime.update_pointer(Some(PointerTarget::App(2)), false);
+        let mut click = InputFrame {
+            monotonic_ms: Some(1),
+            pointer: Some(p),
+            pressed: vec![Input::Confirm],
+            held: vec![Input::Down],
+            ..Default::default()
+        };
+        assert!(
+            runtime.update_frame_with_pointer(
+                &mut click, Some(PointerTarget::App(0)), Some(p.y), true, true,
+            ).is_empty()
+        );
+        assert_eq!(runtime.controller().screen, Screen::Browser);
+        assert_eq!(runtime.controller().selected_index(), 1);
+        // Once the controller has direction priority, a stationary sample
+        // cannot keep moving the starting row back to the hit widget.
+        let mut stationary = InputFrame {
+            monotonic_ms: Some(401),
+            pointer: Some(p),
+            held: vec![Input::Down],
+            ..Default::default()
+        };
+        runtime.update_frame_with_pointer(
+            &mut stationary, Some(PointerTarget::App(0)), Some(p.y), false, false,
+        );
+        assert_eq!(runtime.controller().selected_index(), 2);
+        // A new pointer position takes focus before an Up repeat.
+        let moved = PointerPosition { x: 209, ..p };
+        let mut fresh = InputFrame {
+            monotonic_ms: Some(402),
+            pointer: Some(moved),
+            pressed: vec![Input::Up],
+            ..Default::default()
+        };
+        runtime.update_frame_with_pointer(
+            &mut fresh, Some(PointerTarget::App(4)), Some(moved.y), false, false,
+        );
+        assert_eq!(runtime.controller().selected_index(), 3);
+    }
+
+    #[test]
+    fn browser_blank_click_cannot_activate_or_turn_the_page() {
+        let entries = (0..12).map(|n| app(&format!("row-{n:02}"))).collect();
+        let mut runtime = AppRuntime::new(entries);
+        runtime.update_pointer(Some(PointerTarget::App(3)), false);
+        let mut miss = InputFrame {
+            monotonic_ms: Some(1),
+            pointer: Some(PointerPosition { x: 600, y: 430 }),
+            pressed: vec![Input::Confirm, Input::NextPage],
+            held: vec![Input::Confirm, Input::NextPage],
+            ..Default::default()
+        };
+        assert!(
+            runtime
+                .update_frame_with_pointer(&mut miss, None, Some(430), true, true)
+                .is_empty()
+        );
+        assert_eq!(runtime.controller().screen, Screen::Browser);
+        assert_eq!(runtime.controller().selected_index(), 3);
     }
 
     #[test]
@@ -1538,8 +1637,8 @@ mod tests {
         let point = PointerPosition { x: 200, y: 95 };
         for (time, selected, screen) in [
             (10, 1, Screen::Browser),
-            (410, 2, Screen::Browser),
-            (411, 2, Screen::Browser),
+            (410, 1, Screen::Browser),
+            (411, 1, Screen::Browser),
             (412, 0, Screen::AppDetails),
         ] {
             let click = time != 411;
