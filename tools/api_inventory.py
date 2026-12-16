@@ -1413,7 +1413,10 @@ def _sdk_rows(calls, definitions, apis, ledger, inventory, runners, headers, cas
         dolphin_pass = _evidence_for_exports(entries, "dolphin")
         classification = source.get("declared_classification", "unclassified")
         hw = "review"
-        if classification in {"hardware", "ios", "scheduler"} or package in DEVICE_CRATES:
+        # The SDK calls this helper pure because it owns no state. It still
+        # reads PowerPC timebase registers. A host cannot check the Wii clock.
+        if (classification in {"hardware", "ios", "scheduler"} or package in DEVICE_CRATES
+                or implementation == "ogc_core::powerpc::read_timebase"):
             hw = "yes"
         elif classification == "pure" or package in {"ogc-home-overlay", "ogc-ui", "ogc-report-protocol"}:
             hw = "no"

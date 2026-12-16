@@ -449,6 +449,32 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(rows[0]["host_evidence"], "none")
         self.assertIn("src/home.rs:8", rows[0]["hbc_exports"])
 
+    def test_powerpc_timebase_requires_wii_despite_pure_sdk_label(self):
+        source = "sdk:crates/core/ogc-core/src/lib.rs:"
+        clock = "ogc_core::powerpc::read_timebase"
+        mapping = "ogc_core::mem_k0_to_k1"
+        owners = {
+            clock: ("ogc-core", clock, source + "1004"),
+            mapping: ("ogc-core", mapping, source + "100"),
+        }
+        calls = {name: {("default", "ticks", "src/diag.rs:2")} for name in owners}
+        inventory = {
+            (pkg, where, name.split("::")[-1]): {
+                "declared_classification": "pure", "implementation_class": "pure",
+            } for pkg, name, where in owners.values()
+        }
+        for current in (inventory, {}):
+            rows = api_inventory._sdk_rows(calls, (owners, {}, {}), [], [], current,
+                                           {}, {}, {}, export_owners={})
+            result = {row["implementation_symbol"]: row for row in rows}
+            self.assertEqual(result[clock]["hardware_required"], "yes")
+            self.assertIn("Physical Wii pending", result[clock]["remaining_gap"])
+            self.assertEqual(result[clock]["host_evidence"], "none")
+            self.assertEqual(result[clock]["dolphin_evidence"], "none")
+            self.assertEqual(result[mapping]["hardware_required"], "no" if current else "review")
+            if current:
+                self.assertEqual(result[clock]["sdk_class"], "pure")
+
     def test_hardware_case_needs_a_matching_dolphin_runner(self):
         record = {"verification_evidence": "hardware-probe:probes/ipc.rs::open_file calls open",
                   "probe_coverage": "ipc"}
