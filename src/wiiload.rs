@@ -2446,6 +2446,31 @@ mod tests {
     }
 
     #[test]
+    fn header_bounds_length_and_compression_are_independently_observable() {
+        let h = WiiloadHeader::decode(&header(6, 1024, 7, 7)).unwrap();
+        assert_eq!(
+            h,
+            WiiloadHeader {
+                version: 6,
+                args_len: 1024,
+                data_len: 7,
+                data_len_uncompressed: 7,
+            }
+        );
+        assert_eq!(h.validate(), Ok(()));
+        assert_eq!(h.body_len(), Ok(1031));
+        assert!(!h.is_compressed());
+        for (length, compressed) in [(0, false), (7, false), (8, true)] {
+            let value = WiiloadHeader { data_len_uncompressed: length, ..h };
+            assert_eq!(value.is_compressed(), compressed);
+            assert_eq!(value.body_len(), Ok(1031));
+        }
+        let invalid = WiiloadHeader { data_len: 0, ..h };
+        assert_eq!(invalid.validate(), Err(WiiloadError::EmptyPayload));
+        assert_eq!(invalid.body_len(), Err(WiiloadError::EmptyPayload));
+    }
+
+    #[test]
     fn payload_limit_matches_hbc_launch_buffer() {
         assert_eq!(
             WIILOAD_MAX_DATA,

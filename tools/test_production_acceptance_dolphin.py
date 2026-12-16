@@ -222,6 +222,12 @@ CONSOLE_MARKERS = {
         'PASS catalog reconcile identity, page and removal behavior',
     ),
     'browser-description-fallback': ('PASS browser description in English and Spanish',),
+    'wiiload-header': (
+        'PASS Wiiload decode verifies exact newer-version wire fields and rejects invalid headers',
+        'PASS Wiiload bounds reject an independently supplied empty header',
+        'PASS Wiiload body length includes both parts and rejects invalid state',
+        'PASS Wiiload compression flag distinguishes zero equal and expanded lengths',
+    ),
     'wiiload-policy': (
         'PASS Wiiload dialog rounds 1/8 to 13, 2/3 to 67 and 199/200 to 100',
         'PASS wiiload-policy helpers',

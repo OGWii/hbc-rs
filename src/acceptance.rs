@@ -1688,6 +1688,40 @@ fn wiiload_header() -> i32 {
         ));
         return -1;
     }
+    // Use caller-constructed headers as well as decoded headers. A decoder
+    // that happens to validate must not hide a no-op public validate method.
+    let admitted = WiiloadHeader {
+        version: 6,
+        args_len: 1024,
+        data_len: 7,
+        data_len_uncompressed: 7,
+    };
+    let empty = WiiloadHeader { data_len: 0, ..admitted };
+    let newer_wire = [b'H', b'A', b'X', b'X', 0, 6, 4, 0, 0, 0, 0, 7, 0, 0, 0, 7];
+    if WiiloadHeader::decode(&newer_wire) != Ok(admitted)
+        || admitted.validate() != Ok(())
+        || empty.validate() != Err(WiiloadError::EmptyPayload)
+        || empty.body_len() != Err(WiiloadError::EmptyPayload)
+        || admitted.body_len() != Ok(1031)
+        || admitted.is_compressed()
+        || !compressed_header.is_compressed()
+    {
+        ogc_system::report(format_args!("FAIL wiiload-header explicit public field checks\n"));
+        return -1;
+    }
+    ogc_system::report(format_args!(
+        "PASS Wiiload decode verifies exact newer-version wire fields and rejects invalid headers\n"
+    ));
+    ogc_system::report(format_args!(
+        "PASS Wiiload bounds reject an independently supplied empty header\n"
+    ));
+    ogc_system::report(format_args!(
+        "PASS Wiiload body length includes both parts and rejects invalid state\n"
+    ));
+    ogc_system::report(format_args!(
+        "PASS Wiiload compression flag distinguishes zero equal and expanded lengths\n"
+    ));
+
     let max_data = WIILOAD_MAX_DATA as u32;
     let mut max_header = [b'H', b'A', b'X', b'X', 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     max_header[6..8].copy_from_slice(&(WIILOAD_MAX_ARGS as u16).to_be_bytes());
