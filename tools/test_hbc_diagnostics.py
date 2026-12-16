@@ -112,3 +112,22 @@ class Offline(unittest.TestCase):
             out, err = self.invoke('diagnose', self.frame(value), code=1)
             self.assertFalse(out)
             self.assertIn('version', err)
+
+    def test_reconciled_subcommand_dispatch(self):
+        with patch('hbc_wad_stage.run', return_value=0) as wad_run:
+            self.assertEqual(client.main(['--wii', 'wii.test', 'wad-ls']), 0)
+            wad_run.assert_called_once_with('wii.test', 4299, 70, 'wad-ls', [])
+        with patch('hbc_bt_trace.run', return_value=0) as bt_run:
+            self.assertEqual(client.main(['--wii', 'wii.test', 'bt-capture', '--seconds', '5']), 0)
+            bt_run.assert_called_once_with('wii.test', 4299, ['--seconds', '5'])
+        with patch('hbc_tetris_control.main', return_value=0) as tetris_run:
+            self.assertEqual(client.main(['--wii', 'wii.test', 'tetris', 'start']), 0)
+            tetris_run.assert_called_once_with('wii.test', ['start'])
+        with patch('hbc_tetris_bt_report.main', return_value=0) as bt_rep:
+            self.assertEqual(client.main(['--wii', 'wii.test', 'tetris-bt-report', 'run_dir']), 0)
+            bt_rep.assert_called_once_with('wii.test', 4299, 70, ['run_dir'])
+        with patch.object(client, 'run_command', return_value=0) as run_cmd:
+            self.assertEqual(client.main(['--wii', 'wii.test', 'set-switch-idle', '300']), 0)
+            run_cmd.assert_called_once_with('wii.test', 4299, 15, 70, argument=300)
+            self.assertEqual(client.main(['--wii', 'wii.test', 'joycon-auth', 'peer-first']), 0)
+            self.assertEqual(run_cmd.call_args.kwargs, {'argument': 1})

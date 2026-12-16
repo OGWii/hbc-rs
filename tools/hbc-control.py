@@ -205,16 +205,26 @@ def describe_failure(args, error):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        "Read-only LAN queries: diagnose (runtime JSON), info system|video|storage|usb|network (DEV Info JSON), screen (last presented HBC UI). "
+        "app-report RUN_DIR reads saved --dev wrapper evidence without connecting. "
         "input passes the remaining arguments to hbc-input.py. Example: "
-        "--wii 10.0.0.242 input --kind wiimote home. diagnose reads HBC runtime status; info reads one DEV page (system, video, storage, usb, network). screen reads the last presented HBC frame state. app-report RUN_DIR reads saved app reports offline."))
+        "--wii 10.0.0.242 input --kind wiimote home. Commands operate only while this HBC build is running."))
     parser.add_argument("--wii", default=os.environ.get("HBC_WII", os.environ.get("WII_IP", "10.0.0.242")))
     parser.add_argument("--port", type=int, default=4299)
-    parser.add_argument("--timeout", type=float, default=70)
-    parser.add_argument("command", choices=[*COMMANDS, *ALIASES, "status", "wait", "input", "home", "close", "diagnose", "info", "screen", "app-report"])
+    parser.add_argument("--timeout", type=float, default=70,
+                        help="Action completion timeout in seconds; read-only diagnostics cap socket timeouts at 5 seconds.")
+    parser.add_argument("command", choices=[*COMMANDS, *ALIASES, "diagnose", "info", "screen", "app-report", "tetris", "tetris-bt-report", "bt-capture", "wad-ls", "wad-stage", "status", "wait", "input", "home", "close"])
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
-    if not 1 <= args.port <= 65535 or not 0 < args.timeout <= 600:
-        parser.error("port must be 1..65535 and timeout must be greater than 0 and at most 600 seconds")
+    if args.command in ("wad-ls", "wad-stage"):
+        from hbc_wad_stage import run as wad_command
+        return wad_command(args.wii, args.port, args.timeout, args.command, args.arguments)
+    if args.command == "tetris-bt-report":
+        from hbc_tetris_bt_report import main as tetris_bt_report
+        return tetris_bt_report(args.wii, args.port, args.timeout, args.arguments)
+    if args.command == "tetris":
+        from hbc_tetris_control import main as tetris_control
+        return tetris_control(args.wii, args.arguments)
     if args.command == "app-report":
         if len(args.arguments) != 1:
             parser.error("app-report requires one saved Wiiload run directory")
@@ -230,6 +240,9 @@ def main(argv=None):
     if not 1 <= args.port <= 65535 or not 0 < args.timeout <= 600:
         parser.error("port must be 1..65535 and timeout must be greater than 0 and at most 600 seconds")
     try:
+        if args.command == "bt-capture":
+            from hbc_bt_trace import run
+            return run(args.wii, args.port, args.arguments)
         if args.command in ("diagnose", "info", "screen"):
             page = None
             if args.command == "info":
