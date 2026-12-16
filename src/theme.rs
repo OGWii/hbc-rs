@@ -188,6 +188,28 @@ impl ThemePackage {
     }
 }
 
+#[derive(Debug, Eq, PartialEq)]
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) enum ThemeSaveError<E> {
+    InvalidSize,
+    InvalidArchive(ThemePackageError),
+    Storage(E),
+}
+
+/// Validate a complete archive before the writer touches the channel data.
+#[cfg(any(test, target_arch = "powerpc"))]
+pub(crate) fn save_archive<E>(
+    bytes: &[u8],
+    write: impl FnOnce(&[u8]) -> Result<(), E>,
+) -> Result<ThemePackage, ThemeSaveError<E>> {
+    if bytes.is_empty() || bytes.len() > MAX_THEME_ARCHIVE_BYTES {
+        return Err(ThemeSaveError::InvalidSize);
+    }
+    let package = ThemePackage::parse(bytes).map_err(ThemeSaveError::InvalidArchive)?;
+    write(bytes).map_err(ThemeSaveError::Storage)?;
+    Ok(package)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,6 +234,58 @@ mod tests {
         assert_eq!(
             package.extract_file(&data, "button.png", 8).unwrap(),
             b"image"
+        );
+    }
+
+    #[test]
+    fn theme_save_validates_before_write_and_returns_the_exact_replacement() {
+        let first = zip(&[(
+            "theme.xml",
+            b"<theme><description>First</description></theme>",
+        )]);
+        let second = zip(&[(
+            "THEME.XML",
+            b"<theme><description>Second</description></theme>",
+        )]);
+        let mut saved = Vec::new();
+        for (archive, description) in [(&first, "First"), (&second, "Second")] {
+            let saved_package = save_archive(archive, |bytes| {
+                saved = bytes.to_vec();
+                Ok::<_, i32>(())
+            })
+            .unwrap();
+            assert_eq!(&saved, archive);
+            assert_eq!(
+                saved_package.metadata.description.as_deref(),
+                Some(description)
+            );
+            assert_eq!(ThemePackage::parse(&saved).unwrap(), saved_package);
+        }
+        let mut calls = 0;
+        for invalid in [
+            b"ordinary bytes, not a ZIP".to_vec(),
+            zip(&[("theme.xml", b"<theme>")]),
+            zip(&[("theme.xml", THEME_XML), ("about.png", b"reserved")]),
+        ] {
+            assert!(matches!(
+                save_archive(&invalid, |_| {
+                    calls += 1;
+                    Ok::<_, i32>(())
+                }),
+                Err(ThemeSaveError::InvalidArchive(_))
+            ));
+        }
+        assert_eq!(calls, 0, "an invalid archive reached the writer");
+        assert_eq!(saved, second);
+        assert_eq!(
+            save_archive(&first, |_| Err(-102)),
+            Err(ThemeSaveError::Storage(-102))
+        );
+        assert_eq!(
+            save_archive(&[], |_| -> Result<(), i32> {
+                panic!("the empty archive reached the writer");
+            }),
+            Err(ThemeSaveError::InvalidSize)
         );
     }
 

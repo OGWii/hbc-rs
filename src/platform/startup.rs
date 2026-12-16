@@ -1296,11 +1296,11 @@ impl WiiStartup {
             }
             crate::wiiload_zip::WiiloadZipError::InvalidApp => StartupError::NotExecutable,
         })? {
-            WiiloadZipClassification::Theme { package } => {
+            WiiloadZipClassification::Theme { .. } => {
                 if expected.is_some() {
                     return Err(StartupError::ZipDestinationChanged);
                 }
-                let theme = self.prepare_theme_replacement(package, &bytes)?;
+                let theme = self.prepare_theme_replacement(&bytes)?;
                 self.apply_theme(theme);
             }
             WiiloadZipClassification::App {
@@ -2642,16 +2642,11 @@ impl WiiStartup {
         if bytes.len() != size {
             return Err(StartupError::MissingExecutable);
         }
-        let package = crate::theme::ThemePackage::parse(&bytes).map_err(StartupError::Theme)?;
-        self.prepare_theme_replacement(package, &bytes)
+        self.prepare_theme_replacement(&bytes)
     }
 
-    fn prepare_theme_replacement(
-        &mut self,
-        package: crate::theme::ThemePackage,
-        bytes: &[u8],
-    ) -> Result<PreparedTheme, StartupError> {
-        super::theme::save(bytes).map_err(StartupError::ThemeStorage)?;
+    fn prepare_theme_replacement(&mut self, bytes: &[u8]) -> Result<PreparedTheme, StartupError> {
+        let package = super::theme::save_package(bytes)?;
         let previous = core::mem::replace(
             &mut self.theme_textures,
             super::theme::ThemeTextures::empty_for_replacement(self.widescreen),

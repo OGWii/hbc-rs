@@ -113,8 +113,7 @@ unsafe extern "C" fn worker(_: *mut c_void) -> *mut c_void {
         if archive.len() != input.size {
             return Err(StartupError::MissingExecutable);
         }
-        let package = crate::theme::ThemePackage::parse(&archive).map_err(StartupError::Theme)?;
-        theme::save(&archive).map_err(StartupError::ThemeStorage)?;
+        let package = theme::save_package(&archive)?;
         // Keep heap peak at one set of textures. No GX calls on this worker.
         STATE.store(AWAIT_RELEASE, Ordering::Release);
         while STATE.load(Ordering::Acquire) == AWAIT_RELEASE {

@@ -5,7 +5,7 @@ use core::cell::RefCell;
 
 use crate::{
     platform::settings::{SettingsIoError, title_data_file_path},
-    theme::MAX_THEME_ARCHIVE_BYTES,
+    theme::{MAX_THEME_ARCHIVE_BYTES, ThemePackage, ThemeSaveError, save_archive},
 };
 
 use ogc_filesystem as isfs;
@@ -525,18 +525,36 @@ pub fn load() -> Result<Option<Vec<u8>>, SettingsIoError> {
     Ok(Some(archive))
 }
 
-/// Replace the installed theme archive after validating it in the caller.
+/// Validate and replace the installed theme archive.
 pub fn save(archive: &[u8]) -> Result<(), SettingsIoError> {
-    if archive.is_empty() || archive.len() > MAX_THEME_ARCHIVE_BYTES {
-        return Err(SettingsIoError::InvalidFileSize);
-    }
-    let path = super::settings::prepare_title_data_file_path(THEME_FILENAME)?;
-    let rc = isfs::initialize();
-    if rc < 0 {
-        return Err(SettingsIoError::Isfs(rc));
-    }
+    persist(archive).map(drop).map_err(|error| match error {
+        ThemeSaveError::InvalidSize => SettingsIoError::InvalidFileSize,
+        ThemeSaveError::InvalidArchive(_) => SettingsIoError::Codec,
+        ThemeSaveError::Storage(error) => error,
+    })
+}
 
-    super::nand::save_wii(&path, archive)
+/// Keep the parsed package for the loader and return its diagnostic error.
+pub(super) fn save_package(
+    archive: &[u8],
+) -> Result<ThemePackage, super::startup::StartupError> {
+    use super::startup::StartupError;
+    persist(archive).map_err(|error| match error {
+        ThemeSaveError::InvalidSize => StartupError::ThemeStorage(SettingsIoError::InvalidFileSize),
+        ThemeSaveError::InvalidArchive(error) => StartupError::Theme(error),
+        ThemeSaveError::Storage(error) => StartupError::ThemeStorage(error),
+    })
+}
+
+fn persist(archive: &[u8]) -> Result<ThemePackage, ThemeSaveError<SettingsIoError>> {
+    save_archive(archive, |verified| {
+        let path = super::settings::prepare_title_data_file_path(THEME_FILENAME)?;
+        let rc = isfs::initialize();
+        if rc < 0 {
+            return Err(SettingsIoError::Isfs(rc));
+        }
+        super::nand::save_wii(&path, verified)
+    })
 }
 
 fn theme_image_texture(
