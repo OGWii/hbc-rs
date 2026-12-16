@@ -33,7 +33,8 @@ pub const WIDE_LOGICAL_WIDTH: u16 = 852;
 pub const LOGICAL_HEIGHT: u16 = 480;
 
 // dialog_fade leaves both dialogs here after its final entrance step.
-const SETTLED_DIALOG_Y: i32 = 47;
+const DIALOG_SETTLED_OFFSET: i32 = 3;
+const SETTLED_DIALOG_Y: i32 = 44 + DIALOG_SETTLED_OFFSET;
 
 /// Linear full-screen transitions from Reborn's `view_fade`. Frame zero
 /// already applies the first ±8 step; the unfaded scene follows frame 30.
@@ -142,6 +143,8 @@ pub struct Frame {
     pub(crate) black_overlay_alpha: u8,
     pub(crate) home_backdrop_alpha: u8,
     pub(crate) transfer_arc: Option<(Rect, transfer_arc::TransferArc)>,
+    // Top left, top right, bottom right, bottom left, in Reborn queue order.
+    pub(crate) progress_gradient: Option<(Rect, [Color; 4])>,
     pub commands: Vec<FrameCommand>,
     pub hit_targets: Vec<HitTarget>,
     /// Decorative bubbles from the animated HBC background.
@@ -1452,6 +1455,9 @@ impl Frame {
         // Existing layout constants use a centered 640-pixel design canvas.
         // Extend full-width fills and move its contents into the 852-pixel view.
         let offset = f32::from(WIDE_LOGICAL_WIDTH - LOGICAL_WIDTH) / 2.0;
+        if let Some((bounds, _)) = &mut self.progress_gradient {
+            bounds.x += offset;
+        }
         for fill in &mut self.fills {
             if fill.bounds.x == 0.0
                 && fill.bounds.width == f32::from(LOGICAL_WIDTH)
@@ -2134,46 +2140,78 @@ const MODAL_SHADE: Color = Color {
 fn draw_progress_dialog(
     frame: &mut Frame,
     theme: Option<&ThemeMetadata>,
-    text_color: Color,
     title: &str,
     waiting_label: &str,
     percent: u8,
 ) {
-    frame.theme_art(rect(60, 44, 520, 360), ThemeArt::Dialog, false);
-    frame.set_text_style(theme_text_style(theme, "dlgtitle", text_color));
-    frame.text(252.0, 124.0, title, 1.0, text_color, 40);
-    frame.set_text_style(theme_text_style(theme, "label", text_color));
+    const ART_WIDTH: i32 = 400;
+    const ART_HEIGHT: i32 = 112;
+    const LEFT: i32 = (LOGICAL_WIDTH as i32 - ART_WIDTH) / 2;
+    const TOP: i32 = (LOGICAL_HEIGHT as i32 - ART_HEIGHT) / 2 + DIALOG_SETTLED_OFFSET;
+    const BAR_INSET: i32 = 35;
+    const DEFAULT_CORNERS: [Rgba; 4] = [
+        Rgba(0xc8, 0xe1, 0xed, 0xff),
+        Rgba(0xc8, 0xe1, 0xed, 0xff),
+        Rgba(0x18, 0x38, 0x48, 0xff),
+        Rgba(0x18, 0x38, 0x48, 0xff),
+    ];
     let percent = percent.min(100);
-    let (label, label_len) = progress_label(percent);
-    let label_x = match label_len {
-        4 => 430.0,
-        3 => 440.0,
-        _ => 450.0,
-    };
-    let label = core::str::from_utf8(&label[..label_len]).unwrap_or("0%");
-    if percent > 0 {
-        let stops = theme
+    if percent != 0 {
+        let colors = theme
             .and_then(|metadata| metadata.progress_gradient)
-            .unwrap_or([Rgba(63, 155, 211, 255); 4]);
-        let x = 155.0;
-        let y = 255.0;
-        let width = 330.0;
-        const SPANS: usize = 32;
-        for span in 0..SPANS {
-            let start = span as f32 / SPANS as f32;
-            if start >= f32::from(percent) / 100.0 {
-                break;
-            }
-            let end = ((span + 1) as f32 / SPANS as f32).min(f32::from(percent) / 100.0);
-            frame.fill(
-                rect(x + width * start, y, width * (end - start), 42),
-                gradient_color(stops, start),
-            );
+            .unwrap_or(DEFAULT_CORNERS)
+            .map(color_from_rgba);
+        // Reborn rounds the logical bar width once. GX interpolates the
+        // four configured corner colors across the resulting quad.
+        // Keep the original binary32 quotient; 65 / 100 makes a value
+        // just below the half-pixel boundary, so Reborn outputs 214.
+        let fraction = f32::from(percent) / 100.0;
+        let width = libm::roundf((ART_WIDTH - 2 * BAR_INSET) as f32 * fraction);
+        frame.progress_gradient = Some((
+            rect(
+                LEFT + BAR_INSET,
+                TOP + BAR_INSET,
+                width,
+                ART_HEIGHT - 2 * BAR_INSET,
+            ),
+            colors,
+        ));
+    }
+    frame.theme_art(
+        rect(LEFT, TOP, ART_WIDTH, ART_HEIGHT),
+        ThemeArt::Progress,
+        false,
+    );
+    frame.set_text_style(theme_text_style(theme, "label", REBORN_TEXT));
+    for (label, y, width) in [
+        (title, TOP + 19, ART_WIDTH - 64),
+        (waiting_label, TOP + ART_HEIGHT - 20, ART_WIDTH - 128),
+    ] {
+        let index = frame.text_runs.len();
+        frame.bounded_text(
+            (LEFT + 38) as f32,
+            y as f32,
+            label,
+            REBORN_TEXT,
+            LineLayout::new(width as f32, 24.0, LineBaseline::Ascender),
+        );
+        if let Some(run) = frame.text_runs.get_mut(index) {
+            run.center_cap_height = true;
         }
     }
-    frame.theme_art(rect(120, 220, 400, 112), ThemeArt::Progress, false);
-    frame.text(192.0, 190.0, waiting_label, 1.0, text_color, 40);
-    frame.text(label_x, 292.0, label, 1.0, text_color, 5);
+    let (label, label_len) = progress_label(percent);
+    let label = core::str::from_utf8(&label[..label_len]).unwrap_or("0%");
+    let index = frame.text_runs.len();
+    frame.text_right(
+        (LEFT + ART_WIDTH - 38) as f32,
+        (TOP + ART_HEIGHT - 20) as f32,
+        label,
+        REBORN_TEXT,
+        4,
+    );
+    if let Some(run) = frame.text_runs.get_mut(index) {
+        run.center_cap_height = true;
+    }
 }
 
 fn progress_label(percent: u8) -> ([u8; 4], usize) {
@@ -2818,7 +2856,12 @@ pub fn browser_frame_with_mii_resources<'a>(
             };
             rect(60, y, 520, 360)
         };
-        frame.theme_art(dialog_bounds, ThemeArt::Dialog, false);
+        if !matches!(
+            controller.screen,
+            Screen::WiiloadInstalling | Screen::WiiloadReceiving | Screen::ExecutableLoading
+        ) {
+            frame.theme_art(dialog_bounds, ThemeArt::Dialog, false);
+        }
         if controller.screen == Screen::Options {
             // Keep translated headings (including descenders) clear of the
             // fixed device and sort rows. Preserve smaller themed fonts.
@@ -3387,7 +3430,6 @@ pub fn browser_frame_with_mii_resources<'a>(
             draw_progress_dialog(
                 &mut frame,
                 theme,
-                text_color,
                 title,
                 tr("Please wait..."),
                 controller.operation_progress(),
@@ -3509,10 +3551,6 @@ fn draw_memo_scroll_arrows(frame: &mut Frame, clip: Rect, above: bool, below: bo
             false,
         );
     }
-}
-
-fn gradient_color(stops: [Rgba; 4], position: f32) -> Color {
-    ogc_home_overlay::menu_canvas::gradient_color(stops.map(color_from_rgba), position)
 }
 
 fn color_from_rgba(Rgba(red, green, blue, alpha): Rgba) -> Color {
@@ -5943,19 +5981,46 @@ mod tests {
         assert!(frame.commands.iter().any(|command| matches!(
             command,
             FrameCommand::ThemeArt { art: ThemeArt::Progress, bounds, .. }
-                if *bounds == rect(120, 220, 400, 112)
+                if *bounds == rect(120, 187, 400, 112)
         )));
-        let progress: Vec<_> = frame
-            .fills
-            .iter()
-            .filter(|fill| fill.bounds.y == 255.0 && fill.bounds.x >= 155.0)
-            .collect();
-        assert!(!progress.is_empty());
-        assert!(progress.iter().all(|fill| fill.color == ACCENT));
-        assert!(
-            (progress.iter().map(|fill| fill.bounds.width).sum::<f32>() - 82.5).abs() < 0.01,
-            "{progress:?}"
+        let (bounds, corners) = frame.progress_gradient.unwrap();
+        assert_eq!(bounds, rect(155, 222, 83, 42));
+        assert_eq!(
+            corners,
+            [
+                Color::rgb(200, 225, 237),
+                Color::rgb(200, 225, 237),
+                Color::rgb(24, 56, 72),
+                Color::rgb(24, 56, 72),
+            ]
         );
+        assert!(!frame.commands.iter().any(|command| matches!(
+            command,
+            FrameCommand::ThemeArt {
+                art: ThemeArt::Dialog,
+                ..
+            }
+        )));
+        assert!(
+            frame.text_runs.iter().any(|run| run.value == "25%"
+                && run.x == 482.0
+                && run.y == 279.0
+                && run.right_align)
+        );
+    }
+
+    #[test]
+    fn progress_uses_binary32_rounding_and_no_zero_area_bar() {
+        let mut controller = AppController::new();
+        controller.show_wiiload_receiving();
+        let zero = browser_frame(&controller, &[]);
+        assert!(zero.progress_gradient.is_none());
+        controller.set_operation_progress(65);
+        let partial = browser_frame(&controller, &[]);
+        assert_eq!(partial.progress_gradient.unwrap().0, rect(155, 222, 214, 42));
+        controller.set_operation_progress(255);
+        let clamped = browser_frame(&controller, &[]);
+        assert_eq!(clamped.progress_gradient.unwrap().0, rect(155, 222, 330, 42));
     }
 
     #[test]
@@ -5987,40 +6052,20 @@ mod tests {
             ..ThemeMetadata::default()
         };
         let frame = browser_frame_with_theme(&controller, &[], Some(&theme));
-        let progress: Vec<_> = frame
-            .fills
-            .iter()
-            .filter(|fill| fill.bounds.y == 255.0 && fill.bounds.x >= 155.0)
-            .collect();
         assert_eq!(
-            progress.first().unwrap().color,
-            Color {
-                red: 1,
-                green: 2,
-                blue: 3,
-                alpha: 255
-            }
+            frame.progress_gradient,
+            Some((
+                rect(155, 222, 330, 42),
+                [
+                    Color::rgb(1, 2, 3),
+                    Color::rgb(30, 40, 50),
+                    Color::rgb(70, 80, 90),
+                    Color::rgb(110, 120, 130),
+                ],
+            ))
         );
-        assert!(
-            progress
-                .iter()
-                .any(|fill| fill.color.red > 1 && fill.color.red < 30)
-        );
-        assert!(
-            progress
-                .iter()
-                .any(|fill| fill.color.red > 70 && fill.color.red < 110)
-        );
-        assert!((progress.iter().map(|fill| fill.bounds.width).sum::<f32>() - 330.0).abs() < 0.01);
-        assert_eq!(
-            gradient_color(theme.progress_gradient.unwrap(), 1.0),
-            Color {
-                red: 110,
-                green: 120,
-                blue: 130,
-                alpha: 255
-            }
-        );
+        let wide = browser_frame_with_viewport(&controller, &[], Some(&theme), 852);
+        assert_eq!(wide.progress_gradient.unwrap().0, rect(261, 222, 330, 42));
     }
 
     #[test]
@@ -6036,13 +6081,7 @@ mod tests {
                 ..
             }
         )));
-        let progress: Vec<_> = frame
-            .fills
-            .iter()
-            .filter(|fill| fill.bounds.y == 255.0 && fill.bounds.x >= 155.0)
-            .collect();
-        assert!(progress.iter().all(|fill| fill.color == ACCENT));
-        assert!((progress.iter().map(|fill| fill.bounds.width).sum::<f32>() - 115.5).abs() < 0.01);
+        assert_eq!(frame.progress_gradient.unwrap().0, rect(155, 222, 116, 42));
     }
 
     #[test]
@@ -6057,15 +6096,9 @@ mod tests {
                 art: ThemeArt::Progress,
                 bounds,
                 ..
-            } if *bounds == rect(120, 220, 400, 112)
+            } if *bounds == rect(120, 187, 400, 112)
         )));
-        let progress: Vec<_> = frame
-            .fills
-            .iter()
-            .filter(|fill| fill.bounds.y == 255.0 && fill.bounds.x >= 155.0)
-            .collect();
-        assert!(progress.iter().all(|fill| fill.color == ACCENT));
-        assert!((progress.iter().map(|fill| fill.bounds.width).sum::<f32>() - 132.0).abs() < 0.01);
+        assert_eq!(frame.progress_gradient.unwrap().0, rect(155, 222, 132, 42));
     }
 
     #[test]

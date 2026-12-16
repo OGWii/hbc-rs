@@ -315,6 +315,28 @@ unsafe fn draw_contents<'a>(
                 ) else {
                     continue;
                 };
+                if art == ThemeArt::Progress
+                    && let Some((gradient, colors)) = frame.progress_gradient
+                {
+                    let gradient = map_rect(
+                        gradient,
+                        frame.logical_width(),
+                        LOGICAL_HEIGHT,
+                        info.width,
+                        info.height,
+                    );
+                    // The native gradient belongs below the progress art. A
+                    // missing art texture uses a solid backing below the bar.
+                    if texture.is_none() {
+                        unsafe { draw_solid_fill(video, bounds, fallback)? };
+                    }
+                    if let Some(gradient) = gradient {
+                        unsafe { video.draw_gradient_rect(gradient, colors)? };
+                    }
+                    if texture.is_none() {
+                        continue;
+                    }
+                }
                 unsafe { draw_texture_or_fill(video, texture, bounds, fallback)? };
             }
             FrameCommand::Bubble { .. } => {}

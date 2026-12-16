@@ -397,6 +397,43 @@ impl VideoSystem {
         )
     }
 
+    /// Draw one quad using the same solid vertex format and projection as fills.
+    /// Corners are top-left, top-right, bottom-right, bottom-left.
+    ///
+    /// # Safety
+    /// Keep GX initialized. Do not change GX state during this call.
+    pub(crate) unsafe fn draw_gradient_rect(
+        &self,
+        bounds: crate::render::Rect,
+        colors: [crate::render::Color; 4],
+    ) -> Result<(), VideoError> {
+        if !bounds.is_valid() || !bounds.right().is_finite() || !bounds.bottom().is_finite() {
+            return Err(VideoError::GxRect(ogc_gx::GxRectError::InvalidGeometry));
+        }
+        let vertices = [
+            (bounds.x, bounds.y),
+            (bounds.right(), bounds.y),
+            (bounds.right(), bounds.bottom()),
+            (bounds.x, bounds.bottom()),
+        ];
+        self.draw_state.submit(
+            DrawFormat::Solid,
+            || self.configure_format(DrawFormat::Solid),
+            || {
+                unsafe {
+                    ogc_gx::begin(ogc_gx::GX_QUADS, ogc_gx::GX_VTXFMT0, 4);
+                    for ((x, y), color) in vertices.into_iter().zip(colors) {
+                        ogc_gx::position3f32(x, y, super::projection::SCENE_Z);
+                        ogc_gx::color4u8(color.red, color.green, color.blue, color.alpha);
+                        ogc_gx::tex_coord2f32(0.0, 0.0);
+                    }
+                    ogc_gx::end();
+                }
+                Ok(())
+            },
+        )
+    }
+
     pub(crate) fn install_native_mii(&self, resource: Option<crate::mii_native::Resource>) {
         *self.native_mii.borrow_mut() = resource.map(super::mii_native::Renderer::new);
     }

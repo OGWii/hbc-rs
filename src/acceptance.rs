@@ -3607,6 +3607,55 @@ fn renderer_draw_frame_api() -> i32 {
         video::shutdown();
         return -12;
     }
+    // The real progress art has a transparent window at these four points.
+    // Asymmetric colors distinguish the vertical axis and the lower corners.
+    let mut progress = crate::app::AppController::new();
+    progress.show_wiiload_receiving();
+    progress.set_operation_progress(100);
+    use crate::metadata::{Rgba, ThemeMetadata};
+    let themed_progress = ThemeMetadata {
+        progress_gradient: Some([
+            Rgba(255, 0, 0, 255),
+            Rgba(0, 255, 0, 255),
+            Rgba(255, 255, 255, 255),
+            Rgba(0, 0, 255, 255),
+        ]),
+        ..ThemeMetadata::default()
+    };
+    let frame = crate::render::browser_frame_with_theme(&progress, &[], Some(&themed_progress));
+    let progress_sample = unsafe { renderer::draw_frame(&video, &frame, |_| None, &theme) }
+        .and_then(|()| video.capture_efb_rgba());
+    let Ok(progress_image) = progress_sample else {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL renderer progress GX capture\n"));
+        return -14;
+    };
+    let corners = [(170, 225), (466, 225), (466, 260), (170, 260)]
+        .map(|(x, y)| pixel(&progress_image, x, y));
+    let expected = [
+        [true, false, false],
+        [false, true, false],
+        [true; 3],
+        [false, false, true],
+    ];
+    if !corners.into_iter().zip(expected).all(|(pixel, channels)| {
+        pixel.is_some_and(|pixel| {
+            pixel[3] == 255
+                && pixel[..3]
+                    .iter()
+                    .zip(channels)
+                    .all(|(&value, high)| if high { value >= 215 } else { value <= 40 })
+        })
+    }) {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL renderer progress gradient corners {corners:?}\n"));
+        return -14;
+    }
+    drop(progress_image);
+    ogc_system::report(format_args!(
+        "PASS GX progress art preserves four independently interpolated corners\n"
+    ));
+
     // Nine pixels into the first row, the top of "Credits" lies outside
     // the stationary memo clip. Compare to the same dialog without text.
     let mut about = crate::app::AppController::new();
