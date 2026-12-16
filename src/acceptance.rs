@@ -2168,6 +2168,25 @@ fn runtime_modal_api() -> i32 {
         }
     }
     ogc_system::report(format_args!("PASS runtime modal generic and typed messages retain exact text and restore their parent\n"));
+    for kind in [NoticeKind::Warning, NoticeKind::Error] {
+        runtime.show_notice_with_kind("Idle", kind);
+        for _ in 0..299 {
+            if !runtime.update(&InputFrame::default()).is_empty()
+                || runtime.controller().notice() != Some("Idle")
+            {
+                return -13;
+            }
+        }
+        if !runtime.update(&InputFrame::default()).is_empty()
+            || runtime.controller().notice().is_some()
+            || runtime.controller().screen != Screen::Browser
+        {
+            return -14;
+        }
+    }
+    ogc_system::report(format_args!(
+        "PASS runtime modal Warning and Error dismiss only on idle frame 300\n"
+    ));
     0
 }
 
@@ -2387,6 +2406,54 @@ fn runtime_pointer_api() -> i32 {
     ));
     ogc_system::report(format_args!(
         "PASS runtime pointer focus, activation and frame ordering\n"
+    ));
+    use crate::{app::Input, catalog::{AppEntry, AppKind}};
+
+    for (screen, sign) in [(Screen::AppDetails, 1), (Screen::Notice, -1), (Screen::WiiloadConfirm, -1)] {
+        let mut runtime = AppRuntime::new(vec![AppEntry {
+            directory: String::from("Memo"),
+            kind: AppKind::Dol,
+            size: 1,
+            has_icon: false,
+            metadata: None,
+        }]);
+        match screen {
+            Screen::AppDetails => {
+                runtime.update(&InputFrame {
+                    pressed: vec![Input::Confirm],
+                    ..Default::default()
+                });
+            }
+            Screen::Notice => runtime.show_notice("Memo notice"),
+            Screen::WiiloadConfirm => runtime.request_wiiload_zip_confirmation(),
+            _ => return -5,
+        }
+        runtime.set_measured_memo(3, 11);
+        for (dy, expected) in [(-38, 3), (11, 2), (44, 0), (-11, 1)] {
+            if !runtime.update(&InputFrame {
+                stick_scroll_pixels: sign * dy,
+                ..Default::default()
+            }).is_empty()
+                || runtime.controller().screen != screen
+            {
+                return -6;
+            }
+            let offset = match screen {
+                Screen::AppDetails => runtime.controller().detail_description_scroll(),
+                Screen::Notice => runtime.controller().notice_scroll(),
+                Screen::WiiloadConfirm => runtime.controller().wiiload_confirmation_scroll(),
+                _ => return -7,
+            };
+            if offset != expected {
+                ogc_system::report(format_args!(
+                    "FAIL runtime memo boundary {screen:?} at {dy}: {offset} != {expected}\n"
+                ));
+                return -8;
+            }
+        }
+    }
+    ogc_system::report(format_args!(
+        "PASS runtime measured memo reverses immediately from both bounds in all three dialogs\n"
     ));
     0
 }

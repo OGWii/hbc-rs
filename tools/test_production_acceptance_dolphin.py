@@ -122,6 +122,7 @@ CONSOLE_MARKERS = {
         'PASS runtime modal ZIP opens with No and never accepts without explicit movement',
         'PASS runtime modal ZIP replacement text discards the previous message exactly',
         'PASS runtime modal generic and typed messages retain exact text and restore their parent',
+        'PASS runtime modal Warning and Error dismiss only on idle frame 300',
         'PASS runtime modal initially has a browser, empty catalog and clean defaults',
         'PASS runtime modal executable opens at zero progress',
         'PASS runtime modal executable completion restores the browser after notice',
@@ -264,6 +265,10 @@ CONSOLE_MARKERS = {
         'PASS font API composes additive and override kerning before rounding',
         'PASS font API whole hhea and legacy OS/2 metrics',
         'PASS font API metrics, glyphs and memo layout',
+    ),
+    'runtime-measured-memo-api': (
+        'PASS runtime measured memo line height and scroll bound',
+        'PASS runtime measured memo reverses immediately from both bounds in all three dialogs',
     ),
     'runtime-state-api': (
         'PASS runtime catalog replacement changes entries and retains the selected folder',

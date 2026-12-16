@@ -378,3 +378,58 @@ fn runtime_defaults_preserve_its_supplied_catalog_and_clean_state() {
     assert_eq!(runtime.catalog()[0].directory, "Demo");
     assert!(!runtime.settings().is_dirty());
 }
+
+#[test]
+fn runtime_measured_memo_reverses_from_both_bounds_in_each_dialog() {
+    for (screen, sign) in [
+        (Screen::AppDetails, 1),
+        (Screen::Notice, -1),
+        (Screen::WiiloadConfirm, -1),
+    ] {
+        let mut runtime = fixture();
+        match screen {
+            Screen::AppDetails => assert!(key(&mut runtime, Input::Confirm).is_empty()),
+            Screen::Notice => runtime.show_notice("Memo notice"),
+            Screen::WiiloadConfirm => runtime.request_wiiload_zip_confirmation(),
+            _ => unreachable!(),
+        }
+        runtime.set_measured_memo(3, 11);
+        for (dy, expected) in [(-38, 3), (11, 2), (44, 0), (-11, 1)] {
+            assert_eq!(runtime.controller().screen, screen);
+            scroll(&mut runtime, sign * dy);
+            let offset = match screen {
+                Screen::AppDetails => runtime.controller().detail_description_scroll(),
+                Screen::Notice => runtime.controller().notice_scroll(),
+                Screen::WiiloadConfirm => runtime.controller().wiiload_confirmation_scroll(),
+                _ => unreachable!(),
+            };
+            assert_eq!(offset, expected, "{screen:?}: {dy}");
+        }
+        runtime.set_measured_memo(0, 7);
+        scroll(&mut runtime, sign * -11);
+        scroll(&mut runtime, sign * 11);
+        let offset = match screen {
+            Screen::AppDetails => runtime.controller().detail_description_scroll(),
+            Screen::Notice => runtime.controller().notice_scroll(),
+            Screen::WiiloadConfirm => runtime.controller().wiiload_confirmation_scroll(),
+            _ => unreachable!(),
+        };
+        assert_eq!(offset, 0);
+    }
+}
+
+#[test]
+fn runtime_typed_notice_idle_extension_ends_on_exact_frame() {
+    for kind in [hbc_rs::app::NoticeKind::Warning, hbc_rs::app::NoticeKind::Error] {
+        let mut runtime = fixture();
+        assert!(key(&mut runtime, Input::Confirm).is_empty());
+        runtime.show_notice_with_kind("Timed", kind);
+        for _ in 0..299 {
+            assert!(runtime.update(&InputFrame::default()).is_empty());
+            assert_eq!(runtime.controller().notice(), Some("Timed"));
+        }
+        assert!(runtime.update(&InputFrame::default()).is_empty());
+        assert_eq!(runtime.controller().notice(), None);
+        assert_eq!(runtime.controller().screen, Screen::AppDetails);
+    }
+}
