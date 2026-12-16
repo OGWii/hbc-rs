@@ -37,6 +37,31 @@ class ArchiveComparisonTests(unittest.TestCase):
             else:
                 self.assertFalse(any(line.startswith(("N ", "F ")) for line in rows))
 
+    def test_theme_slot_names_are_checked_in_both_cases(self):
+        fixtures = probe.fixtures()
+        cases = {
+            "remote_upright.png": True,
+            "remote_sideways.png": True,
+            "logo.png": False,
+            "about.png": False,
+            ".txt": False,
+            ".ttf": False,
+            "a.txt": True,
+            "a.ttf": True,
+        }
+        for name, accepted in cases.items():
+            for variant in ("stored", "stream"):
+                key = f"theme-slot-{name}-{variant}"
+                with self.subTest(key=key):
+                    queries, rows = probe.expected(key, fixtures[key])
+                    self.assertIn(f"T 2 {int(accepted)}", rows)
+                    self.assertIn(name.upper(), queries)
+                    if accepted:
+                        self.assertIn("N ThEmE.XML", rows)
+                        self.assertIn(f"F {name.upper()} 66697874757265", rows)
+                    else:
+                        self.assertFalse(any(line.startswith(("N ", "F ")) for line in rows))
+
     def test_nested_theme_app_observes_both_app_limits_and_sum_of_unpacked_bytes(self):
         fixtures = probe.fixtures()
         for count in (1, 2, 1023, 1024, 1025):

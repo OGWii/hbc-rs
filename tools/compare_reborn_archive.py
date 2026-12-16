@@ -9,6 +9,7 @@ import argparse
 from collections import defaultdict
 import io
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import zipfile
@@ -27,6 +28,26 @@ CONTRACTS = {
     b"T": ("theme-count", "HBC-API-ARCHIVE-PARSE-LIMITED-01", "HBC-API-THEME-PACKAGE-01"),
     b"N": ("theme-name", "HBC-API-THEME-NAME-01"),
     b"F": ("theme-extract", "HBC-API-THEME-EXTRACT-01"),
+}
+
+
+# Pinned Reborn theme.c lists overridable image slots. Keep the two
+# built-in-only names in rejected cases rather than omitting them.
+THEME_IMAGES = (
+    "background", "background_wide", "bubble1", "bubble2", "bubble3",
+    "apps_previous", "apps_previous_hover", "apps_next", "apps_next_hover",
+    "icon_usbgecko", "icon_usbgecko_active", "icon_network", "icon_network_active",
+    "throbber", "dialog_background", "dlg_info", "dlg_confirm", "dlg_warning",
+    "dlg_error", "button", "button_focus", "button_small", "button_small_focus",
+    "button_tiny", "button_tiny_focus", "apps_list", "apps_list_hover", "apps_grid",
+    "apps_grid_hover", "progress", "content_arrow_up", "content_arrow_down",
+    "remote_upright", "remote_sideways",
+)
+THEME_ASSETS = {name + ".png": True for name in THEME_IMAGES} | {
+    name: True for name in ("a.txt", "a.ttf", "other.txt", "other.ttf")
+} | {
+    name: False for name in ("logo.png", "about.png", ".txt", ".ttf",
+                             "other.png", "background_flat.png")
 }
 
 
@@ -61,6 +82,13 @@ def fixtures() -> dict[str, bytes]:
         entries = [("ThEmE.XML", b"<theme><description>Ocean</description></theme>")] if count else []
         entries.extend((f"ReadMe{i}.txt", str(i).encode()) for i in range(1, count))
         cases[f"theme-{count}"] = pack(entries, zipfile.ZIP_DEFLATED, bool(count % 2))
+    for name in THEME_ASSETS:
+        for variant, method in (("stored", zipfile.ZIP_STORED),
+                                ("stream", zipfile.ZIP_DEFLATED)):
+            filename = name if variant == "stored" else name.upper()
+            cases[f"theme-slot-{name}-{variant}"] = pack(
+                [("ThEmE.XML", b"<?xml version='1.0'?><theme/>"), (filename, b"fixture")],
+                method, variant == "stream")
     # A real theme archive may also be packaged in an application directory.
     # No executable, transmission or installation is needed to test these bounds.
     for count in (1, 2, 1023, 1024, 1025):
@@ -81,7 +109,15 @@ def expected(key: str, data: bytes) -> tuple[list[str], list[str]]:
             result = f"Ocean {total}" if 2 <= count <= 1024 else "- 0"
             return [], [f"A {count} {result}"]
         theme = key.startswith("theme-")
+        slot = None
         accepted = theme and 1 <= len(entries) <= 64
+        if key.startswith("theme-slot-"):
+            slot, variant = key.removeprefix("theme-slot-").rsplit("-", 1)
+            filename = slot if variant == "stored" else slot.upper()
+            if (variant not in ("stored", "stream") or [e.filename for e in entries] !=
+                    ["ThEmE.XML", filename] or archive.read(filename) != b"fixture"):
+                raise ValueError(f"{key}: wrong theme slot fixture")
+            accepted = THEME_ASSETS[slot]
         if theme:
             rows.append(f"T {len(entries)} {int(accepted)}")
         if not entries:
@@ -98,6 +134,8 @@ def expected(key: str, data: bytes) -> tuple[list[str], list[str]]:
         if accepted:
             rows.append(f"N {folded['theme.xml']}")
         queries = list(dict.fromkeys([*offsets, "theme.xml", "readme1.txt", "ReadMe.txt", "missing.txt"]))
+        if slot and slot.upper() not in queries:
+            queries.append(slot.upper())
         for query in queries:
             rows.append(f"Q {query} {offsets.get(query, '-')}")
             if accepted:
@@ -118,6 +156,20 @@ def observations(key: str, rows: list[str], data: bytes) -> dict[bytes, bytes]:
     return {group: bytes(value) for group, value in groups.items()}
 
 
+def theme_slots(reborn: Path, source: str) -> str:
+    """Run the real C slot lookup. Binary texture data is not read by it."""
+    enums = rc.between(rc.pinned(reborn, "theme.h"), "typedef enum {", "} theme_entry;") + "} theme_entry;"
+    macros = rc.between(source, "#define _ENTRY(n, w, h, fn)", "gfx_entity *theme_gfx")
+    table = rc.between(source, "static const struct {", "static bool theme_get_index(")
+    assets = re.findall(r'#include "([a-z0-9_]+_png)\.h"', source)
+    if not assets or len(set(assets)) != len(assets):
+        raise ValueError("missing or duplicate Reborn texture declarations")
+    definitions = [f"static const u8 {name}[1] = {{0}}; static const u32 {name}_size = 1;"
+                   for name in assets]
+    return "\n".join([enums, macros, *definitions, table,
+                      rc.function(source, "static bool theme_get_index(")])
+
+
 def reference(work: Path, reborn: Path) -> Path:
     for file in ("unzip.c", "unzip.h", "unzip_io.c", "unzip_io.h"):
         (work / file).write_text(rc.pinned(reborn, file), encoding="utf-8")
@@ -130,6 +182,7 @@ def reference(work: Path, reborn: Path) -> Path:
     (work / "theme_check.h").write_text("\n".join((
         rc.between(rc.pinned(reborn, "appentry.h"), "#define MAX_THEME_ZIP_SIZE ", "\n"),
         rc.between(theme, "const char *theme_fn_xml = ", "\n"),
+        theme_slots(reborn, theme),
         rc.function(theme, "bool theme_is_valid_fn("),
         rc.between(app, "const char *app_fn_boot_elf = ", "const char *app_fn_meta = "),
         rc.function(manage, "bool manage_check_zip_app("),

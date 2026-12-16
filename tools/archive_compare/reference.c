@@ -6,14 +6,10 @@
 #include "unzip.c"
 
 typedef uint8_t u8;
+typedef uint16_t u16;
 typedef uint32_t u32;
 #define gprintf(...) ((void)0)
 
-// The generated theme fixtures contain XML and text. Do not emulate GX assets.
-static bool theme_get_index(u32 *index, bool *wide, const char *name) {
-    fprintf(stderr, "unexpected theme image lookup: %s\n", name);
-    abort();
-}
 #include "theme_check.h"
 
 static void check(int result) {

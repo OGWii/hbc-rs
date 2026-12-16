@@ -53,6 +53,7 @@ fn main() {
             Err(ThemePackageError::InvalidArchive(ZipError::TooManyEntries)) => {
                 assert_eq!(limited, Err(ZipError::TooManyEntries));
             }
+            Err(ThemePackageError::InvalidEntry) => assert_eq!(limited.unwrap(), archive),
             Err(other) => panic!("unexpected theme error {other:?}"),
         }
         println!("T {count} {}", u8::from(parsed.is_ok()));
