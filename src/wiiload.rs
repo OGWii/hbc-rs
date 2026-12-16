@@ -200,10 +200,9 @@ pub(crate) fn fit_transfer_line(
     let percent = if circle || progress.total == 0 {
         String::new()
     } else {
-        format!(
-            "  {}%",
-            progress_percent(progress.completed, progress.total)
-        )
+        // Reborn's transfer footer truncates. The progress dialog rounds.
+        let done = u64::from(progress.completed.min(progress.total));
+        format!("  {}%", done * 100 / u64::from(progress.total))
     };
     let mut line = format!("{verb} {name}{reserve}");
     if fits(&line) {
@@ -1086,12 +1085,13 @@ pub fn same_local_subnet_16(peer_ip: u32, local_ip: u32) -> bool {
     (peer_ip & 0xffff_0000) == (local_ip & 0xffff_0000)
 }
 
-/// Convert completed and total byte counts to a bounded display percentage.
+/// Round the dialog percentage like Reborn's single-precision progress widget.
 pub fn progress_percent(completed: u32, total: u32) -> u8 {
     if total == 0 {
         return 0;
     }
-    ((u64::from(completed.min(total)) * 100) / u64::from(total)) as u8
+    let ratio = completed.min(total) as f32 / total as f32;
+    libm::roundf(100.0 * ratio) as u8
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2516,6 +2516,36 @@ mod tests {
             u32::from_be_bytes([10, 0, 4, 200]),
             local
         ));
+    }
+
+    #[test]
+    fn dialog_progress_rounds_but_developer_footer_truncates() {
+        for (completed, total, dialog, footer) in [
+            (1, 8, 13, "  12%"),
+            (2, 3, 67, "  66%"),
+            (199, 200, 100, "  99%"),
+            (1, 3, 33, "  33%"),
+            (1, 0, 0, ""),
+            (200, 100, 100, "  100%"),
+            (u32::MAX - 1, u32::MAX, 100, "  99%"),
+        ] {
+            assert_eq!(progress_percent(completed, total), dialog);
+            let line = reborn_transfer_line(
+                RebornTransferProgress {
+                    operation: b'g',
+                    name: "demo",
+                    completed,
+                    total,
+                    style: RebornTransferStyle::None,
+                    elapsed_ms: 0,
+                    receiving: "Receiving",
+                    sending: "Sending",
+                },
+                |_| true,
+            )
+            .unwrap();
+            assert_eq!(line.message, alloc::format!("Sending demo{footer}"));
+        }
     }
 
     #[test]
