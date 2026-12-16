@@ -115,6 +115,7 @@ GRAPHICS_MARKERS = {
         'PASS video, HOME overlay GX chrome, screenshot PNG, EFB capture and presentation',
     ),
     'renderer-draw-frame-api': (
+        'PASS GX progress art preserves four independently interpolated corners',
         'PASS transfer Percent background, Circle ink and clear center in EFB',
         'PASS production GX frame and known background EFB pixel',
         'PASS Reborn linear artwork edge and nearest explicit texture sampling',
@@ -454,7 +455,12 @@ CONSOLE_MARKERS = {
         'PASS same-session settings revert restores and rereads original NAND value',
     ),
     'settings-cleanup-reboot': ('PASS separate direct-DOL process reads exact restored NAND settings',),
-    'home-overlay-app-api': ('PASS app HOME sideways Remote menu, setting and hit targets',),
+    'home-overlay-app-api': (
+        'PASS app HOME sideways Remote menu, setting and hit targets',
+        'PASS HOME fallback artwork and labels share the animated offset',
+        'PASS HOME strip caption anchors and enabled pointer bounds',
+        'PASS HOME raw dim preserves scene chrome at intermediate levels',
+    ),
     'staged-app-install-api': (
         'PASS staged app install preserved data and updated catalog',
         'PASS staged app install repaired a catalog mismatch',
