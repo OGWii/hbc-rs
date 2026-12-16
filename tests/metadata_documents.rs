@@ -93,3 +93,61 @@ fn theme_fields_do_not_escape_their_level_and_hint_inherits_per_field() {
     assert_eq!(label.1.size, Some(14));
     assert_eq!(label.1.color, None);
 }
+
+fn rgba(red: &str) -> String {
+    format!("<red>{red}</red><green>23</green><blue>164</blue><alpha>255</alpha>")
+}
+
+#[test]
+fn theme_color_uses_reborn_atoi_without_accepting_overflow_or_missing_data() {
+    for value in ["letters", " ", "+", "-tail"] {
+        let xml = format!("<theme><font_color>{}</font_color></theme>", rgba(value));
+        assert_eq!(
+            parse_theme_xml(&xml).unwrap().default_font.color,
+            Some(Rgba(0, 23, 164, 255)),
+            "{value:?}"
+        );
+    }
+    for value in ["", "256", "-1", "4294967296", "18446744073709551616"] {
+        let xml = format!("<theme><font_color>{}</font_color></theme>", rgba(value));
+        assert_eq!(
+            parse_theme_xml(&xml).unwrap().default_font.color,
+            None,
+            "{value:?}"
+        );
+    }
+}
+
+#[test]
+fn no_color_means_inherit_for_fonts_only() {
+    // The pinned xml.h reserves 0x0deadf00 for fonts. This remains a real
+    // transparent color on badges, which do not use that marker.
+    let reserved = "<red>13</red><green>234</green><blue>223</blue><alpha>0</alpha>";
+    let xml = format!(
+        "<theme><font_color>{reserved}</font_color>
+         <font target='hint'><color>{}</color></font>
+         <font target='hint'><color>{reserved}</color></font>
+         <badge_new><fill>{reserved}</fill></badge_new></theme>",
+        rgba("77")
+    );
+    let theme = parse_theme_xml(&xml).unwrap();
+    assert_eq!(theme.default_font.color, None);
+    assert_eq!(theme.fonts[0].1.color, Some(Rgba(77, 23, 164, 255)));
+    assert_eq!(theme.badge_new.fill, Some(Rgba(13, 234, 223, 0)));
+}
+
+#[test]
+fn gradient_preserves_reborn_vertex_order_for_four_distinct_corners() {
+    let xml = format!(
+        "<theme><progress_gradient>
+         <upper_left>{}</upper_left><upper_right>{}</upper_right>
+         <lower_right>{}</lower_right><lower_left>{}</lower_left>
+         </progress_gradient></theme>",
+        rgba("10"),
+        rgba("11"),
+        rgba("12"),
+        rgba("13"),
+    );
+    let colors = parse_theme_xml(&xml).unwrap().progress_gradient.unwrap();
+    assert_eq!(colors.map(|c| c.0), [10, 11, 13, 12]);
+}

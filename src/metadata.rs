@@ -92,6 +92,7 @@ pub struct ThemeBadgeColors {
 pub struct ThemeMetadata {
     pub description: Option<String>,
     pub languages: Vec<String>,
+    /// Vertex order from Reborn widgets.c: ul, ur, lr, ll.
     pub progress_gradient: Option<[Rgba; 4]>,
     pub badge_new: ThemeBadgeColors,
     pub badge_updated: ThemeBadgeColors,
@@ -259,7 +260,7 @@ pub fn parse_theme_xml(xml: &str) -> Result<ThemeMetadata, String> {
     theme.description = node
         .raw_text("description")
         .map(|s| truncate_utf8_bytes(&s, 64));
-    theme.default_font.color = node.child("font_color").and_then(parse_color);
+    theme.default_font.color = node.child("font_color").and_then(parse_font_color);
     let badge_colors = |tag| {
         node.child(tag)
             .map(|badge| ThemeBadgeColors {
@@ -272,12 +273,14 @@ pub fn parse_theme_xml(xml: &str) -> Result<ThemeMetadata, String> {
     theme.badge_updated = badge_colors("badge_updated");
 
     theme.progress_gradient = node.child("progress_gradient").and_then(|g| {
-        let vals = ["upper_left", "upper_right", "lower_right", "lower_left"];
-        let colors: Option<Vec<_>> = vals
-            .iter()
-            .map(|name| g.child(name).and_then(parse_color))
-            .collect();
-        colors.and_then(|v| v.try_into().ok())
+        // Reborn _get_gradient stores the lower_left tag in the lr
+        // field and lower_right in ll. Keep that order for existing themes.
+        Some([
+            parse_color(g.child("upper_left")?)?,
+            parse_color(g.child("upper_right")?)?,
+            parse_color(g.child("lower_left")?)?,
+            parse_color(g.child("lower_right")?)?,
+        ])
     });
     for font in node.children_named("font") {
         let has_target = font
@@ -289,7 +292,7 @@ pub fn parse_theme_xml(xml: &str) -> Result<ThemeMetadata, String> {
             .get("target")
             .map(|value| parse_font_targets(value))
             .unwrap_or_default();
-        let color = font.child("color").and_then(parse_color);
+        let color = font.child("color").and_then(parse_font_color);
         let size = font
             .child("size")
             .and_then(XmlNode::raw_value)
@@ -358,6 +361,11 @@ fn parse_theme_languages(value: &str) -> Vec<String> {
     languages
 }
 
+fn parse_font_color(node: &XmlNode) -> Option<Rgba> {
+    // NO_COLOR in Reborn xml.h means no override, not transparent text.
+    parse_color(node).filter(|color| *color != Rgba(13, 234, 223, 0))
+}
+
 fn parse_color(node: &XmlNode) -> Option<Rgba> {
     let channel = |name| {
         node.child(name)
@@ -414,12 +422,14 @@ fn number(node: &XmlNode, key: &str, fallback: i32) -> i32 {
     scan_atoi(&text).unwrap_or(0)
 }
 
-// Reborn uses atoi for settings. It accepts an optional sign and decimal
+// Reborn uses atoi for settings and themes. It accepts a sign and decimal
 // prefix, skips ASCII whitespace, and returns zero when no digits follow.
 // Checked arithmetic keeps malformed, very large settings safe.
 fn scan_atoi(text: &str) -> Option<i32> {
     let bytes = text.as_bytes();
-    let mut index = bytes.iter().position(|byte| !byte.is_ascii_whitespace())?;
+    let Some(mut index) = bytes.iter().position(|byte| !byte.is_ascii_whitespace()) else {
+        return Some(0);
+    };
     let negative = match bytes[index] {
         b'-' => {
             index += 1;
@@ -431,14 +441,10 @@ fn scan_atoi(text: &str) -> Option<i32> {
         }
         _ => false,
     };
-    let start = index;
     let mut value = 0i64;
     while let Some(byte @ b'0'..=b'9') = bytes.get(index).copied() {
         value = value.checked_mul(10)?.checked_add(i64::from(byte - b'0'))?;
         index += 1;
-    }
-    if index == start {
-        return None;
     }
     let signed = if negative { -value } else { value };
     i32::try_from(signed).ok()
