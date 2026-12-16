@@ -23,6 +23,39 @@ PROFILES = tuple((em, delta) for em in (2048, 1000)
                  for delta in (-201, 201, -203, 203, -193, 193, -1, 1, 0, -256, 256, -408, 408))
 
 
+# Each subtable is (coverage flags, left glyph, right glyph, signed units).
+# Horizontal adjustments add until a matching override replaces them.
+AV, VA = (36, 57), (57, 36)
+COMPOSITES = {
+    "add": ((1, *AV, -135), (1, *AV, -65)),
+    "cancel": ((1, *AV, -100), (1, *AV, 100)),
+    "replace": ((1, *AV, -200), (9, *AV, 201)),
+    "after-replace": ((1, *AV, -200), (9, *AV, 99), (1, *AV, 102)),
+    "zero-replace": ((1, *AV, 100), (9, *AV, 0)),
+    "disjoint": ((1, *VA, 200), (1, *AV, -200)),
+    "unmatched-replace": ((1, *AV, 100), (9, *VA, -100)),
+    "vertical-first": ((0, *AV, -100), (1, *AV, 99)),
+    "minimum-first": ((3, *AV, -100), (1, *AV, 100)),
+    "minimum-only": ((3, *AV, -100),),
+    "cross-stream": ((5, *AV, -100), (1, *AV, 201)),
+    "table-limit": ((1, *AV, 3),) * 32 + ((9, *AV, -1),),
+}
+
+
+def composite(source, rows):
+    data = bytearray(source)
+    tables = fm.table_records(data)
+    old, size, record = tables[b"kern"]
+    data[old:old + size] = bytes(size)
+    data.extend(bytes(-len(data) % 4))
+    start = len(data)
+    data.extend(struct.pack(">HH", 0, len(rows)))
+    for flags, left, right, value in rows:
+        data.extend(struct.pack(">9Hh", 0, 20, flags, 1, 6, 0, 0, left, right, value))
+    struct.pack_into(">II", data, record + 8, start, len(data) - start)
+    return fm.finish_variant(data, fm.table_records(data), b"kern")
+
+
 def profiles(work):
     fonts = [parity.ROOT / f for f in fm.FONTS]
     source = fonts[2].read_bytes()
@@ -36,6 +69,10 @@ def profiles(work):
         struct.pack_into(">H", data, tables[b"head"][0] + 18, units)
         path = work / f"pair-{units}-{delta:+d}.ttf"
         path.write_bytes(fm.finish_variant(data, tables, b"kern"))
+        fonts.append(path)
+    for name, subtables in COMPOSITES.items():
+        path = work / f"pair-{name}.ttf"
+        path.write_bytes(composite(source, subtables))
         fonts.append(path)
     return fonts
 
@@ -120,7 +157,7 @@ fn main() {
 
 def observations(raw):
     adjustments, widths = [], []
-    scope = ((i, size) for i in range(len(fm.FONTS) + len(PROFILES)) for size in range(1, 129))
+    scope = ((i, size) for i in range(len(fm.FONTS) + len(PROFILES) + len(COMPOSITES)) for size in range(1, 129))
     for row, (index, size) in zip(raw.splitlines(keepends=True), scope, strict=True):
         fields = row.split()
         if len(fields) != len(SAMPLES) + 4:

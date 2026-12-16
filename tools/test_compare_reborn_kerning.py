@@ -8,12 +8,25 @@ import compare_reborn_kerning as kern
 class KerningComparisonTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.faces = len(kern.PROFILES) + len(kern.fm.FONTS)
+        cls.faces = len(kern.PROFILES) + len(kern.fm.FONTS) + len(kern.COMPOSITES)
         cls.rows = [
             (f"KERN {i} {s} 3f000000" + " 3" * len(kern.SAMPLES) + "\n").encode()
             for i in range(cls.faces)
             for s in range(1, 129)
         ]
+
+    def test_composite_headers_and_checksums(self):
+        sample = (kern.parity.ROOT / kern.fm.FONTS[2]).read_bytes()
+        fingerprints = set()
+        for name, rows in kern.COMPOSITES.items():
+            with self.subTest(name=name):
+                data = kern.composite(sample, rows)
+                start, length, _ = kern.fm.table_records(data)[b"kern"]
+                self.assertEqual(length, 4 + 20 * len(rows))
+                self.assertEqual(int.from_bytes(data[start:start+4], "big"), len(rows))
+                self.assertEqual(kern.fm.checksum(data), 0xB1B0AFBA)
+                fingerprints.add(kern.digest(data))
+        self.assertEqual(len(fingerprints), len(kern.COMPOSITES))
 
     def test_adjustments_do_not_stand_in_for_their_widths(self):
         raw = b"".join(self.rows)

@@ -35,8 +35,7 @@ struct DesignMetrics {
 }
 
 impl DesignMetrics {
-    fn parse(bytes: &[u8]) -> Result<Self, FontError> {
-        let face = ttf_parser::Face::parse(bytes, 0).map_err(|_| FontError::InvalidFont)?;
+    fn from_face(face: &ttf_parser::Face<'_>) -> Self {
         let hhea = face.tables().hhea;
         let horizontal = Self {
             ascent: hhea.ascender,
@@ -44,7 +43,7 @@ impl DesignMetrics {
             gap: hhea.line_gap,
         };
         let Some(os2) = face.tables().os2 else {
-            return Ok(horizontal);
+            return horizontal;
         };
         // FreeType selects a complete triplet. It honors fsSelection bit 7
         // even in legacy OS/2 tables, where ttf-parser ignores this flag.
@@ -56,7 +55,7 @@ impl DesignMetrics {
                     .and_then(|table| table.get(63))
                     .is_some_and(|flags| flags & 0x80 != 0));
         if !prefer_typo && (horizontal.ascent != 0 || horizontal.descent != 0) {
-            return Ok(horizontal);
+            return horizontal;
         }
         let typo = Self {
             ascent: os2.typographic_ascender(),
@@ -64,13 +63,80 @@ impl DesignMetrics {
             gap: os2.typographic_line_gap(),
         };
         if prefer_typo || typo.ascent != 0 || typo.descent != 0 {
-            return Ok(typo);
+            return typo;
         }
-        Ok(Self {
+        Self {
             ascent: os2.windows_ascender(),
             descent: os2.windows_descender(),
             gap: 0,
-        })
+        }
+    }
+}
+
+// Fontdue keeps the first horizontal subtable. Reborn's FreeType combines
+// up to 32 legacy format-0 subtables. It ignores minimum values and applies
+// overrides only when the pair exists. Keep the single-table fast path,
+// and leave Apple tables on the existing path.
+struct KernLayer {
+    replace: bool,
+    pairs: Vec<ttf_parser::kern::KerningPair>,
+}
+
+impl KernLayer {
+    fn parse(face: &ttf_parser::Face<'_>) -> Result<Option<Vec<Self>>, FontError> {
+        let table = face.raw_face().table(ttf_parser::Tag::from_bytes(b"kern"));
+        let Some([0, 0, hi, lo, tail @ ..]) = table else {
+            return Ok(None);
+        };
+        let count = u16::from_be_bytes([*hi, *lo]).min(32);
+        if count == 1 && tail.get(5).is_some_and(|flags| flags & 3 != 3) {
+            return Ok(None);
+        }
+        let mut rest = tail;
+        let mut layers = Vec::new();
+        for _ in 0..count {
+            let [_, _, hi, lo, format, flags, ..] = rest else {
+                break;
+            };
+            let len = usize::from(u16::from_be_bytes([*hi, *lo]));
+            if len <= 14 || len > rest.len() {
+                break;
+            }
+            let (current, next) = rest.split_at(len);
+            rest = next;
+            if *format != 0 || flags & 3 != 1 {
+                continue;
+            }
+            let Some(subtable) = ttf_parser::kern::Subtable0::parse(&current[6..]) else {
+                continue;
+            };
+            let mut pairs = Vec::new();
+            pairs
+                .try_reserve_exact(usize::from(subtable.pairs.len()))
+                .map_err(|_| FontError::AllocationFailed)?;
+            pairs.extend(subtable.pairs);
+            pairs.sort_unstable_by_key(|entry| entry.pair);
+            layers
+                .try_reserve(1)
+                .map_err(|_| FontError::AllocationFailed)?;
+            layers.push(Self {
+                replace: flags & 8 != 0,
+                pairs,
+            });
+        }
+        Ok(Some(layers))
+    }
+
+    fn combined(layers: &[Self], left: u16, right: u16) -> Option<i64> {
+        let key = u32::from(left) << 16 | u32::from(right);
+        let mut value = None;
+        for layer in layers {
+            if let Ok(index) = layer.pairs.binary_search_by_key(&key, |entry| entry.pair) {
+                let base = if layer.replace { 0 } else { value.unwrap_or(0) };
+                value = Some(base + i64::from(layer.pairs[index].value));
+            }
+        }
+        value
     }
 }
 
@@ -79,6 +145,7 @@ pub struct ThemeFontFace {
     pub file: String,
     font: Font,
     metrics: DesignMetrics,
+    kern_layers: Option<Vec<KernLayer>>,
     cache: Vec<CachedGlyph>,
 }
 
@@ -174,13 +241,16 @@ pub(crate) fn line_characters(value: &str) -> impl Iterator<Item = (usize, char)
 
 impl ThemeFontFace {
     pub fn parse(file: String, bytes: Vec<u8>) -> Result<Self, FontError> {
-        let metrics = DesignMetrics::parse(&bytes)?;
+        let parsed = ttf_parser::Face::parse(&bytes, 0).map_err(|_| FontError::InvalidFont)?;
+        let metrics = DesignMetrics::from_face(&parsed);
+        let kern_layers = KernLayer::parse(&parsed)?;
         let font =
             Font::from_bytes(bytes, FontSettings::default()).map_err(|_| FontError::InvalidFont)?;
         Ok(Self {
             file,
             font,
             metrics,
+            kern_layers,
             cache: Vec::new(),
         })
     }
@@ -246,11 +316,18 @@ impl ThemeFontFace {
     pub fn horizontal_kern(&self, left: char, right: char, pixel_size: u16) -> Option<f32> {
         // Reborn requests FT_KERNING_UNFITTED: a signed 26.6 adjustment,
         // not unrounded pixels. Read the design units at scale 1 first.
-        let value = self
-            .font
-            .horizontal_kern(left, right, self.font.units_per_em())?;
+        let units = if let Some(layers) = &self.kern_layers {
+            KernLayer::combined(
+                layers,
+                self.font.lookup_glyph_index(left),
+                self.font.lookup_glyph_index(right),
+            )?
+        } else {
+            self.font
+                .horizontal_kern(left, right, self.font.units_per_em())? as i64
+        };
         let scaled = self.pixel_scale(pixel_size);
-        Some(scaled(value as i64) as f32 / 64.0)
+        Some(scaled(units) as f32 / 64.0)
     }
 
     /// Reborn uses the rasterized capital M to align captions to a common baseline.
@@ -375,6 +452,33 @@ pub(crate) fn set_table_word(
     Ok(())
 }
 
+// The same synthetic two-table pair is used in the host and guest checks.
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) fn composite_kern_face(second: u8) -> ThemeFontFace {
+    let mut bytes = include_bytes!("../tests/fixtures/droid-kern-test.ttf").to_vec();
+    let face = ttf_parser::RawFace::parse(&bytes, 0).unwrap();
+    let index = face
+        .table_records
+        .into_iter()
+        .position(|record| record.tag == ttf_parser::Tag::from_bytes(b"kern"))
+        .unwrap();
+    let offset = 12 + 16 * index + 8;
+    let first = face
+        .table(ttf_parser::Tag::from_bytes(b"kern"))
+        .unwrap()
+        .to_vec();
+    assert_eq!(first.len(), 24);
+    let start = bytes.len();
+    bytes[offset..offset + 4].copy_from_slice(&(start as u32).to_be_bytes());
+    bytes[offset + 4..offset + 8].copy_from_slice(&44u32.to_be_bytes());
+    bytes.extend_from_slice(&first);
+    bytes.extend_from_slice(&first[4..]);
+    set_table_word(&mut bytes, b"kern", 2, 2).unwrap();
+    set_table_word(&mut bytes, b"kern", 28, u16::from(second)).unwrap();
+    set_table_word(&mut bytes, b"kern", 42, 201).unwrap();
+    ThemeFontFace::parse("layers.ttf".into(), bytes).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,6 +494,27 @@ mod tests {
             ("}", 24, 9.0),
         ] {
             assert_eq!(face.measure_width(text, size), width, "{text} at {size}");
+        }
+    }
+
+    #[test]
+    fn reborn_composes_legacy_pairs_before_scaling_and_skips_minimum_values() {
+        // At 9 px, adding -200 + 201 design units before rounding gives
+        // zero, not the sum of the rounded adjustments (-56 + 57)/64.
+        let added = composite_kern_face(1);
+        assert_eq!(added.horizontal_kern('A', 'V', 9), Some(0.0));
+        assert_eq!(added.horizontal_kern('A', 'V', 56), Some(2.0 / 64.0));
+        assert_eq!(added.horizontal_kern('V', 'A', 56), None);
+        assert_eq!(added.measure_width("AV", 56), 66.0);
+        let replaced = composite_kern_face(9);
+        assert_eq!(replaced.horizontal_kern('A', 'V', 9), Some(57.0 / 64.0));
+        assert_eq!(replaced.horizontal_kern('A', 'V', 56), Some(5.5));
+        assert_eq!(replaced.measure_width("AV", 56), 72.0);
+        for flags in [0, 3] {
+            let skipped = composite_kern_face(flags);
+            assert_eq!(skipped.horizontal_kern('A', 'V', 9), Some(-56.0 / 64.0));
+            assert_eq!(skipped.horizontal_kern('A', 'V', 56), Some(-350.0 / 64.0));
+            assert_eq!(skipped.measure_width("AV", 56), 61.0);
         }
     }
 
