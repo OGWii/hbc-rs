@@ -6,6 +6,9 @@ and make libmxml.a. Pass its build directory with --mxml. Only the host build
 is used. The pinned Reborn functions use an in-memory ISFS adapter. The Rust
 callbacks use the production codec. No NAND, title, controller or network I/O.
 The comparison is of observed values, not byte equality of the two XML formats.
+The post-save snapshot and read-error guards are differences, not equality
+credits. The read error is injected before either HOME Save or ordinary exit
+with a writable memory store. This does not exercise startup or real ISFS.
 """
 from __future__ import annotations
 
@@ -82,8 +85,8 @@ static const u8 banner_bin[] = {0xa5};
 static const u32 banner_bin_size = sizeof(banner_bin);
 static u8 input[MAX_SETTINGS_XML_SIZE + 1], saved[MAX_SETTINGS_XML_SIZE + 1];
 static size_t length;
-static unsigned attempts, deletes, toasts;
-static bool sideways;
+static unsigned attempts, deletes, toasts, read_errors;
+static bool sideways, read_failed;
 static bool hbc_agent_sideways_remotes(void) { return sideways; }
 static void hbc_agent_toast(const char *message) {
     if (strcmp(message, "Settings are already saved")) abort();
@@ -98,6 +101,7 @@ static s32 isfs_get(const char *name, u8 **out, u32 expected, u32 limit, bool bl
     if (!strcmp(name, "/fixture/" FN_BANNER)) {
         source = banner_bin; n = banner_bin_size;
     } else if (!strcmp(name, "/fixture/" FN_SETTINGS)) {
+        if (read_failed) { ++read_errors; return -102; }
         source = input; n = length;
     } else abort();
     if ((expected && n != expected) || (limit && n > limit)) abort();
@@ -109,7 +113,7 @@ static s32 isfs_get(const char *name, u8 **out, u32 expected, u32 limit, bool bl
 
 static s32 isfs_put(const char *name, const void *buf, u32 n) {
     if (strcmp(name, "/fixture/" FN_SETTINGS) || !n || n >= sizeof(saved)) abort();
-    if (++attempts == 1) return -102;
+    if (++attempts == 1 && !read_failed) return -102;
     memcpy(saved, buf, n);
     saved[n] = 0;
     return (s32)n;
@@ -138,14 +142,32 @@ static void dump(unsigned index, const char *event) {
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     const bool edit = strcmp(argv[1], "edit") == 0;
+    const bool home = strcmp(argv[1], "guard-home") == 0;
+    read_failed = home || strcmp(argv[1], "guard-exit") == 0;
     unsigned index = 0;
     char line[32];
     while (fgets(line, sizeof(line), stdin)) {
         length = strtoul(line, NULL, 10);
         if (!length || length > MAX_SETTINGS_XML_SIZE || fread(input, 1, length, stdin) != length)
             return 3;
-        attempts = deletes = toasts = 0;
+        attempts = deletes = toasts = read_errors = 0;
         saved[0] = 0;
+        if (read_failed) {
+            if (settings_load() || read_errors != 1 || settings_changed() || attempts || deletes)
+                return 8;
+            sideways = !settings.sideways_remotes;
+            if (home) {
+                if (!save(NULL)) return 9;
+            } else {
+                save_on_exit();
+            }
+            if (deletes || toasts || settings.sideways_remotes != sideways) return 10;
+            input[length] = 0;
+            printf("%u %s %u %d ", index++, argv[1], attempts, settings_changed());
+            hex((const char *)(attempts ? saved : input));
+            putchar('\n');
+            continue;
+        }
         if (!settings_load() || attempts || deletes) return 4;
         dump(index, "load");
         if (edit) {
@@ -198,13 +220,37 @@ fn dump(index: usize, event: &str, state: &SettingsState) {
 }
 
 fn main() {
-    let edit = std::env::args().nth(1).unwrap() == "edit";
+    let mode = std::env::args().nth(1).unwrap();
     let mut input = io::stdin().lock();
     for i in 0.. {
         let mut line = String::new();
         if input.read_line(&mut line).unwrap() == 0 { break }
         let mut bytes = vec![0; line.trim().parse::<usize>().unwrap()];
         input.read_exact(&mut bytes).unwrap();
+        if matches!(mode.as_str(), "guard-home" | "guard-exit") {
+            let loaded = load_or_create(UserSettings::default(), || Err(-102),
+                                        |e| *e == -106, |_| panic!("created on read failure"));
+            assert_eq!(loaded, Err(hbc_rs::settings::SettingsInitializationError::Load(-102)));
+            let mut runtime = AppRuntime::default();
+            runtime.set_settings_persistence_enabled(loaded.is_ok());
+            assert!(runtime.toggle_sideways_remotes());
+            let mut writes = 0;
+            let store = |s: &UserSettings| {
+                writes += 1;
+                bytes = encode_settings_xml(s).unwrap().into_bytes();
+                Ok::<(), i32>(())
+            };
+            if mode == "guard-home" {
+                assert_eq!(runtime.save_settings_from_home(Ok(true), store),
+                           Err(HomeSettingsSaveError::Save(SettingsSaveError::PreviousLoadFailed)));
+            } else {
+                assert_eq!(runtime.prepare_settings_for_exit(store),
+                           Ok(ExitSettingsOutcome::PreservedAfterLoadFailure));
+            }
+            println!("{i} {mode} {writes} {} {}", u8::from(runtime.settings().is_dirty()),
+                     hex(std::str::from_utf8(&bytes).unwrap()));
+            continue;
+        }
         let s = load_or_create(UserSettings::default(), || decode_settings_xml(&bytes),
                                |_| panic!("unexpected load error"), |_| panic!("unexpected save")).unwrap();
         assert_eq!(parse_settings_xml(std::str::from_utf8(&bytes).unwrap()).unwrap(), s);
@@ -214,7 +260,7 @@ fn main() {
         runtime.load_settings(s);
         assert_eq!(runtime.settings(), &state);
         dump(i, "load", &state);
-        if !edit { continue }
+        if mode != "edit" { continue }
         assert_eq!(state.save_if_dirty::<i32>(|_| panic!("clean write")), Ok(false));
         assert_eq!(runtime.save_settings_if_dirty::<i32>(|_| panic!("clean write")), Ok(false));
         assert_eq!(runtime.save_settings_from_home(Ok::<_, i32>(true), |_| panic!("clean HOME write")),
@@ -276,6 +322,10 @@ def c_driver(reborn: Path) -> str:
     parts.extend(rc.function(source, "bool settings_" + method + "(")
                  for method in ("load", "changed", "save"))
     parts.append(rc.function(rc.pinned(reborn, "home.c"), "static bool save("))
+    exit_save = rc.between(rc.pinned(reborn, "main.c"),
+                           "\tsettings.sideways_remotes = hbc_agent_sideways_remotes();",
+                           "\tif (network_reload)")
+    parts.append("static void save_on_exit(void) {\n" + exit_save + "}\n")
     return "\n".join([*parts, C_MAIN])
 
 
@@ -333,6 +383,27 @@ def parse(data: bytes, n: int, edit: bool) -> dict:
                 raise ValueError("expected serialized settings")
         outputs[tag].append(line)
     return outputs
+
+
+def guard_files(data: bytes, originals: list[bytes], route: str, writes: int) -> tuple[list[bytes], int]:
+    """Check one dirty edit per failed read and the bytes left in the store."""
+    lines = data.splitlines()
+    if not originals or not data.endswith(b"\n") or len(lines) != len(originals):
+        raise ValueError("incomplete read-error transcript")
+    files = []
+    observed_writes = 0
+    for i, (line, old) in enumerate(zip(lines, originals, strict=True)):
+        prefix = f"{i} {route} {writes} 1 ".encode()
+        if not line.startswith(prefix):
+            raise ValueError("unexpected read-error index, write count or dirty state")
+        observed_writes += int(line.split(b" ")[2])
+        encoded = line[len(prefix):]
+        saved = bytes.fromhex(encoded.decode("ascii"))
+        if (not saved.startswith(b"<?xml ") or len(saved) >= MAX_XML
+                or saved.hex().encode() != encoded or (saved != old) != bool(writes)):
+            raise ValueError("unexpected bytes after read error")
+        files.append(saved)
+    return files, observed_writes
 
 
 def run(reborn: Path, mxml: Path, output: Path | None) -> bool:
@@ -402,6 +473,29 @@ def run(reborn: Path, mxml: Path, output: Path | None) -> bool:
                                     "files_sha256": ev.digest(data)}
         retry_case["home_revert_difference_outside_scope"] = difference
         print(f"HOME revert after Save (not an equality pass): {difference}")
+
+        # Each route starts from its own failed read. Both drivers still have
+        # a writable store. Compare the stored bytes and reload both outputs.
+        guards = {}
+        for route in ("guard-home", "guard-exit"):
+            sides = {}
+            for language, driver, writes in (("c", c, 1), ("rust", rust, 0)):
+                trace = subprocess.check_output([driver, route], input=first, cwd=work, timeout=30)
+                files, attempts = guard_files(trace, docs, route, writes)
+                data = payload(files)
+                expected = (candidate["load"] if language == "rust" else
+                            [f"{i} load -1 0 0 0 0 0 1 0 - - 0\n".encode() for i in range(len(docs))])
+                for reader in (c, rust):
+                    if observe(reader, data, False)["load"] != expected:
+                        raise ValueError(f"{route}: unexpected saved values from {language}")
+                sides[language] = {
+                    "writes": attempts,
+                    "preserved": sum(old == new for old, new in zip(docs, files, strict=True)),
+                    "files_sha256": ev.digest(data), "trace_sha256": ev.digest(trace),
+                }
+            guards[route] = sides
+            print(f"{route} after read error (not an equality pass): {sides}")
+        retry_case["read_error_difference_outside_scope"] = guards
     rc.write_receipt(output, state, "reborn-settings", rust_hash, cases, CHECKS, Path(__file__))
     return all(case["success"] for case in cases)
 
