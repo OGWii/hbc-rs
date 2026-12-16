@@ -1,0 +1,79 @@
+{
+  "artifact_sha256": "c165560986efcf26bb66d472d39d2a31124f93eb2b2e5e85500a2aeeae8101c2",
+  "build_id": "cargo-test:metadata_documents:c165560986efcf26",
+  "cases": [
+    {
+      "case": "app_metadata_selects_reborn_document_child_and_preserves_bare_root",
+      "libtest": "test app_metadata_selects_reborn_document_child_and_preserves_bare_root ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "document_roots_follow_reborn_and_retain_the_bare_root_extension",
+      "libtest": "test document_roots_follow_reborn_and_retain_the_bare_root_extension ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "gradient_preserves_reborn_vertex_order_for_four_distinct_corners",
+      "libtest": "test gradient_preserves_reborn_vertex_order_for_four_distinct_corners ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "no_color_means_inherit_for_fonts_only",
+      "libtest": "test no_color_means_inherit_for_fonts_only ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "theme_color_uses_reborn_atoi_without_accepting_overflow_or_missing_data",
+      "libtest": "test theme_color_uses_reborn_atoi_without_accepting_overflow_or_missing_data ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "theme_fields_do_not_escape_their_level_and_hint_inherits_per_field",
+      "libtest": "test theme_fields_do_not_escape_their_level_and_hint_inherits_per_field ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "theme_metadata_selects_reborn_document_child_flags_and_text",
+      "libtest": "test theme_metadata_selects_reborn_document_child_flags_and_text ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "update_fields_are_not_read_from_extensions",
+      "libtest": "test update_fields_are_not_read_from_extensions ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "update_metadata_selects_reborn_document_child_values",
+      "libtest": "test update_metadata_selects_reborn_document_child_values ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T17:20:37.649657+00:00",
+  "platform": "host",
+  "run_id": "cc610265-7dd9-4846-a363-bcc401541884",
+  "sdk_digest": "52f798271536288497b6345cc55536278d74d89d7e21a1da236d49010e3107a3",
+  "sdk_revision": "7f5c4b0e1228660a2d28dc238fa7edfd01d6b251",
+  "source_digest": "19295921dd19e62cec6461a0d22c6bed2ea472b3353f72dc9cb56bf1cda12f09",
+  "source_revision": "1de1c38794b2eeec4ba5db350a324cf3b1e6d55b",
+  "success": true
+}
