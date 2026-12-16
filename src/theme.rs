@@ -198,16 +198,16 @@ pub(crate) enum ThemeSaveError<E> {
 
 /// Validate a complete archive before the writer touches the channel data.
 #[cfg(any(test, target_arch = "powerpc"))]
-pub(crate) fn save_archive<E>(
+pub(crate) fn save_archive<E, T>(
     bytes: &[u8],
-    write: impl FnOnce(&[u8]) -> Result<(), E>,
-) -> Result<ThemePackage, ThemeSaveError<E>> {
+    write: impl FnOnce(&[u8]) -> Result<T, E>,
+) -> Result<(ThemePackage, T), ThemeSaveError<E>> {
     if bytes.is_empty() || bytes.len() > MAX_THEME_ARCHIVE_BYTES {
         return Err(ThemeSaveError::InvalidSize);
     }
     let package = ThemePackage::parse(bytes).map_err(ThemeSaveError::InvalidArchive)?;
-    write(bytes).map_err(ThemeSaveError::Storage)?;
-    Ok(package)
+    let outcome = write(bytes).map_err(ThemeSaveError::Storage)?;
+    Ok((package, outcome))
 }
 
 #[cfg(test)]
@@ -249,7 +249,7 @@ mod tests {
         )]);
         let mut saved = Vec::new();
         for (archive, description) in [(&first, "First"), (&second, "Second")] {
-            let saved_package = save_archive(archive, |bytes| {
+            let (saved_package, ()) = save_archive(archive, |bytes| {
                 saved = bytes.to_vec();
                 Ok::<_, i32>(())
             })
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(calls, 0, "an invalid archive reached the writer");
         assert_eq!(saved, second);
         assert_eq!(
-            save_archive(&first, |_| Err(-102)),
+            save_archive(&first, |_| Err::<(), _>(-102)),
             Err(ThemeSaveError::Storage(-102))
         );
         assert_eq!(

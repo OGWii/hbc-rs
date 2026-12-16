@@ -385,6 +385,24 @@ fn settings_write(
     }
 }
 
+/// Resolve any retained theme backup before another validated replacement.
+#[cfg(any(target_arch = "powerpc", test))]
+fn save_theme_file(
+    backend: &mut impl ReplaceBackend,
+    path: &str,
+    bytes: &[u8],
+) -> Result<Option<i32>, ReplaceError> {
+    use crate::theme::{MAX_THEME_ARCHIVE_BYTES, ThemePackage};
+    recover_file_for_load(backend, path, MAX_THEME_ARCHIVE_BYTES, |bytes| {
+        ThemePackage::parse(bytes).is_ok()
+    })?;
+    match save_file(backend, path, bytes) {
+        Ok(()) => Ok(None),
+        Err(ReplaceError::CommittedCleanup(code)) => Ok(Some(code)),
+        Err(error) => Err(error),
+    }
+}
+
 /// Save a new file directly in its existing parent directory. Use the staged
 /// replacement path only when the primary already exists. Some title data
 /// directories allow file creation but deny creation of `_tmp` and `_bak` dirs.
@@ -813,6 +831,11 @@ mod wii {
         save_file(&mut IsfsBackend, path, bytes).map_err(SettingsIoError::from_replace)
     }
 
+    pub(crate) fn save_theme(path: &CString, bytes: &[u8]) -> Result<Option<i32>, SettingsIoError> {
+        let path = path.to_str().map_err(|_| SettingsIoError::InvalidPath)?;
+        super::save_theme_file(&mut IsfsBackend, path, bytes).map_err(SettingsIoError::from_replace)
+    }
+
     pub(crate) fn save_settings(
         path: &CString,
         bytes: &[u8],
@@ -853,6 +876,8 @@ pub(crate) use wii::recover as recover_wii;
 pub(crate) use wii::save as save_wii;
 #[cfg(target_arch = "powerpc")]
 pub(crate) use wii::save_settings as save_settings_wii;
+#[cfg(target_arch = "powerpc")]
+pub(crate) use wii::save_theme as save_theme_wii;
 #[cfg(target_arch = "powerpc")]
 pub(crate) use wii::write_new_verified as write_new_verified_wii;
 #[cfg(test)]
@@ -1456,6 +1481,54 @@ mod tests {
         );
         assert_eq!(backend.files.get("config.dat"), Some(&vec![1, 2, 3]));
         assert!(!backend.files.contains_key("_tmp/config.dat"));
+    }
+
+    #[test]
+    fn committed_theme_keeps_parsed_replacement_and_recovers_backup_before_retry() {
+        use crate::theme::{ThemePackage, ThemeSaveError, save_archive};
+        use crate::test_support::zip;
+
+        let archive = |description: &str| {
+            let body = alloc::format!("<theme><description>{description}</description></theme>");
+            zip(&[("theme.xml", body.as_bytes())])
+        };
+        let original = archive("Original");
+        let new = archive("New");
+        let third = archive("Third");
+        let path = "theme.zip";
+        let backup = "_bak/theme.zip";
+        let mut backend = MemoryBackend::default();
+        backend.files.insert(path.into(), original.clone());
+
+        backend.fail_rename_call = Some(2);
+        assert!(matches!(
+            save_archive(&new, |bytes| save_theme_file(&mut backend, path, bytes)),
+            Err(ThemeSaveError::Storage(ReplaceError::Backend(-8)))
+        ));
+        assert_eq!(backend.files[path], original);
+        assert!(!backend.files.contains_key(backup));
+        assert!(!backend.files.contains_key("_tmp/theme.zip"));
+
+        backend.fail_rename_call = None;
+        backend.fail_delete_path = Some(backup.into());
+        let (parsed, backup_cleanup) =
+            save_archive(&new, |bytes| save_theme_file(&mut backend, path, bytes)).unwrap();
+        assert_eq!(backup_cleanup, Some(-10));
+        assert_eq!(parsed.metadata.description.as_deref(), Some("New"));
+        assert_eq!(backend.files[path], new);
+        assert_eq!(backend.files[backup], original);
+        assert_eq!(
+            ThemePackage::parse(&backend.files[path]).unwrap().metadata.description.as_deref(),
+            Some("New")
+        );
+
+        backend.fail_delete_path = None;
+        let (parsed, backup_cleanup) =
+            save_archive(&third, |bytes| save_theme_file(&mut backend, path, bytes)).unwrap();
+        assert!(backup_cleanup.is_none());
+        assert_eq!(parsed.metadata.description.as_deref(), Some("Third"));
+        assert_eq!(backend.files[path], third);
+        assert!(!backend.files.contains_key(backup));
     }
 
     #[test]

@@ -2645,7 +2645,7 @@ impl WiiStartup {
     }
 
     fn prepare_theme_replacement(&mut self, bytes: &[u8]) -> Result<PreparedTheme, StartupError> {
-        let package = super::theme::save_package(bytes)?;
+        let (package, backup_cleanup) = super::theme::save_package(bytes)?;
         let previous = core::mem::replace(
             &mut self.theme_textures,
             super::theme::ThemeTextures::empty_for_replacement(self.widescreen),
@@ -2658,12 +2658,22 @@ impl WiiStartup {
         Ok(PreparedTheme {
             metadata: package.metadata,
             textures,
+            backup_cleanup,
         })
     }
 
     pub fn apply_theme(&mut self, theme: PreparedTheme) {
         self.runtime.apply_theme(theme.metadata);
         self.theme_textures = theme.textures;
+        if let Some(code) = theme.backup_cleanup {
+            ogc_system::report(format_args!(
+                "HBC: theme activated, NAND backup cleanup failed: {code}\n"
+            ));
+            self.runtime.show_notice_with_kind(
+                "Theme applied. The previous theme backup could not be removed.",
+                crate::app::NoticeKind::Warning,
+            );
+        }
     }
 
     /// Apply the confirmed storage preference and refresh the app catalog.
@@ -2822,6 +2832,7 @@ pub struct LaunchImage {
 pub struct PreparedTheme {
     pub metadata: ThemeMetadata,
     pub(super) textures: super::theme::ThemeTextures,
+    pub(super) backup_cleanup: Option<i32>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

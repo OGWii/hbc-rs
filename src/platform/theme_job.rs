@@ -113,14 +113,18 @@ unsafe extern "C" fn worker(_: *mut c_void) -> *mut c_void {
         if archive.len() != input.size {
             return Err(StartupError::MissingExecutable);
         }
-        let package = theme::save_package(&archive)?;
+        let (package, backup_cleanup) = theme::save_package(&archive)?;
         // Keep heap peak at one set of textures. No GX calls on this worker.
         STATE.store(AWAIT_RELEASE, Ordering::Release);
         while STATE.load(Ordering::Acquire) == AWAIT_RELEASE {
             ogc_lwp::sys::sleep_ticks((ogc_lwp::sys::TICKS_PER_SECOND / 1_000).max(1));
         }
         let textures = theme::ThemeTextures::load_for_viewport(Some((&package, &archive)), input.widescreen);
-        Ok(PreparedTheme { metadata: package.metadata, textures })
+        Ok(PreparedTheme {
+            metadata: package.metadata,
+            textures,
+            backup_cleanup,
+        })
     })();
     unsafe { addr_of_mut!(OUTPUT).write(MaybeUninit::new((input.storage, result))) };
     STATE.store(READY, Ordering::Release);

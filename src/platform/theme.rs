@@ -527,17 +527,21 @@ pub fn load() -> Result<Option<Vec<u8>>, SettingsIoError> {
 
 /// Validate and replace the installed theme archive.
 pub fn save(archive: &[u8]) -> Result<(), SettingsIoError> {
-    persist(archive).map(drop).map_err(|error| match error {
+    let (_, backup_cleanup) = persist(archive).map_err(|error| match error {
         ThemeSaveError::InvalidSize => SettingsIoError::InvalidFileSize,
         ThemeSaveError::InvalidArchive(_) => SettingsIoError::Codec,
         ThemeSaveError::Storage(error) => error,
-    })
+    })?;
+    if let Some(code) = backup_cleanup {
+        return Err(SettingsIoError::CommittedCleanup(code));
+    }
+    Ok(())
 }
 
-/// Keep the parsed package for the loader and return its diagnostic error.
+/// Keep the package and backup cleanup status if the new primary committed.
 pub(super) fn save_package(
     archive: &[u8],
-) -> Result<ThemePackage, super::startup::StartupError> {
+) -> Result<(ThemePackage, Option<i32>), super::startup::StartupError> {
     use super::startup::StartupError;
     persist(archive).map_err(|error| match error {
         ThemeSaveError::InvalidSize => StartupError::ThemeStorage(SettingsIoError::InvalidFileSize),
@@ -546,14 +550,16 @@ pub(super) fn save_package(
     })
 }
 
-fn persist(archive: &[u8]) -> Result<ThemePackage, ThemeSaveError<SettingsIoError>> {
+fn persist(
+    archive: &[u8],
+) -> Result<(ThemePackage, Option<i32>), ThemeSaveError<SettingsIoError>> {
     save_archive(archive, |verified| {
         let path = super::settings::prepare_title_data_file_path(THEME_FILENAME)?;
         let rc = isfs::initialize();
         if rc < 0 {
             return Err(SettingsIoError::Isfs(rc));
         }
-        super::nand::save_wii(&path, verified)
+        super::nand::save_theme_wii(&path, verified)
     })
 }
 
