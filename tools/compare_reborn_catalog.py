@@ -141,10 +141,12 @@ class Scene:
     files: dict[str, dict[str, bytes | int]]
     accepted: frozenset[str]
     sorts: tuple[int, ...] = (0, 1, 2)
+    missing_metadata: frozenset[str] = frozenset()
 
     def metadata(self) -> set[str]:
         return {name for name in self.accepted
-                if self.files[name].get("meta.xml") not in (None, sd.BROKEN_XML)}
+                if name not in self.missing_metadata
+                and self.files[name].get("meta.xml") not in (None, sd.BROKEN_XML)}
 
     def icons(self) -> set[str]:
         valid = (sd.icon_fixture(), patterned_icon(), *format_icons().values())
@@ -207,6 +209,21 @@ def scenes():
 
     formats = {name: {"boot.dol": 17, "icon.png": image} for name, image in format_icons().items()}
     yield Scene("icon-formats", formats, frozenset(formats))
+
+    # Mini-XML looks one level below its first node. Both sides keep
+    # the executable even if the optional document has no app at that level.
+    levels = {}
+    for name, prefix, depth in (
+        ("Declared", sd.DECLARATION, 0), ("Wrapper", "", 1), ("BomWrapper", "\ufeff", 1),
+        ("AfterComment", sd.DECLARATION + "<!--top-->", 0),
+        ("TooDeep", sd.DECLARATION, 1), ("Double", "", 2),
+        ("BomDeclared", "\ufeff" + sd.DECLARATION, 1), ("Commented", "<!--top-->", 1),
+        ("Space", " \n", 1), ("Processing", "<?processor test?>", 1),
+    ):
+        body = prefix + "<wrap>" * depth + f"<app><name>{name}</name></app>" + "</wrap>" * depth
+        levels[name] = {"boot.dol": 17, "meta.xml": body.encode()}
+    yield Scene("document-levels", levels, frozenset(levels), (0, 2),
+                frozenset(("TooDeep", "Double", "BomDeclared", "Commented", "Space", "Processing")))
 
     # Treat this calendar boundary separately. On Darwin, direct libc mktime
     # returns -1 for year zero; devkitPPC returns an in-range negative epoch.
@@ -316,6 +333,8 @@ def observe(scene: Scene, output: bytes) -> dict[str, list[bytes]]:
                  f"optional file outcome: {name}")
         if "icon.png" in scene.files[name]:
             groups["catalog-icon"].append(groups["catalog-scan"][-1])
+        if name in scene.missing_metadata:
+            groups["catalog-metadata"].append(groups["catalog-scan"][-1])
         if name in metadata:
             values = take("M", name)
             _require(len(values) == 11 and all(re.fullmatch(r"-|-?[0-9]+", n) for n in values[1:3])
@@ -440,7 +459,7 @@ def run(reborn: Path, mxml: Path, output: Path | None, trace: Path | None) -> bo
         _require([ev.digest(exe.read_bytes()) for exe in (c, rust)] == artifacts,
                  "executable changed during comparison")
     expected = [*sd.SCENARIOS, "candidate-priority", "mixed-order", "icon-formats",
-                "calendar-origin", "metadata-edges"]
+                "document-levels", "calendar-origin", "metadata-edges"]
     _require(executed == expected and calendar is not None, "incomplete catalog scenario set")
     _require(drivers == driver_hashes() and library == ev.digest((mxml / "libmxml.a").read_bytes()),
              "comparison input changed")

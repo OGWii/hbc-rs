@@ -56,6 +56,18 @@ class CatalogComparisonTests(unittest.TestCase):
             with self.subTest(), self.assertRaises(ValueError):
                 catalog.observe(scene, bad)
 
+    def test_declared_wrapper_is_a_missing_optional_document_not_a_missing_app(self):
+        scene = next(scene for scene in catalog.scenes() if scene.name == "document-levels")
+        self.assertEqual(scene.metadata(), {"Declared", "Wrapper", "BomWrapper", "AfterComment"})
+        self.assertEqual(scene.accepted, set(scene.files))
+        one = catalog.Scene(scene.name, {"TooDeep": scene.files["TooDeep"]},
+                            frozenset(("TooDeep",)), (), frozenset(("TooDeep",)))
+        row = b"S 1 1 1 1\nE TooDeep 1 17 0 0\n"
+        self.assertEqual(catalog.observe(one, row)["catalog-metadata"],
+                         [b"document-levels E TooDeep 1 17 0 0\n"])
+        with self.assertRaisesRegex(ValueError, "optional file outcome"):
+            catalog.observe(one, row.replace(b"17 0 0", b"17 1 0"))
+
     def test_ordinary_icon_formats_must_have_the_known_complete_gx_layout(self):
         scenes = {scene.name: scene for scene in catalog.scenes()}
         scene = scenes["icon-formats"]
