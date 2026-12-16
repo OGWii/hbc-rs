@@ -1,0 +1,30 @@
+{
+  "artifact_sha256": "0ff1cdaa5c227576da098aa491fad886ebfd19ea193099baf8f5b93a23c63895",
+  "build_id": "about-pixel-crawl:0ff1cdaa5c227576",
+  "cases": [
+    {
+      "c_artifact_sha256": "ab8911ddf73f8d36204ff91cc6d41ceb357dfa0bb74e4115035637cfea6fae0b",
+      "c_output_sha256": "31f026fed4fdd96934f2b551b10053873a8c1b37df5e5c4f6c85ddef7ed7d9ad",
+      "case": "about-pixel-crawl",
+      "comparator": "sha256-equal",
+      "fixtures": 13554,
+      "input_sha256": "aa3f82b239dc35f503355a8eff4dac1c3de33b23f4dbfa990311659049c43e42",
+      "result": 0,
+      "rust_output_sha256": "31f026fed4fdd96934f2b551b10053873a8c1b37df5e5c4f6c85ddef7ed7d9ad",
+      "success": true
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T00:10:37.989814+00:00",
+  "harness_sha256": "c9ac4cdcdd0cf446c31d7f1cd0bceec8c95c26ee62e7a689c443d4b9c89a2381",
+  "platform": "c_rust",
+  "probe_sha256": "1bbafbadb4505ef820e6dd60a9dd400eeb44db2869b8d733ebcb806c7bcf8ef4",
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "run_id": "9ecd790f-c71d-46e9-acab-6904015ef23c",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "8e1d1b7d25335641805bc85311557dbdbeff7537b4a61b99a9d9451076903a0d",
+  "source_revision": "d1a12e94d2930a17a5e24454edf4e7033d178c5b",
+  "success": true
+}

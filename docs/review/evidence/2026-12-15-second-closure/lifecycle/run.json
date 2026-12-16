@@ -1,0 +1,38 @@
+{
+  "artifact_sha256": "848923701e06a4fda49902e0544024db56cbbf8ed8f1490e581bc28b55c04599",
+  "build_id": "lifecycle:848923701e06a4fd",
+  "checks": {
+    "deferred-exit": {
+      "HBC-API-DEFER-EXIT-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-TAKE-READY-EXIT-01": [
+        "c_rust_compare"
+      ]
+    },
+    "exit-signal": {
+      "HBC-API-EXIT-SIGNAL-NEW-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-EXIT-SIGNAL-POWER-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-EXIT-SIGNAL-RESET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-EXIT-SIGNAL-TAKE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "return-target": {
+      "HBC-BOOT-RETURN-STUB-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "179d00a5efba8feb2844c80800c0ceee4e1e5f389e082d810932e11dfa1d2d31",
+  "run_id": "88269efb-2a31-4834-98f8-d0a16361d679",
+  "schema": "hbc-parity-v1"
+}

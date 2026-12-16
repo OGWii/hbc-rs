@@ -1,0 +1,696 @@
+{
+  "artifact_sha256": "26e299afdb6229eaa7b9594c822107c0e0d02c224a0b5af3dfbbf1de24d5425e",
+  "build_id": "emulator-acceptance:26e299afdb6229ea",
+  "checks": {
+    "about-api": {
+      "HBC-API-ABOUT-SCROLL-01": [
+        "dolphin"
+      ],
+      "HBC-API-ABOUT-THEME-DESC-01": [
+        "dolphin"
+      ],
+      "HBC-API-ABOUT-TICK-01": [
+        "dolphin"
+      ]
+    },
+    "app-controller": {
+      "HBC-API-APP-GRID-COLUMNS-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-LAYOUT-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-LAYOUT-SET-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-PAGE-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-PAGE-HAS-NEXT-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-PAGE-HAS-PREVIOUS-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-PAGE-START-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-SELECTED-INDEX-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-VISIBLE-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-VISIBLE-PAGE-01": [
+        "dolphin"
+      ],
+      "HBC-INPUT-BROWSER-EDGE-PAGING-01": [
+        "dolphin"
+      ]
+    },
+    "archive-api": {
+      "HBC-API-ARCHIVE-ENTRIES-01": [
+        "dolphin"
+      ],
+      "HBC-API-ARCHIVE-ENTRY-01": [
+        "dolphin"
+      ],
+      "HBC-API-ARCHIVE-EXTRACT-01": [
+        "dolphin"
+      ],
+      "HBC-API-ARCHIVE-PARSE-01": [
+        "dolphin"
+      ],
+      "HBC-API-ARCHIVE-PARSE-LIMITED-01": [
+        "dolphin"
+      ]
+    },
+    "browser-description-fallback": {
+      "HBC-UI-BROWSER-DESCRIPTION-01": [
+        "dolphin"
+      ]
+    },
+    "catalog": {
+      "HBC-API-CATALOG-VISIBLE-01": [
+        "dolphin"
+      ]
+    },
+    "catalog-reconcile-api": {
+      "HBC-API-APP-RECONCILE-01": [
+        "dolphin"
+      ]
+    },
+    "device-availability-api": {
+      "HBC-API-DEVICE-AVAILABILITY-SNAPSHOT-01": [
+        "dolphin"
+      ],
+      "HBC-API-OPTIONS-AVAILABILITY-SET-01": [
+        "dolphin"
+      ],
+      "HBC-API-OPTIONS-DEVICE-01": [
+        "dolphin"
+      ],
+      "HBC-API-OPTIONS-DEVICE-STATE-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-ACTIVE-DEVICE-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-DEVICE-AVAILABILITY-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-PREFERRED-DEVICE-01": [
+        "dolphin"
+      ]
+    },
+    "executable-loading-api": {
+      "HBC-API-EXEC-LOAD-FINISH-01": [
+        "dolphin"
+      ],
+      "HBC-API-EXEC-LOAD-SHOW-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-EXEC-LOAD-FINISH-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-EXEC-LOAD-SHOW-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-PROGRESS-GET-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-PROGRESS-SET-01": [
+        "dolphin"
+      ],
+      "HBC-API-WIILOAD-PROGRESS-GET-01": [
+        "dolphin"
+      ],
+      "HBC-API-WIILOAD-PROGRESS-SET-01": [
+        "dolphin"
+      ]
+    },
+    "fat-storage-api": {
+      "HBC-API-CATALOG-CLOSE-DIR-01": [
+        "dolphin"
+      ],
+      "HBC-API-CATALOG-FILE-SIZE-01": [
+        "dolphin"
+      ],
+      "HBC-API-CATALOG-NEXT-DIR-01": [
+        "dolphin"
+      ],
+      "HBC-API-CATALOG-OPEN-DIR-01": [
+        "dolphin"
+      ],
+      "HBC-API-CATALOG-READ-FILE-01": [
+        "dolphin"
+      ],
+      "HBC-API-CATALOG-SCAN-01": [
+        "dolphin"
+      ]
+    },
+    "font-api": {
+      "HBC-API-FONT-KERN-01": [
+        "dolphin"
+      ],
+      "HBC-API-FONT-LINE-METRICS-01": [
+        "dolphin"
+      ],
+      "HBC-API-FONT-MEASURE-01": [
+        "dolphin"
+      ]
+    },
+    "home-overlay-app-api": {
+      "HBC-API-APP-OVERLAY-CAPABILITIES-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-CAPABILITIES-GET-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-COMPLETE-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-CONFIRM-STATE-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-COUNT-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-CUSTOM-SLOTS-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-DRAW-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-DRAW-LABELS-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-ENABLED-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-INPUT-FRAME-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-LABEL-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-OPEN-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-PAGE-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-RECTS-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-SELECTION-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-STATE-01": [
+        "dolphin"
+      ],
+      "HBC-API-APP-OVERLAY-TICK-01": [
+        "dolphin"
+      ],
+      "HBC-INPUT-SIDEWAYS-HOME-01": [
+        "dolphin"
+      ]
+    },
+    "input-mapping": {
+      "HBC-API-INPUT-EXT-01": [
+        "dolphin"
+      ],
+      "HBC-API-INPUT-MAP-01": [
+        "dolphin"
+      ],
+      "HBC-API-INPUT-RESULT-01": [
+        "dolphin"
+      ],
+      "HBC-API-IR-POINT-01": [
+        "dolphin"
+      ]
+    },
+    "lifecycle-api": {
+      "HBC-API-DEFER-EXIT-01": [
+        "dolphin"
+      ],
+      "HBC-API-EXIT-CLEANUP-01": [
+        "dolphin"
+      ],
+      "HBC-API-EXIT-SIGNAL-NEW-01": [
+        "dolphin"
+      ],
+      "HBC-API-EXIT-SIGNAL-POWER-01": [
+        "dolphin"
+      ],
+      "HBC-API-EXIT-SIGNAL-RESET-01": [
+        "dolphin"
+      ],
+      "HBC-API-EXIT-SIGNAL-TAKE-01": [
+        "dolphin"
+      ],
+      "HBC-API-HANDOFF-CLEANUP-01": [
+        "dolphin"
+      ],
+      "HBC-API-LIFECYCLE-DEBUGGER-BREAK-01": [
+        "dolphin"
+      ],
+      "HBC-API-LIFECYCLE-DEBUGGER-INIT-01": [
+        "dolphin"
+      ],
+      "HBC-API-LIFECYCLE-DEBUGGER-MODE-01": [
+        "dolphin"
+      ],
+      "HBC-API-LIFECYCLE-TAKE-REQUEST-01": [
+        "dolphin"
+      ],
+      "HBC-API-TAKE-READY-EXIT-01": [
+        "dolphin"
+      ]
+    },
+    "loader-helpers": {
+      "HBC-API-ARGV-01": [
+        "dolphin"
+      ],
+      "HBC-API-IOS-POLICY-01": [
+        "dolphin"
+      ],
+      "HBC-API-IOS-POLICY-02": [
+        "dolphin"
+      ],
+      "HBC-API-LOAD-VALIDATE-01": [
+        "dolphin"
+      ],
+      "HBC-LAUNCH-02": [
+        "dolphin"
+      ]
+    },
+    "localization-api": {
+      "HBC-API-LOCALE-SELECT-01": [
+        "dolphin"
+      ],
+      "HBC-API-LOCALE-TEXT-01": [
+        "dolphin"
+      ],
+      "HBC-API-LOCALE-ZIP-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-THEME-GET-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-THEME-SET-01": [
+        "dolphin"
+      ],
+      "HBC-LOCALE-01": [
+        "dolphin"
+      ],
+      "HBC-THEME-RUNTIME-MO-01": [
+        "dolphin"
+      ]
+    },
+    "metadata-app": {
+      "HBC-API-DATE-01": [
+        "dolphin"
+      ]
+    },
+    "metadata-settings": {
+      "HBC-API-SETTINGS-01": [
+        "dolphin"
+      ]
+    },
+    "metadata-theme": {
+      "HBC-API-THEME-01": [
+        "dolphin"
+      ]
+    },
+    "metadata-update": {
+      "HBC-API-UPDATE-01": [
+        "dolphin"
+      ]
+    },
+    "playtime-reset-api": {
+      "HBC-API-PLAYTIME-RESET-01": [
+        "dolphin"
+      ],
+      "HBC-DATA-02": [
+        "dolphin"
+      ]
+    },
+    "png-api": {
+      "HBC-API-APP-ICON-01": [
+        "dolphin"
+      ]
+    },
+    "remote-input-api": {
+      "HBC-INPUT-SIDEWAYS-01": [
+        "dolphin"
+      ],
+      "HBC-REMOTE-INPUT-01": [
+        "dolphin"
+      ]
+    },
+    "render-hit-test": {
+      "HBC-API-OPTIONS-ACTIVE-SET-01": [
+        "dolphin"
+      ],
+      "HBC-API-OPTIONS-AVAILABILITY-SET-01": [
+        "dolphin"
+      ],
+      "HBC-API-OPTIONS-DEVICE-01": [
+        "dolphin"
+      ],
+      "HBC-API-OPTIONS-DEVICE-STATE-01": [
+        "dolphin"
+      ],
+      "HBC-API-OPTIONS-FOCUS-01": [
+        "dolphin"
+      ],
+      "HBC-API-OPTIONS-FRAME-01": [
+        "dolphin"
+      ],
+      "HBC-API-OPTIONS-PENDING-01": [
+        "dolphin"
+      ],
+      "HBC-API-OPTIONS-PREFERRED-01": [
+        "dolphin"
+      ],
+      "HBC-API-OPTIONS-PREFERRED-SET-01": [
+        "dolphin"
+      ],
+      "HBC-API-OPTIONS-SORT-01": [
+        "dolphin"
+      ],
+      "HBC-API-RENDER-HIT-TARGET-01": [
+        "dolphin"
+      ],
+      "HBC-API-RENDER-HITTEST-01": [
+        "dolphin"
+      ]
+    },
+    "renderer-draw-frame-api": {
+      "HBC-API-RENDERER-DRAW-FRAME-01": [
+        "dolphin"
+      ],
+      "HBC-UI-ARTWORK-FILTER-01": [
+        "dolphin"
+      ],
+      "HBC-UI-TRANSFER-ARC-01": [
+        "dolphin"
+      ]
+    },
+    "renderer-layout-memos-api": {
+      "HBC-API-FRAME-MEMO-RESOLVE-01": [
+        "dolphin"
+      ],
+      "HBC-API-RENDERER-MEMO-LAYOUT-01": [
+        "dolphin"
+      ]
+    },
+    "runtime-pointer-api": {
+      "HBC-API-RUNTIME-POINTER-COMBINED-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-UPDATE-01": [
+        "dolphin"
+      ],
+      "HBC-INPUT-BROWSER-REPEAT-01": [
+        "dolphin"
+      ]
+    },
+    "runtime-state-api": {
+      "HBC-API-EXT-RUNTIME-SETTINGS-PERSISTENCE-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-CATALOG-GET-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-CATALOG-REPLACE-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-EXIT-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-GET-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-LOAD-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-SAVE-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-WIDESCREEN-01": [
+        "dolphin"
+      ]
+    },
+    "settings-load": {
+      "HBC-API-SETTINGS-NAND-LOAD-01": [
+        "dolphin"
+      ]
+    },
+    "settings-save": {
+      "HBC-API-SETTINGS-NAND-SAVE-01": [
+        "dolphin"
+      ]
+    },
+    "settings-state": {
+      "HBC-API-RUNTIME-CATALOG-GET-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-NEW-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-GET-01": [
+        "dolphin"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-LOAD-01": [
+        "dolphin"
+      ],
+      "HBC-API-SETTINGS-DECODE-01": [
+        "dolphin"
+      ],
+      "HBC-API-SETTINGS-ENCODE-01": [
+        "dolphin"
+      ],
+      "HBC-API-SETTINGS-INIT-01": [
+        "dolphin"
+      ],
+      "HBC-API-SETTINGS-STATE-CURRENT-01": [
+        "dolphin"
+      ],
+      "HBC-API-SETTINGS-STATE-DIRTY-01": [
+        "dolphin"
+      ],
+      "HBC-API-SETTINGS-STATE-LOAD-01": [
+        "dolphin"
+      ],
+      "HBC-API-SETTINGS-STATE-MARK-01": [
+        "dolphin"
+      ],
+      "HBC-API-SETTINGS-STATE-MUT-01": [
+        "dolphin"
+      ],
+      "HBC-API-SETTINGS-STATE-SAVE-01": [
+        "dolphin"
+      ],
+      "HBC-SETTINGS-REBORN-FIELDS-01": [
+        "dolphin"
+      ]
+    },
+    "staged-app-install-api": {
+      "HBC-INSTALL-01": [
+        "dolphin"
+      ],
+      "HBC-STORAGE-ZIP-TRANSACTION-01": [
+        "dolphin"
+      ]
+    },
+    "storage-volumes": {
+      "HBC-API-STORAGE-VOLUME-01": [
+        "dolphin"
+      ],
+      "HBC-API-STORAGE-VOLUME-FROM-INDEX-01": [
+        "dolphin"
+      ],
+      "HBC-API-STORAGE-VOLUME-INDEX-01": [
+        "dolphin"
+      ],
+      "HBC-API-STORAGE-VOLUME-NAME-01": [
+        "dolphin"
+      ]
+    },
+    "text-layout-api": {
+      "HBC-API-TEXT-LAYOUT-MEASURED-01": [
+        "dolphin"
+      ],
+      "HBC-API-TEXT-LAYOUT-MEMO-WRAP-01": [
+        "dolphin"
+      ],
+      "HBC-API-TEXT-LAYOUT-WRAP-01": [
+        "dolphin"
+      ]
+    },
+    "video-platform-api": {
+      "HBC-API-EXT-VIDEO-EFB-CAPTURE-01": [
+        "dolphin"
+      ],
+      "HBC-API-HOME-OVERLAY-CHROME-01": [
+        "dolphin"
+      ],
+      "HBC-API-HOME-OVERLAY-SCREENSHOT-01": [
+        "dolphin"
+      ],
+      "HBC-API-VIDEO-BEGIN-FRAME-01": [
+        "dolphin"
+      ],
+      "HBC-API-VIDEO-CONFIGURE-SOLID-01": [
+        "dolphin"
+      ],
+      "HBC-API-VIDEO-CONFIGURE-TEXTURED-01": [
+        "dolphin"
+      ],
+      "HBC-API-VIDEO-DRAW-SOLID-01": [
+        "dolphin"
+      ],
+      "HBC-API-VIDEO-DRAW-TEXTURE-01": [
+        "dolphin"
+      ],
+      "HBC-API-VIDEO-INFO-01": [
+        "dolphin"
+      ],
+      "HBC-API-VIDEO-INITIALIZE-01": [
+        "dolphin"
+      ],
+      "HBC-API-VIDEO-PRESENT-01": [
+        "dolphin"
+      ],
+      "HBC-API-VIDEO-SHOW-01": [
+        "dolphin"
+      ],
+      "HBC-API-VIDEO-SHUTDOWN-01": [
+        "dolphin"
+      ],
+      "HBC-API-VIDEO-VSYNC-01": [
+        "dolphin"
+      ]
+    },
+    "wii-startup-dol-load-api": {
+      "HBC-API-STARTUP-ADVANCE-SELECTED-EXECUTABLE-LOAD": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-APPLY-OPTIONS": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-BEGIN-SELECTED-EXECUTABLE-LOAD": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-EXECUTABLE-LOAD-PENDING": [
+        "dolphin"
+      ],
+      "HBC-LOAD-01": [
+        "dolphin"
+      ]
+    },
+    "wii-startup-state-api": {
+      "HBC-API-STARTUP-01": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-DELETE-SELECTED-APP": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-DEVICE-PROBE-PENDING": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-ICON-TEXTURES": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-LOGICAL-WIDTH": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-POLL-DEVICE-AVAILABILITY": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-POLL-RECEIVED-ZIP-INSTALL": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-POLL-STORAGE-SCAN": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-PREPARE-SELECTED-THEME": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-RECEIVED-ZIP-DESTINATION-EXISTS": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-RECEIVED-ZIP-INSTALL-PENDING": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-RECEIVED-ZIP-INSTALL-PROGRESS": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-REFRESH-DEVICE-AVAILABILITY": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-REFRESH-STORAGE": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-REFRESH-VISIBLE-ICONS": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-RUNTIME": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-RUNTIME-MUT": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-SAVE-SCREENSHOT-PNG": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-START-RECEIVED-ZIP": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-STORAGE-SCAN-PENDING": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-STORAGE-SCAN-STAGE-LABEL": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-THEME-TEXTURES": [
+        "dolphin"
+      ]
+    },
+    "wii-startup-theme-api": {
+      "HBC-API-STARTUP-HAS-STORAGE": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-MOUNTED-VOLUME": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-PREPARE-SELECTED-THEME": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-STORAGE-PREFIX": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-THEME-APPLY-01": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-THEME-PREPARE-01": [
+        "dolphin"
+      ],
+      "HBC-API-STARTUP-UNMOUNT-STORAGE": [
+        "dolphin"
+      ]
+    },
+    "wiiload-transfer-caption": {
+      "HBC-UI-TRANSFER-NAME-01": [
+        "dolphin"
+      ]
+    }
+  },
+  "platform": "dolphin",
+  "result_file": "result.json",
+  "result_sha256": "71dce7fd0a12f87941274a4943ecf7b0b4a274bcdbb2027ba1f11adad1e3a82b",
+  "run_id": "c9a87322-d444-4abc-8142-47538538cd39",
+  "schema": "hbc-parity-v1"
+}

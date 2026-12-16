@@ -1,0 +1,19 @@
+{
+  "artifact_sha256": "54700576db4ede335aaa7a0c2500b2c573bfcf9342b0c3d7580e11934f19fb0d",
+  "build_id": "reborn-hit-grid:54700576db4ede33",
+  "checks": {
+    "reborn-hit-grid": {
+      "HBC-API-RENDER-HIT-TARGET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RENDER-HITTEST-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "a7c792861914fd6051d07ff47812b47261dce99b0b72180519f66a8dfcc91f27",
+  "run_id": "6e6b72fb-461f-4656-86c5-bb2064d69b47",
+  "schema": "hbc-parity-v1"
+}

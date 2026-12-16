@@ -1,0 +1,55 @@
+{
+  "artifact_sha256": "78351a2fefc142cd1e59546fe78275dba8e47a16297280f1e33d1c0fee9d7f97",
+  "build_id": "cargo-test:metadata_documents:78351a2fefc142cd",
+  "checks": {
+    "document_roots_follow_reborn_and_retain_the_bare_root_extension": {
+      "HBC-API-DATE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-THEME-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-UPDATE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "gradient_preserves_reborn_vertex_order_for_four_distinct_corners": {
+      "HBC-API-THEME-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "no_color_means_inherit_for_fonts_only": {
+      "HBC-API-THEME-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "theme_color_uses_reborn_atoi_without_accepting_overflow_or_missing_data": {
+      "HBC-API-THEME-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "theme_fields_do_not_escape_their_level_and_hint_inherits_per_field": {
+      "HBC-API-THEME-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "update_fields_are_not_read_from_extensions": {
+      "HBC-API-UPDATE-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "d1f2ca663e55476d87e2b918daa4905d181c7a73f7eb616dea858b2c38421db8",
+  "run_id": "477810b1-cb67-4ca9-a1ba-a440efbd7ea2",
+  "schema": "hbc-parity-v1"
+}
