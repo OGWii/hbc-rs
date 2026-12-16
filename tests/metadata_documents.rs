@@ -1,0 +1,95 @@
+//! Reborn reads one document level and only direct fields within that level.
+use hbc_rs::metadata::{
+    Rgba, parse_app_xml, parse_settings_xml, parse_theme_xml, parse_update_xml,
+};
+
+#[test]
+fn document_roots_follow_reborn_and_retain_the_bare_root_extension() {
+    // A declaration or processing instruction is Mini-XML's document node.
+    // A wrapper without a declaration can itself be the document node.
+    let declaration = "<?xml version=\"1.0\"?>";
+    for (prefix, allow_wrapper) in [
+        ("", true),
+        ("\u{feff}", true),
+        (declaration, false),
+        ("\u{feff}<?xml version=\"1.0\"?>", false),
+        ("<?xml version=\"1.0\"?><!-- comment -->", false),
+        ("<?processor test?>", false),
+        ("<!-- comment -->", false),
+        (" \n", false),
+    ] {
+        for (depth, accepted) in [(0, true), (1, allow_wrapper), (2, false)] {
+            let document = |name: &str| {
+                format!(
+                    "{prefix}{}<{name}/>{}",
+                    "<wrapper>".repeat(depth),
+                    "</wrapper>".repeat(depth)
+                )
+            };
+            let app = document("app");
+            let settings = document("hbc");
+            let theme = document("theme");
+            assert_eq!(parse_app_xml(&app).is_ok(), accepted, "{app}");
+            assert_eq!(parse_update_xml(&app).is_ok(), accepted, "update: {app}");
+            assert_eq!(
+                parse_settings_xml(&settings).is_ok(),
+                accepted,
+                "{settings}"
+            );
+            assert_eq!(parse_theme_xml(&theme).is_ok(), accepted, "{theme}");
+        }
+    }
+}
+
+#[test]
+fn update_fields_are_not_read_from_extensions() {
+    let metadata = parse_update_xml(concat!(
+        "<?xml version=\"1.0\"?><app>",
+        "<other><version>wrong</version><date>999</date><notes>wrong</notes>",
+        "<uri>ignored</uri><hash>ignored</hash></other>",
+        "<version> 2 </version><date> +42days</date><notes>First<!--split-->Second</notes>",
+        "</app>"
+    ))
+    .unwrap();
+    assert_eq!(metadata.version.as_deref(), Some(" 2 "));
+    assert_eq!(metadata.date, Some(42));
+    assert_eq!(metadata.notes.as_deref(), Some("First"));
+    assert!(metadata.uri.is_none());
+    assert!(metadata.hash.is_none());
+}
+
+#[test]
+fn theme_fields_do_not_escape_their_level_and_hint_inherits_per_field() {
+    let color = "<red>1</red><green>2</green><blue>3</blue><alpha>255</alpha>";
+    let metadata = parse_theme_xml(&format!(
+        "<?xml version='1.0'?><theme>
+         <extra><description>wrong</description><font_color>{color}</font_color></extra>
+         <description>Actual</description>
+         <badge_new><extra><text>{color}</text></extra><fill>{color}</fill></badge_new>
+         <badge_updated><fill><extra><red>15</red></extra>
+          <green>2</green><blue>3</blue><alpha>255</alpha></fill></badge_updated>
+         <font target='hint,label'><extra><file>wrong.ttf</file><size>81</size>
+          <color>{color}</color></extra><file>real.ttf</file><size>14</size></font>
+         <font target='hint'><size>13</size><color>{color}</color></font>
+         <progress_gradient><extra><upper_left>{color}</upper_left></extra>
+          <upper_right>{color}</upper_right><lower_left>{color}</lower_left>
+          <lower_right>{color}</lower_right></progress_gradient></theme>"
+    ))
+    .unwrap();
+    assert_eq!(metadata.description.as_deref(), Some("Actual"));
+    assert_eq!(metadata.default_font.color, None);
+    assert_eq!(metadata.badge_new.fill, Some(Rgba(1, 2, 3, 255)));
+    assert_eq!(metadata.badge_new.text, None);
+    assert_eq!(metadata.badge_updated.fill, None);
+    assert_eq!(metadata.progress_gradient, None);
+    assert_eq!(metadata.fonts.len(), 2);
+    let (hint, label) = (&metadata.fonts[0], &metadata.fonts[1]);
+    assert_eq!(hint.0, ["hint"]);
+    assert_eq!(hint.1.file.as_deref(), Some("real.ttf"));
+    assert_eq!(hint.1.size, Some(13));
+    assert_eq!(hint.1.color, Some(Rgba(1, 2, 3, 255)));
+    assert_eq!(label.0, ["label"]);
+    assert_eq!(label.1.file.as_deref(), Some("real.ttf"));
+    assert_eq!(label.1.size, Some(14));
+    assert_eq!(label.1.color, None);
+}
