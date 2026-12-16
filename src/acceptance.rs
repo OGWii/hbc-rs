@@ -2425,7 +2425,6 @@ fn runtime_pointer_api() -> i32 {
     ogc_system::report(format_args!(
         "PASS runtime pointer focus, activation and frame ordering\n"
     ));
-    use crate::{app::Input, catalog::{AppEntry, AppKind}};
 
     for (screen, sign) in [(Screen::AppDetails, 1), (Screen::Notice, -1), (Screen::WiiloadConfirm, -1)] {
         let mut runtime = AppRuntime::new(vec![AppEntry {
