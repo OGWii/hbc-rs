@@ -62,6 +62,18 @@ class ArchiveComparisonTests(unittest.TestCase):
                     else:
                         self.assertFalse(any(line.startswith(("N ", "F ")) for line in rows))
 
+    def test_ordinary_paths_are_independent_of_members_and_storage_method(self):
+        fixtures = probe.fixtures()
+        for i, path in enumerate(probe.PATH_EXAMPLES):
+            for method in (0, 8):
+                key = f"path-{i}-{method}"
+                self.assertEqual(probe.expected(key, fixtures[key]), ([path], ["V 1"]))
+                with zipfile.ZipFile(io.BytesIO(fixtures[key])) as archive:
+                    self.assertEqual(archive.namelist(), ["Demo/theme.zip", path])
+                    self.assertIsNone(archive.testzip())
+        with self.assertRaisesRegex(ValueError, "wrong ordinary path fixture"):
+            probe.expected("path-0-0", probe.path_package(probe.COSMETIC_DOT_PATH, 0))
+
     def test_nested_theme_app_observes_both_app_limits_and_sum_of_unpacked_bytes(self):
         fixtures = probe.fixtures()
         for count in (1, 2, 1023, 1024, 1025):

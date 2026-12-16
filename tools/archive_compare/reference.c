@@ -36,6 +36,13 @@ int main(int argc, char **argv) {
     static u8 data[256 * 1024];
     size_t len = fread(data, 1, sizeof(data), stdin);
     if (argc < 2 || !len || !feof(stdin) || ferror(stdin)) return 1;
+    if (!strcmp(argv[1], "path")) {
+        char directory[256] = {0};
+        u32 size = 0;
+        bool valid = manage_check_zip_app(data, (u32)len, directory, &size);
+        printf("V %d\n", valid);
+        return 0;
+    }
     bool theme = !strcmp(argv[1], "theme");
     bool accepted = theme && manage_check_zip_theme(data, (u32)len);
     unzFile file = unzOpen(data, len);

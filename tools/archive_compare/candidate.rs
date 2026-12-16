@@ -1,4 +1,4 @@
-use hbc_rs::archive::{ZipArchive, ZipError};
+use hbc_rs::archive::{ZipArchive, ZipError, validate_archive_path};
 use hbc_rs::theme::{MAX_THEME_ENTRIES, ThemePackage, ThemePackageError};
 use hbc_rs::wiiload_zip::{
     WIILOAD_ZIP_MAX_ENTRIES, WiiloadZipClassification, WiiloadZipKind, classify_received_zip,
@@ -21,6 +21,13 @@ fn main() {
     let archive = ZipArchive::parse(&data).unwrap();
     let count = archive.entries().len();
     let category = args.next().unwrap();
+    if category == "path" {
+        let name = args.next().expect("one path");
+        assert!(args.next().is_none());
+        assert!(archive.entry(&name).is_some());
+        println!("V {}", u8::from(validate_archive_path(&name).is_ok()));
+        return;
+    }
     if category == "bundle" {
         let limited = ZipArchive::parse_limited(&data, WIILOAD_ZIP_MAX_ENTRIES);
         if count > WIILOAD_ZIP_MAX_ENTRIES {

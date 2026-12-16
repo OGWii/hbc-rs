@@ -28,6 +28,7 @@ CONTRACTS = {
     b"T": ("theme-count", "HBC-API-ARCHIVE-PARSE-LIMITED-01", "HBC-API-THEME-PACKAGE-01"),
     b"N": ("theme-name", "HBC-API-THEME-NAME-01"),
     b"F": ("theme-extract", "HBC-API-THEME-EXTRACT-01"),
+    b"V": ("archive-path", "HBC-API-ARCHIVE-PATH-01"),
 }
 
 
@@ -49,6 +50,15 @@ THEME_ASSETS = {name + ".png": True for name in THEME_IMAGES} | {
     name: False for name in ("logo.png", "about.png", ".txt", ".ttf",
                              "other.png", "background_flat.png")
 }
+
+
+# Only ordinary relative paths. No archive is installed.
+PATH_EXAMPLES = (
+    "Demo/notes.txt", "Demo/a.b.txt", "Demo/docs/setup.txt", "Demo/documents/",
+    "Demo/été.txt", "Demo/café/read me.txt", "Demo/AZS_123.txt",
+    "Demo/where /readme.md", "Demo/assets/表.png",
+)
+COSMETIC_DOT_PATH = "Demo/notes..copy.txt"
 
 
 class Stream(io.BytesIO):
@@ -95,7 +105,16 @@ def fixtures() -> dict[str, bytes]:
         bundle = [("Ocean/theme.zip", cases["theme-2"])]
         bundle.extend((f"Ocean/{i}.txt", b"x") for i in range(1, count))
         cases[f"bundle-{count}"] = pack(bundle, zipfile.ZIP_STORED, False)
+    for index, path in enumerate(PATH_EXAMPLES):
+        for method in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            cases[f"path-{index}-{method}"] = path_package(path, method)
     return cases
+
+
+def path_package(path: str, method: int) -> bytes:
+    return pack([("Demo/theme.zip", b"bounded bundle marker"),
+                 (path, b"" if path.endswith("/") else b"sample")], method,
+                method == zipfile.ZIP_DEFLATED)
 
 
 def expected(key: str, data: bytes) -> tuple[list[str], list[str]]:
@@ -103,6 +122,13 @@ def expected(key: str, data: bytes) -> tuple[list[str], list[str]]:
     rows = []
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
+        if key.startswith("path-"):
+            _, index, method = key.split("-")
+            path = PATH_EXAMPLES[int(index)]
+            if (len(entries) != 2 or entries[0].filename != "Demo/theme.zip"
+                    or entries[1].filename != path or entries[1].compress_type != int(method)):
+                raise ValueError(f"{key}: wrong ordinary path fixture")
+            return [path], ["V 1"]
         if key.startswith("bundle-"):
             count = len(entries)
             total = sum(item.file_size for item in entries)
@@ -212,6 +238,14 @@ def run(reborn: Path, output: Path | None) -> bool:
                 result = subprocess.check_output([str(exe), *args], input=data, cwd=work, timeout=10)
                 for tag, observed in observations(key, rows, result).items():
                     groups[tag].extend(observed)
+        # The C filter rejects two adjacent dots anywhere. The Rust path API
+        # accepts this harmless basename. Do not count it as equal output.
+        differs = path_package(COSMETIC_DOT_PATH, zipfile.ZIP_STORED)
+        control = [subprocess.check_output([str(exe), "path", COSMETIC_DOT_PATH],
+                                           input=differs, cwd=work, timeout=10)
+                   for exe in executables]
+        if control != [b"V 0\n", b"V 1\n"]:
+            raise ValueError("unexpected cosmetic adjacent-dot control")
         if hashes != [ev.digest(path.read_bytes()) for path in executables]:
             raise ValueError("archive executable changed during run")
     if original != [path.read_bytes() for path in drivers]:
@@ -222,6 +256,16 @@ def run(reborn: Path, output: Path | None) -> bool:
         c, rust = (bytes(groups[tag]) for groups in totals)
         case = rc.comparison(name, hashes[0], c, rust, c.count(b"\n"), inputs=bytes(inputs))
         case.update(c_driver_sha256=ev.digest(original[0]), rust_driver_sha256=ev.digest(original[1]))
+        if tag == b"V":
+            case["documented_difference"] = {
+                "input_sha256": ev.digest(differs),
+                "fixture": COSMETIC_DOT_PATH,
+                "c_scope": "archive-wide Reborn app bundle filename filter",
+                "rust_scope": "validate_archive_path only",
+                "reference": control[0].decode().strip(),
+                "candidate": control[1].decode().strip(),
+                "parity_credit": False,
+            }
         cases.append(case)
         checks[name] = {key: ["c_rust_compare"] for key in keys}
         print(f"{name}: {case['fixtures']} observations: {'match' if case['success'] else 'DIFFER'}")
