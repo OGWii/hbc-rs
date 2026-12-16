@@ -92,6 +92,53 @@ impl VideoSystem {
         self.info
     }
 
+    /// Keep the memo window fixed while the glyphs move. This clip uses
+    /// EFB dimensions, which can differ from the displayed XFB height.
+    ///
+    /// # Safety
+    /// The frame renderer must own an initialized GX FIFO and enter with
+    /// the full EFB scissor. No other clip can be active until the guard drops.
+    pub(super) unsafe fn clip_text(
+        &self,
+        clip: crate::render::Rect,
+        logical_width: u16,
+    ) -> Result<impl Drop + '_, VideoError> {
+        struct Restore<'a>(&'a VideoSystem);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                // SAFETY: draw_contents owns GX through the end of this row,
+                // including the error paths that return before the next row.
+                unsafe {
+                    ogc_gx::set_scissor(
+                        0,
+                        0,
+                        u32::from(self.0.info.width),
+                        u32::from(self.0.efb_height),
+                    );
+                }
+            }
+        }
+        let bounds = crate::render::map_rect(
+            clip,
+            logical_width,
+            crate::render::LOGICAL_HEIGHT,
+            self.info.width,
+            self.efb_height,
+        )
+        .ok_or(VideoError::InvalidFrameConfig)?;
+        let x = libm::roundf(bounds.x) as u32;
+        let y = libm::roundf(bounds.y) as u32;
+        let width =
+            (libm::roundf(bounds.width) as u32).min(u32::from(self.info.width).saturating_sub(x));
+        let height =
+            (libm::roundf(bounds.height) as u32).min(u32::from(self.efb_height).saturating_sub(y));
+        if width == 0 || height == 0 {
+            return Err(VideoError::InvalidFrameConfig);
+        }
+        unsafe { ogc_gx::set_scissor(x, y, width, height) };
+        Ok(Restore(self))
+    }
+
     /// Run application startup with CPU-only feedback after scanout is enabled.
     /// The guard never escapes, so the worker relinquishes the XFB before the
     /// caller can publish it or let GX copy to it.

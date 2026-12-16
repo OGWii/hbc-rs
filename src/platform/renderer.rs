@@ -465,6 +465,11 @@ unsafe fn draw_contents<'a>(
         }
     }
     for (index, run) in frame.text_runs.iter().enumerate() {
+        // Restore the full EFB on every exit, including fallback and errors.
+        let _clip = frame
+            .text_clip(index)
+            .map(|clip| unsafe { video.clip_text(clip, frame.logical_width()) })
+            .transpose()?;
         let layout = frame.line_layout(index);
         let requested_face = requested_font(theme, run);
         let Some(requested_face) = requested_face else {

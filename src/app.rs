@@ -285,6 +285,7 @@ pub struct AppController {
     detail_description_max_scroll: usize,
     about_scroll: usize,
     about_scroll_ticks: usize,
+    about_pixel_remainder: u16,
     measured_memo: Option<(Screen, usize, u16)>,
     about_has_theme_description: bool,
     detail_scroll_app: Option<String>,
@@ -702,15 +703,33 @@ impl AppController {
         self.screen = Screen::About;
         self.about_scroll = 0;
         self.about_scroll_ticks = 0;
+        self.about_pixel_remainder = 0;
+        self.measured_memo = None;
     }
 
+    /// Number of full lines above the About memo's scroll window.
     pub fn about_scroll(&self) -> usize {
         self.about_scroll
     }
 
+    pub(crate) fn about_pixel_remainder(&self) -> u16 {
+        self.about_pixel_remainder
+    }
+
+    fn clamp_about_scroll(&mut self, max: usize) {
+        self.about_scroll = self.about_scroll.min(max);
+        if self.about_scroll == max {
+            self.about_pixel_remainder = 0;
+        } else {
+            self.about_pixel_remainder = self
+                .about_pixel_remainder
+                .min(self.memo_line_height() as u16 - 1);
+        }
+    }
+
     pub fn set_about_theme_description(&mut self, available: bool) {
         self.about_has_theme_description = available;
-        self.about_scroll = self.about_scroll.min(self.about_max_scroll());
+        self.clamp_about_scroll(self.about_max_scroll());
     }
 
     fn about_max_scroll(&self) -> usize {
@@ -719,8 +738,10 @@ impl AppController {
         }
         let lines = wrap_memo_lines(ABOUT_CREDITS, ABOUT_MEMO_LINE_WIDTH)
             .len()
+            // Reborn adds a separator and one theme line. The measured
+            // layout supersedes this estimate if the description wraps.
             .saturating_add(if self.about_has_theme_description {
-                1
+                2
             } else {
                 0
             });
@@ -730,7 +751,7 @@ impl AppController {
     pub fn set_measured_memo(&mut self, max_scroll: usize, line_height: u16) {
         self.measured_memo = Some((self.screen, max_scroll, line_height.max(1)));
         match self.screen {
-            Screen::About => self.about_scroll = self.about_scroll.min(max_scroll),
+            Screen::About => self.clamp_about_scroll(max_scroll),
             Screen::AppDetails => {
                 self.detail_description_max_scroll = max_scroll;
                 self.detail_description_scroll = self.detail_description_scroll.min(max_scroll);
@@ -760,8 +781,14 @@ impl AppController {
         }
         self.about_scroll_ticks = self.about_scroll_ticks.saturating_add(1);
         if self.about_scroll_ticks > 120 && self.about_scroll_ticks.is_multiple_of(3) {
-            let max = self.about_max_scroll();
-            self.about_scroll = self.about_scroll.saturating_add(1).min(max);
+            // widget_scroll_memo changes a pixel coordinate, not a line index.
+            if self.about_scroll < self.about_max_scroll() {
+                self.about_pixel_remainder += 1;
+                if self.about_pixel_remainder >= self.memo_line_height() as u16 {
+                    self.about_scroll += 1;
+                    self.about_pixel_remainder = 0;
+                }
+            }
         }
     }
 
@@ -1407,15 +1434,20 @@ impl AppController {
                     };
                     self.about_scroll = 0;
                     self.about_scroll_ticks = 0;
+                    self.about_pixel_remainder = 0;
                     Action::None
                 }
                 Input::Up => {
-                    self.about_scroll = self.about_scroll.saturating_sub(1);
+                    if self.about_scroll == 0 {
+                        self.about_pixel_remainder = 0;
+                    } else {
+                        self.about_scroll -= 1;
+                    }
                     Action::None
                 }
                 Input::Down => {
-                    let max = self.about_max_scroll();
-                    self.about_scroll = self.about_scroll.saturating_add(1).min(max);
+                    self.about_scroll = self.about_scroll.saturating_add(1);
+                    self.clamp_about_scroll(self.about_max_scroll());
                     Action::None
                 }
                 _ => Action::None,
@@ -2448,7 +2480,13 @@ mod tests {
         for _ in 0..3 {
             controller.tick_about_scroll();
         }
+        assert_eq!(controller.about_scroll(), 0);
+        assert_eq!(controller.about_pixel_remainder(), 1);
+        for _ in 0..24 {
+            controller.tick_about_scroll();
+        }
         assert_eq!(controller.about_scroll(), 1);
+        assert_eq!(controller.about_pixel_remainder(), 0);
         for _ in 0..10_000 {
             controller.tick_about_scroll();
         }
@@ -2472,9 +2510,18 @@ mod tests {
         for _ in 119..123 {
             controller.tick_about_scroll();
         }
-        assert_eq!(controller.about_scroll(), 2);
-        controller.handle(Input::Up, &[]);
         assert_eq!(controller.about_scroll(), 1);
+        assert_eq!(controller.about_pixel_remainder(), 1);
+        controller.handle(Input::Up, &[]);
+        assert_eq!(controller.about_scroll(), 0);
+        assert_eq!(controller.about_pixel_remainder(), 1);
+        controller.handle(Input::Up, &[]);
+        assert_eq!(controller.about_pixel_remainder(), 0);
+        for _ in 0..30 {
+            controller.tick_about_scroll();
+        }
+        assert_eq!(controller.about_scroll(), 1);
+        assert_eq!(controller.about_pixel_remainder(), 0);
     }
 
     #[test]
@@ -2486,7 +2533,8 @@ mod tests {
         for _ in 0..10_000 {
             controller.tick_about_scroll();
         }
-        assert_eq!(controller.about_scroll(), base_max + 1);
+        // The active credit is one line after an empty separator.
+        assert_eq!(controller.about_scroll(), base_max + 2);
         controller.set_about_theme_description(false);
         assert_eq!(controller.about_scroll(), base_max);
     }

@@ -9,8 +9,8 @@ use alloc::{format, string::String, vec::Vec};
 
 use crate::{
     app::{
-        ABOUT_CREDITS, ABOUT_MEMO_LINE_WIDTH, ABOUT_MEMO_VISIBLE_LINES, AppController,
-        MESSAGE_MEMO_LINE_WIDTH, MESSAGE_MEMO_VISIBLE_LINES, NoticeKind, PointerTarget, Screen,
+        ABOUT_CREDITS, AppController, MESSAGE_MEMO_LINE_WIDTH, MESSAGE_MEMO_VISIBLE_LINES,
+        NoticeKind, PointerTarget, Screen,
     },
     catalog::{AppEntry, CatalogView},
     metadata::{Rgba, ThemeMetadata},
@@ -22,6 +22,9 @@ pub(crate) mod transfer_arc;
 pub const LOGICAL_WIDTH: u16 = 640;
 pub const WIDE_LOGICAL_WIDTH: u16 = 852;
 pub const LOGICAL_HEIGHT: u16 = 480;
+
+// dialog_fade leaves both dialogs here after its final entrance step.
+const SETTLED_DIALOG_Y: i32 = 47;
 
 /// Linear full-screen transitions from Reborn's `view_fade`. Frame zero
 /// already applies the first ±8 step; the unfaded scene follows frame 30.
@@ -109,6 +112,8 @@ pub struct Frame {
     pub text_runs: Vec<TextRun>,
     // Match policies by label identity, not mutable public text-run indexes.
     line_layouts: Vec<LineEntry>,
+    about_pixel_remainder: Option<u16>,
+    about_clip: Option<(core::ops::Range<usize>, Rect)>,
     logical_width: u16,
     text_scale: f32,
     text_color: Option<Color>,
@@ -1070,15 +1075,69 @@ impl Frame {
         }
         let mut resolved = Vec::new();
         let mut bounds = None;
+        let mut about_clip = None;
         for run in &self.text_runs {
             if let Some(spec) = run.memo {
-                let memo = layout(run, spec)?;
-                bounds = Some((memo.max_scroll, memo.line_height as u16));
-                let top = if memo.max_scroll == 0 {
+                // Request a bounded look-ahead only during a partial row.
+                // The active font determines the row height during this call.
+                let mut request = spec;
+                if self.about_pixel_remainder.is_some_and(|px| px != 0) {
+                    request.height *= 2.0;
+                }
+                let result = layout(run, request);
+                // A custom font can be valid at 128 px but too tall for even
+                // one row. Use the same built-in face for layout and drawing.
+                // During a partial row the taller request can hide this case.
+                let mut fallback;
+                let (run, mut memo) = if self.about_pixel_remainder.is_some()
+                    && run.fallback_file.as_deref() == Some(crate::font::DEFAULT_REGULAR_FONT_KEY)
+                    && (run.file != run.fallback_file || run.size != 16)
+                    && (matches!(result, Err(crate::font::FontError::InvalidSize))
+                        || result
+                            .as_ref()
+                            .is_ok_and(|memo| memo.line_height > spec.height))
+                {
+                    fallback = run.clone();
+                    fallback.file = run.fallback_file.clone();
+                    fallback.size = 16;
+                    (&fallback, layout(&fallback, request)?)
+                } else {
+                    (run, result?)
+                };
+                let top = if let Some(pixels) = self.about_pixel_remainder {
+                    let step = memo.line_height;
+                    if !step.is_finite() || step < 1.0 || step > spec.height {
+                        return Err(crate::font::FontError::InvalidSize);
+                    }
+                    let visible = (spec.height / step) as usize;
+                    let total = memo
+                        .max_scroll
+                        .checked_add(memo.lines.len())
+                        .ok_or(crate::font::FontError::InvalidSize)?;
+                    let max = total.saturating_sub(visible);
+                    let first = spec.scroll.min(max);
+                    let offset = if first == max {
+                        0.0
+                    } else {
+                        f32::from(pixels).min(step - 1.0)
+                    };
+                    // A longer request can start one or more rows earlier at
+                    // the end of the memo. Restore the requested first line.
+                    let skip = first - spec.scroll.min(memo.max_scroll);
+                    memo.lines.drain(..skip);
+                    memo.lines.truncate(visible + usize::from(offset > 0.0));
+                    memo.max_scroll = max;
+                    let height = visible as f32 * step;
+                    let margin = libm::floorf((spec.height - height) / 2.0);
+                    let clip = rect(run.x - spec.width / 2.0, run.y + margin, spec.width, height);
+                    about_clip = Some((resolved.len()..resolved.len() + memo.lines.len(), clip));
+                    margin + (visible.saturating_sub(total) / 2) as f32 * step - offset
+                } else if memo.max_scroll == 0 {
                     memo_top_offset(spec.height, memo.line_height, memo.lines.len())
                 } else {
                     0.0
                 };
+                bounds = Some((memo.max_scroll, memo.line_height as u16));
                 for (index, line) in memo.lines.into_iter().enumerate() {
                     let mut line_run = run.clone();
                     line_run.value = line;
@@ -1091,7 +1150,16 @@ impl Frame {
             }
         }
         self.text_runs = resolved;
+        self.about_clip = about_clip;
         Ok(bounds)
+    }
+
+    #[cfg(any(test, target_arch = "powerpc"))]
+    pub(crate) fn text_clip(&self, index: usize) -> Option<Rect> {
+        let (rows, clip) = self.about_clip.as_ref()?;
+        let run = self.text_runs.get(index)?;
+        (rows.contains(&index) && run.center_align && run.x == clip.x + clip.width / 2.0)
+            .then_some(*clip)
     }
 
     fn set_text_style(&mut self, style: TextStyle) {
@@ -2457,8 +2525,10 @@ pub fn browser_frame_with_mii_resources<'a>(
             frame.text_right(status_right, 32.0 + status_line, ios_label, text_color, 24);
         }
         Screen::About => {
-            frame.theme_art(rect(60, 44, 520, 360), ThemeArt::Dialog, false);
-            frame.theme_art(rect(202, 60, 236, 104), ThemeArt::About, false);
+            let dialog = rect(60, SETTLED_DIALOG_Y, 520, 360);
+            let art = rect(202, dialog.y + 16.0, 236, 104);
+            frame.theme_art(dialog, ThemeArt::Dialog, false);
+            frame.theme_art(art, ThemeArt::About, false);
             frame.set_text_style(theme_text_style(theme, "memo", text_color));
             let mut credits = String::new();
             // The static English text already has the separator before the postscript.
@@ -2480,16 +2550,18 @@ pub fn browser_frame_with_mii_resources<'a>(
             } else {
                 credits.push_str(ABOUT_CREDITS);
             }
-            frame.text_wrapped_scrolled(
-                (92.0, 176.0),
+            let top = art.bottom() + 8.0;
+            frame.about_pixel_remainder = Some(controller.about_pixel_remainder());
+            frame.text_memo(
+                (dialog.x + 32.0, top),
                 &credits,
                 1.0,
                 text_color,
-                (
-                    ABOUT_MEMO_LINE_WIDTH,
-                    ABOUT_MEMO_VISIBLE_LINES,
-                    controller.about_scroll(),
-                ),
+                MemoSpec {
+                    width: dialog.width - 64.0,
+                    height: dialog.bottom() - 24.0 - top,
+                    scroll: controller.about_scroll(),
+                },
                 MemoAlign::Center,
             );
         }
@@ -2521,9 +2593,7 @@ pub fn browser_frame_with_mii_resources<'a>(
             rect(24.0 - extra / 2.0, 28.0, 592.0 + extra, 388.0)
         } else {
             let y = if controller.screen == Screen::AppDetails {
-                // Reborn's dialog_fade leaves dialog_app at y=47 after
-                // the last of 15 entrance frames, not its initial y=44.
-                47
+                SETTLED_DIALOG_Y
             } else {
                 44
             };
@@ -4725,12 +4795,12 @@ mod tests {
         assert!(frame.commands.iter().any(|command| matches!(
             command,
             FrameCommand::ThemeArt { art: ThemeArt::Dialog, bounds, .. }
-                if *bounds == rect(60, 44, 520, 360)
+                if *bounds == rect(60, 47, 520, 360)
         )));
         assert!(frame.commands.iter().any(|command| matches!(
             command,
             FrameCommand::ThemeArt { art: ThemeArt::About, bounds, .. }
-                if *bounds == rect(202, 60, 236, 104)
+                if *bounds == rect(202, 63, 236, 104)
         )));
         assert!(ABOUT_CREDITS.starts_with("Credits\n\n"));
         assert!(ABOUT_CREDITS.contains("dhewg (EWRONGCHAN) - application code, geckoloader code"));
@@ -4833,6 +4903,101 @@ mod tests {
     }
 
     #[test]
+    fn about_moves_one_pixel_at_tick_123_and_shows_both_partial_rows() {
+        let face = crate::font::ThemeFontFace::parse(
+            String::from("droid.ttf"),
+            include_bytes!("../assets/droid.ttf").to_vec(),
+        )
+        .unwrap();
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let mut controller = AppController::new();
+            controller.show_about();
+            let mut tick = 0;
+            for (frame_no, pixels, rows) in [
+                (0, 0, 10),
+                (120, 0, 10),
+                (122, 0, 10),
+                (123, 1, 11),
+                (176, 18, 11),
+                (177, 19, 10),
+                (180, 20, 11),
+            ] {
+                while tick < frame_no {
+                    controller.tick_about_scroll();
+                    tick += 1;
+                }
+                let mut frame = browser_frame_with_viewport(&controller, &[], None, width);
+                let (max, height) = frame
+                    .resolve_memos(|run, spec| {
+                        face.layout_memo(&run.value, spec, run.size, run.scale)
+                    })
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(height, 19);
+                assert_eq!(frame.text_runs.len(), rows, "tick {tick}");
+                let clip = rect(f32::from(width) / 2.0 - 228.0, 184, 456, 190);
+                assert_eq!(frame.text_clip(0), Some(clip));
+                assert_eq!(frame.text_clip(rows - 1), Some(clip));
+                assert_eq!(frame.text_clip(rows), None);
+                // C centers ten 19 px lines inside the 208 px memo. The
+                // settled dialog is at 47 and the top inset is 128 + 9 px.
+                assert_eq!(frame.text_runs[0].y, 184.0 - (pixels % 19) as f32);
+                assert_eq!(controller.about_scroll(), pixels / 19);
+                if pixels < 19 {
+                    assert_eq!(frame.text_runs[0].value, "Credits");
+                }
+                controller.set_measured_memo(max, height);
+            }
+        }
+    }
+
+    #[test]
+    fn about_uses_the_builtin_face_when_a_theme_row_cannot_fit() {
+        use crate::font::{DEFAULT_REGULAR_FONT_KEY, ThemeFontFace, set_table_word};
+
+        let bytes = include_bytes!("../assets/droid.ttf").to_vec();
+        let default = ThemeFontFace::parse(DEFAULT_REGULAR_FONT_KEY.into(), bytes.clone()).unwrap();
+        let mut tall = bytes;
+        set_table_word(&mut tall, b"hhea", 4, 4096).unwrap();
+        let custom = ThemeFontFace::parse("tall.ttf".into(), tall).unwrap();
+        let theme = crate::metadata::parse_theme_xml(
+            r#"<theme><font target="memo"><file>tall.ttf</file><size>128</size></font></theme>"#,
+        )
+        .unwrap();
+        let mut controller = AppController::new();
+        controller.show_about();
+        for tick in [0, 123] {
+            for _ in 0..tick {
+                controller.tick_about_scroll();
+            }
+            let mut frame = browser_frame_with_theme(&controller, &[], Some(&theme));
+            assert_eq!(frame.text_runs[0].size, 128);
+            assert_eq!(frame.text_runs[0].file.as_deref(), Some("tall.ttf"));
+            let (max, height) = frame
+                .resolve_memos(|run, spec| {
+                    let face = match run.file.as_deref() {
+                        Some("tall.ttf") => &custom,
+                        Some(DEFAULT_REGULAR_FONT_KEY) => &default,
+                        _ => unreachable!(),
+                    };
+                    face.layout_memo(&run.value, spec, run.size, run.scale)
+                })
+                .unwrap()
+                .unwrap();
+            assert_eq!(height, 19);
+            assert_eq!(frame.text_runs[0].y, if tick == 0 { 184.0 } else { 183.0 });
+            assert!(
+                frame
+                    .text_runs
+                    .iter()
+                    .all(|run| run.file.as_deref() == Some(DEFAULT_REGULAR_FONT_KEY)
+                        && run.size == 16)
+            );
+            controller.set_measured_memo(max, height);
+        }
+    }
+
+    #[test]
     fn about_memo_resolves_with_the_draw_font_inside_the_dialog() {
         let mut controller = AppController::new();
         controller.screen = Screen::About;
@@ -4850,12 +5015,12 @@ mod tests {
         let rows: Vec<_> = frame
             .text_runs
             .iter()
-            .filter(|run| run.y >= 176.0 && run.y < 356.0)
+            .filter(|run| run.y >= 184.0 && run.y < 374.0)
             .collect();
-        assert!(rows.len() > 1);
+        assert_eq!(rows.len(), 10);
         for row in rows {
             assert!(row.memo.is_none());
-            assert!(row.y + f32::from(line_height) <= 356.0);
+            assert!(row.y + f32::from(line_height) <= 374.0);
             assert!(row.center_align);
             assert_eq!(row.x, 320.0);
             let half_width = face.measure_width(&row.value, row.size) * row.scale / 2.0;
