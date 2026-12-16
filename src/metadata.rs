@@ -101,13 +101,9 @@ pub struct ThemeMetadata {
 
 pub fn parse_app_xml(xml: &str) -> Result<AppMetadata, String> {
     let root = parse_xml(xml)?;
-    // The XML reader omits the declaration node. Accept a bare app root,
-    // too, but do not treat deeper extension elements as app metadata.
-    let app = if root.name == "app" {
-        &root
-    } else {
-        root.child("app").ok_or("missing app element")?
-    };
+    let app = root
+        .document_element(xml, "app")
+        .ok_or("missing app element")?;
     let text = |name| app.child(name).and_then(XmlNode::raw_value);
     Ok(AppMetadata {
         name: text("name"),
@@ -164,11 +160,13 @@ fn parse_sort_id(value: &str) -> Option<i32> {
 
 pub fn parse_update_xml(xml: &str) -> Result<UpdateMetadata, String> {
     let root = parse_xml(xml)?;
-    let app = root.find("app").ok_or("missing app element")?;
+    let app = root
+        .document_element(xml, "app")
+        .ok_or("missing app element")?;
     Ok(UpdateMetadata {
         version: app.raw_text("version"),
         date: app
-            .find("date")
+            .child("date")
             .and_then(XmlNode::raw_value)
             .and_then(|value| scan_unsigned_decimal(&value)),
         notes: app.raw_text("notes"),
@@ -219,15 +217,9 @@ pub(crate) const MAX_APP_SELECTION_BYTES: usize = 255 * 3;
 
 pub fn parse_settings_xml(xml: &str) -> Result<UserSettings, String> {
     let root = parse_xml(xml)?;
-    // Reborn searches only the first level below the document node. This
-    // parser omits the XML declaration, and also accepts a bare hbc root.
-    let node = if root.name == "hbc" {
-        &root
-    } else if !xml.trim_start().starts_with("<?") {
-        root.child("hbc").ok_or("missing hbc element")?
-    } else {
-        return Err("missing hbc element".into());
-    };
+    let node = root
+        .document_element(xml, "hbc")
+        .ok_or("missing hbc element")?;
     let text = |name| node.child(name).and_then(XmlNode::raw_value);
     Ok(UserSettings {
         device: number(node, "device", -1),
@@ -257,7 +249,9 @@ pub(crate) fn truncate_utf8_bytes(value: &str, max_bytes: usize) -> String {
 
 pub fn parse_theme_xml(xml: &str) -> Result<ThemeMetadata, String> {
     let root = parse_xml(xml)?;
-    let node = root.find("theme").ok_or("missing theme element")?;
+    let node = root
+        .document_element(xml, "theme")
+        .ok_or("missing theme element")?;
     let mut theme = ThemeMetadata::default();
     if let Some(langs) = node.attrs.get("langs") {
         theme.languages = parse_theme_languages(langs);
@@ -265,23 +259,23 @@ pub fn parse_theme_xml(xml: &str) -> Result<ThemeMetadata, String> {
     theme.description = node
         .raw_text("description")
         .map(|s| truncate_utf8_bytes(&s, 64));
-    theme.default_font.color = node.find("font_color").and_then(parse_color);
+    theme.default_font.color = node.child("font_color").and_then(parse_color);
     let badge_colors = |tag| {
-        node.find(tag)
+        node.child(tag)
             .map(|badge| ThemeBadgeColors {
-                fill: badge.find("fill").and_then(parse_color),
-                text: badge.find("text").and_then(parse_color),
+                fill: badge.child("fill").and_then(parse_color),
+                text: badge.child("text").and_then(parse_color),
             })
             .unwrap_or_default()
     };
     theme.badge_new = badge_colors("badge_new");
     theme.badge_updated = badge_colors("badge_updated");
 
-    theme.progress_gradient = node.find("progress_gradient").and_then(|g| {
+    theme.progress_gradient = node.child("progress_gradient").and_then(|g| {
         let vals = ["upper_left", "upper_right", "lower_right", "lower_left"];
         let colors: Option<Vec<_>> = vals
             .iter()
-            .map(|name| g.find(name).and_then(parse_color))
+            .map(|name| g.child(name).and_then(parse_color))
             .collect();
         colors.and_then(|v| v.try_into().ok())
     });
@@ -295,9 +289,9 @@ pub fn parse_theme_xml(xml: &str) -> Result<ThemeMetadata, String> {
             .get("target")
             .map(|value| parse_font_targets(value))
             .unwrap_or_default();
-        let color = font.find("color").and_then(parse_color);
+        let color = font.child("color").and_then(parse_color);
         let size = font
-            .find("size")
+            .child("size")
             .and_then(XmlNode::raw_value)
             .and_then(|value| scan_atoi(&value))
             .filter(|value| *value > 0)
@@ -366,7 +360,7 @@ fn parse_theme_languages(value: &str) -> Vec<String> {
 
 fn parse_color(node: &XmlNode) -> Option<Rgba> {
     let channel = |name| {
-        node.find(name)
+        node.child(name)
             .and_then(XmlNode::raw_value)
             .and_then(|value| scan_atoi(&value))
             .and_then(|value| u8::try_from(value).ok())
@@ -380,7 +374,7 @@ fn parse_color(node: &XmlNode) -> Option<Rgba> {
 }
 
 fn parse_font_targets(value: &str) -> Vec<String> {
-    const TARGETS: [&str; 8] = [
+    const TARGETS: [&str; 9] = [
         "label",
         "dlgtitle",
         "memo",
@@ -388,6 +382,7 @@ fn parse_font_targets(value: &str) -> Vec<String> {
         "appdesc",
         "button",
         "button_desel",
+        "hint",
         "badge",
     ];
     let start = value
@@ -552,17 +547,19 @@ struct XmlNode {
     children: Vec<XmlNode>,
 }
 impl XmlNode {
-    fn find(&self, name: &str) -> Option<&XmlNode> {
-        let mut pending = alloc::vec::Vec::new();
-        pending.push(self);
-        while let Some(node) = pending.pop() {
-            if node.name == name {
-                return Some(node);
-            }
-            pending.extend(node.children.iter().rev());
+    /// Mini-XML searches one level below its first node. Only a wrapper
+    /// at the start of the file can act as that node. A declaration,
+    /// comment or leading text must not expose fields inside a wrapper.
+    fn document_element(&self, xml: &str, name: &str) -> Option<&XmlNode> {
+        if self.name == name {
+            // Keep Rust's support for a bare root without a declaration.
+            return Some(self);
         }
-        None
+        let input = xml.strip_prefix('\u{feff}').unwrap_or(xml);
+        input.strip_prefix('<')?.strip_prefix(self.name.as_str())?;
+        self.child(name)
     }
+
     fn child(&self, name: &str) -> Option<&XmlNode> {
         self.children.iter().find(|node| node.name == name)
     }
@@ -570,7 +567,7 @@ impl XmlNode {
         self.children.iter().filter(move |n| n.name == name)
     }
     fn raw_text(&self, name: &str) -> Option<String> {
-        self.find(name).and_then(XmlNode::raw_value)
+        self.child(name).and_then(XmlNode::raw_value)
     }
     fn raw_value(&self) -> Option<String> {
         (!self.text.is_empty()).then(|| self.text.clone())
