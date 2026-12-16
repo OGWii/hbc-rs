@@ -1,0 +1,16 @@
+{
+  "artifact_sha256": "c363a679d5234489de6cd8b445964333bb14d7c049c2f41f84b0d5301ef78066",
+  "build_id": "theme-frame-style:c363a679d5234489",
+  "checks": {
+    "theme-frame-style": {
+      "HBC-API-RENDER-FRAME-THEME-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "d937791bb145f0d75c4c0f4b2a5199a21cfad2e5191912a83fa2f5f2dfcfb66b",
+  "run_id": "39af2faa-2dab-4740-91e9-e7dcb65231c1",
+  "schema": "hbc-parity-v1"
+}

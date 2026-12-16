@@ -1,0 +1,30 @@
+{
+  "artifact_sha256": "798dfe81eb610d43cff14d606aaf1e9c0e0c64d8a8b32ded5f642d0452639f56",
+  "build_id": "reborn-wire-body:798dfe81eb610d43",
+  "cases": [
+    {
+      "c_artifact_sha256": "92bbf5d63dac182d7ac6539636646854ec1f64a719b9b44c3c14ae4c1bae42af",
+      "c_output_sha256": "e337531acdcf14063c9b7596c50a6861ceab57e1052cd4f0aaa89c18356fd7ef",
+      "case": "wire-body",
+      "comparator": "sha256-equal",
+      "fixtures": 468,
+      "input_sha256": "0a7aae63a3feeee423d28229ee3d83f34bf4370f383999dff400b3bc55276d64",
+      "result": 0,
+      "rust_output_sha256": "e337531acdcf14063c9b7596c50a6861ceab57e1052cd4f0aaa89c18356fd7ef",
+      "success": true
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T01:29:55.187229+00:00",
+  "harness_sha256": "c9ac4cdcdd0cf446c31d7f1cd0bceec8c95c26ee62e7a689c443d4b9c89a2381",
+  "platform": "c_rust",
+  "probe_sha256": "7cb9e5a543289c512e812e55940d3500fb62686f33249dcafe839f3f82cdb37d",
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "run_id": "b7627cb5-5b05-41e3-a5e4-8e2d1c1d952c",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "2fb52ff20e4befd04b0233d88a10ca473400cfd72bfe26319f8e454f99674f41",
+  "source_revision": "c6348c2f60034400d7f411e87f9aa789ac9fa29f",
+  "success": true
+}

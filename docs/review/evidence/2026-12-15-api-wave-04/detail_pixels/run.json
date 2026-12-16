@@ -1,0 +1,48 @@
+{
+  "artifact_sha256": "83b05b6f707f64f5c9486a61684d65bf60dd5ce1c158e1ea24b02cbdf61ede57",
+  "build_id": "detail-memo-pixels:83b05b6f707f64f5",
+  "checks": {
+    "about-crawl-measured-pixels": {
+      "HBC-API-ABOUT-TICK-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-FRAME-MEMO-RESOLVE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "detail-bottom-pixels": {
+      "HBC-API-APP-DETAIL-SCROLL-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-STICK-DETAIL-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-FRAME-MEMO-RESOLVE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "detail-interior-pixels": {
+      "HBC-API-APP-DETAIL-SCROLL-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-STICK-DETAIL-01": [
+        "c_rust_compare"
+      ]
+    },
+    "notice-measured-pixels": {
+      "HBC-API-FRAME-MEMO-RESOLVE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "zip-confirmation-measured-pixels": {
+      "HBC-API-FRAME-MEMO-RESOLVE-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "dee26ef4e33e91b87e7cac0f62ecf6be25003062490393ca5423bfe704d6c6a3",
+  "run_id": "f3ef9f72-9545-4c06-9890-ba39eb1bbd12",
+  "schema": "hbc-parity-v1"
+}

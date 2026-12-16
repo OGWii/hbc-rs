@@ -1,0 +1,16 @@
+{
+  "artifact_sha256": "cc429ee6357426574e866de58a8092b0a59d392ea0887bae2e47b4155492a1cd",
+  "build_id": "reborn-zip-classifier:cc429ee635742657",
+  "checks": {
+    "received-zip-routing": {
+      "HBC-API-WIILOAD-ZIP-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "0989e0de841ce46d35c1392e8d675e7493b6d3991822b1cb8403d27824da5a5e",
+  "run_id": "48a90422-f1f2-43a4-ba94-ad14379d8413",
+  "schema": "hbc-parity-v1"
+}

@@ -9,14 +9,14 @@ Previous values are the 2026-12-15 handoff, before evidence review. They are not
 | Metric | Previous | Current |
 |---|---:|---:|
 | Behavior contracts | 476 | 484 |
-| Implemented | 43 | 210 |
-| Partial | 412 | 255 |
+| Implemented | 43 | 221 |
+| Partial | 412 | 244 |
 | Open | 6 | 4 |
 | Blocked | 2 | 2 |
 | Out of scope | 13 | 13 |
-| Safety differences | 33 | 59 |
+| Safety differences | 33 | 61 |
 | Bug fixes | 4 | 9 |
-| DRY implementations | 44 | 47 |
+| DRY implementations | 44 | 55 |
 | Added features | 21 | 20 |
 | Unresolved differences | 59 | 45 |
 
@@ -26,13 +26,13 @@ Only named, applicable results count. See [the evidence index](parity-evidence.c
 
 | Dimension | Previous pass claims | Current passes | Current failures | Pending |
 |---|---:|---:|---:|---:|
-| host | 434 | 267 | 0 | 205 |
-| ppc_compile | 474 | 295 | 0 | 187 |
-| ppc_link | 474 | 295 | 0 | 187 |
-| dolphin | 399 | 295 | 0 | 175 |
-| c_rust_compare | 6 | 196 | 0 | 273 |
-| wii | 0 | 0 | 0 | 327 |
-| regression | 437 | 267 | 0 | 206 |
+| host | 434 | 275 | 0 | 197 |
+| ppc_compile | 474 | 310 | 0 | 172 |
+| ppc_link | 474 | 310 | 0 | 172 |
+| dolphin | 399 | 310 | 0 | 160 |
+| c_rust_compare | 6 | 207 | 0 | 262 |
+| wii | 0 | 0 | 0 | 318 |
+| regression | 437 | 275 | 0 | 198 |
 
 ## API coverage
 
@@ -40,11 +40,11 @@ Stale records are unresolved public API references or mismatched ledger links, n
 
 | Metric | Previous | Current |
 |---|---:|---:|
-| Default public APIs | 768 | 783 |
-| Verified | 0 | 143 |
-| Partial | 335 | 157 |
+| Default public APIs | 768 | 787 |
+| Verified | 0 | 152 |
+| Partial | 335 | 150 |
 | Blocked | 0 | 0 |
-| Unverified | 310 | 360 |
+| Unverified | 310 | 362 |
 | Extensions | 123 | 123 |
 | Feature-gated APIs | 26 | 26 |
 | SDK re-exports in the default library | 146 | 148 |

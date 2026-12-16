@@ -1,0 +1,78 @@
+{
+  "artifact_sha256": "db74a93dafde6fc2a817469540c8f500df241e96ed89b1f2f6f23b64619fdc1d",
+  "build_id": "reborn-app-detail:db74a93dafde6fc2",
+  "checks": {
+    "app-buttons": {
+      "HBC-API-APP-CONTROLLER-01": [
+        "c_rust_compare"
+      ]
+    },
+    "app-pointer": {
+      "HBC-API-APP-POINTER-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-POINTER-TARGET-01": [
+        "c_rust_compare"
+      ]
+    },
+    "app-start": {
+      "HBC-API-APP-NEW-01": [
+        "c_rust_compare"
+      ]
+    },
+    "detail-drag": {
+      "HBC-API-APP-POINTER-FRAME-01": [
+        "c_rust_compare"
+      ]
+    },
+    "detail-focus": {
+      "HBC-API-DETAIL-FOCUS-01": [
+        "c_rust_compare"
+      ]
+    },
+    "detail-memo": {
+      "HBC-API-APP-DETAIL-MAX-SCROLL-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-DETAIL-SCROLL-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-MEASURED-MEMO-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-STICK-DETAIL-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-STICK-MEMO-01": [
+        "c_rust_compare"
+      ]
+    },
+    "notice-content": {
+      "HBC-API-NOTICE-GET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-NOTICE-KIND-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-NOTICE-SHOW-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-NOTICE-SHOW-KIND-01": [
+        "c_rust_compare"
+      ]
+    },
+    "notice-memo": {
+      "HBC-API-NOTICE-SCROLL-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-NOTICE-SCROLL-MAX-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "313b3e86dd51223dbe62dd14586a22439a1a3e85f7ce5b54c14fe99f89568de0",
+  "run_id": "a2255ebd-daf4-436d-ac9d-0e15f33611a7",
+  "schema": "hbc-parity-v1"
+}

@@ -1,0 +1,59 @@
+{
+  "artifact_sha256": "9a96b22a7860a3153a7d944d0233ae52d0113609205f4af42314f8a40905904d",
+  "build_id": "cargo-test:portable_png:9a96b22a7860a315",
+  "checks": {
+    "gx_convert_exact_tiles_and_partial_edge_padding": {
+      "HBC-API-PNG-GX-CONVERT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "png_decode_exact_channels_and_caller_limits": {
+      "HBC-API-PNG-DECODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "png_encode_exact_channels_and_invalid_dimensions": {
+      "HBC-API-PNG-ENCODE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "texture_byte_view_after_source_drop_and_owner_move": {
+      "HBC-API-PNG-TEXTURE-BYTES-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "texture_constructor_owns_full_tiles_and_rejects_wrong_length": {
+      "HBC-API-PNG-TEXTURE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "texture_is_nonempty_for_each_valid_fixture": {
+      "HBC-API-PNG-TEXTURE-EMPTY-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "texture_length_counts_padded_tiles": {
+      "HBC-API-PNG-TEXTURE-LEN-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "texture_pointer_alignment_and_identity_survive_move": {
+      "HBC-API-PNG-TEXTURE-PTR-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "153f434cf3677724d7a25efd4fb6fb6eff8324d3b59f8394da046b519d1f6117",
+  "run_id": "fd48c83c-a305-4369-bca8-5e1e241e4655",
+  "schema": "hbc-parity-v1"
+}

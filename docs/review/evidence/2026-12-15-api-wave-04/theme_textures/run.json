@@ -1,0 +1,21 @@
+{
+  "artifact_sha256": "cd9c936bc0351758d02995014cabc1c26cc33e8f405bcc8cbb290dd9e999d10c",
+  "build_id": "reborn-theme-textures:cd9c936bc0351758",
+  "checks": {
+    "theme-standard-slots": {
+      "HBC-API-THEME-TEXTURES-LOAD-01": [
+        "c_rust_compare"
+      ]
+    },
+    "theme-wide-slots": {
+      "HBC-API-THEME-TEXTURES-WIDE-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "d9ec3fa530d1f28a5b7fb188100954d913522baf3ff9e0f1b9d35e204991ae41",
+  "run_id": "10fbba03-a0f3-462f-b7be-08b82453c40f",
+  "schema": "hbc-parity-v1"
+}

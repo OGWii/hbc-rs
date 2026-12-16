@@ -1,0 +1,19 @@
+{
+  "artifact_sha256": "000a66e17022ec7c69b62b26d86361d96f2e7cbaa49cdff8fd79c7d338ded1a1",
+  "build_id": "runtime-start:000a66e17022ec7c",
+  "checks": {
+    "runtime-start-state": {
+      "HBC-API-RUNTIME-CONTROLLER-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-NEW-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "6f0a0b07c74591f3dd039ba916d57d6ae17aa3f8385c88abf8b494760dff3ee4",
+  "run_id": "2f5747f9-d9e0-45fc-a69a-9ea796bb09f2",
+  "schema": "hbc-parity-v1"
+}

@@ -1,0 +1,16 @@
+{
+  "artifact_sha256": "db6558c0067bb009a4713e73dbdad65f1eb73271d4e10bcb2df835e0d5e35816",
+  "build_id": "reborn-management-paths:db6558c0067bb009",
+  "checks": {
+    "app-deletion-catalog-name": {
+      "HBC-API-APP-DELETE-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "e5d05bfe03bd90dad6610016266ff55229811afa29708557def28ffa5e9c6bd9",
+  "run_id": "5a046630-6822-4698-a5c2-2e9d0c04caf1",
+  "schema": "hbc-parity-v1"
+}

@@ -1,0 +1,50 @@
+{
+  "artifact_sha256": "39962b59eb7ae1b1db5a81cd5f19f99d8b60aeeed6f0a42c16ab0b422f811bab",
+  "build_id": "controller-transfer:39962b59eb7ae1b1",
+  "checks": {
+    "choice": {
+      "HBC-API-WIILOAD-CONFIRM-YES-01": [
+        "c_rust_compare"
+      ]
+    },
+    "install": {
+      "HBC-API-WIILOAD-INSTALL-FINISH-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-WIILOAD-INSTALL-START-01": [
+        "c_rust_compare"
+      ]
+    },
+    "install-progress": {
+      "HBC-API-WIILOAD-INSTALL-PROGRESS-SET-01": [
+        "c_rust_compare"
+      ]
+    },
+    "receive": {
+      "HBC-API-WIILOAD-RECEIVE-FINISH-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-WIILOAD-RECEIVE-START-01": [
+        "c_rust_compare"
+      ]
+    },
+    "receive-progress": {
+      "HBC-API-WIILOAD-PROGRESS-SET-01": [
+        "c_rust_compare"
+      ]
+    },
+    "zip-text": {
+      "HBC-API-WIILOAD-CONFIRM-TEXT-GET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-WIILOAD-CONFIRM-TEXT-SET-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "80f61ba9b5fdd76758870e78b7f034533f377ff11cc61040cbe9ebb053d6f769",
+  "run_id": "ac8eec0b-1a27-4028-97b7-f335d54a8f49",
+  "schema": "hbc-parity-v1"
+}

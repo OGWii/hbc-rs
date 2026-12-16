@@ -1,0 +1,50 @@
+{
+  "artifact_sha256": "27f52559b09fe9e765523494eaafc2f425cba1b9c22dce19f695d0eb0d4ca26f",
+  "build_id": "runtime-modal:27f52559b09fe9e7",
+  "checks": {
+    "bootmii": {
+      "HBC-API-RUNTIME-BOOTMII-SET-01": [
+        "c_rust_compare"
+      ]
+    },
+    "execute": {
+      "HBC-API-RUNTIME-EXEC-LOAD-FINISH-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-EXEC-LOAD-SHOW-01": [
+        "c_rust_compare"
+      ]
+    },
+    "install": {
+      "HBC-API-RUNTIME-WIILOAD-INSTALL-FINISH-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-INSTALL-START-01": [
+        "c_rust_compare"
+      ]
+    },
+    "receive": {
+      "HBC-API-RUNTIME-WIILOAD-RECEIVE-FINISH-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-RECEIVE-START-01": [
+        "c_rust_compare"
+      ]
+    },
+    "status": {
+      "HBC-API-RUNTIME-MAIN-STATUS-SET-01": [
+        "c_rust_compare"
+      ]
+    },
+    "zip-text": {
+      "HBC-API-RUNTIME-WIILOAD-TEXT-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "e84eb3fd114774f41a83d251359da7a7b05293d2586838dd64ff2da34eac3a31",
+  "run_id": "4f8e291a-8206-44b0-973d-c8ab8d2e959a",
+  "schema": "hbc-parity-v1"
+}

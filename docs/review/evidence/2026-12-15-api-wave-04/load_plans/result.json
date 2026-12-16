@@ -1,0 +1,41 @@
+{
+  "artifact_sha256": "e60e7db65f3c7b9368862a15e5b046ed37246b3a5cc6f3348d7e77fb75f9770e",
+  "build_id": "reborn-load-plans:e60e7db65f3c7b93",
+  "cases": [
+    {
+      "c_artifact_sha256": "c788fd1aa6799fda2f304e7da643bb8022c6f3b4d9c388683992960debd4064c",
+      "c_output_sha256": "5fd2ee29c15550a730401dd6c6e2a90cdae778cbf56ea23645edc644d6fac24d",
+      "case": "dol-copy-plan",
+      "comparator": "sha256-equal",
+      "fixtures": 144,
+      "input_sha256": "5ac8b76fe112ff3ab0a9d03a841b87ad8de29748206377c2d8a75fe3c96bf8ec",
+      "result": 0,
+      "rust_output_sha256": "5fd2ee29c15550a730401dd6c6e2a90cdae778cbf56ea23645edc644d6fac24d",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "c788fd1aa6799fda2f304e7da643bb8022c6f3b4d9c388683992960debd4064c",
+      "c_output_sha256": "8c4444e048189245390a1f75bd21525232424b9dd5e3be00b0212512366aab52",
+      "case": "elf-copy-plan",
+      "comparator": "sha256-equal",
+      "fixtures": 432,
+      "input_sha256": "9fba70fe5b083d0c745e039ed94c0f6973414492fdd6d8f9b9bd2d9d03ddfb1c",
+      "result": 0,
+      "rust_output_sha256": "8c4444e048189245390a1f75bd21525232424b9dd5e3be00b0212512366aab52",
+      "success": true
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T01:29:59.031873+00:00",
+  "harness_sha256": "c9ac4cdcdd0cf446c31d7f1cd0bceec8c95c26ee62e7a689c443d4b9c89a2381",
+  "platform": "c_rust",
+  "probe_sha256": "c021e55d2399141d566b875608fca751735b47666b47e9f0d67629d33c71107a",
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "run_id": "d46e1ae1-3cd2-4e7d-a254-f38acec00b7a",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "2fb52ff20e4befd04b0233d88a10ca473400cfd72bfe26319f8e454f99674f41",
+  "source_revision": "c6348c2f60034400d7f411e87f9aa789ac9fa29f",
+  "success": true
+}

@@ -1,0 +1,31 @@
+{
+  "artifact_sha256": "3d1db0fa77bf50c9de7832380799833a5d980d62e093240cba2ff477a5047fe5",
+  "build_id": "cargo-test:pointer_focus_contracts:3d1db0fa77bf50c9",
+  "checks": {
+    "empty_hit_targets_cannot_shadow_visible_actions": {
+      "HBC-API-RENDER-HIT-TARGET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RENDER-HITTEST-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "reborn_hit_grid": {
+      "HBC-API-RENDER-HIT-TARGET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RENDER-HITTEST-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "68fc1df2ae1a8f6c90392a6c4fde9529803e9a9312a5b93c39b945d46989dfab",
+  "run_id": "7cc9690b-0ba7-49e6-a919-95f9f1915944",
+  "schema": "hbc-parity-v1"
+}

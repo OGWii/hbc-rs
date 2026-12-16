@@ -1,0 +1,69 @@
+{
+  "artifact_sha256": "cd9c936bc0351758d02995014cabc1c26cc33e8f405bcc8cbb290dd9e999d10c",
+  "build_id": "reborn-theme-textures:cd9c936bc0351758",
+  "cases": [
+    {
+      "c_artifact_sha256": "aec553a3d71d681873b5c43eb2a8482b592c32f4819cc201f5775955ef8847a4",
+      "c_builtin_png_sha256": {
+        "about": "8a8c105f0f25b475f91046a74136ed175585e2dfdcb15c3c693ee13a4d00fddf",
+        "apps_grid": "d89d06e6d8aa545e05561b30b0c5f1e656515736e7e0cefc6c8a8242706d5bcd",
+        "apps_list": "42d6d03901ff56035a98383507564820a35bb3eed38cf056578a5c2e7dbca7fd",
+        "background": "53652716158102d315dd72e619a95e43caa895c0f37b18a8110dcc7464a9052d",
+        "background_wide": "fa2ad3bb6876f138e116278e127b68d31fc8464ec9a139dbef881199ac38f974",
+        "logo": "5c4eae343f06010eabd7c9942ed633671d96ff427ac655d6d18b8922c33641f2"
+      },
+      "c_output_sha256": "20743a425232ef940e2d8063ccaed8ea35f5239732d63681c0e08b57d2bbf771",
+      "case": "theme-standard-slots",
+      "comparator": "sha256-equal",
+      "drivers": {
+        "candidate.rs": "7d02ff1e19e73e06a971e390327ed5f6988c311669d8ad4ca7df89803198d935",
+        "compare_reborn_archive.py": "926a30ba39fa7c3a2d0c944644203935e89fc337d49112d4d47c9c8a1b1cb4b0",
+        "compare_reborn_theme_textures.py": "8d2fcb905336a6869a7c911406db81793552c880393c356672f763e28bf520ce",
+        "reference.c": "f3648db97461ceb436ae637875c3c2ebf2304c2baba6ac5c514cd26df5931c3e"
+      },
+      "fixtures": 2,
+      "input_sha256": "8d650955421ff0ce8e944c06c25938303e7da4dd5748a195276cdfd2ffd25573",
+      "result": 0,
+      "rust_output_sha256": "20743a425232ef940e2d8063ccaed8ea35f5239732d63681c0e08b57d2bbf771",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "aec553a3d71d681873b5c43eb2a8482b592c32f4819cc201f5775955ef8847a4",
+      "c_builtin_png_sha256": {
+        "about": "8a8c105f0f25b475f91046a74136ed175585e2dfdcb15c3c693ee13a4d00fddf",
+        "apps_grid": "d89d06e6d8aa545e05561b30b0c5f1e656515736e7e0cefc6c8a8242706d5bcd",
+        "apps_list": "42d6d03901ff56035a98383507564820a35bb3eed38cf056578a5c2e7dbca7fd",
+        "background": "53652716158102d315dd72e619a95e43caa895c0f37b18a8110dcc7464a9052d",
+        "background_wide": "fa2ad3bb6876f138e116278e127b68d31fc8464ec9a139dbef881199ac38f974",
+        "logo": "5c4eae343f06010eabd7c9942ed633671d96ff427ac655d6d18b8922c33641f2"
+      },
+      "c_output_sha256": "aa655acfb0ad70e723ea4dd8a5b70775dfa3b120a9c67e406514e37d7cad9428",
+      "case": "theme-wide-slots",
+      "comparator": "sha256-equal",
+      "drivers": {
+        "candidate.rs": "7d02ff1e19e73e06a971e390327ed5f6988c311669d8ad4ca7df89803198d935",
+        "compare_reborn_archive.py": "926a30ba39fa7c3a2d0c944644203935e89fc337d49112d4d47c9c8a1b1cb4b0",
+        "compare_reborn_theme_textures.py": "8d2fcb905336a6869a7c911406db81793552c880393c356672f763e28bf520ce",
+        "reference.c": "f3648db97461ceb436ae637875c3c2ebf2304c2baba6ac5c514cd26df5931c3e"
+      },
+      "fixtures": 3,
+      "input_sha256": "8d650955421ff0ce8e944c06c25938303e7da4dd5748a195276cdfd2ffd25573",
+      "result": 0,
+      "rust_output_sha256": "aa655acfb0ad70e723ea4dd8a5b70775dfa3b120a9c67e406514e37d7cad9428",
+      "success": true
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T01:30:39.093989+00:00",
+  "harness_sha256": "c9ac4cdcdd0cf446c31d7f1cd0bceec8c95c26ee62e7a689c443d4b9c89a2381",
+  "platform": "c_rust",
+  "probe_sha256": "8d2fcb905336a6869a7c911406db81793552c880393c356672f763e28bf520ce",
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "run_id": "10fbba03-a0f3-462f-b7be-08b82453c40f",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "2fb52ff20e4befd04b0233d88a10ca473400cfd72bfe26319f8e454f99674f41",
+  "source_revision": "c6348c2f60034400d7f411e87f9aa789ac9fa29f",
+  "success": true
+}

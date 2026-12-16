@@ -1,0 +1,27 @@
+{
+  "artifact_sha256": "938d429d5eb11b65883f8376187a8dc6f1415f633baebb1cf49c9e5bcecbd2ba",
+  "build_id": "reborn-metadata:938d429d5eb11b65",
+  "checks": {
+    "metadata-theme": {
+      "HBC-API-RUNTIME-THEME-GET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-THEME-SET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-THEME-01": [
+        "c_rust_compare"
+      ]
+    },
+    "metadata-update": {
+      "HBC-API-UPDATE-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "7c4fbae4f0ef27bc8d12735240169ea37c870559f62782d1c9b6eeccf39fdb0d",
+  "run_id": "c88d7355-e998-48dd-989c-e6edad188626",
+  "schema": "hbc-parity-v1"
+}

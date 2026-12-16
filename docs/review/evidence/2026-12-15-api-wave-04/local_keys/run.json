@@ -1,0 +1,40 @@
+{
+  "artifact_sha256": "f54e2ceddd5d6a5a9506f78a62377b68e2fa70ba8aa3514e272f7d6880bc4c5c",
+  "build_id": "reborn-local-keys:f54e2ceddd5d6a5a",
+  "checks": {
+    "key-header": {
+      "HBC-API-HBCK-LENGTH-01": [
+        "c_rust_compare"
+      ]
+    },
+    "key-logical": {
+      "HBC-API-HBCK-MAP-01": [
+        "c_rust_compare"
+      ]
+    },
+    "key-pacing": {
+      "HBC-API-HBCK-PACE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "key-queue": {
+      "HBC-API-HBCK-HOME-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-HBCK-NEW-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-HBCK-POP-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-HBCK-PUSH-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "de08c16f88675e21c8e3a965195e368d443992369eb87cd1d624cd4063aafb5b",
+  "run_id": "d585a020-036b-43de-9d7b-88a182a8a7e4",
+  "schema": "hbc-parity-v1"
+}

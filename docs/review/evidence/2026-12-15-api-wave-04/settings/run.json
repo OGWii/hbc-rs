@@ -1,0 +1,69 @@
+{
+  "artifact_sha256": "1aa0bb7b81004a48965642fdad6d38108c57eac8bd3379383c871936ee0e2418",
+  "build_id": "reborn-settings:1aa0bb7b81004a48",
+  "checks": {
+    "settings-edit": {
+      "HBC-API-SETTINGS-STATE-DIRTY-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-SETTINGS-STATE-MUT-01": [
+        "c_rust_compare"
+      ]
+    },
+    "settings-read": {
+      "HBC-API-RUNTIME-SETTINGS-GET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-LOAD-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-SETTINGS-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-SETTINGS-DECODE-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-SETTINGS-INIT-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-SETTINGS-STATE-CURRENT-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-SETTINGS-STATE-LOAD-01": [
+        "c_rust_compare"
+      ]
+    },
+    "settings-read-reborn-output": {
+      "HBC-API-SETTINGS-DECODE-01": [
+        "c_rust_compare"
+      ],
+      "HBC-SETTINGS-REBORN-FIELDS-01": [
+        "c_rust_compare"
+      ]
+    },
+    "settings-read-rust-output": {
+      "HBC-API-SETTINGS-ENCODE-01": [
+        "c_rust_compare"
+      ],
+      "HBC-SETTINGS-REBORN-FIELDS-01": [
+        "c_rust_compare"
+      ]
+    },
+    "settings-save-retry": {
+      "HBC-API-RUNTIME-SETTINGS-EXIT-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-SAVE-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-SETTINGS-STATE-SAVE-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "8c8b88accf32b8c14dd774c2e11d1634ba1bad5db2069dc678bbbb7a41d7f56d",
+  "run_id": "70e72e7d-92f7-4ea5-bec6-92b8d91d5a7f",
+  "schema": "hbc-parity-v1"
+}

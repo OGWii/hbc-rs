@@ -1,0 +1,45 @@
+{
+  "artifact_sha256": "fa8903b3b14ea893df4e9cec32cbda5723ea149d09e5343d5fc4c6d6bec6d074",
+  "build_id": "progress:fa8903b3b14ea893",
+  "checks": {
+    "active": {
+      "HBC-API-WIILOAD-PROGRESS-GET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-WIILOAD-PROGRESS-SET-01": [
+        "c_rust_compare"
+      ]
+    },
+    "dialog": {
+      "HBC-API-WIILOAD-PROGRESS-01": [
+        "c_rust_compare"
+      ]
+    },
+    "install": {
+      "HBC-API-WIILOAD-INSTALL-PROGRESS-GET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-WIILOAD-INSTALL-PROGRESS-SET-01": [
+        "c_rust_compare"
+      ]
+    },
+    "runtime": {
+      "HBC-API-RUNTIME-WIILOAD-PROGRESS-GET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-PROGRESS-SET-01": [
+        "c_rust_compare"
+      ]
+    },
+    "runtime-install": {
+      "HBC-API-RUNTIME-WIILOAD-INSTALL-PROGRESS-SET-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "28d5d056348bee4775fe19a1a3229ae6adb2a0c644aebc2e27b23309202e8637",
+  "run_id": "ec7bf664-8101-4462-aa82-69923b5b355b",
+  "schema": "hbc-parity-v1"
+}

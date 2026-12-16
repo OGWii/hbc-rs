@@ -1,0 +1,21 @@
+{
+  "artifact_sha256": "0d9ba018846483092ad3717c8b496fd1c55fe7b2a7ded8a1a70c38685a31f651",
+  "build_id": "reborn-transfer-labels:0d9ba01884648309",
+  "checks": {
+    "reborn-file-name-endings": {
+      "HBC-DEVNET-FILE-PROTO9-01": [
+        "c_rust_compare"
+      ]
+    },
+    "reborn-transfer-display-name": {
+      "HBC-UI-TRANSFER-NAME-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "7efe692b1241688d5934b9e6c816f30f6c8c7e66f20f60c7a3dca2a102a1cb23",
+  "run_id": "ba865283-edc8-42db-8ed6-a83aad72fb05",
+  "schema": "hbc-parity-v1"
+}
