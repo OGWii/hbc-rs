@@ -478,6 +478,9 @@ fn background_animation_api() -> i32 {
         return -1;
     }
 
+    ogc_system::report(format_args!(
+        "PASS bubble initial density and bounded texture geometry\n"
+    ));
     let target = bubbles[0];
     let pointer = (
         target.bounds.x + target.bounds.width / 2.0,
@@ -495,6 +498,15 @@ fn background_animation_api() -> i32 {
     if animation.take_pop_count() != bubbles.len() - 1 || animation.take_pop_count() != 0 {
         return -4;
     }
+
+    animation.pop_all();
+    if animation.take_pop_count() != 0 {
+        ogc_system::report(format_args!("FAIL bubble pop-all repeated transitions\n"));
+        return -4;
+    }
+    ogc_system::report(format_args!(
+        "PASS bubble pop-all stops and counts each transition once\n"
+    ));
 
     let mut timed = BackgroundAnimation::new(640, 11, 0);
     let mut drawables = Vec::new();
@@ -519,6 +531,16 @@ fn background_animation_api() -> i32 {
         }
     }
 
+    ogc_system::report(format_args!(
+        "PASS bubble density refresh and borrowed frame storage\n"
+    ));
+    if !crate::render::bubble_center_probe() {
+        ogc_system::report(format_args!("FAIL bubble center or sway phase\n"));
+        return -8;
+    }
+    ogc_system::report(format_args!(
+        "PASS bubble scale center and old-phase sway\n"
+    ));
     ogc_system::report(format_args!(
         "PASS background animation API pop, fragments, count growth and stable frame storage\n"
     ));
@@ -2724,6 +2746,40 @@ fn render_frame_api() -> i32 {
     {
         return -8;
     }
+
+    let replacement = BackgroundBubble {
+        texture: 0,
+        ..bubble
+    };
+    frame.set_background_bubbles(&[replacement]);
+    if frame.bubbles != [replacement]
+        || !matches!(frame.commands.first(),
+            Some(FrameCommand::Bubble { texture: 0, bounds }) if *bounds == replacement.bounds
+        )
+        || frame
+            .commands
+            .iter()
+            .filter(|c| matches!(c, FrameCommand::Bubble { .. }))
+            .count()
+            != 1
+    {
+        ogc_system::report(format_args!(
+            "FAIL frame bubble replacement retained old commands\n"
+        ));
+        return -8;
+    }
+    frame.set_background_bubbles(&[]);
+    if !frame.bubbles.is_empty()
+        || frame
+            .commands
+            .iter()
+            .any(|c| matches!(c, FrameCommand::Bubble { .. }))
+    {
+        return -8;
+    }
+    ogc_system::report(format_args!(
+        "PASS frame bubble replacement removes stale commands\n"
+    ));
 
     frame.text_runs.push(TextRun {
         x: 5.0,

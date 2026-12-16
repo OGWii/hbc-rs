@@ -230,7 +230,14 @@ CONSOLE_MARKERS = {
         'PASS metadata-update direct fields and bounded dates',
         'PASS metadata-update Reborn same-name document child',
     ),
+    'background-animation-api': (
+        'PASS bubble initial density and bounded texture geometry',
+        'PASS bubble pop-all stops and counts each transition once',
+        'PASS bubble density refresh and borrowed frame storage',
+        'PASS bubble scale center and old-phase sway',
+    ),
     'render-frame-api': (
+        'PASS frame bubble replacement removes stale commands',
         'PASS frame logical width and inclusive page arrow bounds',
         'PASS frame projection clips and scales visible bounds',
         'PASS frame cursor order, hotspot and drag textures',

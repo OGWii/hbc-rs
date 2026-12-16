@@ -147,6 +147,7 @@ pub struct BackgroundAnimation {
 struct BackgroundBubbleState {
     texture: u8,
     x: f32,
+    draw_x: f32,
     y: f32,
     speed: f32,
     sway: f32,
@@ -154,6 +155,21 @@ struct BackgroundBubbleState {
     step: f32,
     size: f32,
     popped: bool,
+}
+
+impl BackgroundBubbleState {
+    fn advance_motion(&mut self) {
+        self.y -= self.speed;
+        // Reborn writes the queued position before incrementing the phase.
+        self.draw_x = self.x + libm::roundf(self.sway * libm::sinf(self.phase));
+        self.phase += self.step;
+    }
+
+    fn center(self) -> (f32, f32) {
+        // GX scales the 64 px artwork around its center. The queued Y
+        // is the unscaled texture bottom, not the scaled one.
+        (self.draw_x + 32.0, self.y - 32.0)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -191,9 +207,11 @@ impl BackgroundAnimation {
     fn create_bubble(&mut self, width: u16, y: f32) -> BackgroundBubbleState {
         let texture = (self.random() * 3.0) as u8;
         let speed = 1.2 + self.random() * (4 - texture) as f32;
+        let x = self.random() * f32::from(width);
         BackgroundBubbleState {
             texture,
-            x: self.random() * f32::from(width),
+            x,
+            draw_x: x,
             y: if y == 0.0 {
                 480.0 + self.random() * 200.0
             } else {
@@ -270,8 +288,7 @@ impl BackgroundAnimation {
         }
         for particle in &mut self.particles {
             if !particle.state.popped {
-                particle.state.y -= particle.state.speed;
-                particle.state.phase += particle.state.step;
+                particle.state.advance_motion();
                 if particle.state.y < -100.0 {
                     particle.state.popped = true;
                 }
@@ -338,6 +355,7 @@ impl BackgroundAnimation {
             let dy = (libm::cosf(angle) - 1.5) * self.random() * 30.0;
             let mut particle = bubble;
             particle.x += dx;
+            particle.draw_x = particle.x;
             particle.y += dy;
             particle.speed = bubble.speed - 0.5 + self.random() * (4 - bubble.texture) as f32;
             particle.sway = bubble.sway * (0.8 + self.random());
@@ -353,14 +371,78 @@ impl BackgroundAnimation {
     }
 
     fn move_bubble(&mut self, index: usize, logical_width: u16) {
-        self.bubbles[index].y -= self.bubbles[index].speed;
+        self.bubbles[index].advance_motion();
         if self.bubbles[index].y < -100.0 {
             let y = 480.0 + self.random() * 200.0;
             self.bubbles[index] = self.create_bubble(logical_width, y);
-        } else {
-            self.bubbles[index].phase += self.bubbles[index].step;
         }
     }
+}
+
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) fn bubble_center_probe() -> bool {
+    let mut state = BackgroundAnimation::new(LOGICAL_WIDTH, 7, 0);
+    state.bubbles[0].x = 100.0;
+    state.bubbles[0].draw_x = 100.0;
+    state.bubbles[0].y = 200.0;
+    state.bubbles[0].phase = 0.0;
+    state.bubbles[0].sway = 8.0;
+    state.bubbles[0].step = core::f32::consts::FRAC_PI_2;
+    state.bubbles[0].speed = 2.0;
+    state.bubbles[0].size = 0.5;
+    // Reborn scales around the texture center, at (132, 168).
+    if state.drawables()[0].bounds != rect(116, 152, 32, 32)
+        || !state.contains(0, 132.0, 168.0, BUBBLE_POP_RADIUS)
+    {
+        return false;
+    }
+    state.advance(LOGICAL_WIDTH, 0, None);
+    if state.drawables()[0].bounds != rect(116, 150, 32, 32) {
+        return false;
+    }
+    state.advance(LOGICAL_WIDTH, 0, None);
+    state.drawables()[0].bounds == rect(124, 148, 32, 32)
+        && state.contains(0, 140.0, 164.0, BUBBLE_POP_RADIUS)
+}
+
+#[cfg(test)]
+#[test]
+fn bubble_scale_keeps_the_texture_center_and_samples_the_old_phase() {
+    assert!(bubble_center_probe());
+}
+
+#[cfg(test)]
+#[test]
+fn setting_bubbles_replaces_old_commands_without_changing_other_layers() {
+    let mut frame = Frame::default();
+    frame.fill(rect(0, 0, 640, 480), Color::rgb(1, 2, 3));
+    frame.storage_loading();
+    let base = frame.commands.clone();
+    let first = BackgroundBubble {
+        texture: 1,
+        bounds: rect(15, 20, 40, 40),
+    };
+    let second = BackgroundBubble {
+        texture: 9,
+        bounds: rect(16, 21, 42, 42),
+    };
+    frame.set_background_bubbles(&[first]);
+    frame.set_background_bubbles(&[second]);
+    assert_eq!(frame.bubbles, [second]);
+    assert_eq!(
+        frame.commands,
+        [
+            base[0],
+            FrameCommand::Bubble {
+                texture: 2,
+                bounds: second.bounds
+            },
+            base[1]
+        ]
+    );
+    frame.set_background_bubbles(&[]);
+    assert!(frame.bubbles.is_empty());
+    assert_eq!(frame.commands, base);
 }
 
 #[cfg(test)]
@@ -395,18 +477,18 @@ fn bubble_count_for_minute(minute: u16) -> usize {
 fn contains_state(bubble: &BackgroundBubbleState, x: f32, y: f32, radius_scale: f32) -> bool {
     let size = 64.0 * bubble.size;
     let radius = size / 2.0 * radius_scale;
-    let cx = bubble.x + libm::roundf(bubble.sway * libm::sinf(bubble.phase)) + size / 2.0;
-    let cy = bubble.y - size / 2.0;
+    let (cx, cy) = bubble.center();
     (x - cx).abs() < radius && (y - cy).abs() < radius
 }
 
 fn drawable_bubble(bubble: &BackgroundBubbleState) -> BackgroundBubble {
     let size = 64.0 * bubble.size;
+    let (cx, cy) = bubble.center();
     BackgroundBubble {
         texture: bubble.texture,
         bounds: Rect {
-            x: bubble.x + libm::roundf(bubble.sway * libm::sinf(bubble.phase)),
-            y: bubble.y - size,
+            x: cx - size / 2.0,
+            y: cy - size / 2.0,
             width: size,
             height: size,
         },
@@ -1445,6 +1527,8 @@ impl Frame {
     pub fn set_background_bubbles(&mut self, bubbles: &[BackgroundBubble]) {
         self.bubbles.clear();
         self.bubbles.extend_from_slice(bubbles);
+        self.commands
+            .retain(|command| !matches!(command, FrameCommand::Bubble { .. }));
         self.queue_background_bubbles(bubbles);
     }
 
