@@ -1094,11 +1094,20 @@ pub fn home_overlay_frame_measured(
     }
     if strip_offset != 0 {
         // The drawer finishes closing before the strip starts moving.
+        let delta = f32::from(strip_offset);
         for fill in &mut frame.fills {
-            fill.bounds.y += f32::from(strip_offset);
+            fill.bounds.y += delta;
+        }
+        for command in &mut frame.commands {
+            // When the host cannot use the HBC strip, the generic HOME
+            // panel and buttons use texture commands instead of fills.
+            if let FrameCommand::ThemeArt { bounds, fallback, .. } = command {
+                bounds.y += delta;
+                fallback.bounds.y += delta;
+            }
         }
         for run in &mut frame.text_runs {
-            run.y += f32::from(strip_offset);
+            run.y += delta;
         }
     }
     frame

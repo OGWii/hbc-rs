@@ -6317,6 +6317,27 @@ fn home_overlay_app_api() -> i32 {
         ));
         return -8;
     }
+    use crate::render::frame_geometry_checks as geometry;
+    for (matches, witness) in [
+        (
+            geometry::home_art_translation(),
+            "HOME fallback artwork and labels share the animated offset",
+        ),
+        (
+            geometry::home_strip_policy(),
+            "HOME strip caption anchors and enabled pointer bounds",
+        ),
+        (
+            geometry::home_raw_dim(),
+            "HOME raw dim preserves scene chrome at intermediate levels",
+        ),
+    ] {
+        if !matches {
+            ogc_system::report(format_args!("FAIL {witness}\n"));
+            return -71;
+        }
+        ogc_system::report(format_args!("PASS {witness}\n"));
+    }
     if let Err(reason) = sideways_choice::verify() {
         ogc_system::report(format_args!("FAIL app HOME sideways Remote: {reason}\n"));
         return -70;

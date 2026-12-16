@@ -398,8 +398,167 @@ pub(crate) fn black_fade() -> bool {
     true
 }
 
+pub(crate) fn home_art_translation() -> bool {
+    use crate::home_overlay_app::AppHomeOverlay;
+    let mut overlay = AppHomeOverlay::default();
+    if overlay.open_programmatically().is_err() {
+        return false;
+    }
+    let status = super::HomeOverlayStatus {
+        ios: "IOS58",
+        network: "",
+        clock: "07:17",
+        players: Default::default(),
+    };
+    for width in [640, 852] {
+        let base = super::home_overlay_frame(&overlay, width, None, &status);
+        for delta in [-35, 27, 146] {
+            let translated =
+                super::home_overlay_animated_frame(&overlay, width, None, &status, delta, 0);
+            let measured = super::home_overlay_frame_measured(
+                &overlay,
+                width,
+                None,
+                &status,
+                delta,
+                0,
+                &|run| run.value.chars().count() as f32 * 6.0 * run.scale,
+            );
+            if translated != measured
+                || base.commands.len() != translated.commands.len()
+                || base.text_runs.len() != translated.text_runs.len()
+            {
+                return false;
+            }
+            let mut artwork = 0;
+            for (src, dst) in base.commands.iter().zip(&translated.commands) {
+                if let (
+                    FrameCommand::ThemeArt {
+                        bounds,
+                        fallback,
+                        art,
+                        focused,
+                    },
+                    FrameCommand::ThemeArt {
+                        bounds: new_bounds,
+                        fallback: new_fallback,
+                        art: new_art,
+                        focused: new_focus,
+                    },
+                ) = (src, dst)
+                {
+                    let shift = |mut bounds: super::Rect| {
+                        bounds.y += f32::from(delta);
+                        bounds
+                    };
+                    if *new_bounds != shift(*bounds)
+                        || new_fallback.bounds != shift(fallback.bounds)
+                        || art != new_art
+                        || focused != new_focus
+                        || fallback.color != new_fallback.color
+                    {
+                        return false;
+                    }
+                    artwork += 1;
+                }
+            }
+            if artwork != 6
+                || base
+                    .text_runs
+                    .iter()
+                    .zip(&translated.text_runs)
+                    .any(|(a, b)| a.x != b.x || a.y + f32::from(delta) != b.y || a.value != b.value)
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+pub(crate) fn home_strip_policy() -> bool {
+    use crate::home_overlay_app::{AppHomeOverlay, Page};
+    for (width, expected) in [
+        (640, [85, 202, 319, 436, 553]),
+        (852, [106, 265, 424, 583, 742]),
+    ] {
+        let mut overlay = AppHomeOverlay::default();
+        overlay.configure_hbc(false);
+        if overlay.open_programmatically().is_err()
+            || !overlay.is_open()
+            || overlay.count() != 5
+            || overlay.selected() != 2
+            || overlay.page() != Page::Strip
+            || !overlay.item_enabled(3)
+            || !overlay.set_slot(1, None)
+            || overlay.item_enabled(3)
+        {
+            return false;
+        }
+        let status = super::HomeOverlayStatus {
+            ios: "",
+            network: "",
+            clock: "07:17",
+            players: Default::default(),
+        };
+        let frame = super::home_overlay_animated_frame(&overlay, width, None, &status, 19, 0);
+        for (index, name) in [(0, "DEV"), (1, "HBC"), (2, "Exit"), (4, "Controllers")] {
+            if overlay.item_label(index) != name
+                || !frame.text_runs.iter().any(|run| {
+                    run.value == name
+                        && run.x == f32::from(expected[index])
+                        && run.y == 444.0
+                        && run.center_align
+                })
+            {
+                return false;
+            }
+        }
+        if frame.text_runs.iter().any(|run| run.value == "Shot")
+            || overlay.focus_hbc_button(width as usize, 480, expected[3], 425)
+            || !overlay.focus_hbc_button(width as usize, 480, expected[4], 425)
+            || overlay.selected() != 4
+            || overlay.focus_hbc_button(width as usize, 480, expected[4], 448)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn home_raw_dim() -> bool {
+    let mut frame = Frame::default();
+    for (remaining, drawer, paused, expected) in [
+        (230, false, false, 11),
+        (204, false, false, 21),
+        (230, true, false, 71),
+        (204, true, true, 0),
+    ] {
+        frame.dim_frozen_home(remaining, drawer, paused);
+        if frame.home_backdrop_alpha != expected || frame.black_overlay_alpha != 0 {
+            return false;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn home_strip_uses_original_caption_anchors_and_enabled_bounds() {
+        assert!(super::home_strip_policy());
+    }
+
+    #[test]
+    fn home_dim_alpha_uses_raw_reference_levels_without_mutating_chrome() {
+        assert!(super::home_raw_dim());
+    }
+
+    #[test]
+    fn animated_home_moves_art_fallback_and_captions_together() {
+        assert!(super::home_art_translation());
+    }
+
     #[test]
     fn settled_list_and_grid_keep_frame_art_and_targets_together() {
         assert!(super::settled_browser());
