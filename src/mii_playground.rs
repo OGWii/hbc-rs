@@ -8,6 +8,15 @@ use alloc::vec::Vec;
 
 const TRANSITION_MS: u64 = 400;
 
+pub(crate) fn transition_target_weight(elapsed_ms: u64) -> Option<u8> {
+    if elapsed_ms >= TRANSITION_MS {
+        return None;
+    }
+    let progress = elapsed_ms as f32 / TRANSITION_MS as f32;
+    let eased = progress * progress * (3. - 2. * progress);
+    Some((255. * eased + 0.5) as u8)
+}
+
 pub(crate) const PER_PAGE: usize = 6;
 const MOVES: [&str; 12] = [
     "Stop", "Wave", "Hop", "Spin", "Sway", "Nod", "Bounce", "Walk", "Run", "Talk", "Catnap",
@@ -481,17 +490,14 @@ impl Playground {
         style.authored = authored;
         style.authored_blend_from = transition.and_then(|transition| {
             let elapsed = t.saturating_sub(transition.at_ms);
-            if elapsed >= TRANSITION_MS || authored.is_none() {
-                return None;
-            }
+            authored?;
+            let weight = transition_target_weight(elapsed)?;
             let from_ms = if transition.from == Cue::Wait {
                 transition.from_ms.saturating_add(elapsed)
             } else {
                 transition.from_ms
             };
-            let progress = elapsed as f32 / TRANSITION_MS as f32;
-            let eased = progress * progress * (3. - 2. * progress);
-            Some((transition.from, from_ms, (255. * eased + 0.5) as u8))
+            Some((transition.from, from_ms, weight))
         });
         style.explicit_head = matches!(self.pose, 3..=6);
         let mut lift = 0.0;

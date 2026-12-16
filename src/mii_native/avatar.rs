@@ -1,8 +1,12 @@
 //! Reborn browser avatar pose timing. The renderer owns one instance.
 use super::motion::Cue;
-use crate::{mii_playground::Style, render::Rect};
+use crate::{
+    mii_playground::{Style, transition_target_weight},
+    render::Rect,
+};
 
 const WAVE_FALLBACK_MS: u64 = 2400;
+const CLOCK_HOUR_MS: u64 = 3_600_000;
 const SWITCH_SMOKE_MS: u64 = 2000;
 pub(crate) const REST_YAW: f32 = 0.18;
 
@@ -15,17 +19,20 @@ pub(crate) struct Pose {
 
 pub(crate) struct BrowserAvatar {
     epoch: Option<u64>,
-    last: Option<u64>,
+    hour: u64,
+    last_seconds: f32,
     random: u32,
     look: [f32; 2],
     target: [f32; 2],
-    look_at: u64,
-    blink_at: u64,
-    smile_at: u64,
-    smile_until: u64,
+    look_at: f32,
+    blink_at: f32,
+    smile_at: f32,
+    smile_until: f32,
     wave_at: Option<u64>,
-    next_wave: u64,
+    next_wave: f32,
     arm_raise: f32,
+    last_authored: Option<(Cue, u64)>,
+    fade_from: Option<((Cue, u64), u64)>,
     visible_id: Option<[u8; 8]>,
     smoke_at: Option<u64>,
 }
@@ -34,17 +41,20 @@ impl Default for BrowserAvatar {
     fn default() -> Self {
         Self {
             epoch: None,
-            last: None,
+            hour: 0,
+            last_seconds: 0.,
             random: 0x4d494921,
             look: [0.; 2],
             target: [0.; 2],
-            look_at: 1_000,
-            blink_at: 2_000,
-            smile_at: 6_000,
-            smile_until: 0,
+            look_at: 1.,
+            blink_at: 2.,
+            smile_at: 6.,
+            smile_until: 0.,
             wave_at: None,
-            next_wave: 4_000,
+            next_wave: 4.,
             arm_raise: 0.,
+            last_authored: None,
+            fade_from: None,
             visible_id: None,
             smoke_at: None,
         }
@@ -67,15 +77,26 @@ impl BrowserAvatar {
         greet_ms: Option<u64>,
     ) -> Pose {
         let t = now.saturating_sub(*self.epoch.get_or_insert(now));
-        let dt = self.last.replace(t).map_or(0., |last| {
-            let elapsed = t.saturating_sub(last);
-            if elapsed > 500 {
-                1. / 60.
-            } else {
-                elapsed as f32 * 0.001
-            }
-        });
-        let seconds = (t % 3_600_000) as f32 * 0.001;
+        // Use Reborn's fractional deadlines. Truncation makes a blink or
+        // look start a frame early when the frame lands on that millisecond.
+        let hour = t / CLOCK_HOUR_MS;
+        if hour > self.hour {
+            let shift = (hour - self.hour) as f32 * 3600.;
+            self.last_seconds -= shift;
+            self.look_at -= shift;
+            self.blink_at -= shift;
+            self.smile_at -= shift;
+            self.smile_until -= shift;
+            self.next_wave -= shift;
+            self.hour = hour;
+        }
+        let seconds = (t % CLOCK_HOUR_MS) as f32 / 1000.;
+        let dt = seconds - core::mem::replace(&mut self.last_seconds, seconds);
+        let dt = if (0.0..=0.5).contains(&dt) {
+            dt
+        } else {
+            1. / 60.
+        };
         if let Some([x, y]) = pointer {
             self.target = [
                 ((x - (bounds.x + bounds.width * 0.5)) / 400.).clamp(-0.6, 0.9),
@@ -86,7 +107,7 @@ impl BrowserAvatar {
                 && y >= bounds.y
                 && y < bounds.y + bounds.height
             {
-                self.smile_until = t.saturating_add(1_500);
+                self.smile_until = seconds + 1.5;
                 if self
                     .wave_at
                     .is_none_or(|last| t.saturating_sub(last) > 3_000)
@@ -94,20 +115,20 @@ impl BrowserAvatar {
                     self.wave_at = Some(t);
                 }
             }
-        } else if t >= self.look_at {
+        } else if seconds >= self.look_at {
             let yaw = 0.25 + (self.random_step() - 0.5) * 0.9;
             let pitch = (self.random_step() - 0.5) * 0.3;
             self.target = [yaw, pitch];
-            self.look_at = t.saturating_add(1_500 + (self.random_step() * 3_500.) as u64);
+            self.look_at = seconds + 1.5 + self.random_step() * 3.5;
         }
         for i in 0..2 {
             self.look[i] = approach(self.look[i], self.target[i], 5., dt);
         }
 
-        if t >= self.next_wave {
+        if seconds >= self.next_wave {
             self.wave_at = Some(t);
-            self.next_wave = t.saturating_add(18_000 + (self.random_step() * 20_000.) as u64);
-            self.smile_until = t.saturating_add(2_600);
+            self.next_wave = seconds + 18. + self.random_step() * 20.;
+            self.smile_until = seconds + 2.6;
         }
         let wave_length = greet_ms.unwrap_or(WAVE_FALLBACK_MS);
         let wave_age = self.wave_at.map(|at| t.saturating_sub(at));
@@ -122,35 +143,44 @@ impl BrowserAvatar {
             0.28 * libm::sinf(ms as f32 * 0.001 * core::f32::consts::TAU * 2.2)
         });
 
-        if t >= self.smile_at {
-            self.smile_until = t.saturating_add(2_000 + (self.random_step() * 2_000.) as u64);
-            self.smile_at = t.saturating_add(10_000 + (self.random_step() * 14_000.) as u64);
+        if seconds >= self.smile_at {
+            self.smile_until = seconds + 2. + self.random_step() * 2.;
+            self.smile_at = seconds + 10. + self.random_step() * 14.;
         }
-        let blinking = if t < self.blink_at {
+        let blinking = if seconds < self.blink_at {
             false
-        } else if t.saturating_sub(self.blink_at) < 130 {
+        } else if seconds < self.blink_at + 0.13 {
             true
         } else {
-            self.blink_at = t.saturating_add(2_000 + (self.random_step() * 4_000.) as u64);
+            self.blink_at = seconds + 2. + self.random_step() * 4.;
             false
         };
 
-        let (authored, authored_blend_from) = if wait_available {
-            match (greet_ms, wave_age) {
-                (Some(length), Some(age)) if age < length => (
-                    Some((Cue::Wave, age)),
-                    transition_weight(age).map(|weight| (Cue::Wait, t, weight)),
-                ),
-                (Some(length), Some(age)) => (
-                    Some((Cue::Wait, t)),
-                    transition_weight(age - length)
-                        .map(|weight| (Cue::Wave, length.saturating_sub(1), weight)),
-                ),
-                _ => (Some((Cue::Wait, t)), None),
-            }
-        } else {
-            (None, None)
-        };
+        let authored = wait_available.then(|| match (greet_ms, wave) {
+            (Some(_), Some(age)) => (Cue::Wave, age),
+            _ => (Cue::Wait, t),
+        });
+        let previous = core::mem::replace(&mut self.last_authored, authored);
+        if authored.is_none() {
+            self.fade_from = None;
+        } else if authored.map(|(cue, _)| cue) != previous.map(|(cue, _)| cue) {
+            // Start at the observed transition, not the planned end of a
+            // clip. The outgoing one-shot holds the last visible frame.
+            self.fade_from = previous.map(|source| (source, t));
+        }
+        let authored_blend_from = self.fade_from.and_then(|((cue, from), start)| {
+            let elapsed = t.saturating_sub(start);
+            let weight = transition_target_weight(elapsed)?;
+            let from = if cue == Cue::Wait {
+                from.saturating_add(elapsed)
+            } else {
+                from
+            };
+            Some((cue, from, weight))
+        });
+        if authored_blend_from.is_none() {
+            self.fade_from = None;
+        }
         Pose {
             style: Style {
                 yaw: REST_YAW + 0.06 * libm::sinf(seconds * 0.45) + self.look[0] * 0.25,
@@ -159,7 +189,7 @@ impl BrowserAvatar {
                 arms: [self.arm_raise + hand - 0.1, 0.],
                 expression: if blinking {
                     6
-                } else if t < self.smile_until {
+                } else if seconds < self.smile_until {
                     2
                 } else {
                     0
@@ -196,15 +226,6 @@ fn approach(value: f32, target: f32, rate: f32, dt: f32) -> f32 {
     value + (target - value) * (1. - libm::expf(-rate * dt))
 }
 
-fn transition_weight(elapsed: u64) -> Option<u8> {
-    if elapsed < 400 {
-        let p = elapsed as f32 / 400.;
-        Some(libm::roundf(255. * p * p * (3. - 2. * p)) as u8)
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,18 +247,40 @@ mod tests {
         assert_eq!(pose(2130).style.expression, 0);
         assert_eq!(
             pose(4000).style.authored_blend_from,
-            Some((Cue::Wait, 4000, 0))
+            Some((Cue::Wait, 2130, 0))
         );
         assert_eq!(pose(4200).style.authored, Some((Cue::Wave, 200)));
         assert_eq!(
             pose(4200).style.authored_blend_from,
-            Some((Cue::Wait, 4200, 128))
+            Some((Cue::Wait, 2330, 128))
         );
         assert_eq!(
             pose(4900).style.authored_blend_from,
-            Some((Cue::Wave, 899, 0))
+            Some((Cue::Wave, 200, 0))
         );
         assert_eq!(pose(5300).style.authored_blend_from, None);
+    }
+
+    #[test]
+    fn greeting_blends_from_the_last_visible_frame_after_delayed_draws() {
+        let mut avatar = BrowserAvatar::default();
+        let mut pose = |time| avatar.pose(time, BOX, None, true, Some(900)).style;
+        assert_eq!(pose(0).authored_blend_from, None);
+        assert_eq!(pose(3999).authored, Some((Cue::Wait, 3999)));
+        assert_eq!(pose(4000).authored_blend_from, Some((Cue::Wait, 3999, 0)));
+        assert_eq!(pose(4037).authored_blend_from, Some((Cue::Wait, 4036, 6)));
+        assert_eq!(pose(4890).authored, Some((Cue::Wave, 890)));
+        assert_eq!(pose(4910).authored_blend_from, Some((Cue::Wave, 890, 0)));
+        assert_eq!(pose(4973).authored_blend_from, Some((Cue::Wave, 890, 17)));
+        assert_eq!(pose(5310).authored_blend_from, None);
+    }
+
+    #[test]
+    fn pointer_hover_on_first_frame_does_not_blend_from_an_unseen_clip() {
+        let mut avatar = BrowserAvatar::default();
+        let first = avatar.pose(10, BOX, Some([80., 280.]), true, Some(900));
+        assert_eq!(first.style.authored, Some((Cue::Wave, 0)));
+        assert_eq!(first.style.authored_blend_from, None);
     }
 
     #[test]
