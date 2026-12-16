@@ -25,26 +25,42 @@ const fn bounds(x: u16, y: u16, width: u16, height: u16) -> Rect {
     }
 }
 
-// Leave space below every choice for the visible selection mark. Network
-// setup is the Rust shortcut to the left of Reborn's two badge buttons.
+// Reborn show_options_dialog spaces three tiny buttons across its dialog,
+// then centers two at the same stride. The integer division sets which
+// SDGecko is nearer USB 1. Use these same rectangles for D-pad and pointer.
+const fn device_bounds(index: u16, second_row: bool) -> Rect {
+    const DIALOG: u16 = 520;
+    const TINY: u16 = 132;
+    const GAP: u16 = (DIALOG - 3 * TINY) / 4;
+    let left = if second_row {
+        (DIALOG - 2 * TINY - GAP) / 2
+    } else {
+        GAP
+    };
+    let x = (640 - DIALOG) / 2 + left + index * (GAP + TINY);
+    bounds(x, if second_row { 160 } else { 108 }, TINY, 48)
+}
+
+// Reborn scales each choice to 60% and truncates to whole pixels.
+// Network setup is the Rust shortcut to the left of the badge buttons.
 pub(crate) const OPTION_BOUNDS: [Rect; 17] = [
-    bounds(112, 96, 132, 48),  // SD
-    bounds(256, 96, 132, 48),  // USB 1
-    bounds(184, 152, 132, 48), // SDGecko A
-    bounds(328, 152, 132, 48), // SDGecko B
-    bounds(400, 96, 132, 48),  // USB 2
-    bounds(300, 208, 79, 26),  // Name
-    bounds(385, 208, 79, 26),  // Date
-    bounds(470, 208, 79, 26),  // Custom
-    bounds(76, 306, 148, 28),  // Network setup
-    bounds(92, 340, 200, 48),  // OK
-    bounds(348, 340, 200, 48), // Back
-    bounds(429, 307, 120, 26), // Badges on
-    bounds(429, 274, 120, 26), // Turn page
-    bounds(303, 241, 120, 26), // Percent
-    bounds(429, 241, 120, 26), // Circle
-    bounds(303, 274, 120, 26), // Wrap rows
-    bounds(303, 307, 120, 26), // Badges off
+    device_bounds(0, false),   // SD
+    device_bounds(1, false),   // USB 1
+    device_bounds(0, true),    // SDGecko A
+    device_bounds(1, true),    // SDGecko B
+    device_bounds(2, false),   // USB 2
+    bounds(300, 216, 79, 28),  // Name
+    bounds(385, 216, 79, 28),  // Date
+    bounds(470, 216, 79, 28),  // Custom
+    bounds(76, 318, 148, 28),  // Network setup
+    bounds(92, 350, 200, 48),  // OK
+    bounds(348, 350, 200, 48), // Back
+    bounds(429, 318, 120, 28), // Badges on
+    bounds(429, 284, 120, 28), // Turn page
+    bounds(303, 250, 120, 28), // Percent
+    bounds(429, 250, 120, 28), // Circle
+    bounds(303, 284, 120, 28), // Wrap rows
+    bounds(303, 318, 120, 28), // Badges off
 ];
 
 pub(super) fn center(index: usize) -> u16 {

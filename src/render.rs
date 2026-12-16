@@ -1470,9 +1470,11 @@ impl Frame {
             (8.0, Color::rgb(213, 224, 233))
         };
         let x = button.x + (button.width - width) / 2.0;
-        let y = button.bottom() + 2.0;
-        self.fill(rect(x - 2.0, y - 1.0, width + 4.0, 6), PANEL);
-        self.fill(rect(x, y, width, 4), color);
+        // Reborn leaves four pixels between the closest rows. Keep the
+        // selection marker and its contrast panel within that gap.
+        let y = button.bottom() + 1.0;
+        self.fill(rect(x - 2.0, y - 1.0, width + 4.0, 4), PANEL);
+        self.fill(rect(x, y, width, 2), color);
     }
 
     // Fixed-width controls need room for the entire label, including
@@ -4122,7 +4124,7 @@ mod tests {
             for skin in [None, Some(&theme)] {
                 let lang = Language::Spanish;
                 let frame = browser_frame_with_language(&c, &[], skin, width, lang);
-                for (label, size, edge) in [("Options", 20, 96.0), ("Device:", 16, 96.0)] {
+                for (label, size, edge) in [("Options", 20, 108.0), ("Device:", 16, 108.0)] {
                     let run = frame
                         .text_runs
                         .iter()
@@ -4132,10 +4134,10 @@ mod tests {
                     assert!(run.y + f32::from(size) + 4.0 <= edge, "{label}");
                 }
                 for (label, size, left, top, first) in [
-                    ("Sort applications by:", 14, 84.0, 213.0, 5),
-                    ("Progress:", 14, 84.0, 246.0, 13),
-                    ("Grid edges:", 14, 84.0, 279.0, 15),
-                    ("App badges:", 12, 230.0, 313.0, 16),
+                    ("Sort applications by:", 14, 84.0, 221.0, 5),
+                    ("Progress:", 14, 84.0, 255.0, 13),
+                    ("Grid edges:", 14, 84.0, 289.0, 15),
+                    ("App badges:", 12, 230.0, 324.0, 16),
                 ] {
                     let run = frame
                         .text_runs
@@ -5917,11 +5919,11 @@ mod tests {
                 let mut marks = frame
                     .fills
                     .iter()
-                    .filter(|fill| fill.color == ACCENT && (234.0..241.0).contains(&fill.bounds.y));
+                    .filter(|fill| fill.color == ACCENT && (244.0..250.0).contains(&fill.bounds.y));
                 let bar = marks.next().expect("selected sort underline").bounds;
                 assert!(marks.next().is_none());
                 assert_eq!(bar.x + bar.width / 2.0, button.x + button.width / 2.0);
-                assert!(bar.y >= button.y + button.height && bar.y + bar.height < 241.0);
+                assert!(bar.y >= button.y + button.height && bar.y + bar.height < 250.0);
                 assert_eq!(frame.hit_test(bar.x, bar.y), None);
             }
         }
@@ -5973,7 +5975,7 @@ mod tests {
                 bounds,
                 focused: false,
                 ..
-            } if *bounds == rect(256, 96, 132, 48)
+            } if *bounds == rect(254, 108, 132, 48)
         )));
         let usb_color = |frame: &Frame| {
             frame
@@ -6034,10 +6036,56 @@ mod tests {
                 let marks: Vec<_> = selected
                     .fills
                     .iter()
-                    .filter(|fill| fill.color == ACCENT && fill.bounds.y == button.bottom() + 2.0)
+                    .filter(|fill| fill.color == ACCENT && fill.bounds.y == button.bottom() + 1.0)
                     .collect();
                 assert_eq!(marks.len(), 1);
                 assert_eq!(marks[0].bounds.x + marks[0].bounds.width / 2.0, center);
+            }
+        }
+    }
+
+    #[test]
+    fn options_reborn_rows_fit_the_dialog_and_selection_marks_stay_outside_buttons() {
+        let mut controller = AppController::new();
+        controller.set_device_availability([true; 5]);
+        controller.set_active_device(Some(1));
+        assert_eq!(
+            controller.handle(crate::app::Input::OpenOptions, &[]),
+            crate::app::Action::None
+        );
+        for width in [LOGICAL_WIDTH, WIDE_LOGICAL_WIDTH] {
+            let shift = f32::from(width - LOGICAL_WIDTH) / 2.0;
+            let frame = browser_frame_with_viewport(&controller, &[], None, width);
+            for (index, x, y, w, h) in [
+                (0, 91, 108, 132, 48),
+                (1, 254, 108, 132, 48),
+                (4, 417, 108, 132, 48),
+                (2, 172, 160, 132, 48),
+                (3, 335, 160, 132, 48),
+                (5, 300, 216, 79, 28),
+                (13, 303, 250, 120, 28),
+                (15, 303, 284, 120, 28),
+                (16, 303, 318, 120, 28),
+                (9, 92, 350, 200, 48),
+                (10, 348, 350, 200, 48),
+            ] {
+                let hit = frame
+                    .hit_targets
+                    .iter()
+                    .find(|hit| hit.target == PointerTarget::Option(index))
+                    .expect("missing Options button");
+                assert_eq!(hit.bounds, rect(x as f32 + shift, y, w, h));
+            }
+            let marks: Vec<_> = frame
+                .fills
+                .iter()
+                .filter(|fill| fill.color == ACCENT && fill.bounds.width == 48.0)
+                .collect();
+            assert_eq!(marks.len(), 5);
+            for mark in marks {
+                let center = mark.bounds.x + mark.bounds.width / 2.0;
+                assert_eq!(frame.hit_test(center, mark.bounds.y), None);
+                assert_eq!(frame.hit_test(center, mark.bounds.bottom()), None);
             }
         }
     }
@@ -6133,7 +6181,7 @@ mod tests {
                         .unwrap()
                         .bounds;
                     assert!(frame.fills.iter().any(|fill| fill.color == ACCENT
-                        && fill.bounds.y == button.bottom() + 2.0
+                        && fill.bounds.y == button.bottom() + 1.0
                         && fill.bounds.x + fill.bounds.width / 2.0
                             == button.x + button.width / 2.0));
                 }
@@ -6153,9 +6201,9 @@ mod tests {
                 if *bounds == rect(60, 44, 520, 360)
         )));
         for expected in [
-            rect(300, 208, 79, 26),
-            rect(385, 208, 79, 26),
-            rect(470, 208, 79, 26),
+            rect(300, 216, 79, 28),
+            rect(385, 216, 79, 28),
+            rect(470, 216, 79, 28),
         ] {
             assert!(frame.commands.iter().any(|command| matches!(
                 command,
@@ -6163,7 +6211,7 @@ mod tests {
                     if *bounds == expected
             )));
         }
-        for expected in [rect(92, 340, 200, 48), rect(348, 340, 200, 48)] {
+        for expected in [rect(92, 350, 200, 48), rect(348, 350, 200, 48)] {
             assert!(frame.commands.iter().any(|command| matches!(
                 command,
                 FrameCommand::ThemeArt { art: ThemeArt::Button(ButtonSize::Small), bounds, .. }
@@ -6173,15 +6221,15 @@ mod tests {
         assert!(frame.commands.iter().any(|command| matches!(
             command,
                 FrameCommand::ThemeArt { art: ThemeArt::Button(ButtonSize::Small), bounds, .. }
-                    if *bounds == rect(76, 306, 148, 28)
+                    if *bounds == rect(76, 318, 148, 28)
         )));
         for (index, bounds) in [
-            (crate::app::OPTION_PROGRESS_PERCENT, rect(303, 241, 120, 26)),
-            (crate::app::OPTION_PROGRESS_CIRCLE, rect(429, 241, 120, 26)),
-            (crate::app::OPTION_EDGE_WRAP, rect(303, 274, 120, 26)),
-            (crate::app::OPTION_EDGE_PAGING, rect(429, 274, 120, 26)),
-            (crate::app::OPTION_BADGES_OFF, rect(303, 307, 120, 26)),
-            (crate::app::OPTION_APP_BADGES, rect(429, 307, 120, 26)),
+            (crate::app::OPTION_PROGRESS_PERCENT, rect(303, 250, 120, 28)),
+            (crate::app::OPTION_PROGRESS_CIRCLE, rect(429, 250, 120, 28)),
+            (crate::app::OPTION_EDGE_WRAP, rect(303, 284, 120, 28)),
+            (crate::app::OPTION_EDGE_PAGING, rect(429, 284, 120, 28)),
+            (crate::app::OPTION_BADGES_OFF, rect(303, 318, 120, 28)),
+            (crate::app::OPTION_APP_BADGES, rect(429, 318, 120, 28)),
         ] {
             assert!(
                 frame
@@ -6191,11 +6239,11 @@ mod tests {
             );
         }
         for device_bounds in [
-            rect(112, 96, 132, 48),
-            rect(256, 96, 132, 48),
-            rect(400, 96, 132, 48),
-            rect(184, 152, 132, 48),
-            rect(328, 152, 132, 48),
+            rect(91, 108, 132, 48),
+            rect(254, 108, 132, 48),
+            rect(417, 108, 132, 48),
+            rect(172, 160, 132, 48),
+            rect(335, 160, 132, 48),
         ] {
             assert!(frame.commands.iter().any(|command| matches!(
                 command,
@@ -6204,10 +6252,10 @@ mod tests {
             )));
         }
         assert!(frame.hit_targets.iter().any(|target| {
-            target.target == PointerTarget::Option(0) && target.bounds == rect(112, 96, 132, 48)
+            target.target == PointerTarget::Option(0) && target.bounds == rect(91, 108, 132, 48)
         }));
         assert!(frame.hit_targets.iter().any(|target| {
-            target.target == PointerTarget::Option(2) && target.bounds == rect(184, 152, 132, 48)
+            target.target == PointerTarget::Option(2) && target.bounds == rect(172, 160, 132, 48)
         }));
         assert!([1, 3, 4].iter().all(|index| {
             !frame

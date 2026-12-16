@@ -23,11 +23,11 @@ POINTER_TOLERANCE = 4
 
 # Centers in the 640-wide Options layout. Both drivers add the viewport shift.
 OPTION_POINTS = {
-    0: (178, 120),  # SD
-    5: (339, 221),  # Name
-    6: (424, 221),  # Date
-    8: (150, 320),  # Network setup
-    9: (192, 364),  # OK
+    0: (157, 132),  # SD
+    5: (339, 230),  # Name
+    6: (424, 230),  # Date
+    8: (150, 332),  # Network setup
+    9: (192, 374),  # OK
 }
 
 
@@ -433,7 +433,7 @@ def click_at(remote, pointer, log_path, x, y, target, index, timeout):
 class ClickTests(unittest.TestCase):
     def click_date(self, width, dx, dy):
         pointer = Mock(width=width)
-        x, y = 424 + (width - 640) // 2, 221
+        x, y = 424 + (width - 640) // 2, 230
         with tempfile.TemporaryDirectory() as directory:
             log_path = Path(directory) / 'dolphin.log'
             log_path.touch()

@@ -1090,7 +1090,8 @@ impl AppController {
         self.pointer_target
     }
 
-    /// The logical target for Options, including an automatic fallback mount.
+    /// The Options target, or -1 when status is known and no device is mounted.
+    /// Before the first status report, show the first planned scan target.
     pub fn pending_device(&self) -> i32 {
         self.pending_device
             .or(self.active_device)
@@ -1098,8 +1099,11 @@ impl AppController {
                 crate::platform::storage::Volume::from_settings_index(device).is_some()
             })
             .unwrap_or_else(|| {
-                self.preferred_device
-                    .clamp(0, crate::platform::storage::DEVICE_COUNT as i32 - 1)
+                if self.device_available.iter().all(Option::is_none) {
+                    self.preferred_device.max(0)
+                } else {
+                    -1
+                }
             })
     }
 
@@ -3874,6 +3878,8 @@ mod tests {
         for device in 0..crate::platform::storage::DEVICE_COUNT {
             assert!(controller.option_enabled(device), "device {device}");
         }
+        assert_eq!(controller.pending_device(), -1);
+        controller.set_active_device(Some(0));
         assert_eq!(controller.pending_device(), 0);
         assert_eq!(
             controller.handle_pointer(Some(PointerTarget::Option(4)), true, &[]),
@@ -3904,6 +3910,74 @@ mod tests {
         assert!(!controller.option_enabled(1));
         controller.handle(Input::Up, &[]);
         assert_ne!(controller.options_focus(), 1);
+    }
+
+    #[test]
+    fn options_auto_has_no_pending_mount_after_status_until_selection() {
+        let mut controller = AppController::new();
+        controller.set_preferred_device(-1);
+        // The unprobed scan plan still tries SD first.
+        assert_eq!(controller.pending_device(), 0);
+        controller.set_device_availability([false; 5]);
+        assert_eq!(controller.handle(Input::OpenOptions, &[]), Action::None);
+        assert_eq!(controller.pending_device(), -1);
+        // A live SD slot is not proof of an active mount.
+        controller.set_device_availability([true, false, false, false, true]);
+        assert_eq!(controller.pending_device(), -1);
+        assert_eq!(
+            controller.handle_pointer(Some(PointerTarget::Option(4)), true, &[]),
+            Action::None
+        );
+        assert_eq!(controller.pending_device(), 4);
+        controller.set_device_availability([true, false, false, false, false]);
+        assert_eq!(controller.pending_device(), -1);
+        assert_eq!(controller.options_focus(), OPTION_BACK);
+        controller.set_active_device(Some(0));
+        assert_eq!(controller.pending_device(), 0);
+        controller.set_active_device(None);
+        assert_eq!(controller.pending_device(), -1);
+        assert_eq!(controller.preferred_device(), -1);
+    }
+
+    #[test]
+    fn options_show_the_mount_not_a_saved_device_when_a_probe_has_completed() {
+        for preference in -1..5 {
+            let mut controller = AppController::new();
+            controller.set_preferred_device(preference);
+            assert_eq!(controller.pending_device(), preference.max(0));
+            controller.set_device_availability([true; 5]);
+            assert_eq!(controller.handle(Input::OpenOptions, &[]), Action::None);
+            assert_eq!(controller.pending_device(), -1, "preference {preference}");
+            controller.set_active_device(Some(2));
+            assert_eq!(controller.pending_device(), 2);
+            controller.set_active_device(None);
+            assert_eq!(controller.pending_device(), -1);
+            assert_eq!(controller.preferred_device(), preference);
+            assert_eq!(controller.handle(Input::Back, &[]), Action::None);
+            assert_eq!(controller.preferred_device(), preference);
+        }
+    }
+
+    #[test]
+    fn options_down_uses_the_reborn_device_centers() {
+        let mut controller = AppController::new();
+        assert_eq!(controller.handle(Input::OpenOptions, &[]), Action::None);
+        // The original 31-pixel gap leaves USB 1 one pixel closer to B.
+        controller.set_device_availability([true; 5]);
+        assert_eq!(
+            controller.handle_pointer(Some(PointerTarget::Option(1)), false, &[]),
+            Action::None
+        );
+        assert_eq!(controller.handle(Input::Down, &[]), Action::None);
+        assert_eq!(controller.options_focus(), 3);
+        // Skip a disabled row. USB 2 is nearer Custom than Date.
+        controller.set_device_availability([true, true, false, false, true]);
+        assert_eq!(
+            controller.handle_pointer(Some(PointerTarget::Option(4)), false, &[]),
+            Action::None
+        );
+        assert_eq!(controller.handle(Input::Down, &[]), Action::None);
+        assert_eq!(controller.options_focus(), OPTION_SORT_CUSTOM);
     }
 
     #[test]
