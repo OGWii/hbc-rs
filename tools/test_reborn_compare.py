@@ -76,3 +76,20 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual(rc.pinned_config(self.output), "#define VALUE 1")
             self.assertEqual(read.call_args.args[0][-1],
                              f"{rc.parity.REBORN_REVISION}:channel/channelapp/config.h")
+
+    def test_private_probe_rejects_reused_files_and_missing_test_witness(self):
+        work = self.output.parent
+        self.output.write_bytes(b"old result")
+        with patch.object(rc.subprocess, "check_output", return_value=b"running 0 tests") as run:
+            for candidate in ("run", "../case", ""):
+                with self.assertRaisesRegex(ValueError, "invalid or reused"):
+                    rc.run_private(work, Path("candidate"), "test", candidate, b"")
+            run.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "missing observation test"):
+                rc.run_private(work, Path("candidate"), "test", "fresh", b"")
+
+    def test_private_adapter_must_be_a_module_in_the_copy(self):
+        for source, module in (("../file.rs", "test"), ("/file.rs", "test"),
+                               ("src/file.rs", "../test"), ("Cargo.toml", "test")):
+            with self.assertRaisesRegex(ValueError, "invalid comparison adapter"):
+                rc.build_private_candidate(self.output.parent, source, self.output, module)
