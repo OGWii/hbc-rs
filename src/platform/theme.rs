@@ -3,14 +3,21 @@
 use alloc::{string::String, vec::Vec};
 use core::cell::RefCell;
 
+#[cfg(target_arch = "powerpc")]
 use crate::{
     platform::settings::{SettingsIoError, title_data_file_path},
     theme::{MAX_THEME_ARCHIVE_BYTES, ThemePackage, ThemeSaveError, save_archive},
 };
 
+#[cfg(target_arch = "powerpc")]
 use ogc_filesystem as isfs;
 
+#[cfg(target_arch = "powerpc")]
 const THEME_FILENAME: &str = "theme.zip";
+#[cfg(any(feature = "emulator-acceptance", test))]
+#[path = "theme_contracts.rs"]
+pub(crate) mod contracts;
+
 const BACKGROUND_WIDTH: u32 = 640;
 const WIDE_BACKGROUND_WIDTH: u32 = 852;
 const BACKGROUND_HEIGHT: u32 = 480;
@@ -487,6 +494,7 @@ fn load_background(
 }
 
 /// Read the installed theme archive from this channel's NAND data directory.
+#[cfg(target_arch = "powerpc")]
 pub fn load() -> Result<Option<Vec<u8>>, SettingsIoError> {
     #[cfg(feature = "startup-diagnostics")]
     super::diagnostics::mark("THEME PATH LOOKUP");
@@ -526,6 +534,7 @@ pub fn load() -> Result<Option<Vec<u8>>, SettingsIoError> {
 }
 
 /// Validate and replace the installed theme archive.
+#[cfg(target_arch = "powerpc")]
 pub fn save(archive: &[u8]) -> Result<(), SettingsIoError> {
     let (_, backup_cleanup) = persist(archive).map_err(|error| match error {
         ThemeSaveError::InvalidSize => SettingsIoError::InvalidFileSize,
@@ -539,6 +548,7 @@ pub fn save(archive: &[u8]) -> Result<(), SettingsIoError> {
 }
 
 /// Keep the package and backup cleanup status if the new primary committed.
+#[cfg(target_arch = "powerpc")]
 pub(super) fn save_package(
     archive: &[u8],
 ) -> Result<(ThemePackage, Option<i32>), super::startup::StartupError> {
@@ -550,6 +560,7 @@ pub(super) fn save_package(
     })
 }
 
+#[cfg(target_arch = "powerpc")]
 fn persist(
     archive: &[u8],
 ) -> Result<(ThemePackage, Option<i32>), ThemeSaveError<SettingsIoError>> {
@@ -570,13 +581,7 @@ fn theme_image_texture(
     height: u32,
     fallback: &[u8],
 ) -> Option<crate::png::GxRgba8Texture> {
-    package
-        .and_then(|(package, archive)| {
-            package
-                .extract_file(archive, filename, THEME_IMAGE_MAX_BYTES)
-                .ok()
-                .and_then(|bytes| decode_fixed_size_image(&bytes, width, height))
-        })
+    package_image(package, filename, width, height)
         .or_else(|| decode_fixed_size_image(fallback, width, height))
 }
 

@@ -16,7 +16,8 @@ class SettingsAcceptanceTests(unittest.TestCase):
             "device-availability-api", "metadata-settings", "settings-state",
             "png-api", "localization-api", "metadata-app", "metadata-theme", "metadata-update",
             "settings-committed-cleanup", "settings-cleanup-reboot",
-            "theme-package", "theme-storage-api", "archive-api", "wiiload-zip",
+            "theme-package", "theme-storage-api", "theme-textures-api",
+            "wii-startup-theme-api", "archive-api", "wiiload-zip",
         ):
             with self.subTest(case=case):
                 self.assertIn(case, acceptance.expected_case_names(acceptance.CASES))

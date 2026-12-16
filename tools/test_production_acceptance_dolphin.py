@@ -175,6 +175,11 @@ CONSOLE_MARKERS = {
         'PASS wiiload-zip app, theme and invalid inputs',
         'PASS received ZIP app relative paths and theme fallback',
     ),
+    'theme-textures-api': (
+        'PASS theme texture defaults and widescreen background APIs',
+        'PASS standard theme load exact override and fallback slots',
+        'PASS widescreen theme load exact override and native fallback',
+    ),
     'archive-api': (
         'PASS archive API local CRC and sizes checked on parse and extraction',
         'PASS archive parse central names and short input',
@@ -327,6 +332,9 @@ CONSOLE_MARKERS = {
     ),
     'wii-startup-theme-api': (
         'PASS startup ThemeProbe catalog mounted on SD with sd: prefix',
+        'PASS startup prepare selected media theme without applying active metadata',
+        'PASS startup apply replaces the active theme metadata',
+        'PASS startup theme texture accessor observes replaced GX bytes',
         'PASS startup theme description, exact background GX tiles and saved archive match fixture',
         'PASS startup SD unmount clears volume and prefix',
     ),

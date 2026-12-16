@@ -4431,6 +4431,12 @@ fn wii_startup_theme_api() -> i32 {
             selected_app: Some(String::from("ThemeProbe")),
             ..UserSettings::default()
         });
+    let expected_bytes = include_bytes!("../tests/fixtures/theme-startup-background.zip");
+    let expected_theme = crate::metadata::ThemeMetadata {
+        description: Some(String::from("Dolphin")),
+        ..crate::metadata::ThemeMetadata::default()
+    };
+    let previously_active = startup.runtime().theme().cloned();
     let prepared_theme = match startup.prepare_selected_theme() {
         Ok(theme) => theme,
         Err(error) => {
@@ -4438,20 +4444,28 @@ fn wii_startup_theme_api() -> i32 {
             return -22;
         }
     };
-    startup.apply_theme(prepared_theme);
-    let expected_theme = crate::metadata::ThemeMetadata {
-        description: Some(String::from("Dolphin")),
-        ..crate::metadata::ThemeMetadata::default()
-    };
-    let persisted_theme = crate::platform::theme::load().ok().flatten();
-    if startup.runtime().theme() != Some(&expected_theme)
-        || startup.theme_textures().background_width != 640
-        || !uses_custom_tiles(startup.theme_textures())
-        || !matches!(persisted_theme.as_deref(), Some(bytes) if bytes == include_bytes!("../tests/fixtures/theme-startup-background.zip"))
+    if prepared_theme.metadata != expected_theme
+        || startup.runtime().theme() != previously_active.as_ref()
+        || !matches!(crate::platform::theme::load(), Ok(Some(ref bytes)) if bytes.as_slice() == expected_bytes)
     {
-        ogc_system::report(format_args!("FAIL Wii startup apply theme\n"));
+        ogc_system::report(format_args!("FAIL startup prepared metadata and NAND commit\n"));
+        return -22;
+    }
+    ogc_system::report(format_args!(
+        "PASS startup prepare selected media theme without applying active metadata\n"
+    ));
+    startup.apply_theme(prepared_theme);
+    if startup.runtime().theme() != Some(&expected_theme) {
+        ogc_system::report(format_args!("FAIL startup theme apply active metadata\n"));
         return -23;
     }
+    ogc_system::report(format_args!("PASS startup apply replaces the active theme metadata\n"));
+    let textures = startup.theme_textures();
+    if textures.background_width != 640 || !uses_custom_tiles(textures) {
+        ogc_system::report(format_args!("FAIL startup theme texture view after apply\n"));
+        return -23;
+    }
+    ogc_system::report(format_args!("PASS startup theme texture accessor observes replaced GX bytes\n"));
     ogc_system::report(format_args!(
         "PASS startup theme description, exact background GX tiles and saved archive match fixture\n"
     ));
@@ -4984,6 +4998,24 @@ fn theme_textures_api() -> i32 {
         return -1;
     }
 
+    drop(widescreen);
+    let checks: [(fn() -> Result<(), &'static str>, &str); 2] = [
+        (
+            crate::platform::theme::contracts::texture_load_standard,
+            "PASS standard theme load exact override and fallback slots",
+        ),
+        (
+            crate::platform::theme::contracts::texture_load_wide,
+            "PASS widescreen theme load exact override and native fallback",
+        ),
+    ];
+    for (check, marker) in checks {
+        if let Err(reason) = check() {
+            ogc_system::report(format_args!("FAIL theme texture load {reason}\n"));
+            return -2;
+        }
+        ogc_system::report(format_args!("{marker}\n"));
+    }
     ogc_system::report(format_args!(
         "PASS theme texture defaults and widescreen background APIs\n"
     ));
