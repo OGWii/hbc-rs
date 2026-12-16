@@ -2905,6 +2905,58 @@ fn renderer_draw_frame_api() -> i32 {
     ogc_system::report(format_args!(
         "PASS Reborn linear artwork edge and nearest explicit texture sampling\n"
     ));
+    // Nine pixels into the first row, the top of "Credits" lies outside
+    // the stationary memo clip. Compare to the same dialog without text.
+    let mut about = crate::app::AppController::new();
+    about.show_about();
+    let mut blank = crate::render::browser_frame(&about, &[]);
+    let Ok(Some((max, height))) = renderer::layout_memos(&mut blank, &theme) else {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL About initial layout\n"));
+        return -13;
+    };
+    about.set_measured_memo(max, height);
+    blank.text_runs.clear();
+    let sample = |scene: &crate::render::Frame| {
+        unsafe { renderer::draw_frame(&video, scene, |_| None, &theme) }
+            .and_then(|()| video.capture_efb_rgba())
+    };
+    let Ok(plain) = sample(&blank) else {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL About background capture\n"));
+        return -13;
+    };
+    for _ in 0..147 {
+        about.tick_about_scroll();
+    }
+    let mut moving = crate::render::browser_frame(&about, &[]);
+    if renderer::layout_memos(&mut moving, &theme) != Ok(Some((max, height)))
+        || !moving
+            .text_runs
+            .first()
+            .is_some_and(|run| run.value == "Credits" && run.y == 175.0)
+    {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL About moving layout\n"));
+        return -13;
+    }
+    let Ok(ink) = sample(&moving) else {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL About glyph capture\n"));
+        return -13;
+    };
+    let changed = |top: usize, bottom: usize| {
+        (top..bottom).any(|y| (260..380).any(|x| pixel(&plain, x, y) != pixel(&ink, x, y)))
+    };
+    if changed(175, 184) || !changed(184, 192) || changed(374, 392) {
+        video::shutdown();
+        ogc_system::report(format_args!("FAIL About EFB clipping\n"));
+        return -13;
+    }
+    ogc_system::report(format_args!(
+        "PASS About EFB clips moving text inside fixed memo\n"
+    ));
+    drop((plain, ink));
     // A failed HOME screenshot should show the current theme under the strip.
     let mut home = crate::home_overlay_app::AppHomeOverlay::default();
     if home.open_programmatically().is_err() {
@@ -5470,16 +5522,18 @@ fn about_api() -> i32 {
     for _ in 0..120 {
         controller.tick_about_scroll();
     }
-    if controller.about_scroll() != 0 {
+    if controller.about_scroll() != 0 || controller.about_pixel_remainder() != 0 {
         ogc_system::report(format_args!("FAIL about API delay\n"));
         return -1;
     }
     for _ in 0..3 {
         controller.tick_about_scroll();
     }
-    if controller.about_scroll() != 1
+    if controller.about_scroll() != 0
+        || controller.about_pixel_remainder() != 1
         || controller.handle(Input::Down, &[]) != crate::app::Action::None
-        || controller.about_scroll() != 2
+        || controller.about_scroll() != 1
+        || controller.about_pixel_remainder() != 1
     {
         ogc_system::report(format_args!("FAIL about API automatic and manual scroll\n"));
         return -1;
@@ -5495,10 +5549,54 @@ fn about_api() -> i32 {
     }
     controller.set_about_theme_description(false);
     let max_without_theme = controller.about_scroll();
-    if max_without_theme + 1 != max_with_theme {
+    if max_without_theme + 2 != max_with_theme || controller.about_pixel_remainder() != 0 {
         ogc_system::report(format_args!("FAIL about API theme description bound\n"));
         return -1;
     }
+    let theme = crate::platform::theme::ThemeTextures::load(None);
+    for width in [640, 852] {
+        controller.show_about();
+        let mut tick = 0;
+        for (frame_no, first_y, count, row) in [
+            (0, 184.0, 10, 0),
+            (122, 184.0, 10, 0),
+            (123, 183.0, 11, 0),
+            (176, 166.0, 11, 0),
+            (177, 184.0, 10, 1),
+        ] {
+            while tick < frame_no {
+                controller.tick_about_scroll();
+                tick += 1;
+            }
+            let mut frame =
+                crate::render::browser_frame_with_viewport(&controller, &[], None, width);
+            let Ok(Some((max, height))) =
+                crate::platform::renderer::layout_memos(&mut frame, &theme)
+            else {
+                ogc_system::report(format_args!("FAIL about API memo layout\n"));
+                return -1;
+            };
+            if height != 19
+                || max == 0
+                || controller.about_scroll() != row
+                || frame.text_runs.len() != count
+                || frame.text_runs[0].y != first_y
+                || !frame.text_clip(0).is_some_and(|clip| {
+                    clip.x == f32::from(width) / 2.0 - 228.0
+                        && clip.y == 184.0
+                        && clip.width == 456.0
+                        && clip.height == 190.0
+                })
+            {
+                ogc_system::report(format_args!("FAIL about API tick {tick} width {width}\n"));
+                return -1;
+            }
+            controller.set_measured_memo(max, height);
+        }
+    }
+    ogc_system::report(format_args!(
+        "PASS About measured pixel crawl at 640 and 852\n"
+    ));
     ogc_system::report(format_args!(
         "PASS about API delay, manual scroll and theme bound\n"
     ));

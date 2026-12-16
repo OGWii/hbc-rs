@@ -104,6 +104,7 @@ GRAPHICS_MARKERS = {
         'PASS transfer Percent background, Circle ink and clear center in EFB',
         'PASS production GX frame and known background EFB pixel',
         'PASS Reborn linear artwork edge and nearest explicit texture sampling',
+        'PASS About EFB clips moving text inside fixed memo',
     ),
 }
 CONSOLE_MARKERS = {
@@ -150,6 +151,10 @@ CONSOLE_MARKERS = {
     ),
     'runtime-state-api': (
         'PASS runtime catalog replacement changes entries and retains the selected folder',
+    ),
+    'about-api': (
+        'PASS About measured pixel crawl at 640 and 852',
+        'PASS about API delay, manual scroll and theme bound',
     ),
     'runtime-pointer-api': (
         'PASS runtime browser step precedes click only when due',
