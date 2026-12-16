@@ -154,11 +154,20 @@ pub(crate) struct LineCursor {
     x: f32,
     advance: f32,
     previous: Option<char>,
+    #[cfg(any(test, target_arch = "powerpc"))]
+    draw_left_bearing: Option<f32>,
 }
 
 pub(crate) struct GlyphPlacement {
     pub(crate) x: f32,
     ink: Option<InkBounds>,
+}
+
+#[cfg(any(test, target_arch = "powerpc"))]
+impl GlyphPlacement {
+    fn left_bearing(&self) -> Option<f32> {
+        self.ink.map(|ink| ink.left - self.x)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -221,6 +230,23 @@ impl LineCursor {
         }
     }
 
+    #[cfg(any(test, target_arch = "powerpc"))]
+    pub(crate) fn draw_x(
+        &mut self,
+        face: &ThemeFontFace,
+        character: char,
+        pixel_size: u16,
+        left_align: bool,
+    ) -> f32 {
+        let placement = self.place(face, character, pixel_size);
+        // Reborn removes a positive bearing from the first ink, not the
+        // space advances before it. Keep the offset for the full line.
+        if left_align && self.draw_left_bearing.is_none() {
+            self.draw_left_bearing = placement.left_bearing().map(|bearing| bearing.max(0.0));
+        }
+        placement.x - self.draw_left_bearing.unwrap_or(0.0)
+    }
+
     fn width(&self) -> f32 {
         self.x + self.advance
     }
@@ -228,6 +254,8 @@ impl LineCursor {
 
 /// Keep byte boundaries and apply Reborn's single-line treatment of CR and LF.
 pub(crate) fn line_characters(value: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    // Reborn's decoder treats the first NUL as the end of the string.
+    let value = value.split_once('\0').map_or(value, |(before, _)| before);
     value.char_indices().filter_map(move |(start, character)| {
         let end = start + character.len_utf8();
         match character {
@@ -361,15 +389,28 @@ impl ThemeFontFace {
                 break;
             }
             if fitted.ink.is_none()
-                && let Some(ink) = placed.ink
+                && let Some(bearing) = placed.left_bearing()
             {
-                fitted.first_ink_left = ink.left;
+                fitted.first_ink_left = bearing;
             }
             fitted.end = end;
             fitted.advance = advance;
             fitted.ink = ink;
         }
         fitted
+    }
+
+    fn measure_memo_extent(&self, value: &str, pixel_size: u16) -> f32 {
+        let mut cursor = LineCursor::default();
+        let mut right = 0.0_f32;
+        for (_, character) in line_characters(value) {
+            if let Some(ink) = cursor.place(self, character, pixel_size).ink {
+                right = right.max(ink.right);
+            }
+        }
+        // Reborn's memo break uses the greater of pen advance and the
+        // glyph's rightmost ink. Retain ordinary advance for labels.
+        right.max(cursor.width())
     }
 
     pub fn layout_memo(
@@ -395,7 +436,7 @@ impl ThemeFontFace {
             .ok_or(FontError::InvalidFont)?;
         let line_height = libm::ceilf((ascent - descent + gap) * scale).max(1.0);
         crate::text_layout::layout_memo(value, spec, line_height, |line| {
-            self.measure_width(line, pixel_size) * scale
+            self.measure_memo_extent(line, pixel_size) * scale
         })
     }
 }
@@ -545,6 +586,34 @@ mod tests {
     }
 
     #[test]
+    fn memo_wrap_reserves_visible_ink_at_the_right_edge() {
+        let face = ThemeFontFace::parse("droid.ttf".into(), DROID_REGULAR.to_vec()).unwrap();
+        let size = 28;
+        // Reborn wraps two f glyphs by ink (20 px), not by their 18 px pen
+        // advance. A glyph that reaches the memo edge starts a new row.
+        assert_eq!(face.measure_width("ff", size), 18.0);
+        for width in [18.0, 19.0, 20.0, 21.0] {
+            let memo = face
+                .layout_memo(
+                    "ff",
+                    crate::text_layout::MemoSpec {
+                        width,
+                        height: 200.0,
+                        scroll: 0,
+                    },
+                    size,
+                    1.0,
+                )
+                .unwrap();
+            if width < 21.0 {
+                assert_eq!(memo.lines, ["f", "f"], "width={width}");
+            } else {
+                assert_eq!(memo.lines, ["ff"], "width={width}");
+            }
+        }
+    }
+
+    #[test]
     fn credits_layout_fits_the_dialog_and_reaches_the_final_line() {
         let face = ThemeFontFace::parse("droid.ttf".into(), DROID_REGULAR.to_vec()).unwrap();
         assert!(face.measure_width("WWW", 16) > face.measure_width("iii", 16) * 2.0);
@@ -632,6 +701,39 @@ mod tests {
             assert_eq!((a, d, a - d + gap), expected);
         }
         assert_eq!(adjusted(b"head", 18, 0).err(), Some(FontError::InvalidFont));
+    }
+
+    #[test]
+    fn drawn_pen_keeps_leading_spaces_and_uses_the_measured_pixel_grid() {
+        let mut face = ThemeFontFace::parse("droid.ttf".into(), DROID_REGULAR.to_vec()).unwrap();
+        let size = 20;
+        let left = face.rasterize('l', size).unwrap().xmin as f32;
+        assert!(left > 0.0);
+        let mut pen = LineCursor::default();
+        for (end, ch) in line_characters("  lV") {
+            let x = pen.draw_x(&face, ch, size, true);
+            if ch != ' ' {
+                assert_eq!(x + left, face.measure_width(&"  lV"[..end - 1], size));
+            }
+        }
+        let line = face.fit_line("  lV", size, 160.0);
+        assert_eq!(line.first_ink_left, left);
+        assert_eq!(line.advance, pen.width());
+        let mut center = LineCursor::default();
+        for ch in "ll".chars() {
+            let x = center.draw_x(&face, ch, size, false);
+            let width = face.measure_width("l", size);
+            assert!(x == 0.0 || x == width);
+        }
+    }
+
+    #[test]
+    fn reborn_single_line_ends_at_nul() {
+        let face = ThemeFontFace::parse("droid.ttf".into(), DROID_REGULAR.to_vec()).unwrap();
+        for sample in ["A\0V", "A\0", "A\0\rV"] {
+            assert_eq!(face.measure_width(sample, 20), face.measure_width("A", 20));
+            assert_eq!(line_characters(sample).collect::<Vec<_>>(), [(1, 'A')]);
+        }
     }
 
     #[test]

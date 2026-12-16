@@ -17,8 +17,10 @@ CHECKS = {
     "reborn-pair-kerning": {"HBC-API-FONT-KERN-01": ["c_rust_compare"]},
     "reborn-kerned-widths": {"HBC-API-FONT-MEASURE-01": ["c_rust_compare"]},
 }
-SAMPLES = ("AV", "A\rV", "VA", "AVAV", "A\nV", "A V", "V", "A\n")
+SAMPLES = ("AV", "A\rV", "VA", "AVAV", "A\nV", "A V", "V", "A\n", "A\0V", "AV\r\n\0A", "\0V")
 LITERALS = ", ".join(map(json.dumps, SAMPLES))
+C_LITERALS = LITERALS.replace(r"\u0000", r"\000")
+RUST_LITERALS = LITERALS.replace(r"\u0000", r"\0")
 PROFILES = tuple((em, delta) for em in (2048, 1000)
                  for delta in (-201, 201, -203, 203, -193, 193, -1, 1, 0, -256, 256, -408, 408))
 
@@ -133,7 +135,7 @@ def c_driver(reborn):
     return (fm.HEAD + GLYPHS + rc.between(src, "void font_kern(", "void font_init(")
             + rc.between(src, "static u32 utf8_get_char(", "int font_get_ascender(")
             + rc.function(src, "u16 font_get_string_width (")
-            + MAIN.replace("/* SAMPLES */", LITERALS))
+            + MAIN.replace("/* SAMPLES */", C_LITERALS))
 
 
 RUST_DRIVER = r"""
@@ -152,7 +154,7 @@ fn main() {
         }
     }
 }
-""".replace("/* SAMPLES */", LITERALS)
+""".replace("/* SAMPLES */", RUST_LITERALS)
 
 
 def observations(raw):

@@ -505,18 +505,11 @@ unsafe fn draw_contents<'a>(
                 run.y + offset * run.scale,
             )
         };
-        let mut cursor_x = origin;
-        let mut measured = LineCursor::default();
-        let mut previous_character = None;
+        let normalize_bearing = layout.is_none() && !run.center_align && !run.right_align;
+        let mut pen = LineCursor::default();
         for (_, character) in line_characters(&run.value).take_while(|&(byte, _)| byte <= end) {
-            if layout.is_some() {
-                cursor_x = origin + measured.place(&face, character, size).x * run.scale;
-            } else if let Some(previous) = previous_character {
-                cursor_x += face
-                    .horizontal_kern(previous, character, run.size)
-                    .unwrap_or(0.0)
-                    * run.scale;
-            }
+            let cursor_x =
+                origin + pen.draw_x(&face, character, size, normalize_bearing) * run.scale;
             let glyph = face.rasterize(character, size).map_err(VideoError::Font)?;
             if glyph.width != 0 && glyph.height != 0 {
                 let mut textures = theme.font_textures.borrow_mut();
@@ -584,10 +577,6 @@ unsafe fn draw_contents<'a>(
                         )?;
                     }
                 }
-            }
-            if layout.is_none() {
-                cursor_x += glyph.advance_width * run.scale;
-                previous_character = Some(character);
             }
         }
     }
