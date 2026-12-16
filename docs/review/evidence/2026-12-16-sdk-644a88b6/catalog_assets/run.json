@@ -1,0 +1,35 @@
+{
+  "artifact_sha256": "a3370c976772799053efd31f730e3288334621b1c8edc127484bfbd456d6b1fb",
+  "build_id": "cargo-test:catalog_assets:a3370c9767727990",
+  "checks": {
+    "app_icons_preserve_all_gx_bytes_for_adam7_and_indexed_transparency": {
+      "HBC-API-APP-ICON-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "theme_changes_select_embedded_catalogs_and_refresh_translator_credit": {
+      "HBC-API-RUNTIME-THEME-GET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-THEME-SET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-LOCALE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-THEME-RUNTIME-MO-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "c718533ada8e3898a64caa5709f2b81f3b64aa9aab696cd1427de5582fe8e049",
+  "run_id": "00d2ddfe-5e0f-45d5-828c-ac308567e3fe",
+  "schema": "hbc-parity-v1"
+}

@@ -1,0 +1,72 @@
+{
+  "artifact_sha256": "ca82247c2bba071cb2a42fedf32ae0a2b49d5881fb84487ede04d6ac76347d3c",
+  "build_id": "cargo-test:portable_png:ca82247c2bba071c",
+  "cases": [
+    {
+      "case": "gx_convert_exact_tiles_and_partial_edge_padding",
+      "libtest": "test gx_convert_exact_tiles_and_partial_edge_padding ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "png_decode_exact_channels_and_caller_limits",
+      "libtest": "test png_decode_exact_channels_and_caller_limits ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "png_encode_exact_channels_and_invalid_dimensions",
+      "libtest": "test png_encode_exact_channels_and_invalid_dimensions ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "texture_byte_view_after_source_drop_and_owner_move",
+      "libtest": "test texture_byte_view_after_source_drop_and_owner_move ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "texture_constructor_owns_full_tiles_and_rejects_wrong_length",
+      "libtest": "test texture_constructor_owns_full_tiles_and_rejects_wrong_length ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "texture_is_nonempty_for_each_valid_fixture",
+      "libtest": "test texture_is_nonempty_for_each_valid_fixture ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "texture_length_counts_padded_tiles",
+      "libtest": "test texture_length_counts_padded_tiles ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "texture_pointer_alignment_and_identity_survive_move",
+      "libtest": "test texture_pointer_alignment_and_identity_survive_move ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T19:04:03.643620+00:00",
+  "platform": "host",
+  "run_id": "c335803a-2f95-4e37-9cb5-e4c04ef79bfa",
+  "sdk_digest": "e837e1998eadc3264af47b29759f04197f0846777898fa547c3cd1e94258cf4d",
+  "sdk_revision": "644a88b6166db7fb4a758e0c5cd5ee9ddc9f0b0b",
+  "source_digest": "19295921dd19e62cec6461a0d22c6bed2ea472b3353f72dc9cb56bf1cda12f09",
+  "source_revision": "1de1c38794b2eeec4ba5db350a324cf3b1e6d55b",
+  "success": true
+}

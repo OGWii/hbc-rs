@@ -1,0 +1,30 @@
+{
+  "artifact_sha256": "d4612473c36ef8461eb17741c33e9c942fa1242102f9e0c672e8c69cad420913",
+  "build_id": "cargo-test:pointer_focus_contracts:d4612473c36ef846",
+  "cases": [
+    {
+      "case": "empty_hit_targets_cannot_shadow_visible_actions",
+      "libtest": "test empty_hit_targets_cannot_shadow_visible_actions ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "reborn_hit_grid",
+      "libtest": "test reborn_hit_grid ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T19:04:03.372544+00:00",
+  "platform": "host",
+  "run_id": "6e1c1ec2-13e9-4d02-85cb-98af2a73906c",
+  "sdk_digest": "e837e1998eadc3264af47b29759f04197f0846777898fa547c3cd1e94258cf4d",
+  "sdk_revision": "644a88b6166db7fb4a758e0c5cd5ee9ddc9f0b0b",
+  "source_digest": "19295921dd19e62cec6461a0d22c6bed2ea472b3353f72dc9cb56bf1cda12f09",
+  "source_revision": "1de1c38794b2eeec4ba5db350a324cf3b1e6d55b",
+  "success": true
+}

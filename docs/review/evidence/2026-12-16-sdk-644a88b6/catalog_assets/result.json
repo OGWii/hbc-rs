@@ -1,0 +1,30 @@
+{
+  "artifact_sha256": "a3370c976772799053efd31f730e3288334621b1c8edc127484bfbd456d6b1fb",
+  "build_id": "cargo-test:catalog_assets:a3370c9767727990",
+  "cases": [
+    {
+      "case": "app_icons_preserve_all_gx_bytes_for_adam7_and_indexed_transparency",
+      "libtest": "test app_icons_preserve_all_gx_bytes_for_adam7_and_indexed_transparency ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.01s"
+    },
+    {
+      "case": "theme_changes_select_embedded_catalogs_and_refresh_translator_credit",
+      "libtest": "test theme_changes_select_embedded_catalogs_and_refresh_translator_credit ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T19:04:00.056587+00:00",
+  "platform": "host",
+  "run_id": "00d2ddfe-5e0f-45d5-828c-ac308567e3fe",
+  "sdk_digest": "e837e1998eadc3264af47b29759f04197f0846777898fa547c3cd1e94258cf4d",
+  "sdk_revision": "644a88b6166db7fb4a758e0c5cd5ee9ddc9f0b0b",
+  "source_digest": "19295921dd19e62cec6461a0d22c6bed2ea472b3353f72dc9cb56bf1cda12f09",
+  "source_revision": "1de1c38794b2eeec4ba5db350a324cf3b1e6d55b",
+  "success": true
+}

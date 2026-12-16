@@ -1,0 +1,51 @@
+{
+  "artifact_sha256": "fdca3cbf01e9a67cc2b8f15bf47db61b7ceda5de24201fbaf4af24d2d17c830e",
+  "build_id": "cargo-test:portable_archive:fdca3cbf01e9a67c",
+  "cases": [
+    {
+      "case": "archive_extract_checks_exact_bytes_bound_and_missing_name",
+      "libtest": "test archive_extract_checks_exact_bytes_bound_and_missing_name ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "archive_paths_check_ordinary_names_and_encoding_boundaries",
+      "libtest": "test archive_paths_check_ordinary_names_and_encoding_boundaries ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "parse_archive_checks_order_size_and_empty_input",
+      "libtest": "test parse_archive_checks_order_size_and_empty_input ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "parse_limited_checks_exact_count_and_both_lower_caps",
+      "libtest": "test parse_limited_checks_exact_count_and_both_lower_caps ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "received_zip_routes_deflated_app_and_theme_without_accessing_media",
+      "libtest": "test received_zip_routes_deflated_app_and_theme_without_accessing_media ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T19:04:03.505475+00:00",
+  "platform": "host",
+  "run_id": "48e4924f-bb74-4577-aeb5-0bb42c28d90f",
+  "sdk_digest": "e837e1998eadc3264af47b29759f04197f0846777898fa547c3cd1e94258cf4d",
+  "sdk_revision": "644a88b6166db7fb4a758e0c5cd5ee9ddc9f0b0b",
+  "source_digest": "19295921dd19e62cec6461a0d22c6bed2ea472b3353f72dc9cb56bf1cda12f09",
+  "source_revision": "1de1c38794b2eeec4ba5db350a324cf3b1e6d55b",
+  "success": true
+}
