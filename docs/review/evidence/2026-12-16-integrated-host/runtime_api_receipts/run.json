@@ -1,0 +1,181 @@
+{
+  "artifact_sha256": "7ca7296b5ab99b661eb88e445a1afd999302ebcd2f8d045ea7c57a7a74cb5a7d",
+  "build_id": "cargo-test:runtime_api_receipts:7ca7296b5ab99b66",
+  "checks": {
+    "home_save_revert_in_one_session_restores_the_original_setting": {
+      "HBC-API-RUNTIME-SETTINGS-SAVE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-STATE-DIRTY-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-STATE-MARK-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-STATE-SAVE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime_defaults_preserve_its_supplied_catalog_and_clean_state": {
+      "HBC-API-RUNTIME-CONTROLLER-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-NEW-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime_exposes_the_new_theme_and_status_without_changing_the_selected_app": {
+      "HBC-API-MAIN-BOOTMII-GET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-MAIN-STATUS-GET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-BOOTMII-SET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-CONTROLLER-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-MAIN-STATUS-SET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-THEME-GET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-THEME-SET-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime_measured_bounds_do_not_carry_a_previous_consent_choice": {
+      "HBC-API-APP-DETAIL-MAX-SCROLL-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-MEASURED-MEMO-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-REQUEST-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-TEXT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime_measured_memo_reverses_from_both_bounds_in_each_dialog": {
+      "HBC-API-RUNTIME-MEASURED-MEMO-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime_never_restores_a_completed_operation_or_closes_the_wrong_one": {
+      "HBC-API-RUNTIME-EXEC-LOAD-FINISH-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-EXEC-LOAD-SHOW-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-INSTALL-FINISH-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-INSTALL-PROGRESS-SET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-INSTALL-START-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-PROGRESS-GET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-PROGRESS-SET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-RECEIVE-FINISH-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-RECEIVE-START-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime_notice_forwards_message_kind_and_preserves_exact_parent": {
+      "HBC-API-RUNTIME-NOTICE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-NOTICE-KIND-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime_theme_replacement_adds_and_removes_about_credits": {
+      "HBC-API-RUNTIME-THEME-GET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-THEME-SET-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime_typed_notice_idle_extension_ends_on_exact_frame": {
+      "HBC-API-RUNTIME-NOTICE-KIND-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "runtime_zip_text_is_replaced_and_manual_consent_starts_at_no": {
+      "HBC-API-RUNTIME-WIILOAD-REQUEST-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-WIILOAD-TEXT-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "unreadable_settings_survive_home_and_exit_until_a_valid_reload": {
+      "HBC-API-EXT-RUNTIME-SETTINGS-PERSISTENCE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-SETTINGS-EXIT-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-SETTINGS-INIT-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "9d1b7e5075ef4b4afba3fa4f5cc3bef4a6021812d06bb1fab4b2bf0a11db709e",
+  "run_id": "7e4a5d3c-1a3c-4e31-a0e1-bb1534899bea",
+  "schema": "hbc-parity-v1"
+}

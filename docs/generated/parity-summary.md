@@ -51,8 +51,8 @@ Stale records are unresolved public API references or mismatched ledger links, n
 | Stale API records | Unknown | 0 |
 | SDK crates with any use (including types and tests) | 33 | 33 |
 | SDK crates with referenced or exported APIs | Unknown | 30 |
-| SDK crates associated with host tests | 9 | 7 |
-| SDK crates associated with Dolphin probes | 31 | 4 |
+| SDK crates associated with host tests | 9 | 8 |
+| SDK crates associated with Dolphin probes | 31 | 5 |
 | SDK crates requiring hardware | 10 | 24 |
 | SDK API entries | Unknown | 544 |
 | SDK API entries with host evidence | Unknown | 25 |

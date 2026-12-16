@@ -1,0 +1,191 @@
+{
+  "artifact_sha256": "96f81887d525716156d79e4eaf96ce421439e2f8d71164d097cc8abe6b7f919d",
+  "build_id": "cargo-test:catalog_storage_contracts:96f81887d5257161",
+  "checks": {
+    "a_removed_device_does_not_regain_focus_when_it_returns": {
+      "HBC-API-APP-POINTER-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-POINTER-TARGET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OPTIONS-ACTIVE-SET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OPTIONS-AVAILABILITY-SET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OPTIONS-FOCUS-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OPTIONS-PENDING-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OPTIONS-PREFERRED-SET-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "cached_grid_keeps_folder_identity_across_sort_filter_and_aspect_changes": {
+      "HBC-API-APP-VISIBLE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-CATALOG-VISIBLE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-CATALOG-GET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-WIDESCREEN-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "device_indices_and_fallback_order_keep_both_usb_slots_distinct": {
+      "HBC-API-STORAGE-VOLUME-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-STORAGE-VOLUME-FROM-INDEX-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-STORAGE-VOLUME-INDEX-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-STORAGE-VOLUME-NAME-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "invalid_preference_does_not_replace_the_last_saved_volume": {
+      "HBC-API-OPTIONS-PREFERRED-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-PREFERRED-DEVICE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "invalid_saved_device_uses_auto_selection_without_rewriting_the_file": {
+      "HBC-API-OPTIONS-PENDING-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OPTIONS-PREFERRED-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "list_and_both_grids_keep_the_selected_folder_across_a_partial_final_page": {
+      "HBC-API-APP-CONTROLLER-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-GRID-COLUMNS-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-LAYOUT-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-LAYOUT-SET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-PAGE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-PAGE-HAS-NEXT-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-PAGE-HAS-PREVIOUS-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-PAGE-START-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-RECONCILE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-SELECTED-INDEX-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-APP-VISIBLE-PAGE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "options_follow_every_five_device_snapshot_not_the_saved_preference": {
+      "HBC-API-DEVICE-AVAILABILITY-SNAPSHOT-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OPTIONS-DEVICE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OPTIONS-DEVICE-STATE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OPTIONS-PENDING-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-OPTIONS-PREFERRED-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-ACTIVE-DEVICE-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-CONTROLLER-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-DEVICE-AVAILABILITY-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-UPDATE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "preference_changes_only_the_device_before_a_catalog_scan": {
+      "HBC-API-OPTIONS-PREFERRED-SET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-PREFERRED-DEVICE-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "261621d76211b5c985f4e41b79e943665350c782df11e4e433ca2054f3aa0840",
+  "run_id": "eac951a5-e076-4997-b6c6-f314a67440f2",
+  "schema": "hbc-parity-v1"
+}
