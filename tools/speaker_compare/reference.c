@@ -4,22 +4,39 @@ static void print_sample(s16 sample) {
 }
 static int codecs(const char *mode) {
     int length, value, row = 0;
+    const int chan = 0;
+    struct {
+        const s16 *pcm;
+        u32 count, pos;
+        u8 format, report[22];
+        coder co;
+    } spk[1];
     while (scanf("%d", &length) == 1) {
-        coder co = {0,127};
-        unsigned nibble = 0;
-        printf("%d ", ++row);
-        for (int i = 0; i < length; ++i) {
-            if (scanf("%d", &value) != 1 || value < -32768 || value > 32767) return 2;
-            /* Pinned timer's PCM/ADPCM payload conversion, without transfer. */
-            if (!strcmp(mode, "pcm")) printf("%02x", (u8)(s8)((s16)value >> 8));
-            else {
-                unsigned code = encode(&co, value);
-                if (!(i & 1)) nibble = code << 4;
-                else printf("%02x", nibble | code);
+        if (length < 0 || length > 10000) return 2;
+        s16 *samples = malloc(((size_t)length + 1) * sizeof(*samples));
+        if (!samples) return 2;
+        for (int j = 0; j < length; ++j) {
+            if (scanf("%d", &value) != 1 || value < -32768 || value > 32767) {
+                free(samples);
+                return 2;
             }
+            samples[j] = (s16)value;
         }
-        if ((length & 1) && !strcmp(mode, "adpcm")) printf("%02x", nibble);
+        spk[chan].pcm = samples;
+        spk[chan].count = length;
+        spk[chan].pos = 0;
+        spk[chan].format = !strcmp(mode, "pcm") ? WIISPK_PCM : WIISPK_ADPCM;
+        spk[chan].co = (coder){0, 127};
+        printf("%d ", ++row);
+        while (spk[chan].pos < spk[chan].count) {
+            u32 block, n, i, bytes;
+            u8 *r = spk[chan].report;
+            /* PINNED_PACKET_PAYLOAD */
+            for (i = 0; i < bytes; ++i) printf("%02x", r[i + 2]);
+            spk[chan].pos += n;
+        }
         puts("-");
+        free(samples);
     }
     return !feof(stdin);
 }

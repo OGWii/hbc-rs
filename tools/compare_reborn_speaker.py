@@ -12,12 +12,23 @@ import reborn_compare as rc
 
 HERE = Path(__file__).resolve()
 DRIVERS = HERE.with_name("speaker_compare")
-# These are separate CPU observations. They are not whole-contract
-# evidence for the transport or playback portions of a broad ledger row.
-CHECKS = {case: {} for case in (
-    "speaker-tune", "speaker-pcm", "speaker-adpcm", "speaker-wav-input",
-    "speaker-wav-output",
-)}
+# These public CPU boundaries do not include storage, WPAD or the key protocol.
+TUNE = "HBC-API-SPEAKER-TUNE-01"
+ENCODE = "HBC-API-SPEAKER-ENCODE-01"
+WAV = "HBC-API-SPEAKER-WAV-01"
+CHECKS = {
+    "speaker-tune": {TUNE: ["c_rust_compare"]},
+    "speaker-pcm": {ENCODE: ["c_rust_compare"]},
+    "speaker-adpcm": {ENCODE: ["c_rust_compare"]},
+    "speaker-wav-output": {WAV: ["c_rust_compare"]},
+}
+
+
+def planned_checks(output):
+    # Raw mono floats are useful diagnostics, but not an observation of
+    # the public normalized-output API. The receipt cannot credit them.
+    return CHECKS if output is not None else CHECKS | {"speaker-wav-input": {}}
+
 TEST = "remote_speaker::speaker_compare::observe"
 HEAD = r"""
 #include <stdbool.h>
@@ -71,8 +82,15 @@ def build(work, reborn):
     if open_wav.count(call) != 1:
         raise ValueError("Missing one pinned WAV conversion call")
     open_wav = open_wav.replace(call, "out = (trace_samples ? observe_input : convert)(wav_read,")
+    block = rc.between(audio, "block = spk[chan].format == WIISPK_PCM ? 20 : 40;",
+                       "if (controller_full(chan))")
+    packing = rc.between(audio, "memset(r, 0, sizeof(spk[chan].report));", "r[0] = 0x18;")
+    driver = (DRIVERS / "reference.c").read_text()
+    if driver.count("/* PINNED_PACKET_PAYLOAD */") != 1:
+        raise ValueError("Missing one packet-payload fixture anchor")
+    driver = driver.replace("/* PINNED_PACKET_PAYLOAD */", block + packing)
     complete = "\n".join((HEAD, defs, codec, synth, notes, conversion, OBSERVE_CONVERT, open_wav,
-                          (DRIVERS / "reference.c").read_text()))
+                          driver))
     (work / "reference.c").write_text(complete)
     subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
                     "-ffp-contract=off", "reference.c", "-lm", "-o", "reference"], cwd=work,
@@ -165,6 +183,10 @@ def observe(work, candidate, case, c_hash):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reborn", required=True, type=Path)
+    parser.add_argument("--output", type=Path,
+                        help="New directory for exact public CPU comparison receipts")
     args = parser.parse_args()
-    raise SystemExit(0 if rc.private_probe("reborn-speaker", None, HERE, DRIVERS, CHECKS,
-                                          lambda w: build(w, args.reborn), observe) else 1)
+    raise SystemExit(0 if rc.private_probe(
+        "reborn-speaker", args.output, HERE, DRIVERS, planned_checks(args.output),
+        lambda w: build(w, args.reborn), observe,
+    ) else 1)
