@@ -1400,7 +1400,13 @@ impl AppController {
             },
             Screen::WiiloadConfirm => match input {
                 Input::Left | Input::Right => {
-                    self.wiiload_confirmation_yes = !self.wiiload_confirmation_yes;
+                    if self.confirmation_action == Some(ConfirmationAction::AcceptReceivedZip) {
+                        // Reborn's Yes is on the left and No on the right.
+                        // Keep the safer No default and stop at either edge.
+                        self.wiiload_confirmation_yes = input == Input::Left;
+                    } else {
+                        self.wiiload_confirmation_yes = !self.wiiload_confirmation_yes;
+                    }
                     Action::None
                 }
                 Input::Up | Input::Down => {
@@ -3087,7 +3093,8 @@ mod tests {
             } else {
                 controller.request_unbacked_network_save_confirmation();
             }
-            controller.handle(Input::Right, &[]);
+            let yes_key = if zip { Input::Left } else { Input::Right };
+            controller.handle(yes_key, &[]);
             assert!(controller.wiiload_confirmation_yes());
             controller.show_notice("Controller status".into());
             controller.handle(Input::Confirm, &[]);
@@ -3118,6 +3125,25 @@ mod tests {
     }
 
     #[test]
+    fn zip_right_keeps_no_armed_and_left_keeps_yes_armed() {
+        let mut c = AppController::new();
+        c.request_wiiload_zip_confirmation();
+        for input in [Input::Right, Input::Right] {
+            assert_eq!(c.handle(input, &[]), Action::None);
+            assert!(!c.wiiload_confirmation_yes(), "Right reached left-hand Yes from No");
+        }
+        assert_eq!(c.handle(Input::Confirm, &[]), Action::RejectWiiloadZip);
+        c.request_wiiload_zip_confirmation();
+        for input in [Input::Left, Input::Left] {
+            assert_eq!(c.handle(input, &[]), Action::None);
+            assert!(c.wiiload_confirmation_yes());
+        }
+        assert_eq!(c.handle(Input::Right, &[]), Action::None);
+        assert!(!c.wiiload_confirmation_yes());
+        assert_eq!(c.handle(Input::Confirm, &[]), Action::RejectWiiloadZip);
+    }
+
+    #[test]
     fn received_zip_requires_yes_and_no_or_back_discards_it() {
         let mut controller = AppController::new();
         controller.request_wiiload_zip_confirmation();
@@ -3127,7 +3153,7 @@ mod tests {
             Action::RejectWiiloadZip
         );
         controller.request_wiiload_zip_confirmation();
-        controller.handle(Input::Right, &[]);
+        controller.handle(Input::Left, &[]);
         assert!(controller.wiiload_confirmation_yes());
         assert_eq!(
             controller.handle(Input::Confirm, &[]),
@@ -3165,10 +3191,12 @@ mod tests {
         assert_eq!(controller.wiiload_confirmation_scroll(), max_scroll);
 
         assert_eq!(controller.handle(Input::Right, &[]), Action::None);
-        assert!(controller.wiiload_confirmation_yes());
-        assert_eq!(controller.handle(Input::Left, &[]), Action::None);
         assert!(!controller.wiiload_confirmation_yes());
+        assert_eq!(controller.handle(Input::Left, &[]), Action::None);
+        assert!(controller.wiiload_confirmation_yes());
         assert_eq!(controller.handle(Input::Right, &[]), Action::None);
+        assert!(!controller.wiiload_confirmation_yes());
+        assert_eq!(controller.handle(Input::Left, &[]), Action::None);
         assert!(controller.wiiload_confirmation_yes());
         assert_eq!(
             controller.handle(Input::Confirm, &[]),
@@ -3297,13 +3325,13 @@ mod tests {
     fn wiiload_ui_second_receive_does_not_replace_a_pending_install() {
         let mut controller = AppController::new();
         controller.request_timed_wiiload_zip_confirmation(100);
-        controller.handle(Input::Right, &[]);
+        controller.handle(Input::Left, &[]);
         controller.show_notice("Controller warning".into());
         controller.show_wiiload_receiving();
         assert_eq!(controller.screen, Screen::Notice);
         controller.handle(Input::Back, &[]);
         assert_eq!(controller.screen, Screen::WiiloadConfirm);
-        controller.handle(Input::Right, &[]);
+        controller.handle(Input::Left, &[]);
         assert_eq!(
             controller.handle(Input::Confirm, &[]),
             Action::AcceptWiiloadZip

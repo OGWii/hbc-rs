@@ -126,6 +126,8 @@ fn runtime_measured_bounds_do_not_carry_a_previous_consent_choice() {
     assert_eq!(runtime.controller().wiiload_confirmation_scroll(), 2);
     assert!(!runtime.controller().wiiload_confirmation_yes());
     assert!(key(&mut runtime, Input::Right).is_empty());
+    assert!(!runtime.controller().wiiload_confirmation_yes());
+    assert!(key(&mut runtime, Input::Left).is_empty());
     assert!(runtime.controller().wiiload_confirmation_yes());
     assert_eq!(key(&mut runtime, Input::Back), [Action::RejectWiiloadZip]);
 
