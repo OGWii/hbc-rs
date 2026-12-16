@@ -1819,13 +1819,17 @@ fn runtime_state_api() -> i32 {
         ..UserSettings::default()
     });
     runtime.replace_catalog(alloc::vec![make_entry("selected"), make_entry("new")]);
-    if runtime.catalog().len() != 2
+    if runtime.catalog().iter().map(|entry| entry.directory.as_str()).ne(["selected", "new"])
         || runtime.controller().selected_app.as_deref() != Some("selected")
+        || runtime.controller().selected_index() != 1
     {
         ogc_system::report(format_args!("FAIL runtime catalog replacement selection\n"));
         return -1;
     }
 
+    ogc_system::report(format_args!(
+        "PASS runtime catalog replacement changes entries and retains the selected folder\n"
+    ));
     runtime.set_widescreen(true);
     runtime.update(&crate::platform::input::InputFrame {
         pressed: alloc::vec![crate::app::Input::ToggleBrowseMode],

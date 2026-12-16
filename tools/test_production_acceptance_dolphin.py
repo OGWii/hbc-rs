@@ -111,6 +111,7 @@ CONSOLE_MARKERS = {
     'fat-storage-api': (
         'PASS FAT catalog adapter directory lifecycle, bounded reads and app scan',
     ),
+    'archive-api': ('PASS archive API local CRC and sizes checked on parse and extraction',),
     'catalog': ('PASS catalog visible ordering by name, date, custom and filter',),
     'app-controller': (
         'PASS browser API list and grid indices, layout, exact page slices and endpoints',
@@ -128,6 +129,9 @@ CONSOLE_MARKERS = {
     'font-api': (
         'PASS font API Reborn pixel spacing',
         'PASS font API metrics, glyphs and memo layout',
+    ),
+    'runtime-state-api': (
+        'PASS runtime catalog replacement changes entries and retains the selected folder',
     ),
     'runtime-pointer-api': (
         'PASS runtime browser step precedes click only when due',
@@ -192,10 +196,15 @@ def sd_overrides(case):
             '-C', 'Dolphin.Core.WiiSDCardEnableFolderSync=True']
 
 
+def console_guest_messages(console):
+    return {line.split('[OSREPORT]: ', 1)[1].strip()
+            for line in console.decode('utf-8', errors='replace').splitlines()
+            if '[OSREPORT]: ' in line}
+
+
 def check_console_result(console, result):
-    messages = [line.partition('[OSREPORT]: ')[2].strip()
-                for line in console.decode('utf-8', errors='replace').splitlines()]
-    failure = next((line for line in messages if line.startswith('FAIL ')), None)
+    messages = console_guest_messages(console)
+    failure = min((line for line in messages if line.startswith('FAIL ')), default=None)
     if failure is not None:
         result.update(success=False, guest_failure=failure)
         result.setdefault('error', 'Guest reported a failed assertion')

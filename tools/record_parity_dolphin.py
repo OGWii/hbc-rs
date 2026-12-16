@@ -11,10 +11,21 @@ import uuid
 import parity
 import parity_evidence as ev
 import record_parity_host as host
-from test_production_acceptance_dolphin import check_console_result
+from test_production_acceptance_dolphin import CONSOLE_MARKERS, check_console_result, console_guest_messages
 
 
-def checked_cases(report, checks, directory):
+def checked_cases(report, checks, directory, witnesses=None):
+    witnesses = {} if witnesses is None else witnesses
+    if not isinstance(witnesses, dict):
+        raise ValueError("witness plan must map named cases and contracts")
+    for name, bindings in witnesses.items():
+        if (name not in checks or not isinstance(bindings, dict) or not bindings
+                or not set(bindings) <= set(checks[name])):
+            raise ValueError(f"{name}: witness does not identify an expected contract")
+        required = CONSOLE_MARKERS.get(name, ())
+        if any(marker not in required for marker in bindings.values()):
+            raise ValueError(f"{name}: witness is not a maintained guest assertion")
+
     if report.get("schema") != "hbc-rs direct Dolphin production acceptance v2":
         raise ValueError("unsupported direct-DOL report")
     cases = report["cases"]
@@ -59,10 +70,14 @@ def checked_cases(report, checks, directory):
         if not verified["success"]:
             raise ValueError(f"{name}: console contradicts pass or lacks its guest marker")
         if name in checks:
+            scoped_witnesses = witnesses.get(name, {})
+            if not set(scoped_witnesses.values()) <= console_guest_messages(console):
+                raise ValueError(f"{name}: contract assertion not observed")
             scoped.append({
                 "case": name, "result": 0, "success": True, "process_exit_code": 0,
                 "started": True, "timed_out": False, "cleanup": case["cleanup"],
                 "console_sha256": ev.digest(console),
+                **({"assertion_witnesses": scoped_witnesses} if scoped_witnesses else {}),
             })
     return scoped
 
@@ -112,7 +127,8 @@ def record(args):
            or any(dims != ["dolphin"] for dims in bindings.values())
            for bindings in checks.values()):
         raise ValueError("plan must map exact cases to Dolphin contract scopes")
-    cases = checked_cases(report, checks, args.run.parent)
+    witnesses = ev.read_json(args.witnesses.read_bytes()) if args.witnesses else None
+    cases = checked_cases(report, checks, args.run.parent, witnesses)
     if host._snapshot() != snapshot:
         raise ValueError("implementation changed while recording")
     common = snapshot | {
@@ -139,6 +155,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("run", "manifest", "dol", "elf", "emulator", "plan", "output"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--witnesses", type=Path,
+                        help="Case and contract mapping to maintained named guest assertions.")
     try:
         record(parser.parse_args())
     except (KeyError, OSError, TypeError, ValueError) as error:

@@ -56,6 +56,20 @@ class CheckedCasesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             checked_cases(self.report, {"not-executed": {"example": ["dolphin"]}}, self.path)
 
+    def test_scoped_witness_is_maintained_and_cannot_bind_another_contract(self):
+        case = self.case["case"]
+        marker = "PASS browser description in English and Spanish"
+        valid = {case: {"example": marker}}
+        self.assertEqual(
+            checked_cases(self.report, self.checks, self.path, valid)[0]["assertion_witnesses"],
+            valid[case],
+        )
+        for invalid in ({case: {"mistaken-contract": marker}},
+                        {case: {"example": "PASS arbitrary stdout"}},
+                        {"different-case": valid[case]}, {case: {}}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                checked_cases(self.report, self.checks, self.path, invalid)
+
     def test_duplicate_or_partial_cases_are_not_receipts(self):
         with self.assertRaises(ValueError):
             checked_cases(self.report | {"cases": [self.case, self.case]}, self.checks, self.path)
