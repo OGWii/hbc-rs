@@ -52,6 +52,8 @@ mod startup_feedback;
 #[cfg(any(target_arch = "powerpc", test))]
 mod startup_ipc;
 pub mod storage;
+#[cfg(any(target_arch = "powerpc", test))]
+mod storage_stage;
 #[cfg(target_arch = "powerpc")]
 pub mod theme;
 #[cfg(target_arch = "powerpc")]

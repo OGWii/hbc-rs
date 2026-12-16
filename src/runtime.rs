@@ -14,6 +14,9 @@ use crate::{
 use crate::platform::storage::Volume;
 use ogc_ui::KeyRepeat;
 
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) mod startup_api_checks;
+
 /// A missing row in a bounded scan isn't evidence that the app was removed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct DeferredSelection {

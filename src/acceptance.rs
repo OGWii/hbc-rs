@@ -3743,6 +3743,7 @@ fn wii_startup_state_api() -> i32 {
         WiiStartup::initialize(crate::render::LOGICAL_WIDTH, crate::render::LOGICAL_HEIGHT);
     if !startup.storage_scan_pending()
         || startup.logical_width() != crate::render::LOGICAL_WIDTH
+        || startup.storage_scan_stage_label() != "Starting storage scan..."
         || startup.has_storage()
         || startup.mounted_volume().is_some()
         || startup.storage_prefix().is_some()
@@ -3768,8 +3769,7 @@ fn wii_startup_state_api() -> i32 {
     ogc_system::report(format_args!(
         "PASS startup mutable and shared runtime expose both status labels\n"
     ));
-    if startup.storage_scan_stage_label().is_empty()
-        || startup.received_zip_install_pending()
+    if startup.received_zip_install_pending()
         || startup.received_zip_install_progress().is_some()
         || startup.poll_received_zip_install().is_some()
         || startup.device_probe_pending()
@@ -3815,6 +3815,7 @@ fn wii_startup_state_api() -> i32 {
         || startup.has_storage()
         || startup.mounted_volume().is_some()
         || startup.storage_prefix().is_some()
+        || startup.storage_scan_stage_label() != "Finishing storage scan..."
         || startup.begin_selected_executable_load() != Err(StartupError::NoSelection)
     {
         ogc_system::report(format_args!("FAIL Wii startup storage scan completion\n"));
@@ -3822,6 +3823,9 @@ fn wii_startup_state_api() -> i32 {
     }
     ogc_system::report(format_args!(
         "PASS startup scan completes once and clears pending state\n"
+    ));
+    ogc_system::report(format_args!(
+        "PASS startup scan reports exact starting and finishing stage labels\n"
     ));
     startup.refresh_visible_icons();
     if !startup.icon_cache_is_empty() || startup.icon_texture(0).is_some() {
@@ -7031,6 +7035,13 @@ fn catalog_reconcile_api() -> i32 {
         ogc_system::report(format_args!("FAIL catalog reconcile empty catalog\n"));
         return -1;
     }
+    if let Err(reason) = crate::runtime::startup_api_checks::settings_before_catalog() {
+        ogc_system::report(format_args!("FAIL settings before catalog: {reason}\n"));
+        return -3;
+    }
+    ogc_system::report(format_args!(
+        "PASS startup settings apply before list and preserve early edits\n"
+    ));
     let xml = b"<?xml version=\"1.0\"?><hbc><app_sel>mixedcase</app_sel></hbc>";
     let Ok(saved) = crate::settings::decode_settings_xml(xml) else {
         ogc_system::report(format_args!("FAIL catalog Reborn settings input\n"));

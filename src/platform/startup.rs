@@ -31,6 +31,7 @@ const BOOTMII_TITLE_ID: u64 = 0x0000_0001_0000_00fe;
 use super::{
     app_badges::{self, Badges},
     icon_cache::IconCache,
+    storage_stage::{self, *},
     worker_slot::{JoinFailure, WorkerSlot},
 };
 
@@ -48,17 +49,6 @@ const EXECUTABLE_STALL_TICKS: u64 = 5 * ogc_lwp::sys::TICKS_PER_SECOND;
 const STORAGE_SCAN_IDLE: u8 = 0;
 const STORAGE_SCAN_RUNNING: u8 = 1;
 const STORAGE_SCAN_READY: u8 = 2;
-const STORAGE_STAGE_START: u8 = 0;
-const STORAGE_STAGE_SHUTDOWN: u8 = 1;
-const STORAGE_STAGE_MOUNT_SD: u8 = 2;
-const STORAGE_STAGE_MOUNT_USB: u8 = 3;
-const STORAGE_STAGE_MOUNT_CARDA: u8 = 4;
-const STORAGE_STAGE_MOUNT_CARDB: u8 = 5;
-const STORAGE_STAGE_MOUNT_USB2: u8 = 9;
-const STORAGE_STAGE_LOAD_ICONS: u8 = 10;
-const STORAGE_STAGE_RECOVER: u8 = 6;
-const STORAGE_STAGE_SCAN_APPS: u8 = 7;
-const STORAGE_STAGE_FINISH: u8 = 8;
 const ZIP_INSTALL_IDLE: u8 = 0;
 const ZIP_INSTALL_REQUESTED: u8 = 1;
 const ZIP_INSTALL_RUNNING: u8 = 2;
@@ -1823,20 +1813,7 @@ impl WiiStartup {
 
     /// Current storage-worker stage for runtime diagnostics.
     pub fn storage_scan_stage_label(&self) -> &'static str {
-        match STORAGE_SCAN_STAGE.load(Ordering::Acquire) {
-            STORAGE_STAGE_START => "Starting storage scan...",
-            STORAGE_STAGE_SHUTDOWN => "Stopping previous storage...",
-            STORAGE_STAGE_MOUNT_SD => "Mounting SD...",
-            STORAGE_STAGE_MOUNT_USB => "Mounting USB...",
-            STORAGE_STAGE_MOUNT_CARDA => "Mounting Card A...",
-            STORAGE_STAGE_MOUNT_CARDB => "Mounting Card B...",
-            STORAGE_STAGE_MOUNT_USB2 => "Mounting USB 2...",
-            STORAGE_STAGE_RECOVER => "Checking app install state...",
-            STORAGE_STAGE_SCAN_APPS => "Scanning apps...",
-            STORAGE_STAGE_FINISH => "Finishing storage scan...",
-            STORAGE_STAGE_LOAD_ICONS => "Loading app icons...",
-            _ => "Scanning storage...",
-        }
+        storage_stage::label(STORAGE_SCAN_STAGE.load(Ordering::Acquire))
     }
 
     fn start_storage_scan(

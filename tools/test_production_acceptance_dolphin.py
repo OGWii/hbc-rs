@@ -319,6 +319,7 @@ CONSOLE_MARKERS = {
         'PASS startup stage label present, ZIP and device workers idle',
         'PASS startup rejects delete and theme without selection; ZIP and PNG need storage',
         'PASS startup scan completes once and clears pending state',
+        'PASS startup scan reports exact starting and finishing stage labels',
         'PASS startup empty icon refresh has no texture at index zero',
         'PASS startup ZIP install refused without storage',
         'PASS startup refresh starts and completes without storage',
@@ -353,6 +354,7 @@ CONSOLE_MARKERS = {
     ),
     'catalog-reconcile-api': (
         'PASS catalog Reborn lowercase folder restored without a settings write',
+        'PASS startup settings apply before list and preserve early edits',
         'PASS catalog reconcile identity, page and removal behavior',
     ),
     'browser-description-fallback': ('PASS browser description in English and Spanish',),
