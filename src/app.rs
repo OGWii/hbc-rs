@@ -9,6 +9,9 @@ use crate::{
     text_layout::wrap_memo_lines,
 };
 
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) mod detail_api_checks;
+
 mod options;
 pub(crate) use options::*;
 

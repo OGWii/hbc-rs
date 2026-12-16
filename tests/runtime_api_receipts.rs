@@ -317,3 +317,64 @@ fn unreadable_settings_survive_home_and_exit_until_a_valid_reload() {
     assert_eq!(&reloaded, runtime.settings().current());
     assert!(!runtime.settings().is_dirty());
 }
+
+#[test]
+fn runtime_zip_text_is_replaced_and_manual_consent_starts_at_no() {
+    let mut runtime = fixture();
+    runtime.request_wiiload_zip_confirmation();
+    assert_eq!(runtime.controller().screen, Screen::WiiloadConfirm);
+    assert!(!runtime.controller().wiiload_confirmation_yes());
+    assert_eq!(key(&mut runtime, Input::Confirm), [Action::RejectWiiloadZip]);
+    assert_eq!(runtime.controller().screen, Screen::Browser);
+
+    runtime.request_wiiload_zip_confirmation();
+    runtime.set_wiiload_confirmation_text("text with spaces ".repeat(120));
+    assert!(runtime.controller().wiiload_confirmation_max_scroll() > 0);
+    assert!(key(&mut runtime, Input::Down).is_empty());
+    assert_eq!(runtime.controller().wiiload_confirmation_scroll(), 1);
+    runtime.set_wiiload_confirmation_text("New message".into());
+    assert_eq!(runtime.controller().wiiload_confirmation_text(), "New message");
+    assert_eq!(runtime.controller().wiiload_confirmation_max_scroll(), 0);
+    assert_eq!(runtime.controller().wiiload_confirmation_scroll(), 0);
+    assert!(!runtime.controller().wiiload_confirmation_yes());
+    assert!(key(&mut runtime, Input::Left).is_empty());
+    assert_eq!(key(&mut runtime, Input::Confirm), [Action::AcceptWiiloadZip]);
+}
+
+#[test]
+fn runtime_notice_forwards_message_kind_and_preserves_exact_parent() {
+    let mut runtime = fixture();
+    assert!(key(&mut runtime, Input::Confirm).is_empty());
+    for kind in [
+        hbc_rs::app::NoticeKind::Generic,
+        hbc_rs::app::NoticeKind::Information,
+        hbc_rs::app::NoticeKind::Warning,
+        hbc_rs::app::NoticeKind::Error,
+    ] {
+        if kind == hbc_rs::app::NoticeKind::Generic {
+            runtime.show_notice("Check storage");
+        } else {
+            runtime.show_notice_with_kind("Check storage", kind);
+        }
+        assert_eq!(runtime.controller().screen, Screen::Notice);
+        assert_eq!(runtime.controller().notice(), Some("Check storage"));
+        assert_eq!(runtime.controller().notice_kind(), kind);
+        assert!(key(&mut runtime, Input::Back).is_empty());
+        assert_eq!(runtime.controller().screen, Screen::AppDetails);
+        assert_eq!(runtime.controller().selected_app.as_deref(), Some("Demo"));
+    }
+}
+
+#[test]
+fn runtime_defaults_preserve_its_supplied_catalog_and_clean_state() {
+    use hbc_rs::metadata::UserSettings;
+    let runtime = AppRuntime::new(Vec::new());
+    assert!(runtime.catalog().is_empty());
+    assert_eq!(runtime.controller().screen, Screen::Browser);
+    assert_eq!(runtime.settings().current(), &UserSettings::default());
+    assert!(!runtime.settings().is_dirty());
+    let runtime = fixture();
+    assert_eq!(runtime.catalog().len(), 1);
+    assert_eq!(runtime.catalog()[0].directory, "Demo");
+    assert!(!runtime.settings().is_dirty());
+}
