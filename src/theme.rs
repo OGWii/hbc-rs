@@ -25,7 +25,6 @@ const MAX_THEME_TOTAL_BYTES: u64 = 128 * 1024 * 1024;
 const THEME_IMAGE_NAMES: &[&str] = &[
     "background.png",
     "background_wide.png",
-    "logo.png",
     "bubble1.png",
     "bubble2.png",
     "bubble3.png",
@@ -38,7 +37,6 @@ const THEME_IMAGE_NAMES: &[&str] = &[
     "icon_network.png",
     "icon_network_active.png",
     "throbber.png",
-    "about.png",
     "dialog_background.png",
     "dlg_info.png",
     "dlg_confirm.png",
@@ -57,13 +55,24 @@ const THEME_IMAGE_NAMES: &[&str] = &[
     "progress.png",
     "content_arrow_up.png",
     "content_arrow_down.png",
+    "remote_upright.png",
+    "remote_sideways.png",
 ];
 
 fn valid_theme_filename(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower.ends_with(".ttf")
-        || lower.ends_with(".txt")
-        || THEME_IMAGE_NAMES.iter().any(|allowed| lower == *allowed)
+    // Reborn permits names with a stem and these two suffixes. The logo
+    // and About art are reserved; they use built-in textures only.
+    let suffix = name
+        .len()
+        .checked_sub(4)
+        .and_then(|start| name.get(start..));
+    (name.len() > 4
+        && suffix.is_some_and(|ext| {
+            ext.eq_ignore_ascii_case(".ttf") || ext.eq_ignore_ascii_case(".txt")
+        }))
+        || THEME_IMAGE_NAMES
+            .iter()
+            .any(|allowed| name.eq_ignore_ascii_case(allowed))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -204,6 +213,35 @@ mod tests {
             package.extract_file(&data, "button.png", 8).unwrap(),
             b"image"
         );
+    }
+
+    #[test]
+    fn theme_package_matches_reborn_slot_names_and_requires_a_text_or_font_stem() {
+        for name in [
+            "remote_upright.png",
+            "REMOTE_SIDEWAYS.PNG",
+            "a.txt",
+            "A.TTF",
+        ] {
+            let bytes = zip(&[("ThEmE.XmL", THEME_XML), (name, b"fixture")]);
+            let package = ThemePackage::parse(&bytes)
+                .unwrap_or_else(|error| panic!("Reborn accepts {name}: {error:?}"));
+            assert_eq!(package.theme_xml_name(), "ThEmE.XmL");
+            assert_eq!(
+                package
+                    .extract_file(&bytes, &name.to_ascii_lowercase(), 7)
+                    .unwrap(),
+                b"fixture"
+            );
+        }
+        for name in ["Logo.png", "ABOUT.PNG", ".txt", ".TTF"] {
+            let bytes = zip(&[("theme.xml", THEME_XML), (name, b"fixture")]);
+            assert_eq!(
+                ThemePackage::parse(&bytes),
+                Err(ThemePackageError::InvalidEntry),
+                "Reborn rejects {name}"
+            );
+        }
     }
 
     #[test]
