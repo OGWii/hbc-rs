@@ -450,7 +450,7 @@ impl AppRuntime {
         self.save_settings_if_dirty_with(|settings| save(settings).into())
     }
 
-    fn save_settings_if_dirty_with<E>(
+    pub(crate) fn save_settings_if_dirty_with<E>(
         &mut self,
         save: impl FnOnce(&UserSettings) -> SettingsWrite<E>,
     ) -> Result<bool, SettingsSaveError<E>> {

@@ -178,7 +178,7 @@ impl Operation {
             Command::GetSwitchIdle | Command::SetSwitchIdle | Command::DisconnectJoyCon
             | Command::BluetoothStatus | Command::ScanBluetooth | Command::JoyConTrace | Command::JoyConRole | Command::JoyConAuth => Self::begin_controller(command, argument),
             Command::Save => {
-                let outcome = startup.runtime_mut().save_settings_if_dirty(super::settings::save)
+                let outcome = super::settings::save_changed(startup.runtime_mut())
                     .map_err(|error| format!("Settings save failed: {error:?}"))?;
                 Ok(Self::Done(if outcome { "Settings saved" } else { "Settings already match the loaded state; no write was required" }.into()))
             }

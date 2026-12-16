@@ -5,7 +5,7 @@ use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::metadata::UserSettings;
-use crate::runtime::{AppRuntime, ExitSettingsOutcome, HomeSettingsSaveError};
+use crate::runtime::{AppRuntime, ExitSettingsOutcome, HomeSettingsSaveError, SettingsSaveError};
 use crate::settings::{
     MAX_SETTINGS_XML_SIZE, SETTINGS_PATH, SettingsWrite, decode_settings_xml, encode_settings_xml,
 };
@@ -442,8 +442,14 @@ fn save_with_commit(settings: &UserSettings) -> SettingsWrite<SettingsIoError> {
 }
 
 /// Replace the settings XML file without deleting the previous valid copy.
+/// For a running app, use the state-aware save helpers below.
 pub fn save(settings: &UserSettings) -> Result<(), SettingsIoError> {
     save_with_commit(settings).into_result()
+}
+
+/// Save changed settings and keep a verified commit when backup cleanup fails.
+pub fn save_changed(runtime: &mut AppRuntime) -> Result<bool, SettingsSaveError<SettingsIoError>> {
+    runtime.save_settings_if_dirty_with(save_with_commit)
 }
 
 /// Save the installed title's settings and track a committed write after cleanup failure.

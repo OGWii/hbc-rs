@@ -1580,7 +1580,12 @@ mod tests {
             settings::{SETTINGS_PATH, decode_settings_xml, encode_settings_xml},
         };
 
-        for from_home in [true, false] {
+        enum SavePath {
+            Home,
+            Exit,
+            Changed,
+        }
+        for route in [SavePath::Home, SavePath::Exit, SavePath::Changed] {
             let mut runtime = AppRuntime::default();
             let original = encode_settings_xml(runtime.settings().current()).unwrap();
             let backup = "_bak/settings.xml";
@@ -1597,15 +1602,20 @@ mod tests {
                 settings_write(&mut backend, SETTINGS_PATH, xml.as_bytes())
             };
             let expected = ReplaceError::CommittedCleanup(-10);
-            if from_home {
-                assert_eq!(
+            match route {
+                SavePath::Home => assert_eq!(
                     runtime.save_settings_from_home_with(Ok(true), save),
                     Err(HomeSettingsSaveError::Save(SettingsSaveError::Backend(
                         expected
                     )))
-                );
-            } else {
-                assert_eq!(runtime.prepare_settings_for_exit_with(save), Err(expected));
+                ),
+                SavePath::Exit => {
+                    assert_eq!(runtime.prepare_settings_for_exit_with(save), Err(expected));
+                }
+                SavePath::Changed => assert_eq!(
+                    runtime.save_settings_if_dirty_with(save),
+                    Err(SettingsSaveError::Backend(expected))
+                ),
             }
 
             assert!(

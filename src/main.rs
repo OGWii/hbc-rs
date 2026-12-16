@@ -2252,15 +2252,20 @@ fn run_hbc(
             };
             if let Some(reset) = reset {
                 if action == hbc_rs::app::Action::LaunchBootMii {
-                    if startup
-                        .runtime_mut()
-                        .save_settings_if_dirty(hbc_rs::platform::settings::save)
-                        .is_err()
+                    if let Err(error) =
+                        hbc_rs::platform::settings::save_changed(startup.runtime_mut())
                     {
-                        startup.runtime_mut().show_notice_with_kind(
-                            "Could not save settings. BootMii launch stopped.",
-                            hbc_rs::app::NoticeKind::Error,
-                        );
+                        let message = match error {
+                            hbc_rs::runtime::SettingsSaveError::PreviousLoadFailed => {
+                                "Settings unreadable. BootMii launch stopped.".into()
+                            }
+                            hbc_rs::runtime::SettingsSaveError::Backend(error) => {
+                                settings_exit_error(error, "BootMii launch")
+                            }
+                        };
+                        startup
+                            .runtime_mut()
+                            .show_notice_with_kind(&message, hbc_rs::app::NoticeKind::Error);
                         continue;
                     }
                     if let Err(error) = prepare_services_for_handoff(
@@ -2510,12 +2515,19 @@ fn apply_confirmed_options(
 
 #[cfg(target_arch = "powerpc")]
 fn save_confirmed_options(startup: &mut hbc_rs::platform::startup::WiiStartup) {
-    if startup.runtime_mut().save_settings_if_dirty(hbc_rs::platform::settings::save).is_err() {
-        startup.runtime_mut().show_notice_with_kind(
-            "Could not save the new settings to NAND.",
-            hbc_rs::app::NoticeKind::Error,
-        );
-    }
+    use hbc_rs::platform::settings::{SettingsIoError, save_changed};
+    use hbc_rs::runtime::SettingsSaveError;
+    let message = match save_changed(startup.runtime_mut()) {
+        Ok(_) => return,
+        Err(SettingsSaveError::Backend(SettingsIoError::CommittedCleanup(_))) => {
+            "Settings saved. Could not remove backup."
+        }
+        Err(SettingsSaveError::PreviousLoadFailed) => "Settings unreadable. Original data kept.",
+        Err(_) => "Could not save the new settings to NAND.",
+    };
+    startup
+        .runtime_mut()
+        .show_notice_with_kind(message, hbc_rs::app::NoticeKind::Error);
 }
 
 #[cfg(target_arch = "powerpc")]
@@ -5003,6 +5015,7 @@ fn run_home_overlay(
         }
         Ok(())
     });
+    wiiload::clear_reborn_keys_after_home();
     ogc_system::report(format_args!("HBC_UI_EVENT v=1 name=home_overlay open=0\n"));
     result
 }
