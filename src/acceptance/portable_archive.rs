@@ -70,3 +70,38 @@ pub(super) fn path_components() -> Result<(), &'static str> {
     }
     Ok(())
 }
+
+use crate::management::ExtractionOperation;
+use crate::wiiload_zip::{WiiloadZipClassification, WiiloadZipKind, classify_received_zip};
+const BUNDLE: &[u8] = include_bytes!("../../tests/fixtures/portable-wiiload-classifier.zip");
+const TOTAL: u64 = 33;
+
+pub(super) fn classify_bundle() -> Result<(), &'static str> {
+    let Ok(WiiloadZipClassification::App {
+        directory,
+        kind,
+        extraction,
+    }) = classify_received_zip(BUNDLE)
+    else {
+        return Err("received ZIP app classification");
+    };
+    if directory != "Example"
+        || kind != WiiloadZipKind::Elf
+        || extraction.total_bytes() != TOTAL
+        || !matches!(extraction.operations().last(), Some(
+            ExtractionOperation::WriteFile { path, archive_name, size: 12 }
+        ) if path == "art/icon.png" && archive_name == "Example/art/icon.png")
+    {
+        return Err("received ZIP app relative and original paths");
+    }
+    let Ok(WiiloadZipClassification::Theme { package }) = classify_received_zip(THEME) else {
+        return Err("received ZIP theme fallback");
+    };
+    if package.theme_xml_name() != "theme.xml"
+        || package.metadata.description.as_deref() != Some("Dolphin")
+        || classify_received_zip(b"not a bundle").is_ok()
+    {
+        return Err("received ZIP theme metadata or invalid input");
+    }
+    Ok(())
+}

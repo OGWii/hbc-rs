@@ -1875,6 +1875,11 @@ fn wiiload_policy() -> i32 {
 }
 
 fn wiiload_zip() -> i32 {
+    if let Err(reason) = portable_archive::classify_bundle() {
+        ogc_system::report(format_args!("FAIL Wiiload archive classifier {reason}\n"));
+        return -2;
+    }
+    ogc_system::report(format_args!("PASS received ZIP app relative paths and theme fallback\n"));
     use crate::{
         management::ExtractionOperation,
         wiiload_zip::{WiiloadZipClassification, WiiloadZipKind, classify_received_zip},

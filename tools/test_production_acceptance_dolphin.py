@@ -167,6 +167,10 @@ CONSOLE_MARKERS = {
         'PASS app-install commit calls supplied renames in order and reports both errors',
         'PASS app-install rollback stops after error and handles both previous states',
     ),
+    'wiiload-zip': (
+        'PASS wiiload-zip app, theme and invalid inputs',
+        'PASS received ZIP app relative paths and theme fallback',
+    ),
     'archive-api': (
         'PASS archive API local CRC and sizes checked on parse and extraction',
         'PASS archive parse central names and short input',

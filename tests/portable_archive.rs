@@ -1,6 +1,6 @@
 //! Named host checks for the same archive boundaries tested on PowerPC.
 extern crate alloc;
-use hbc_rs::archive;
+use hbc_rs::{archive, management, wiiload_zip};
 
 #[path = "../src/acceptance/portable_archive.rs"]
 mod checks;
@@ -23,4 +23,9 @@ fn archive_extract_checks_exact_bytes_bound_and_missing_name() {
 #[test]
 fn archive_paths_check_ordinary_names_and_encoding_boundaries() {
     assert_eq!(checks::path_components(), Ok(()));
+}
+
+#[test]
+fn received_zip_routes_deflated_app_and_theme_without_accessing_media() {
+    assert_eq!(checks::classify_bundle(), Ok(()));
 }
