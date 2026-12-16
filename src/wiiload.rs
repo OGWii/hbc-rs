@@ -1195,6 +1195,28 @@ impl WiiloadHeader {
     }
 }
 
+
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) fn check_in_memory_body_fixture() -> bool {
+    let supplied = [0x78, 0x9c, 0xcb, 0x4f, 0x4b, 0xcb, 0xc9, 0xcc, 0x4b, 0x55, 0x48, 0x2c, 0x4a, 0xce, 0xc8, 0x2c, 0x4b, 0x55, 0x48, 0xca, 0x4f, 0xa9, 0x04, 0x00, 0x51, 0x60, 0x07, 0xb4, 0x61, 0x00, 0x62];
+    let header = WiiloadHeader {
+        version: WIILOAD_MIN_VERSION,
+        args_len: 3,
+        data_len: 28,
+        data_len_uncompressed: 20,
+    };
+    let exact = header.decode_body(&supplied).is_ok_and(|body|
+        body.data == b"offline archive body" && body.args == b"a\0b"
+    );
+    exact && header.decode_body(&supplied[..supplied.len() - 1]) == Err(WiiloadError::IncompleteBody)
+}
+
+#[cfg(test)]
+#[test]
+fn static_body_has_exact_uncompressed_data_and_binary_arguments() {
+    assert!(check_in_memory_body_fixture());
+}
+
 fn copy_bytes(bytes: &[u8]) -> Result<Vec<u8>, WiiloadError> {
     let mut copy = Vec::new();
     copy.try_reserve_exact(bytes.len())

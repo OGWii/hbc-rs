@@ -341,6 +341,7 @@ CONSOLE_MARKERS = {
     ),
     'browser-description-fallback': ('PASS browser description in English and Spanish',),
     'wiiload-header': (
+        'PASS Wiiload exact decoded payload and binary arguments',
         'PASS Wiiload decode verifies exact newer-version wire fields and rejects invalid headers',
         'PASS Wiiload bounds reject an independently supplied empty header',
         'PASS Wiiload body length includes both parts and rejects invalid state',

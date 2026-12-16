@@ -1719,6 +1719,13 @@ fn wiiload_header() -> i32 {
         ));
         return -1;
     }
+    if !crate::wiiload::check_in_memory_body_fixture() {
+        ogc_system::report(format_args!("FAIL Wiiload exact in-memory payload or argument bytes\n"));
+        return -1;
+    }
+    ogc_system::report(format_args!(
+        "PASS Wiiload exact decoded payload and binary arguments\n"
+    ));
     // Use caller-constructed headers as well as decoded headers. A decoder
     // that happens to validate must not hide a no-op public validate method.
     let admitted = WiiloadHeader {
