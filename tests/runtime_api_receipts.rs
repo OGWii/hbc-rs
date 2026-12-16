@@ -189,3 +189,109 @@ fn runtime_exposes_the_new_theme_and_status_without_changing_the_selected_app() 
     runtime.apply_theme(next.clone());
     assert_eq!(runtime.theme(), Some(&next));
 }
+
+#[test]
+fn home_save_revert_in_one_session_restores_the_original_setting() {
+    use hbc_rs::settings::{SettingsCodecError, decode_settings_xml, encode_settings_xml};
+
+    for enabled in [false, true] {
+        let original = hbc_rs::metadata::UserSettings {
+            sideways_remotes: enabled,
+            selected_app: Some("Arcade & More".into()),
+            device: 2,
+            ..Default::default()
+        };
+        let mut runtime = AppRuntime::default();
+        runtime.load_settings(original.clone());
+        let mut writes = Vec::new();
+        for expected in [!enabled, enabled] {
+            assert_eq!(runtime.toggle_sideways_remotes(), expected);
+            assert!(runtime.settings().is_dirty());
+            assert_eq!(
+                runtime.save_settings_from_home(Ok(true), |settings| {
+                    writes.push(encode_settings_xml(settings)?);
+                    Ok::<(), SettingsCodecError>(())
+                }),
+                Ok(true)
+            );
+            assert!(!runtime.settings().is_dirty());
+            let mut reloaded = AppRuntime::default();
+            reloaded.load_settings(decode_settings_xml(writes.last().unwrap().as_bytes()).unwrap());
+            let saved = hbc_rs::metadata::UserSettings {
+                sideways_remotes: expected,
+                ..original.clone()
+            };
+            assert_eq!(reloaded.settings().current(), &saved);
+            assert_eq!(runtime.settings(), reloaded.settings());
+        }
+        assert_eq!(writes.len(), 2);
+        assert_eq!(
+            runtime.save_settings_from_home(Ok::<_, i32>(true), |_| panic!("clean save wrote")),
+            Ok(false)
+        );
+    }
+}
+
+#[test]
+fn unreadable_settings_survive_home_and_exit_until_a_valid_reload() {
+    use hbc_rs::{
+        metadata::UserSettings,
+        runtime::{ExitSettingsOutcome, HomeSettingsSaveError, SettingsSaveError},
+        settings::{
+            SettingsInitializationError, decode_settings_xml, encode_settings_xml, load_or_create,
+        },
+    };
+
+    let original =
+        br#"<?xml version="1.0"?><hbc><device>2</device><app_sel>Arcade</app_sel></hbc>"#;
+    let mut bytes = original.to_vec();
+    let failure = load_or_create(
+        UserSettings::default(),
+        || Err(-102),
+        |err| *err == -106,
+        |_| panic!("read failure is not a missing file"),
+    );
+    assert_eq!(failure, Err(SettingsInitializationError::Load(-102)));
+    let mut runtime = AppRuntime::default();
+    runtime.set_settings_persistence_enabled(failure.is_ok());
+    assert!(runtime.toggle_sideways_remotes());
+    let mut save = |s: &UserSettings| {
+        bytes = encode_settings_xml(s).unwrap().into_bytes();
+        Ok::<(), i32>(())
+    };
+    assert_eq!(
+        runtime.save_settings_from_home(Ok(true), &mut save),
+        Err(HomeSettingsSaveError::Save(
+            SettingsSaveError::PreviousLoadFailed
+        ))
+    );
+    assert_eq!(
+        runtime.prepare_settings_for_exit(&mut save),
+        Ok(ExitSettingsOutcome::PreservedAfterLoadFailure)
+    );
+    assert!(runtime.settings().is_dirty());
+    assert_eq!(bytes, original);
+    let loaded = load_or_create(
+        UserSettings::default(),
+        || decode_settings_xml(&bytes),
+        |_| false,
+        |_| panic!("valid reload must not write defaults"),
+    );
+    runtime.load_settings(loaded.unwrap());
+    runtime.set_settings_persistence_enabled(true);
+    assert!(!runtime.settings().is_dirty());
+    assert!(runtime.toggle_sideways_remotes());
+    assert_eq!(
+        runtime.save_settings_from_home(Ok(true), |s| {
+            bytes = encode_settings_xml(s).unwrap().into_bytes();
+            Ok::<(), i32>(())
+        }),
+        Ok(true)
+    );
+    let reloaded = decode_settings_xml(&bytes).unwrap();
+    assert_eq!(reloaded.device, 2);
+    assert_eq!(reloaded.selected_app.as_deref(), Some("Arcade"));
+    assert!(reloaded.sideways_remotes);
+    assert_eq!(&reloaded, runtime.settings().current());
+    assert!(!runtime.settings().is_dirty());
+}
