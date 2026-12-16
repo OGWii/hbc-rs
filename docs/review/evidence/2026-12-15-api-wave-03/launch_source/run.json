@@ -1,0 +1,27 @@
+{
+  "artifact_sha256": "0b3edf18e56d5550fa93a1bbbb86f21c9a15722cb628d34204a480eeaf303e80",
+  "build_id": "reborn-launch-source:0b3edf18e56d5550",
+  "checks": {
+    "launch-source-bounds": {
+      "HBC-API-LOADER-SOURCE-ALLOC-01": [
+        "c_rust_compare"
+      ]
+    },
+    "launch-source-payload": {
+      "HBC-API-LOADER-SOURCE-FROM-VEC-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-LOADER-SOURCE-MUT-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-LOADER-SOURCE-SLICE-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "1acfcf5349bad32cbe544c2e05b2d0cbd4091ed9f3af5f47d47aae9ed6d42366",
+  "run_id": "2dfe9e39-a81a-4c2d-ae0e-495cd989538b",
+  "schema": "hbc-parity-v1"
+}

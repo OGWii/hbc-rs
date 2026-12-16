@@ -1,0 +1,95 @@
+{
+  "artifact_sha256": "18cdecff24e02fd89f07b71172ec9db0a63fb36c2d11aa5ad720e61deb0781f4",
+  "build_id": "reborn-png-api:18cdecff24e02fd8",
+  "cases": [
+    {
+      "c_artifact_sha256": "bdf2f981bd4f053574e91c50a94d116a25e145388c9c8cc6f47432a8c7f5c35b",
+      "c_output_sha256": "588c0fcafcbc06d4b8f79f6887bb5969a24b33315d5c5c448508dbe9cc7d48b8",
+      "case": "png-decode",
+      "comparator": "sha256-equal",
+      "drivers": {
+        "candidate.rs": "393f0f8fdef06c5667c53f6c532b04828ab23448c5aea58fae223ad3643948b5",
+        "compare_reborn_png.py": "ea4897baf1e3108fe9479ac7e8ec5c39ffbca027e0a4be2c6dc1a78d8dc6feed",
+        "fixtures.py": "230726cb108549075a32f213d0cc906d65abda89bab8720ad2a374a37bb111b9",
+        "reference.c": "f3648db97461ceb436ae637875c3c2ebf2304c2baba6ac5c514cd26df5931c3e"
+      },
+      "encoding_observable": "dimensions and RGBA, not identical compression",
+      "fixtures": 17,
+      "input_sha256": "b779784ed97f2e7bcc204ea49d6c9f122bb0f38d8a814f59da6d24b34230edb9",
+      "libpng": "1.6.59",
+      "result": 0,
+      "rust_output_sha256": "588c0fcafcbc06d4b8f79f6887bb5969a24b33315d5c5c448508dbe9cc7d48b8",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "bdf2f981bd4f053574e91c50a94d116a25e145388c9c8cc6f47432a8c7f5c35b",
+      "c_output_sha256": "844b506897d9a605f03b94a19f1dd42273467b767b603e34efeded328e48fee5",
+      "case": "png-encode",
+      "comparator": "sha256-equal",
+      "drivers": {
+        "candidate.rs": "393f0f8fdef06c5667c53f6c532b04828ab23448c5aea58fae223ad3643948b5",
+        "compare_reborn_png.py": "ea4897baf1e3108fe9479ac7e8ec5c39ffbca027e0a4be2c6dc1a78d8dc6feed",
+        "fixtures.py": "230726cb108549075a32f213d0cc906d65abda89bab8720ad2a374a37bb111b9",
+        "reference.c": "f3648db97461ceb436ae637875c3c2ebf2304c2baba6ac5c514cd26df5931c3e"
+      },
+      "encoding_observable": "dimensions and RGBA, not identical compression",
+      "fixtures": 17,
+      "input_sha256": "b779784ed97f2e7bcc204ea49d6c9f122bb0f38d8a814f59da6d24b34230edb9",
+      "libpng": "1.6.59",
+      "result": 0,
+      "rust_output_sha256": "844b506897d9a605f03b94a19f1dd42273467b767b603e34efeded328e48fee5",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "bdf2f981bd4f053574e91c50a94d116a25e145388c9c8cc6f47432a8c7f5c35b",
+      "c_output_sha256": "0383aa0d9c4d2897a6d1bab526ae7114b6f8f431baac2e4154583cac0fb5bcde",
+      "case": "png-gx-tile",
+      "comparator": "sha256-equal",
+      "drivers": {
+        "candidate.rs": "393f0f8fdef06c5667c53f6c532b04828ab23448c5aea58fae223ad3643948b5",
+        "compare_reborn_png.py": "ea4897baf1e3108fe9479ac7e8ec5c39ffbca027e0a4be2c6dc1a78d8dc6feed",
+        "fixtures.py": "230726cb108549075a32f213d0cc906d65abda89bab8720ad2a374a37bb111b9",
+        "reference.c": "f3648db97461ceb436ae637875c3c2ebf2304c2baba6ac5c514cd26df5931c3e"
+      },
+      "encoding_observable": "dimensions and RGBA, not identical compression",
+      "fixtures": 17,
+      "input_sha256": "b779784ed97f2e7bcc204ea49d6c9f122bb0f38d8a814f59da6d24b34230edb9",
+      "libpng": "1.6.59",
+      "result": 0,
+      "rust_output_sha256": "0383aa0d9c4d2897a6d1bab526ae7114b6f8f431baac2e4154583cac0fb5bcde",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "bdf2f981bd4f053574e91c50a94d116a25e145388c9c8cc6f47432a8c7f5c35b",
+      "c_output_sha256": "9231b7e84be990649dce6ad341d3b62fa6c0b9fef51d8fcb9a07170f31b3508d",
+      "case": "png-texture-views",
+      "comparator": "sha256-equal",
+      "drivers": {
+        "candidate.rs": "393f0f8fdef06c5667c53f6c532b04828ab23448c5aea58fae223ad3643948b5",
+        "compare_reborn_png.py": "ea4897baf1e3108fe9479ac7e8ec5c39ffbca027e0a4be2c6dc1a78d8dc6feed",
+        "fixtures.py": "230726cb108549075a32f213d0cc906d65abda89bab8720ad2a374a37bb111b9",
+        "reference.c": "f3648db97461ceb436ae637875c3c2ebf2304c2baba6ac5c514cd26df5931c3e"
+      },
+      "encoding_observable": "dimensions and RGBA, not identical compression",
+      "fixtures": 17,
+      "input_sha256": "b779784ed97f2e7bcc204ea49d6c9f122bb0f38d8a814f59da6d24b34230edb9",
+      "libpng": "1.6.59",
+      "result": 0,
+      "rust_output_sha256": "9231b7e84be990649dce6ad341d3b62fa6c0b9fef51d8fcb9a07170f31b3508d",
+      "success": true
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T01:10:00.069715+00:00",
+  "harness_sha256": "c9ac4cdcdd0cf446c31d7f1cd0bceec8c95c26ee62e7a689c443d4b9c89a2381",
+  "platform": "c_rust",
+  "probe_sha256": "ea4897baf1e3108fe9479ac7e8ec5c39ffbca027e0a4be2c6dc1a78d8dc6feed",
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "run_id": "b91a6bea-1d9c-4937-a69e-6c1bff9fee73",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "2187ac2ce2aadb31ada40f74ec8707691d95cdacc95b611076578a93bbae00a1",
+  "source_revision": "fc2add718f148bd59761aa64ffea4eedc0796748",
+  "success": true
+}

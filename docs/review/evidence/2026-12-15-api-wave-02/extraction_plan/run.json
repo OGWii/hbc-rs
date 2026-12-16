@@ -1,0 +1,26 @@
+{
+  "artifact_sha256": "74a5d59b0125a2c492062ad99185ece64b229df74dca736cd4132cf5e7cb0f61",
+  "build_id": "reborn-extraction-plan:74a5d59b0125a2c4",
+  "checks": {
+    "extraction-operations": {
+      "HBC-API-EXTRACTION-OPERATIONS-01": [
+        "c_rust_compare"
+      ]
+    },
+    "extraction-preflight": {
+      "HBC-API-EXTRACTION-PLAN-01": [
+        "c_rust_compare"
+      ]
+    },
+    "extraction-total": {
+      "HBC-API-EXTRACTION-TOTAL-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "e3834b898e4496f8e2d1c0155409757ce5480a72517461a4681b9444514a0ac3",
+  "run_id": "842ac756-e0a2-4952-93bd-0394065d93f2",
+  "schema": "hbc-parity-v1"
+}

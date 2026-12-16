@@ -1,0 +1,63 @@
+{
+  "artifact_sha256": "8b62a38549a37fe425d51186f2b2c77bac9143b6d1ecaf335ae400d6ecea8e24",
+  "build_id": "reborn-wire-header:8b62a38549a37fe4",
+  "cases": [
+    {
+      "c_artifact_sha256": "90db549aac396fdcb790fc09e6a4568defaa5fbba46f28d3d1c39192d6efca6c",
+      "c_output_sha256": "c8a6eb5799aec143e226e2dfe79eb48f22f54b5a1cfdc7d0ba8a6ca10d5471bf",
+      "case": "wire-header-fields",
+      "comparator": "sha256-equal",
+      "fixtures": 800,
+      "input_sha256": "765a1855150ad746cf8ddd69506f9eeeeee1114e08e23e6f4f6c450bdf6c07a5",
+      "result": 0,
+      "rust_output_sha256": "c8a6eb5799aec143e226e2dfe79eb48f22f54b5a1cfdc7d0ba8a6ca10d5471bf",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "90db549aac396fdcb790fc09e6a4568defaa5fbba46f28d3d1c39192d6efca6c",
+      "c_output_sha256": "45311cfbb93c813edce91273836edc6d788c9d2adf1ea082b35beffc88967d0f",
+      "case": "wire-header-bounds",
+      "comparator": "sha256-equal",
+      "fixtures": 800,
+      "input_sha256": "765a1855150ad746cf8ddd69506f9eeeeee1114e08e23e6f4f6c450bdf6c07a5",
+      "result": 0,
+      "rust_output_sha256": "45311cfbb93c813edce91273836edc6d788c9d2adf1ea082b35beffc88967d0f",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "90db549aac396fdcb790fc09e6a4568defaa5fbba46f28d3d1c39192d6efca6c",
+      "c_output_sha256": "29ed97f3a3a14e61b6400d02b4741ec8de1d6b1004badbdc1eb58e9367ddff88",
+      "case": "wire-body-length",
+      "comparator": "sha256-equal",
+      "fixtures": 800,
+      "input_sha256": "765a1855150ad746cf8ddd69506f9eeeeee1114e08e23e6f4f6c450bdf6c07a5",
+      "result": 0,
+      "rust_output_sha256": "29ed97f3a3a14e61b6400d02b4741ec8de1d6b1004badbdc1eb58e9367ddff88",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "90db549aac396fdcb790fc09e6a4568defaa5fbba46f28d3d1c39192d6efca6c",
+      "c_output_sha256": "80104e366d9539485f66bb0f1bcbfa45b7eabdd61691e6c70adfcbfa2b4fe77d",
+      "case": "wire-compressed-state",
+      "comparator": "sha256-equal",
+      "fixtures": 800,
+      "input_sha256": "765a1855150ad746cf8ddd69506f9eeeeee1114e08e23e6f4f6c450bdf6c07a5",
+      "result": 0,
+      "rust_output_sha256": "80104e366d9539485f66bb0f1bcbfa45b7eabdd61691e6c70adfcbfa2b4fe77d",
+      "success": true
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T01:15:38.473891+00:00",
+  "harness_sha256": "c9ac4cdcdd0cf446c31d7f1cd0bceec8c95c26ee62e7a689c443d4b9c89a2381",
+  "platform": "c_rust",
+  "probe_sha256": "523c1425c055899964d8f930e27ccfbfe4576ddd3968bc9eeb6083983a87f786",
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "run_id": "7c427d77-7451-4161-a029-b3d42b51d673",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "2be6c1e784f32db4092b6b6a64209d50fea3082eb5892f177a56f523ecf6993d",
+  "source_revision": "c94f41c36d4c2d730cee5f2d83fa2a24fefdaece",
+  "success": true
+}

@@ -1,0 +1,21 @@
+{
+  "artifact_sha256": "44b0f7dcec5bfa41827677f72f1e5e041c2861630376ad353b413fb0ccde4c6a",
+  "build_id": "reborn-presentation:44b0f7dcec5bfa41",
+  "checks": {
+    "black-fades": {
+      "HBC-UI-FADE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "transfer-arc": {
+      "HBC-UI-TRANSFER-ARC-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "5f26a2cf2ced9c7f4d9b3d678ff3f6a26c616ac791583e8258847a5e5dcf9da1",
+  "run_id": "41fe4d82-4b87-4d87-9ce8-247bc83bb5cd",
+  "schema": "hbc-parity-v1"
+}

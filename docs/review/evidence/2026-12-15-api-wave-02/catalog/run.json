@@ -1,0 +1,95 @@
+{
+  "artifact_sha256": "2542eb61a479fae33f3a0df566f1aa7477c5ca574e729d2a305fcfa7a653d6cd",
+  "build_id": "reborn-catalog:2542eb61a479fae3",
+  "checks": {
+    "catalog-browser": {
+      "HBC-API-APP-LAYOUT-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-PAGE-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-PAGE-HAS-NEXT-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-PAGE-HAS-PREVIOUS-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-PAGE-START-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-SELECTED-INDEX-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-VISIBLE-PAGE-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-CATALOG-REPLACE-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-WIDESCREEN-01": [
+        "c_rust_compare"
+      ]
+    },
+    "catalog-icon": {
+      "HBC-API-APP-ICON-01": [
+        "c_rust_compare"
+      ]
+    },
+    "catalog-metadata": {
+      "HBC-API-DATE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "catalog-order": {
+      "HBC-API-APP-VISIBLE-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-CATALOG-VISIBLE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "catalog-reconcile": {
+      "HBC-API-APP-GRID-COLUMNS-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-LAYOUT-SET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-RECONCILE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "catalog-scan": {
+      "HBC-API-CATALOG-CLOSE-DIR-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-CATALOG-FILE-SIZE-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-CATALOG-NEXT-DIR-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-CATALOG-OPEN-DIR-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-CATALOG-READ-FILE-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-CATALOG-SCAN-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-CATALOG-GET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-CATALOG-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "d2e3dbd62c2746a260400b3802dd72b6d0d549c76abe4b19273e0c2ef5f57970",
+  "run_id": "3cd2a7a1-8df8-477e-94a0-598fdfe7f963",
+  "schema": "hbc-parity-v1"
+}

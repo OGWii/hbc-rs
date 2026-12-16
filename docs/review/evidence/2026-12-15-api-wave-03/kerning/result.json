@@ -1,0 +1,43 @@
+{
+  "artifact_sha256": "870b53e6f59e2c4109433ebae85114b39130e9c57066ca792b69cf986a8d2fbc",
+  "build_id": "reborn-kerning:870b53e6f59e2c41",
+  "cases": [
+    {
+      "c_artifact_sha256": "faaf65d5528d438cd9b49b5c62d8aa14d76e77e2705fc47cd419a8db8f3487b5",
+      "c_output_sha256": "d611aa59d2cf06babd3dd67a964a00ad56af637777ed69c1ef6ede3c9800619b",
+      "case": "reborn-pair-kerning",
+      "comparator": "sha256-equal",
+      "fixtures": 5248,
+      "freetype_library_version": "2.15.0",
+      "input_sha256": "0ca357c697753665aa45c81604ceb020f36f9e2cc111d34fedfd9b5cf564ffa5",
+      "result": 0,
+      "rust_output_sha256": "d611aa59d2cf06babd3dd67a964a00ad56af637777ed69c1ef6ede3c9800619b",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "faaf65d5528d438cd9b49b5c62d8aa14d76e77e2705fc47cd419a8db8f3487b5",
+      "c_output_sha256": "fc04999f3376a54bfe73e7c27274cf6ca91583ae3474b0cb758b3eef0c9feddf",
+      "case": "reborn-kerned-widths",
+      "comparator": "sha256-equal",
+      "fixtures": 57728,
+      "freetype_library_version": "2.15.0",
+      "input_sha256": "0ca357c697753665aa45c81604ceb020f36f9e2cc111d34fedfd9b5cf564ffa5",
+      "result": 0,
+      "rust_output_sha256": "fc04999f3376a54bfe73e7c27274cf6ca91583ae3474b0cb758b3eef0c9feddf",
+      "success": true
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T01:14:31.552745+00:00",
+  "harness_sha256": "c9ac4cdcdd0cf446c31d7f1cd0bceec8c95c26ee62e7a689c443d4b9c89a2381",
+  "platform": "c_rust",
+  "probe_sha256": "8f82c770da9e2e6ba02e463adb3b22e1dcc95e84afb76e5be2301dad8e1d7bfc",
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "run_id": "45e8da6c-b7d1-42b6-90f3-395ba3c4225a",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "2be6c1e784f32db4092b6b6a64209d50fea3082eb5892f177a56f523ecf6993d",
+  "source_revision": "c94f41c36d4c2d730cee5f2d83fa2a24fefdaece",
+  "success": true
+}

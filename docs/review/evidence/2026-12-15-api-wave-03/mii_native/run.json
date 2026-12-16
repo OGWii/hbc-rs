@@ -1,0 +1,26 @@
+{
+  "artifact_sha256": "e2fc43b5079c8396e1abed7c3809f75667bd270e8104f45c749f873d022968f9",
+  "build_id": "reborn-mii-native:e2fc43b5079c8396",
+  "checks": {
+    "mii-expression-masks": {
+      "HBC-MII-NATIVE-RENDER-01": [
+        "c_rust_compare"
+      ]
+    },
+    "mii-model-materials": {
+      "HBC-MII-NATIVE-RENDER-01": [
+        "c_rust_compare"
+      ]
+    },
+    "mii-texture-wrap": {
+      "HBC-MII-NATIVE-RENDER-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "ef1f430730ebcc8577ab74af2649e2703fea9db25650984d00d67fc8fa2724ee",
+  "run_id": "4a6f6643-35ec-4b1c-a2be-840c4a6d7f45",
+  "schema": "hbc-parity-v1"
+}

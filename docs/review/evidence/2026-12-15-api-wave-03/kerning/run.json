@@ -1,0 +1,21 @@
+{
+  "artifact_sha256": "870b53e6f59e2c4109433ebae85114b39130e9c57066ca792b69cf986a8d2fbc",
+  "build_id": "reborn-kerning:870b53e6f59e2c41",
+  "checks": {
+    "reborn-kerned-widths": {
+      "HBC-API-FONT-MEASURE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "reborn-pair-kerning": {
+      "HBC-API-FONT-KERN-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "4502ccfc33d93c10ebabc1ea5de8e11b53f21f13fec5ae500b4863810f72a14f",
+  "run_id": "45e8da6c-b7d1-42b6-90f3-395ba3c4225a",
+  "schema": "hbc-parity-v1"
+}

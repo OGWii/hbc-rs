@@ -1,0 +1,21 @@
+{
+  "artifact_sha256": "2f2eefa42d7d039747e741fdc1f6b044a5f68f61ad8cbd1a1c15dcbe5f790fe6",
+  "build_id": "reborn-wire-policy:2f2eefa42d7d0397",
+  "checks": {
+    "same-subnet": {
+      "HBC-API-WIILOAD-SUBNET-01": [
+        "c_rust_compare"
+      ]
+    },
+    "stable-indicators": {
+      "HBC-API-WIILOAD-INDICATOR-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "aa86612c938a150ea860331f77434ae47b3dee5733e9ed580af770979692717e",
+  "run_id": "27a2df3b-3e23-4b5e-9c04-01fe6c09b988",
+  "schema": "hbc-parity-v1"
+}

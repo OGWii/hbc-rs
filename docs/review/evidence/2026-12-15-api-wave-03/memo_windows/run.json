@@ -1,0 +1,26 @@
+{
+  "artifact_sha256": "24043b033e4716089d0b41b929f1170cbfae63cc804c629a18b553868ce0949b",
+  "build_id": "reborn-memo-windows:24043b033e471608",
+  "checks": {
+    "memo-character-window": {
+      "HBC-API-TEXT-LAYOUT-MEMO-WRAP-01": [
+        "c_rust_compare"
+      ]
+    },
+    "memo-frame-resolution": {
+      "HBC-API-FRAME-MEMO-RESOLVE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "memo-measured-window": {
+      "HBC-API-TEXT-LAYOUT-MEASURED-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "66a13a6c6c60aedd0e86654000b43cadba1577ec8e3bc28e03e219933bcb02a7",
+  "run_id": "a2b00cf0-9611-49e6-b579-ffed7265ebe8",
+  "schema": "hbc-parity-v1"
+}

@@ -1,0 +1,27 @@
+{
+  "artifact_sha256": "c1e65fff1bdcd548bdaba68d6e1c716950df42fd37057aa151b0ec101bb58852",
+  "build_id": "launch-inputs:c1e65fff1bdcd548",
+  "checks": {
+    "launch-arguments": {
+      "HBC-API-ARGV-01": [
+        "c_rust_compare"
+      ]
+    },
+    "launch-flags": {
+      "HBC-API-IOS-POLICY-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-IOS-POLICY-02": [
+        "c_rust_compare"
+      ],
+      "HBC-LAUNCH-02": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "f9721b3761a554f23438a6854ebc93b32a6693bc319dcbf57fe57fc8e62d3fd6",
+  "run_id": "76e4ace3-4b51-4635-a5ec-ff895e149d61",
+  "schema": "hbc-parity-v1"
+}

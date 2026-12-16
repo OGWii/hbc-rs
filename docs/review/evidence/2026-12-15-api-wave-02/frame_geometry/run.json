@@ -1,0 +1,39 @@
+{
+  "artifact_sha256": "696cb741e26942d88081b41b0d241b68da7adac272b37a9ddfacef00dee59c41",
+  "build_id": "reborn-frame-geometry:696cb741e26942d8",
+  "checks": {
+    "frame-cursor": {
+      "HBC-API-FRAME-POINTER-CURSOR-01": [
+        "c_rust_compare"
+      ]
+    },
+    "frame-projection": {
+      "HBC-API-RENDER-MAP-RECT-01": [
+        "c_rust_compare"
+      ]
+    },
+    "frame-status": {
+      "HBC-API-FRAME-STATUS-01": [
+        "c_rust_compare"
+      ]
+    },
+    "frame-throbber": {
+      "HBC-API-FRAME-STORAGE-LOADING-01": [
+        "c_rust_compare"
+      ]
+    },
+    "frame-viewport": {
+      "HBC-API-FRAME-WIDTH-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RENDER-FRAME-VIEWPORT-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "2ef7e232b8f7cdb4f48316254c5d38745a4126a9bf1f7b9a3edacc22443483f5",
+  "run_id": "550ea6d7-aaf8-4ee1-8350-b73ef3399853",
+  "schema": "hbc-parity-v1"
+}

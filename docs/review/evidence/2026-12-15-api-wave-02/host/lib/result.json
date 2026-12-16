@@ -1,0 +1,1591 @@
+{
+  "artifact_sha256": "4dce8bd592e19fdc5616462c3622655658987e3f890906ef68ef6857fc8636c8",
+  "build_id": "cargo-test:lib:4dce8bd592e19fdc",
+  "cases": [
+    {
+      "case": "app::detail_api_checks::tests::active_stick",
+      "libtest": "test app::detail_api_checks::tests::active_stick ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::detail_api_checks::tests::button_dispatch",
+      "libtest": "test app::detail_api_checks::tests::button_dispatch ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::detail_api_checks::tests::constructor",
+      "libtest": "test app::detail_api_checks::tests::constructor ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::detail_api_checks::tests::delete_confirmation",
+      "libtest": "test app::detail_api_checks::tests::delete_confirmation ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::detail_api_checks::tests::detail_focus",
+      "libtest": "test app::detail_api_checks::tests::detail_focus ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::detail_api_checks::tests::detail_max",
+      "libtest": "test app::detail_api_checks::tests::detail_max ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::detail_api_checks::tests::detail_scroll",
+      "libtest": "test app::detail_api_checks::tests::detail_scroll ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::detail_api_checks::tests::detail_stick",
+      "libtest": "test app::detail_api_checks::tests::detail_stick ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::detail_api_checks::tests::measured_memo",
+      "libtest": "test app::detail_api_checks::tests::measured_memo ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::detail_api_checks::tests::pointer_dispatch",
+      "libtest": "test app::detail_api_checks::tests::pointer_dispatch ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::detail_api_checks::tests::pointer_frame",
+      "libtest": "test app::detail_api_checks::tests::pointer_frame ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::detail_api_checks::tests::pointer_target",
+      "libtest": "test app::detail_api_checks::tests::pointer_target ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::notice_api_checks::tests::at_boundaries",
+      "libtest": "test app::notice_api_checks::tests::at_boundaries ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::notice_api_checks::tests::consumed_pointer",
+      "libtest": "test app::notice_api_checks::tests::consumed_pointer ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::notice_api_checks::tests::message_value",
+      "libtest": "test app::notice_api_checks::tests::message_value ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::notice_api_checks::tests::notice_max",
+      "libtest": "test app::notice_api_checks::tests::notice_max ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::notice_api_checks::tests::notice_scroll",
+      "libtest": "test app::notice_api_checks::tests::notice_scroll ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::notice_api_checks::tests::reported_kind",
+      "libtest": "test app::notice_api_checks::tests::reported_kind ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::notice_api_checks::tests::show_generic",
+      "libtest": "test app::notice_api_checks::tests::show_generic ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::notice_api_checks::tests::show_kind",
+      "libtest": "test app::notice_api_checks::tests::show_kind ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::notice_api_checks::tests::timed_active",
+      "libtest": "test app::notice_api_checks::tests::timed_active ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::notice_api_checks::tests::timed_ticks",
+      "libtest": "test app::notice_api_checks::tests::timed_ticks ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::about_credits_scroll_after_delay_and_clamp_at_end",
+      "libtest": "test app::tests::about_credits_scroll_after_delay_and_clamp_at_end ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.06s"
+    },
+    {
+      "case": "app::tests::about_scroll_includes_one_active_theme_credit_line",
+      "libtest": "test app::tests::about_scroll_includes_one_active_theme_credit_line ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.05s"
+    },
+    {
+      "case": "app::tests::analog_memo_scroll_reports_only_directions_available_inside_bounds",
+      "libtest": "test app::tests::analog_memo_scroll_reports_only_directions_available_inside_bounds ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::available_devices_can_be_selected_and_missing_devices_are_skipped",
+      "libtest": "test app::tests::available_devices_can_be_selected_and_missing_devices_are_skipped ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::changing_bootmii_availability_disables_item_and_keeps_focus_valid",
+      "libtest": "test app::tests::changing_bootmii_availability_disables_item_and_keeps_focus_valid ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::detail_stick_scroll_accumulates_pixels_into_lines",
+      "libtest": "test app::tests::detail_stick_scroll_accumulates_pixels_into_lines ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::detail_up_and_down_scroll_the_description_without_moving_focus",
+      "libtest": "test app::tests::detail_up_and_down_scroll_the_description_without_moving_focus ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::dragging_detail_memo_scrolls_by_pointer_delta_and_stops_on_release",
+      "libtest": "test app::tests::dragging_detail_memo_scrolls_by_pointer_delta_and_stops_on_release ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::dragging_long_notice_memo_scrolls_and_clamps_to_its_text",
+      "libtest": "test app::tests::dragging_long_notice_memo_scrolls_and_clamps_to_its_text ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::edge_paging_is_opt_in_and_preserves_the_row_when_applied",
+      "libtest": "test app::tests::edge_paging_is_opt_in_and_preserves_the_row_when_applied ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::executable_loading_reuses_bounded_operation_progress_and_returns_to_browser",
+      "libtest": "test app::tests::executable_loading_reuses_bounded_operation_progress_and_returns_to_browser ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::long_received_zip_confirmation_scrolls_without_changing_yes_no_actions",
+      "libtest": "test app::tests::long_received_zip_confirmation_scrolls_without_changing_yes_no_actions ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::options_changes_are_pending_until_ok_and_back_discards_them",
+      "libtest": "test app::tests::options_changes_are_pending_until_ok_and_back_discards_them ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::options_device_refresh_cancels_stale_selection_without_changing_saved_preference",
+      "libtest": "test app::tests::options_device_refresh_cancels_stale_selection_without_changing_saved_preference ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::options_down_uses_the_reborn_device_centers",
+      "libtest": "test app::tests::options_down_uses_the_reborn_device_centers ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::options_show_the_mount_not_a_saved_device_when_a_probe_has_completed",
+      "libtest": "test app::tests::options_show_the_mount_not_a_saved_device_when_a_probe_has_completed ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::options_up_reaches_the_only_enabled_device_from_each_sort_column",
+      "libtest": "test app::tests::options_up_reaches_the_only_enabled_device_from_each_sort_column ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::reborn_progress_choice_uses_the_original_controller_sequence",
+      "libtest": "test app::tests::reborn_progress_choice_uses_the_original_controller_sequence ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::received_zip_loading_progress_is_bounded_and_only_changes_during_install",
+      "libtest": "test app::tests::received_zip_loading_progress_is_bounded_and_only_changes_during_install ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::received_zip_requires_yes_and_no_or_back_discards_it",
+      "libtest": "test app::tests::received_zip_requires_yes_and_no_or_back_discards_it ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::typed_notices_preserve_kind_and_generic_notices_remain_generic",
+      "libtest": "test app::tests::typed_notices_preserve_kind_and_generic_notices_remain_generic ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::unbacked_network_save_requires_explicit_confirmation",
+      "libtest": "test app::tests::unbacked_network_save_requires_explicit_confirmation ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::warning_and_error_notices_close_on_any_button_or_after_five_seconds_idle",
+      "libtest": "test app::tests::warning_and_error_notices_close_on_any_button_or_after_five_seconds_idle ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::wiiload_receive_progress_is_bounded_and_receiving_screen_can_finish",
+      "libtest": "test app::tests::wiiload_receive_progress_is_bounded_and_receiving_screen_can_finish ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app::tests::wiiload_ui_install_success_does_not_starve_the_next_upload",
+      "libtest": "test app::tests::wiiload_ui_install_success_does_not_starve_the_next_upload ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "app_badges::tests::theme_only_folder_does_not_keep_old_executable_badge_history",
+      "libtest": "test app_badges::tests::theme_only_folder_does_not_keep_old_executable_badge_history ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "archive::tests::accepts_safe_file_and_directory_paths",
+      "libtest": "test archive::tests::accepts_safe_file_and_directory_paths ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "archive::tests::extraction_enforces_limit_encryption_size_and_crc",
+      "libtest": "test archive::tests::extraction_enforces_limit_encryption_size_and_crc ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "archive::tests::extracts_stored_and_raw_deflate_entries",
+      "libtest": "test archive::tests::extracts_stored_and_raw_deflate_entries ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "archive::tests::lists_file_and_directory_entries",
+      "libtest": "test archive::tests::lists_file_and_directory_entries ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "archive::tests::local_crc_and_sizes_must_match_before_use_unless_streamed",
+      "libtest": "test archive::tests::local_crc_and_sizes_must_match_before_use_unless_streamed ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "archive::tests::rejects_paths_that_escape_or_change_platform_meaning",
+      "libtest": "test archive::tests::rejects_paths_that_escape_or_change_platform_meaning ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "browser_navigation::tests::edge_paging_ignores_empty_or_invalid_layouts",
+      "libtest": "test browser_navigation::tests::edge_paging_ignores_empty_or_invalid_layouts ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "browser_navigation::tests::edge_paging_matches_shared_reborn_vectors",
+      "libtest": "test browser_navigation::tests::edge_paging_matches_shared_reborn_vectors ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "catalog::tests::equal_release_dates_use_deterministic_name_order",
+      "libtest": "test catalog::tests::equal_release_dates_use_deterministic_name_order ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "catalog::tests::scan_bounds_all_directory_entries_and_closes_at_the_limit",
+      "libtest": "test catalog::tests::scan_bounds_all_directory_entries_and_closes_at_the_limit ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "catalog::tests::scan_caps_aggregate_metadata_without_dropping_launch_flags",
+      "libtest": "test catalog::tests::scan_caps_aggregate_metadata_without_dropping_launch_flags ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "catalog::tests::scan_discards_partial_results_after_directory_iteration_error",
+      "libtest": "test catalog::tests::scan_discards_partial_results_after_directory_iteration_error ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "catalog::tests::scan_returns_candidate_storage_failures",
+      "libtest": "test catalog::tests::scan_returns_candidate_storage_failures ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "catalog::tests::scan_returns_optional_file_read_failures",
+      "libtest": "test catalog::tests::scan_returns_optional_file_read_failures ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "catalog::tests::scan_skips_optional_files_over_their_read_limits",
+      "libtest": "test catalog::tests::scan_skips_optional_files_over_their_read_limits ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "catalog::tests::scan_streams_non_app_entries_before_finding_valid_apps",
+      "libtest": "test catalog::tests::scan_streams_non_app_entries_before_finding_valid_apps ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "catalog::tests::scan_uses_hbc_artifact_priority_and_skips_invalid_folders",
+      "libtest": "test catalog::tests::scan_uses_hbc_artifact_priority_and_skips_invalid_folders ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "devfile::tests::fat_component_endings_match_reborn_without_trimming_names",
+      "libtest": "test devfile::tests::fat_component_endings_match_reborn_without_trimming_names ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "devfile::tests::transfer_caption_keeps_the_entire_valid_utf8_path",
+      "libtest": "test devfile::tests::transfer_caption_keeps_the_entire_valid_utf8_path ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "devfile::tests::transfer_caption_matches_reborn_device_paths",
+      "libtest": "test devfile::tests::transfer_caption_matches_reborn_device_paths ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "font::tests::credits_layout_fits_the_dialog_and_reaches_the_final_line",
+      "libtest": "test font::tests::credits_layout_fits_the_dialog_and_reaches_the_final_line ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.03s"
+    },
+    {
+      "case": "font::tests::custom_font_kerning_matches_reborn_width",
+      "libtest": "test font::tests::custom_font_kerning_matches_reborn_width ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.02s"
+    },
+    {
+      "case": "font::tests::drawn_pen_keeps_leading_spaces_and_uses_the_measured_pixel_grid",
+      "libtest": "test font::tests::drawn_pen_keeps_leading_spaces_and_uses_the_measured_pixel_grid ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.02s"
+    },
+    {
+      "case": "font::tests::freetype_fixed_point_rounding_matches_boundary_advances",
+      "libtest": "test font::tests::freetype_fixed_point_rounding_matches_boundary_advances ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.02s"
+    },
+    {
+      "case": "font::tests::invalid_font_and_unsupported_size_return_errors",
+      "libtest": "test font::tests::invalid_font_and_unsupported_size_return_errors ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.02s"
+    },
+    {
+      "case": "font::tests::memo_wrap_reserves_visible_ink_at_the_right_edge",
+      "libtest": "test font::tests::memo_wrap_reserves_visible_ink_at_the_right_edge ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.02s"
+    },
+    {
+      "case": "font::tests::reborn_kern_quantizes_the_adjustment_before_advancing",
+      "libtest": "test font::tests::reborn_kern_quantizes_the_adjustment_before_advancing ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.04s"
+    },
+    {
+      "case": "font::tests::reborn_line_metrics_match_pixel_grid_and_memo_spacing",
+      "libtest": "test font::tests::reborn_line_metrics_match_pixel_grid_and_memo_spacing ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.02s"
+    },
+    {
+      "case": "font::tests::reborn_metrics_select_whole_tables_and_reject_zero_em",
+      "libtest": "test font::tests::reborn_metrics_select_whole_tables_and_reject_zero_em ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.08s"
+    },
+    {
+      "case": "font::tests::reborn_single_line_ends_at_nul",
+      "libtest": "test font::tests::reborn_single_line_ends_at_nul ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.02s"
+    },
+    {
+      "case": "font::tests::true_type_metrics_raster_data_and_glyph_cache_are_stable",
+      "libtest": "test font::tests::true_type_metrics_raster_data_and_glyph_cache_are_stable ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.02s"
+    },
+    {
+      "case": "home_overlay_app::tests::hbc_input_keeps_first_mapped_press_and_suppresses_held_home",
+      "libtest": "test home_overlay_app::tests::hbc_input_keeps_first_mapped_press_and_suppresses_held_home ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "loader::launch_source::tests::adopted_source_retains_original_allocation_and_slice_bytes",
+      "libtest": "test loader::launch_source::tests::adopted_source_retains_original_allocation_and_slice_bytes ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "loader::launch_source::tests::launch_blob_leaves_required_arena_slack_and_aligns_start",
+      "libtest": "test loader::launch_source::tests::launch_blob_leaves_required_arena_slack_and_aligns_start ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "loader::launch_source::tests::launch_source_exposes_the_reserved_bytes_for_storage_reads",
+      "libtest": "test loader::launch_source::tests::launch_source_exposes_the_reserved_bytes_for_storage_reads ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "loader::plan_probe::tests::supplied_plan_checks_sources_destinations_bss_and_executable_membership",
+      "libtest": "test loader::plan_probe::tests::supplied_plan_checks_sources_destinations_bss_and_executable_membership ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "loader::tests::accepts_both_compact_and_padded_dol_headers",
+      "libtest": "test loader::tests::accepts_both_compact_and_padded_dol_headers ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "loader::tests::app_metadata_preserves_independent_ios_and_ahb_requests",
+      "libtest": "test loader::tests::app_metadata_preserves_independent_ios_and_ahb_requests ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "loader::tests::builds_hbc_command_line_with_nul_separated_arguments",
+      "libtest": "test loader::tests::builds_hbc_command_line_with_nul_separated_arguments ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "loader::tests::launch_ios_policy_reloads_preferred_ios",
+      "libtest": "test loader::tests::launch_ios_policy_reloads_preferred_ios ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "loader::tests::omits_empty_or_oversized_metadata_arguments_like_reborn",
+      "libtest": "test loader::tests::omits_empty_or_oversized_metadata_arguments_like_reborn ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "loader::tests::parses_elf_and_rejects_truncated_program_table",
+      "libtest": "test loader::tests::parses_elf_and_rejects_truncated_program_table ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "loader::tests::rejects_excessive_elf_program_headers_before_scanning_them",
+      "libtest": "test loader::tests::rejects_excessive_elf_program_headers_before_scanning_them ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "loader::tests::rejects_short_dol_and_bad_section_ranges",
+      "libtest": "test loader::tests::rejects_short_dol_and_bad_section_ranges ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "loader::tests::validates_plan_sources_destinations_and_entry",
+      "libtest": "test loader::tests::validates_plan_sources_destinations_and_entry ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "localization::tests::received_zip_confirmation_includes_space_and_overwrite_context",
+      "libtest": "test localization::tests::received_zip_confirmation_includes_space_and_overwrite_context ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "localization::tests::received_zip_confirmation_matches_reborn_size_rounding",
+      "libtest": "test localization::tests::received_zip_confirmation_matches_reborn_size_rounding ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "localization::tests::received_zip_confirmation_uses_whole_reborn_messages",
+      "libtest": "test localization::tests::received_zip_confirmation_uses_whole_reborn_messages ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "localization::tests::system_language_selection_matches_hbc_and_falls_back_to_english",
+      "libtest": "test localization::tests::system_language_selection_matches_hbc_and_falls_back_to_english ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "localization::tests::translates_catalog_labels_and_preserves_unknown_strings",
+      "libtest": "test localization::tests::translates_catalog_labels_and_preserves_unknown_strings ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "management::api_checks::tests::exact_app_deletion_name_policy",
+      "libtest": "test management::api_checks::tests::exact_app_deletion_name_policy ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "management::api_checks::tests::exact_commit_callbacks_cover_all_results",
+      "libtest": "test management::api_checks::tests::exact_commit_callbacks_cover_all_results ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "management::api_checks::tests::exact_rollback_callbacks_cover_all_results",
+      "libtest": "test management::api_checks::tests::exact_rollback_callbacks_cover_all_results ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "management::tests::app_deletion_accepts_only_one_safe_folder_name",
+      "libtest": "test management::tests::app_deletion_accepts_only_one_safe_folder_name ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "management::tests::enforces_per_file_total_and_entry_limits",
+      "libtest": "test management::tests::enforces_per_file_total_and_entry_limits ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "management::tests::plans_parent_directories_before_files_and_counts_output",
+      "libtest": "test management::tests::plans_parent_directories_before_files_and_counts_output ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "management::tests::staged_app_commit_keeps_old_data_in_backup_if_restore_fails",
+      "libtest": "test management::tests::staged_app_commit_keeps_old_data_in_backup_if_restore_fails ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "management::tests::staged_app_commit_restores_the_old_folder_when_install_rename_fails",
+      "libtest": "test management::tests::staged_app_commit_restores_the_old_folder_when_install_rename_fails ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "metadata::tests::parses_app_metadata_entities_dates_arguments_and_flags",
+      "libtest": "test metadata::tests::parses_app_metadata_entities_dates_arguments_and_flags ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "metadata::tests::settings_numbers_match_reborn_atoi_prefix_rules",
+      "libtest": "test metadata::tests::settings_numbers_match_reborn_atoi_prefix_rules ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "metadata::tests::settings_rejects_overlong_legacy_identity_instead_of_saving_its_prefix",
+      "libtest": "test metadata::tests::settings_rejects_overlong_legacy_identity_instead_of_saving_its_prefix ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "metadata::tests::theme_fonts_merge_per_target_and_colors_use_atoi",
+      "libtest": "test metadata::tests::theme_fonts_merge_per_target_and_colors_use_atoi ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "metadata::tests::update_date_matches_reborn_unsigned_scan_rules",
+      "libtest": "test metadata::tests::update_date_matches_reborn_unsigned_scan_rules ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::input::sideways::tests::acceptance_samples_match_the_reborn_sideways_state_machine",
+      "libtest": "test platform::input::sideways::tests::acceptance_samples_match_the_reborn_sideways_state_machine ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::input::sideways::tests::classic_pad_and_non_owner_inputs_keep_their_original_mapping",
+      "libtest": "test platform::input::sideways::tests::classic_pad_and_non_owner_inputs_keep_their_original_mapping ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::input::sideways::tests::every_dpad_combination_turns_without_changing_other_buttons_or_channels",
+      "libtest": "test platform::input::sideways::tests::every_dpad_combination_turns_without_changing_other_buttons_or_channels ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::input::sideways::tests::hold_and_release_keep_the_original_direction_across_pose_changes",
+      "libtest": "test platform::input::sideways::tests::hold_and_release_keep_the_original_direction_across_pose_changes ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::input::sideways::tests::quiet_and_ambiguous_scans_differ_from_a_disconnected_remote",
+      "libtest": "test platform::input::sideways::tests::quiet_and_ambiguous_scans_differ_from_a_disconnected_remote ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::input::sideways::tests::sdk_disconnect_releases_the_rotated_button_and_resets_the_slot",
+      "libtest": "test platform::input::sideways::tests::sdk_disconnect_releases_the_rotated_button_and_resets_the_slot ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::input::sideways::tests::tilt_requires_ten_scans_and_pointing_or_upright_requires_thirty",
+      "libtest": "test platform::input::sideways::tests::tilt_requires_ten_scans_and_pointing_or_upright_requires_thirty ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::input::tests::ir_coordinates_remove_hbc_padding_and_reject_non_finite_values",
+      "libtest": "test platform::input::tests::ir_coordinates_remove_hbc_padding_and_reject_non_finite_values ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::input::tests::maps_gamecube_and_wiimote_buttons_to_actions",
+      "libtest": "test platform::input::tests::maps_gamecube_and_wiimote_buttons_to_actions ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::input::tests::separates_button_states_and_avoids_duplicate_actions",
+      "libtest": "test platform::input::tests::separates_button_states_and_avoids_duplicate_actions ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::lifecycle::tests::a_later_reset_does_not_cancel_a_deferred_restart",
+      "libtest": "test platform::lifecycle::tests::a_later_reset_does_not_cancel_a_deferred_restart ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::lifecycle::tests::application_cleanup_preserves_the_launch_order",
+      "libtest": "test platform::lifecycle::tests::application_cleanup_preserves_the_launch_order ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::lifecycle::tests::debugger_mode_matches_the_build_features",
+      "libtest": "test platform::lifecycle::tests::debugger_mode_matches_the_build_features ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::lifecycle::tests::each_handoff_returns_each_backend_failure_without_running_later_steps",
+      "libtest": "test platform::lifecycle::tests::each_handoff_returns_each_backend_failure_without_running_later_steps ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::lifecycle::tests::exit_callbacks_only_queue_work_for_the_main_loop",
+      "libtest": "test platform::lifecycle::tests::exit_callbacks_only_queue_work_for_the_main_loop ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::lifecycle::tests::exit_waits_for_storage_completion_and_preserves_power_priority",
+      "libtest": "test platform::lifecycle::tests::exit_waits_for_storage_completion_and_preserves_power_priority ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::lifecycle::tests::power_off_takes_priority_when_both_callbacks_arrive",
+      "libtest": "test platform::lifecycle::tests::power_off_takes_priority_when_both_callbacks_arrive ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::lifecycle::tests::system_exit_cleanup_stops_at_the_first_failed_step",
+      "libtest": "test platform::lifecycle::tests::system_exit_cleanup_stops_at_the_first_failed_step ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::lifecycle::tests::system_menu_and_power_off_share_ordered_cleanup",
+      "libtest": "test platform::lifecycle::tests::system_menu_and_power_off_share_ordered_cleanup ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::network_restart::tests::submission_stale_ip_and_timeout_are_not_connection_success",
+      "libtest": "test platform::network_restart::tests::submission_stale_ip_and_timeout_are_not_connection_success ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::return_stub::tests::invalid_stub_uses_current_title_or_clears_stale_configuration",
+      "libtest": "test platform::return_stub::tests::invalid_stub_uses_current_title_or_clears_stale_configuration ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::return_stub::tests::own_title_replaces_even_a_valid_old_stub",
+      "libtest": "test platform::return_stub::tests::own_title_replaces_even_a_valid_old_stub ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::return_stub::tests::sd_launch_preserves_valid_caller_without_rewriting_configuration",
+      "libtest": "test platform::return_stub::tests::sd_launch_preserves_valid_caller_without_rewriting_configuration ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "platform::storage::device_selection_tests::priority_matches_reborn_first_available_device_for_every_preference",
+      "libtest": "test platform::storage::device_selection_tests::priority_matches_reborn_first_available_device_for_every_preference ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "png::tests::decodes_adam7_single_pixel_and_rejects_truncated_or_bad_crc_data",
+      "libtest": "test png::tests::decodes_adam7_single_pixel_and_rejects_truncated_or_bad_crc_data ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "reborn_keys::tests::closed_overlay_discards_keys_until_one_home",
+      "libtest": "test reborn_keys::tests::closed_overlay_discards_keys_until_one_home ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "reborn_keys::tests::hbck_header_checks_length_without_changing_other_bytes",
+      "libtest": "test reborn_keys::tests::hbck_header_checks_length_without_changing_other_bytes ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "reborn_keys::tests::overlay_keys_are_spaced_by_twelve_frames",
+      "libtest": "test reborn_keys::tests::overlay_keys_are_spaced_by_twelve_frames ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "reborn_keys::tests::queue_filters_preserves_order_and_limits_capacity",
+      "libtest": "test reborn_keys::tests::queue_filters_preserves_order_and_limits_capacity ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "reborn_keys::tests::queue_preserves_order_when_writes_wrap_around_the_buffer",
+      "libtest": "test reborn_keys::tests::queue_preserves_order_when_writes_wrap_around_the_buffer ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "reborn_keys_qualification::synthetic_header_and_mapping_observe_each_local_api",
+      "libtest": "test reborn_keys_qualification::synthetic_header_and_mapping_observe_each_local_api ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "reborn_keys_qualification::synthetic_pacing_ring_and_contended_close_observe_each_local_api",
+      "libtest": "test reborn_keys_qualification::synthetic_pacing_ring_and_contended_close_observe_each_local_api ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::bubble_scale_keeps_the_texture_center_and_samples_the_old_phase",
+      "libtest": "test render::bubble_scale_keeps_the_texture_center_and_samples_the_old_phase ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::frame_geometry_checks::tests::cursor_draws_shadow_before_picture_at_the_hotspot",
+      "libtest": "test render::frame_geometry_checks::tests::cursor_draws_shadow_before_picture_at_the_hotspot ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::frame_geometry_checks::tests::projection_preserves_visible_framebuffer_geometry",
+      "libtest": "test render::frame_geometry_checks::tests::projection_preserves_visible_framebuffer_geometry ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::frame_geometry_checks::tests::status_outputs_both_indicator_states_at_both_widths",
+      "libtest": "test render::frame_geometry_checks::tests::status_outputs_both_indicator_states_at_both_widths ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::frame_geometry_checks::tests::storage_loading_centers_one_throbber",
+      "libtest": "test render::frame_geometry_checks::tests::storage_loading_centers_one_throbber ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::frame_geometry_checks::tests::viewport_selects_matching_width_and_page_edges",
+      "libtest": "test render::frame_geometry_checks::tests::viewport_selects_matching_width_and_page_edges ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::setting_bubbles_replaces_old_commands_without_changing_other_layers",
+      "libtest": "test render::setting_bubbles_replaces_old_commands_without_changing_other_layers ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::about_credits_use_one_blank_line_between_sections",
+      "libtest": "test render::tests::about_credits_use_one_blank_line_between_sections ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::animated_background_bubble_count_tracks_the_daily_cycle",
+      "libtest": "test render::tests::animated_background_bubble_count_tracks_the_daily_cycle ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::app_details_layout_matches_last_reborn_fade_frame",
+      "libtest": "test render::tests::app_details_layout_matches_last_reborn_fade_frame ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::applies_theme_default_font_color_to_rendered_text",
+      "libtest": "test render::tests::applies_theme_default_font_color_to_rendered_text ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::browser_avatar_uses_reborn_anchor_and_turns_toward_the_list",
+      "libtest": "test render::tests::browser_avatar_uses_reborn_anchor_and_turns_toward_the_list ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.01s"
+    },
+    {
+      "case": "render::tests::browser_uses_reborn_description_for_missing_metadata_or_field",
+      "libtest": "test render::tests::browser_uses_reborn_description_for_missing_metadata_or_field ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::devfile_transfer_circle_replaces_only_the_footer_percentage",
+      "libtest": "test render::tests::devfile_transfer_circle_replaces_only_the_footer_percentage ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::frame_hit_test_uses_the_drawn_app_bounds_and_topmost_target",
+      "libtest": "test render::tests::frame_hit_test_uses_the_drawn_app_bounds_and_topmost_target ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::frozen_home_uses_reborn_strip_drawer_and_pause_dim_levels",
+      "libtest": "test render::tests::frozen_home_uses_reborn_strip_drawer_and_pause_dim_levels ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::invalid_memo_layout_keeps_all_frame_runs_until_a_valid_retry",
+      "libtest": "test render::tests::invalid_memo_layout_keeps_all_frame_runs_until_a_valid_retry ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::long_idle_reuses_bubble_storage_and_the_command_only_output_looks_the_same",
+      "libtest": "test render::tests::long_idle_reuses_bubble_storage_and_the_command_only_output_looks_the_same ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.05s"
+    },
+    {
+      "case": "render::tests::main_menu_status_text_stays_inside_narrow_and_wide_viewports",
+      "libtest": "test render::tests::main_menu_status_text_stays_inside_narrow_and_wide_viewports ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::options_footer_keeps_translated_actions_complete_in_large_themes",
+      "libtest": "test render::tests::options_footer_keeps_translated_actions_complete_in_large_themes ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::pointer_and_pop_all_create_bubble_fragments",
+      "libtest": "test render::tests::pointer_and_pop_all_create_bubble_fragments ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::pointer_cursor_uses_hbc_standard_and_drag_art_with_c_offsets",
+      "libtest": "test render::tests::pointer_cursor_uses_hbc_standard_and_drag_art_with_c_offsets ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::reborn_progress_choice_has_separate_pointer_targets_and_a_selection_marker",
+      "libtest": "test render::tests::reborn_progress_choice_has_separate_pointer_targets_and_a_selection_marker ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::rect_mapping_clips_then_scales_for_widescreen",
+      "libtest": "test render::tests::rect_mapping_clips_then_scales_for_widescreen ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::status_indicators_use_hbc_footer_positions_and_states",
+      "libtest": "test render::tests::status_indicators_use_hbc_footer_positions_and_states ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::storage_loading_frame_uses_theme_throbber_art",
+      "libtest": "test render::tests::storage_loading_frame_uses_theme_throbber_art ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::widescreen_frame_uses_the_852_viewport_and_wide_edge_arrow",
+      "libtest": "test render::tests::widescreen_frame_uses_the_852_viewport_and_wide_edge_arrow ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::tests::wrapped_text_can_select_a_clamped_scrolled_window",
+      "libtest": "test render::tests::wrapped_text_can_select_a_clamped_scrolled_window ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "render::transfer_arc::tests::transfer_arc_matches_all_reborn_rgba8_steps",
+      "libtest": "test render::transfer_arc::tests::transfer_arc_matches_all_reborn_rgba8_steps ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.04s"
+    },
+    {
+      "case": "runtime::tests::applied_edge_paging_uses_the_existing_settings_state",
+      "libtest": "test runtime::tests::applied_edge_paging_uses_the_existing_settings_state ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::blocked_settings_persistence_does_not_overwrite_unreadable_data",
+      "libtest": "test runtime::tests::blocked_settings_persistence_does_not_overwrite_unreadable_data ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::browser_frame_consumed_repeat_suppresses_a_click_only_when_due",
+      "libtest": "test runtime::tests::browser_frame_consumed_repeat_suppresses_a_click_only_when_due ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::browser_frame_direction_precedes_confirm_and_page_even_at_a_boundary",
+      "libtest": "test runtime::tests::browser_frame_direction_precedes_confirm_and_page_even_at_a_boundary ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::browser_frame_menu_and_mode_shortcuts_precede_movement_and_confirm",
+      "libtest": "test runtime::tests::browser_frame_menu_and_mode_shortcuts_precede_movement_and_confirm ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::catalog_refresh_reconciles_selection_before_settings_sync",
+      "libtest": "test runtime::tests::catalog_refresh_reconciles_selection_before_settings_sync ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::exit_preserves_unreadable_settings_without_blocking_launch",
+      "libtest": "test runtime::tests::exit_preserves_unreadable_settings_without_blocking_launch ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::exit_returns_write_failure_and_retries_dirty_settings",
+      "libtest": "test runtime::tests::exit_returns_write_failure_and_retries_dirty_settings ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::late_network_scan_cannot_replace_the_keyboard_or_an_unrelated_notice",
+      "libtest": "test runtime::tests::late_network_scan_cannot_replace_the_keyboard_or_an_unrelated_notice ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::options_save_pairs_verified_device_with_reconciled_selection_before_input",
+      "libtest": "test runtime::tests::options_save_pairs_verified_device_with_reconciled_selection_before_input ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::reborn_progress_choice_commits_only_on_ok_and_reloads_after_save",
+      "libtest": "test runtime::tests::reborn_progress_choice_commits_only_on_ok_and_reloads_after_save ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::regular_information_notice_does_not_inherit_removal_timeout",
+      "libtest": "test runtime::tests::regular_information_notice_does_not_inherit_removal_timeout ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::settings_load_and_frame_updates_keep_sort_and_selection_persistent",
+      "libtest": "test runtime::tests::settings_load_and_frame_updates_keep_sort_and_selection_persistent ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::sideways_home_toggle_coalesces_an_unchanged_value_and_preserves_unreadable_settings",
+      "libtest": "test runtime::tests::sideways_home_toggle_coalesces_an_unchanged_value_and_preserves_unreadable_settings ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::sideways_home_toggle_updates_running_state_and_saves_through_existing_paths",
+      "libtest": "test runtime::tests::sideways_home_toggle_updates_running_state_and_saves_through_existing_paths ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::timed_notice_does_not_pass_a_simultaneous_click_to_the_browser",
+      "libtest": "test runtime::tests::timed_notice_does_not_pass_a_simultaneous_click_to_the_browser ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime::tests::timed_notice_split_input_still_consumes_the_dismissal_frame_pointer",
+      "libtest": "test runtime::tests::timed_notice_split_input_still_consumes_the_dismissal_frame_pointer ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings::tests::load_errors_do_not_write_defaults_and_initial_save_errors_fail",
+      "libtest": "test settings::tests::load_errors_do_not_write_defaults_and_initial_save_errors_fail ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings::tests::missing_settings_are_created_and_reload_from_the_encoded_bytes",
+      "libtest": "test settings::tests::missing_settings_are_created_and_reload_from_the_encoded_bytes ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings::tests::save_if_dirty_skips_clean_values_and_marks_only_successful_saves",
+      "libtest": "test settings::tests::save_if_dirty_skips_clean_values_and_marks_only_successful_saves ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings::tests::save_keeps_enabled_reborn_settings_without_changing_legacy_defaults",
+      "libtest": "test settings::tests::save_keeps_enabled_reborn_settings_without_changing_legacy_defaults ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings::tests::settings_codec_rejects_invalid_utf8_and_oversized_xml",
+      "libtest": "test settings::tests::settings_codec_rejects_invalid_utf8_and_oversized_xml ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings::tests::settings_defaults_match_hbc_and_dirty_state_is_coalesced",
+      "libtest": "test settings::tests::settings_defaults_match_hbc_and_dirty_state_is_coalesced ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings::tests::settings_keeps_full_app_identity_without_writing_a_legacy_alias",
+      "libtest": "test settings::tests::settings_keeps_full_app_identity_without_writing_a_legacy_alias ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings::tests::settings_read_only_direct_reborn_fields_and_ignore_nested_extensions",
+      "libtest": "test settings::tests::settings_read_only_direct_reborn_fields_and_ignore_nested_extensions ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "settings::tests::settings_xml_round_trips_and_escapes_selected_app",
+      "libtest": "test settings::tests::settings_xml_round_trips_and_escapes_selected_app ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "text_layout::tests::measured_edge_keeps_a_whole_utf8_glyph_and_rejects_an_oversized_space",
+      "libtest": "test text_layout::tests::measured_edge_keeps_a_whole_utf8_glyph_and_rejects_an_oversized_space ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "text_layout::tests::measured_wrap_uses_proportional_width_and_complete_visible_rows",
+      "libtest": "test text_layout::tests::measured_wrap_uses_proportional_width_and_complete_visible_rows ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "text_layout::tests::memo_soft_break_keeps_nonbreaking_space_with_its_word",
+      "libtest": "test text_layout::tests::memo_soft_break_keeps_nonbreaking_space_with_its_word ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "text_layout::tests::memo_stops_at_the_first_nul_without_extra_rows",
+      "libtest": "test text_layout::tests::memo_stops_at_the_first_nul_without_extra_rows ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "text_layout::tests::memo_wrapping_keeps_paragraph_gaps",
+      "libtest": "test text_layout::tests::memo_wrapping_keeps_paragraph_gaps ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "theme::tests::accepts_theme_xml_and_extracts_case_insensitive_file_names",
+      "libtest": "test theme::tests::accepts_theme_xml_and_extracts_case_insensitive_file_names ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "theme::tests::caps_entry_count_and_rejects_bad_theme_xml",
+      "libtest": "test theme::tests::caps_entry_count_and_rejects_bad_theme_xml ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "theme::tests::rejects_encrypted_theme_files_and_bad_theme_xml_crc",
+      "libtest": "test theme::tests::rejects_encrypted_theme_files_and_bad_theme_xml_crc ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "theme::tests::theme_package_matches_reborn_slot_names_and_requires_a_text_or_font_stem",
+      "libtest": "test theme::tests::theme_package_matches_reborn_slot_names_and_requires_a_text_or_font_stem ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload::tests::bounded_zlib_decode_requires_exact_advertised_output_size",
+      "libtest": "test wiiload::tests::bounded_zlib_decode_requires_exact_advertised_output_size ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload::tests::client_deadline_is_absolute_and_handles_timebase_wrap",
+      "libtest": "test wiiload::tests::client_deadline_is_absolute_and_handles_timebase_wrap ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload::tests::decodes_big_endian_header_and_accepts_minimum_version",
+      "libtest": "test wiiload::tests::decodes_big_endian_header_and_accepts_minimum_version ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload::tests::dialog_progress_rounds_but_developer_footer_truncates",
+      "libtest": "test wiiload::tests::dialog_progress_rounds_but_developer_footer_truncates ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload::tests::header_bounds_length_and_compression_are_independently_observable",
+      "libtest": "test wiiload::tests::header_bounds_length_and_compression_are_independently_observable ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload::tests::install_progress_percentage_is_bounded_and_handles_empty_totals",
+      "libtest": "test wiiload::tests::install_progress_percentage_is_bounded_and_handles_empty_totals ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload::tests::ios_accept_would_block_code_is_recognized_separately_from_net_init_eagain",
+      "libtest": "test wiiload::tests::ios_accept_would_block_code_is_recognized_separately_from_net_init_eagain ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload::tests::maps_receiver_status_and_gecko_readiness_to_indicators",
+      "libtest": "test wiiload::tests::maps_receiver_status_and_gecko_readiness_to_indicators ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload::tests::network_indicator_blinks_every_twenty_frames_while_starting",
+      "libtest": "test wiiload::tests::network_indicator_blinks_every_twenty_frames_while_starting ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload::tests::peer_filter_accepts_only_the_local_ipv4_slash_16",
+      "libtest": "test wiiload::tests::peer_filter_accepts_only_the_local_ipv4_slash_16 ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload::tests::rejects_bad_magic_length_version_and_wire_bounds",
+      "libtest": "test wiiload::tests::rejects_bad_magic_length_version_and_wire_bounds ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload::tests::subnet_decision_compares_both_prefix_bytes",
+      "libtest": "test wiiload::tests::subnet_decision_compares_both_prefix_bytes ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload::tests::validates_body_length_and_splits_arguments_after_data",
+      "libtest": "test wiiload::tests::validates_body_length_and_splits_arguments_after_data ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload_zip::tests::accepts_app_and_returns_relative_extraction_plan",
+      "libtest": "test wiiload_zip::tests::accepts_app_and_returns_relative_extraction_plan ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload_zip::tests::executable_inspection_requires_the_exact_root_artifact",
+      "libtest": "test wiiload_zip::tests::executable_inspection_requires_the_exact_root_artifact ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload_zip::tests::install_consent_rejects_a_replacement_mount_target_or_overwrite_state",
+      "libtest": "test wiiload_zip::tests::install_consent_rejects_a_replacement_mount_target_or_overwrite_state ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload_zip::tests::recognizes_valid_theme_package_after_app_policy_fails",
+      "libtest": "test wiiload_zip::tests::recognizes_valid_theme_package_after_app_policy_fails ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "wiiload_zip::tests::rejects_mixed_roots_and_duplicate_executables",
+      "libtest": "test wiiload_zip::tests::rejects_mixed_roots_and_duplicate_executables ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 906 filtered out; finished in 0.00s"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T01:06:49.040385+00:00",
+  "platform": "host",
+  "run_id": "81f2eca3-1f61-476a-b137-49faa87439b1",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "2187ac2ce2aadb31ada40f74ec8707691d95cdacc95b611076578a93bbae00a1",
+  "source_revision": "fc2add718f148bd59761aa64ffea4eedc0796748",
+  "success": true
+}

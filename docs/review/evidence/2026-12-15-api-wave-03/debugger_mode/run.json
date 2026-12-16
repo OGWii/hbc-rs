@@ -1,0 +1,31 @@
+{
+  "artifact_sha256": "2aaff0e3024743d757fabc0ec31ffa40d6e0be61ca391efd1ca87a5214bc7487",
+  "build_id": "debugger-mode-manifest:2aaff0e3024743d7",
+  "checks": {
+    "debug-no-stub": {
+      "HBC-API-LIFECYCLE-DEBUGGER-MODE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "disabled-guard": {
+      "HBC-API-LIFECYCLE-DEBUGGER-MODE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "normal": {
+      "HBC-API-LIFECYCLE-DEBUGGER-MODE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "usb-gecko": {
+      "HBC-API-LIFECYCLE-DEBUGGER-MODE-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "97866291c3131ab9d805775e15dff27e5cf53b45162b3a5c15da888cf23d4fcd",
+  "run_id": "d71dea4e-fd98-476d-a7f2-4acfadb22e15",
+  "schema": "hbc-parity-v1"
+}

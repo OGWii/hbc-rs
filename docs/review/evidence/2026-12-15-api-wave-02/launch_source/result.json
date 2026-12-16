@@ -1,0 +1,45 @@
+{
+  "artifact_sha256": "2a5560532f788f10eda16c8cf55ab1f1072e2576a1534edb724530dd8c9aadc0",
+  "build_id": "reborn-launch-source:2a5560532f788f10",
+  "cases": [
+    {
+      "c_artifact_sha256": "6041a1f1dd4b27778296dc7c1ce3e11dab286db381b03e9992463372c0c436c6",
+      "c_driver_sha256": "63a4bf04417b69368fcb495f02e54dd5c4ed72128de1bff9bf1c903352daae67",
+      "c_output_sha256": "559b86010a7ef8653abaf959fa385ee198830fd78c47f25c75a023bb0743d6a1",
+      "case": "launch-source-bounds",
+      "comparator": "sha256-equal",
+      "fixtures": 1920,
+      "input_sha256": "abf8ebf57047416fcc5958e2d5119c9bf3b83ee131dcfa89df920169a68fb456",
+      "result": 0,
+      "rust_driver_sha256": "244a89a8e0891f94393375c7c6bcf4f783334aa9038f76d3ebf33ffa5d1b1fa4",
+      "rust_output_sha256": "559b86010a7ef8653abaf959fa385ee198830fd78c47f25c75a023bb0743d6a1",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "6041a1f1dd4b27778296dc7c1ce3e11dab286db381b03e9992463372c0c436c6",
+      "c_driver_sha256": "63a4bf04417b69368fcb495f02e54dd5c4ed72128de1bff9bf1c903352daae67",
+      "c_output_sha256": "299ec5de1ff466594b22324516ada8a8bb2237f56eaf003c2b4543351c2c1bcd",
+      "case": "launch-source-payload",
+      "comparator": "sha256-equal",
+      "fixtures": 10,
+      "input_sha256": "856c328e7992431421e6587dc8a933ee1be4965c8cca0b8879555246408dd859",
+      "result": 0,
+      "rust_driver_sha256": "244a89a8e0891f94393375c7c6bcf4f783334aa9038f76d3ebf33ffa5d1b1fa4",
+      "rust_output_sha256": "299ec5de1ff466594b22324516ada8a8bb2237f56eaf003c2b4543351c2c1bcd",
+      "success": true
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T01:10:24.738585+00:00",
+  "harness_sha256": "c9ac4cdcdd0cf446c31d7f1cd0bceec8c95c26ee62e7a689c443d4b9c89a2381",
+  "platform": "c_rust",
+  "probe_sha256": "badeb5a1241e3d7fe3c44cd5f81c75a18c795576ef825c829c149e343c7a8363",
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "run_id": "5c67f466-f5e0-462a-92ce-89e4d4246c4e",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "2187ac2ce2aadb31ada40f74ec8707691d95cdacc95b611076578a93bbae00a1",
+  "source_revision": "fc2add718f148bd59761aa64ffea4eedc0796748",
+  "success": true
+}

@@ -1,0 +1,43 @@
+{
+  "artifact_sha256": "18cdecff24e02fd89f07b71172ec9db0a63fb36c2d11aa5ad720e61deb0781f4",
+  "build_id": "reborn-png-api:18cdecff24e02fd8",
+  "checks": {
+    "png-decode": {
+      "HBC-API-PNG-DECODE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "png-encode": {
+      "HBC-API-PNG-ENCODE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "png-gx-tile": {
+      "HBC-API-PNG-GX-CONVERT-01": [
+        "c_rust_compare"
+      ]
+    },
+    "png-texture-views": {
+      "HBC-API-PNG-TEXTURE-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-PNG-TEXTURE-BYTES-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-PNG-TEXTURE-EMPTY-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-PNG-TEXTURE-LEN-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-PNG-TEXTURE-PTR-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "2179967315686bf238918d898d344419ebd9e2a71c3e5f08f9c35bd87cab3a1a",
+  "run_id": "b91a6bea-1d9c-4937-a69e-6c1bff9fee73",
+  "schema": "hbc-parity-v1"
+}

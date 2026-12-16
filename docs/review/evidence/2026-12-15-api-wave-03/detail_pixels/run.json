@@ -1,0 +1,19 @@
+{
+  "artifact_sha256": "149db7404e81bfe44331369e399b52a91a36f997ebdbfa858daadbe6947e94c8",
+  "build_id": "detail-memo-pixels:149db7404e81bfe4",
+  "checks": {
+    "detail-interior-pixels": {
+      "HBC-API-APP-DETAIL-SCROLL-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-APP-STICK-DETAIL-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "8c1162926a6f9b6e596717dde6a7845bb07d11b9c3e56faa22641dbc21c6201f",
+  "run_id": "e29cecf6-e895-46ca-9409-14690e2bda3c",
+  "schema": "hbc-parity-v1"
+}

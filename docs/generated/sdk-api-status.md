@@ -38,7 +38,7 @@ The SDK package, definition file, line and symbol must match the SDK implementat
 | ogc-fat | 38 | 0 | 0 | 0 | 38 | 0 |
 | ogc-filesystem | 13 | 0 | 0 | 0 | 13 | 0 |
 | ogc-gx | 32 | 0 | 0 | 0 | 32 | 0 |
-| ogc-home-overlay | 104 | 47 | 16 | 26 | 0 | 0 |
+| ogc-home-overlay | 104 | 47 | 15 | 26 | 0 | 0 |
 | ogc-input | 0 | 0 | 0 | 0 | 0 | 0 |
 | ogc-ios | 6 | 0 | 0 | 0 | 6 | 0 |
 | ogc-ipc | 12 | 0 | 1 | 0 | 12 | 0 |

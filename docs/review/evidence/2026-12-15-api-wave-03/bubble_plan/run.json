@@ -1,0 +1,36 @@
+{
+  "artifact_sha256": "e785991c897520fecda2125383666f376e61441849bbdcbecd60f83829882c6e",
+  "build_id": "reborn-bubble-plan:e785991c897520fe",
+  "checks": {
+    "bubble-density-schedule": {
+      "HBC-API-BUBBLE-ANIMATION-TICK-01": [
+        "c_rust_compare"
+      ]
+    },
+    "bubble-initial-density": {
+      "HBC-API-BUBBLE-ANIMATION-NEW-01": [
+        "c_rust_compare"
+      ]
+    },
+    "bubble-pop-transitions": {
+      "HBC-API-BUBBLE-ANIMATION-POP-01": [
+        "c_rust_compare"
+      ]
+    },
+    "bubble-scale-motion": {
+      "HBC-ANIMATION-01": [
+        "c_rust_compare"
+      ]
+    },
+    "frame-bubble-command": {
+      "HBC-API-FRAME-BUBBLES-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "cf1687da457160a4ec8c555ceefada0c79f71a4164c6efd23a21b24f64ee157b",
+  "run_id": "e9c98c00-0486-4aa2-91ef-3634ff25c057",
+  "schema": "hbc-parity-v1"
+}

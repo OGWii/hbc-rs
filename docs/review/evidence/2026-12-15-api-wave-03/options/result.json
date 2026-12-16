@@ -1,0 +1,85 @@
+{
+  "artifact_sha256": "55e2d1303a383c13d32b8eb5c4c2b828494f11c45edb8095cab9b57b43527b61",
+  "build_id": "options:55e2d1303a383c13",
+  "cases": [
+    {
+      "c_artifact_sha256": "25c477b09f03efb5cb37069bc966380c589039e9b316abe63008ce6a8268be9e",
+      "c_output_sha256": "5c96cb7d72b3cdf1c2f0e1911e0e87e385ae5203a4d71723ba1518ac9fcdc4e2",
+      "case": "options-pending-sort",
+      "comparator": "sha256-equal",
+      "drivers": {
+        "candidate.rs": "0a55b92212273e9bcd1b9a266edb59620815ce48665a8410f02b7f1a6cda7858",
+        "reference.c": "23ce116dcee37d5021b61733b1609ad1dfc36d19e53b7d6f9656a64bb5e83601"
+      },
+      "fixtures": 24,
+      "input_sha256": "1d3d8f9d734268641236f02b58ba9e5640cb8748c6f21e578aa1c80a6717f0c8",
+      "result": 0,
+      "rust_output_sha256": "5c96cb7d72b3cdf1c2f0e1911e0e87e385ae5203a4d71723ba1518ac9fcdc4e2",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "25c477b09f03efb5cb37069bc966380c589039e9b316abe63008ce6a8268be9e",
+      "c_output_sha256": "28876fc459ab33fc8fa66a2c16342d96f65aa8dce328067bc98fff6659464133",
+      "case": "options-pending-device",
+      "comparator": "sha256-equal",
+      "drivers": {
+        "candidate.rs": "0a55b92212273e9bcd1b9a266edb59620815ce48665a8410f02b7f1a6cda7858",
+        "reference.c": "23ce116dcee37d5021b61733b1609ad1dfc36d19e53b7d6f9656a64bb5e83601"
+      },
+      "fixtures": 8064,
+      "input_sha256": "ad4ad98b5bb1171ef73b7726f4233d555996f1254378b1bfcef3f4617ea6db38",
+      "result": 0,
+      "rust_output_sha256": "28876fc459ab33fc8fa66a2c16342d96f65aa8dce328067bc98fff6659464133",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "25c477b09f03efb5cb37069bc966380c589039e9b316abe63008ce6a8268be9e",
+      "c_output_sha256": "b4a5b4b17a37dd2d5e84b0448965b38c7b037152f0f979521e3dffaef85e20e2",
+      "case": "options-button-bounds",
+      "comparator": "sha256-equal",
+      "drivers": {
+        "candidate.rs": "0a55b92212273e9bcd1b9a266edb59620815ce48665a8410f02b7f1a6cda7858",
+        "reference.c": "23ce116dcee37d5021b61733b1609ad1dfc36d19e53b7d6f9656a64bb5e83601"
+      },
+      "fixtures": 1024,
+      "input_sha256": "c4557bc4334b078bedf67f299695dfb75d0f97facc9c35c951a56a718904003a",
+      "result": 0,
+      "rust_output_sha256": "b4a5b4b17a37dd2d5e84b0448965b38c7b037152f0f979521e3dffaef85e20e2",
+      "success": true
+    },
+    {
+      "c_artifact_sha256": "25c477b09f03efb5cb37069bc966380c589039e9b316abe63008ce6a8268be9e",
+      "c_output_sha256": "eaa5dcb54f529564e7f08245515e1bc43f20a045edfe166cd6de307dd925c1eb",
+      "case": "options-neighbours",
+      "comparator": "sha256-equal",
+      "drivers": {
+        "candidate.rs": "0a55b92212273e9bcd1b9a266edb59620815ce48665a8410f02b7f1a6cda7858",
+        "reference.c": "23ce116dcee37d5021b61733b1609ad1dfc36d19e53b7d6f9656a64bb5e83601"
+      },
+      "fixtures": 2224,
+      "input_sha256": "975842f56e237200cd999689ce949e8ec38eb20de357ee5c2ba93f1c8ef96ffc",
+      "network_shortcut": {
+        "c_output_sha256": "3def392e83cb6a6c91802721b9a8902fbc84ad012f8bb55b5c14f6ad43a8ec8e",
+        "classification": "added_feature",
+        "fixtures": 96,
+        "rust_output_sha256": "1e23438049304286d74053e9da29d8e8831d5eb0db0db71d6c517f46cc00efec"
+      },
+      "result": 0,
+      "rust_output_sha256": "eaa5dcb54f529564e7f08245515e1bc43f20a045edfe166cd6de307dd925c1eb",
+      "success": true
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-16T01:17:39.867498+00:00",
+  "harness_sha256": "c9ac4cdcdd0cf446c31d7f1cd0bceec8c95c26ee62e7a689c443d4b9c89a2381",
+  "platform": "c_rust",
+  "probe_sha256": "d84a4b22903f5447d005bb95b054d16c2f3c70bda885a42ad717461d9ffe6052",
+  "reborn_revision": "b6d3535c8d98a2ec9aad5c66926db688ca6c0595",
+  "run_id": "320c9112-29c7-45a1-9788-29b6f9703aa8",
+  "sdk_digest": "6ac78414ce39eff3d98e512ecaad94f173d7d2a09e62127b9f6d7c31dcfd4066",
+  "sdk_revision": "ae02232573573453cb0c2e473f0f73b60259c914",
+  "source_digest": "2be6c1e784f32db4092b6b6a64209d50fea3082eb5892f177a56f523ecf6993d",
+  "source_revision": "c94f41c36d4c2d730cee5f2d83fa2a24fefdaece",
+  "success": true
+}

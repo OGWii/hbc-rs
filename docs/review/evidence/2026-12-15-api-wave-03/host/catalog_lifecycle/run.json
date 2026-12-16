@@ -1,0 +1,55 @@
+{
+  "artifact_sha256": "8f9f7222f5a13f988bc357b7da4a5d99c0d046bbc5616654dc27324c9c459e3d",
+  "build_id": "cargo-test:catalog_lifecycle:8f9f7222f5a13f98",
+  "checks": {
+    "a_reordered_exact_folder_wins_over_a_case_only_alias": {
+      "HBC-API-APP-RECONCILE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "late_probe_cancels_only_the_queued_launch_on_missing_media": {
+      "HBC-API-OPTIONS-AVAILABILITY-SET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-DEVICE-AVAILABILITY-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "late_probe_revokes_armed_confirmation_on_missing_media": {
+      "HBC-API-OPTIONS-AVAILABILITY-SET-01": [
+        "host",
+        "regression"
+      ],
+      "HBC-API-RUNTIME-DEVICE-AVAILABILITY-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "reborn_lowercase_saved_folder_restores_the_real_entry_without_a_write": {
+      "HBC-API-APP-RECONCILE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "refresh_preserves_folder_case_but_not_a_previous_decision": {
+      "HBC-API-APP-RECONCILE-01": [
+        "host",
+        "regression"
+      ]
+    },
+    "restored_folder_uses_ascii_folding_only_in_the_visible_order": {
+      "HBC-API-APP-RECONCILE-01": [
+        "host",
+        "regression"
+      ]
+    }
+  },
+  "platform": "host",
+  "result_file": "result.json",
+  "result_sha256": "d9f1e51c43a11515b651d813496acba9a67749abd35717ae84a08bdde0e56ab5",
+  "run_id": "a30bf24b-4b70-4557-b3c9-2893503804c2",
+  "schema": "hbc-parity-v1"
+}

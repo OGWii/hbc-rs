@@ -1,0 +1,75 @@
+{
+  "artifact_sha256": "22eb560acaf7df67bd261fd7c957f5c4681027a42aba6271a3f0f22bc063b1c3",
+  "build_id": "preferred-device:22eb560acaf7df67",
+  "checks": {
+    "device-availability": {
+      "HBC-API-DEVICE-AVAILABILITY-SNAPSHOT-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-OPTIONS-AVAILABILITY-SET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-OPTIONS-DEVICE-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-OPTIONS-DEVICE-STATE-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-DEVICE-AVAILABILITY-01": [
+        "c_rust_compare"
+      ]
+    },
+    "device-availability-changes": {
+      "HBC-API-DEVICE-AVAILABILITY-SNAPSHOT-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-OPTIONS-AVAILABILITY-SET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-OPTIONS-DEVICE-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-OPTIONS-DEVICE-STATE-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-DEVICE-AVAILABILITY-01": [
+        "c_rust_compare"
+      ]
+    },
+    "preference-saved-selection": {
+      "HBC-API-RUNTIME-PREFERRED-DEVICE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "preferred-device": {
+      "HBC-API-OPTIONS-PREFERRED-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-OPTIONS-PREFERRED-SET-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-RUNTIME-PREFERRED-DEVICE-01": [
+        "c_rust_compare"
+      ]
+    },
+    "storage-volume-priority": {
+      "HBC-API-STORAGE-VOLUME-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-STORAGE-VOLUME-FROM-INDEX-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-STORAGE-VOLUME-INDEX-01": [
+        "c_rust_compare"
+      ],
+      "HBC-API-STORAGE-VOLUME-NAME-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "696e7b2cfcd024a4b82e930a3467d36a1ac5c796e0c75d3f16a0e2b90d7320cb",
+  "run_id": "97c5c200-8edc-40a4-9e80-11f49af32b4a",
+  "schema": "hbc-parity-v1"
+}

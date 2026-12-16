@@ -17,10 +17,10 @@ A disposition identifies what to compare. It never promotes partial coverage, so
 
 | Disposition | Definitions |
 |---|---:|
-| `directly_mapped` | 135 |
+| `directly_mapped` | 134 |
 | `covered_by_behavior_contract` | 1137 |
 | `shared_rust_implementation` | 9 |
-| `safety_difference` | 11 |
+| `safety_difference` | 12 |
 | `bug_fix` | 1 |
 | `implementation_detail` | 250 |
 | `missing` | 94 |
@@ -32,7 +32,6 @@ Source observations only. Keep each follow-up open until the ledger’s remainin
 
 | Ledger row | Source assessment and verification limit |
 |---|---|
-| `HBC-API-DATE-01` | parse_app_xml date normalization and timezone handling need independent target comparison outside tested fixtures. |
 | `HBC-BOOT-SETTINGS-ORDER-01` | load_startup_settings precedes browser setup; cold boot with saved settings still needs target proof. |
 | `HBC-BOOT-SLOW-FEEDBACK-01` | Video setup and first presented frame are distinct; a healthy boot cannot prove the delayed message is visible. |
 | `HBC-BOOT-STACK-01` | SDK _start aligns the caller frame and clears the back chain; verify the real return path separately. |
@@ -511,7 +510,7 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | `covered_by_behavior_contract` | `HBC-LAUNCH-01` (reviewed entry) | `patch_crt0:26`, `loader_reloc:266`, `loader_exec:323` |
 | `covered_by_behavior_contract` | `HBC-LOAD-02` (reviewed entry) | `is_valid_elf:157` |
 | `directly_mapped` | `HBC-API-LOAD-VALIDATE-01`, `HBC-API-LOADER-DOL-01`, `HBC-API-LOADER-SOURCE-SLICE-01`, `HBC-LOAD-01` (ledger anchor) | `reloc_dol:91` |
-| `directly_mapped` | `HBC-API-LOADER-ELF-01` (ledger anchor) | `reloc_elf:186` |
+| `safety_difference` | `HBC-API-LOADER-ELF-01` (ledger anchor) | `reloc_elf:186` |
 
 ### `channel/channelapp/source/main.c`
 

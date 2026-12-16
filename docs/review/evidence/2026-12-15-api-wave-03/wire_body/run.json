@@ -1,0 +1,16 @@
+{
+  "artifact_sha256": "01b1368a74bc752042451217b6da14052cbaade6554d251df10d0411e9f91e08",
+  "build_id": "reborn-wire-body:01b1368a74bc7520",
+  "checks": {
+    "wire-body": {
+      "HBC-API-WIILOAD-BODY-DECODE-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "41b51e3ff54ae347de375ed564dd58a4d4c2bb174aaf292224934de55af6fac8",
+  "run_id": "bc8f00db-833d-44b9-97d1-c0202b4e0363",
+  "schema": "hbc-parity-v1"
+}

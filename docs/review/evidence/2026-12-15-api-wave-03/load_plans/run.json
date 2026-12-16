@@ -1,0 +1,21 @@
+{
+  "artifact_sha256": "7d8d436da63b5376d68eb783ec32f36353d3a3d84c3b058749b8f6f01336f1cf",
+  "build_id": "reborn-load-plans:7d8d436da63b5376",
+  "checks": {
+    "dol-copy-plan": {
+      "HBC-API-LOADER-DOL-01": [
+        "c_rust_compare"
+      ]
+    },
+    "elf-copy-plan": {
+      "HBC-API-LOADER-ELF-01": [
+        "c_rust_compare"
+      ]
+    }
+  },
+  "platform": "c_rust",
+  "result_file": "result.json",
+  "result_sha256": "dc467d16ac85f84da70b07685b936c602b1edef0693dd59649acebc8e00e2b21",
+  "run_id": "08ec1e22-0341-4646-8d69-28be2dd8a850",
+  "schema": "hbc-parity-v1"
+}
