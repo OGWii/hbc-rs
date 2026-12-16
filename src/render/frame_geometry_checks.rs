@@ -276,8 +276,129 @@ pub(crate) fn theme_font_slots() -> bool {
     badge_size(&role) == Some(11)
 }
 
+pub(crate) fn settled_browser() -> bool {
+    use crate::{app::BrowserLayout, localization::Language, metadata::ThemeMetadata};
+    let mut controller = AppController::new();
+    let catalog: alloc::vec::Vec<_> = (0..12)
+        .map(|index| AppEntry {
+            directory: format!("fixture-{index:02}"),
+            size: 1,
+            kind: AppKind::Dol,
+            has_icon: index % 3 == 0,
+            metadata: None,
+        })
+        .collect();
+    controller.handle_pointer(Some(PointerTarget::App(6)), false, &catalog);
+    let theme = ThemeMetadata::default();
+    let standard = [
+        super::browser_frame(&controller, &catalog),
+        super::browser_frame_with_theme(&controller, &catalog, Some(&theme)),
+    ];
+    for frame in standard {
+        let selected = rect(104, 128, 432, 64);
+        if frame.hit_test(104.0, 128.0) != Some(PointerTarget::App(6))
+            || frame.hit_test(536.0, 192.0) != Some(PointerTarget::App(7))
+            || frame.hit_test(24.0, 192.0) != Some(PointerTarget::Page { forward: false })
+            || frame.hit_test(616.0, 256.0) != Some(PointerTarget::Page { forward: true })
+            || !frame.commands.iter().any(|command| matches!(
+                command,
+                FrameCommand::AppCard { grid: false, focused: true, bounds, .. } if *bounds == selected
+            ))
+            || !frame.commands.iter().any(|command| matches!(
+                command,
+                FrameCommand::Icon { catalog_index: 6, bounds } if *bounds == rect(112, 136, 128, 48)
+            ))
+        {
+            return false;
+        }
+    }
+    controller.set_browser_layout(
+        BrowserLayout {
+            columns: 3,
+            rows: 5,
+        },
+        &catalog,
+    );
+    controller.handle_pointer(Some(PointerTarget::App(4)), false, &catalog);
+    for frame in [
+        browser_frame_with_viewport(&controller, &catalog, Some(&theme), 852),
+        super::browser_frame_with_language(
+            &controller,
+            catalog.as_slice(),
+            None,
+            852,
+            Language::German,
+        ),
+    ] {
+        if frame.logical_width() != 852
+            || frame.hit_test(354.0, 128.0) != Some(PointerTarget::App(4))
+            || frame.hit_test(763.0, 192.0).is_some()
+            || frame.hit_test(764.0, 192.0).is_some()
+            || frame
+                .commands
+                .iter()
+                .any(|command| matches!(command, FrameCommand::PageArrow { .. }))
+            || !frame.commands.iter().any(|command| {
+                matches!(
+                    command,
+                    FrameCommand::AppCard { grid: true, focused: true, bounds, .. }
+                        if *bounds == rect(354, 128, 144, 64)
+                )
+            })
+            || frame.commands.iter().any(|command| {
+                matches!(
+                    command,
+                    FrameCommand::Icon {
+                        catalog_index: 4,
+                        ..
+                    }
+                )
+            })
+        {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn black_fade() -> bool {
+    use super::BlackFade;
+    for (fade, frames, alphas) in [
+        (
+            BlackFade::FromBlack,
+            31,
+            [Some(247), Some(239), Some(127), Some(7), None],
+        ),
+        (
+            BlackFade::ToBlack,
+            32,
+            [Some(8), Some(16), Some(128), Some(248), Some(255)],
+        ),
+    ] {
+        if fade.frames() != frames
+            || [0, 1, 15, 30, 31].map(|index| fade.alpha(index)) != alphas
+            || [32, 127, 255]
+                .iter()
+                .any(|index| fade.alpha(*index).is_some())
+        {
+            return false;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn settled_list_and_grid_keep_frame_art_and_targets_together() {
+        assert!(super::settled_browser());
+    }
+
+    #[test]
+    fn fade_sequence_keeps_first_last_and_out_of_range_frames() {
+        assert!(super::black_fade());
+    }
+
     #[test]
     fn theme_memo_and_badge_select_their_reference_font_defaults() {
         assert!(super::theme_font_slots());

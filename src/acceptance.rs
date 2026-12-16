@@ -3008,6 +3008,14 @@ fn render_frame_api() -> i32 {
     use crate::render::frame_geometry_checks as geometry;
     for (matched, witness) in [
         (
+            geometry::settled_browser(),
+            "settled list and grid place cards, icons and inclusive hits",
+        ),
+        (
+            geometry::black_fade(),
+            "black fade applies exact first, last and bounded alpha frames",
+        ),
+        (
             geometry::theme_font_slots(),
             "theme frame keeps white memo and independent badge size",
         ),
