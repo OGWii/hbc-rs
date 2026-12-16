@@ -17,10 +17,10 @@ A disposition identifies what to compare. It never promotes partial coverage, so
 
 | Disposition | Definitions |
 |---|---:|
-| `directly_mapped` | 134 |
+| `directly_mapped` | 133 |
 | `covered_by_behavior_contract` | 1138 |
 | `shared_rust_implementation` | 9 |
-| `safety_difference` | 11 |
+| `safety_difference` | 12 |
 | `bug_fix` | 1 |
 | `implementation_detail` | 250 |
 | `missing` | 94 |
@@ -470,8 +470,8 @@ Each definition is listed once as `name:line`. Entry points and callbacks are ex
 | `covered_by_behavior_contract` | `HBC-INPUT-KEYBOARD-EXIT-01` (reviewed entry) | `keyboard_shutdown:244` |
 | `covered_by_behavior_contract` | `HBC-INPUT-USB-KEYBOARD-01` (local call) | `kbd_seen:94 ← kbd_look:171`, `kbd_open:110 ← kbd_look:171`, `kbd_look:171 ← kbd_worker:208` |
 | `covered_by_behavior_contract` | `HBC-INPUT-USB-KEYBOARD-01` (reviewed entry) | `kbd_read_cb:60`, `kbd_worker:208`, `keyboard_init:223`, `keyboard_held:307`, `keyboard_down:308`, `keyboard_up:309`, `keyboard_key_down:311` |
-| `directly_mapped` | `HBC-INPUT-USB-KEYBOARD-01` (ledger anchor) | `keyboard_scan:274` |
 | `safety_difference` | `HBC-INPUT-KEYBOARD-EXIT-01` (ledger anchor) | `keyboard_pending:298` |
+| `safety_difference` | `HBC-INPUT-USB-KEYBOARD-01` (ledger anchor) | `keyboard_scan:274` |
 
 ### `channel/channelapp/source/keymap.c`
 
