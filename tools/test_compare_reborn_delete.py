@@ -23,12 +23,16 @@ class DeleteComparisonTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 delete.validate(bad, 2)
 
-    def test_guest_requires_both_confirmation_witnesses(self):
+    def test_guest_requires_confirmation_and_planning_witnesses(self):
         case = "app-deletion"
         markers = runner.CONSOLE_MARKERS[case]
-        self.assertEqual(len(markers), 2)
-        for seen in (markers[:1], markers[1:], markers):
-            result = {"case": case, "result": 0, "success": True}
-            data = "\n".join("[OSREPORT]: " + msg for msg in seen).encode()
-            runner.check_console_result(data, result)
-            self.assertIs(result["success"], seen == markers)
+        self.assertEqual(len(markers), 3)
+        for missing in (*markers, None):
+            with self.subTest(missing=missing):
+                result = {"case": case, "result": 0, "success": True}
+                data = "\n".join("[OSREPORT]: " + msg for msg in markers
+                                 if msg != missing).encode()
+                runner.check_console_result(data, result)
+                self.assertIs(result["success"], missing is None)
+                if missing is not None:
+                    self.assertEqual(result["missing_guest_markers"], [missing])

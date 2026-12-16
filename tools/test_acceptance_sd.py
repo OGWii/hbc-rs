@@ -78,7 +78,7 @@ class AcceptanceResultChecks(unittest.TestCase):
                 self.assertEqual(result["missing_guest_markers"], [missing])
 
     def test_progress_needs_dialog_controller_and_runtime_observations(self):
-        for case, count in (("wiiload-policy", 2), ("wiiload-controller", 3)):
+        for case, count in (("wiiload-policy", 4), ("wiiload-controller", 3)):
             markers = acceptance.CONSOLE_MARKERS[case]
             self.assertEqual(len(markers), count)
             self.require_every_marker(case, markers)
