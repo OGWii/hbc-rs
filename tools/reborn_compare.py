@@ -6,8 +6,12 @@ sides. Only call write_receipt after all subprocesses and cleanup succeeded.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 import uuid
 
 import parity
@@ -62,6 +66,57 @@ def build_candidate(work: Path, code: str) -> Path:
     return work / "candidate"
 
 
+def build_private_candidate(work: Path, adapter_path: str, driver: Path, module: str) -> Path:
+    """Attach a host test to an isolated copy. Do not add test APIs to HBC."""
+    path = Path(adapter_path)
+    if (path.is_absolute() or ".." in path.parts or path.suffix != ".rs"
+            or not module.isascii() or not module.isidentifier()):
+        raise ValueError("invalid comparison adapter")
+    project = work / "hbc-rs"
+    (work / "libogc-rs").symlink_to(parity.SDK_SOURCE.resolve(), target_is_directory=True)
+    project.mkdir()
+    for source in ev.INPUTS:
+        item = parity.ROOT / source
+        if item.is_dir():
+            shutil.copytree(item, project / source)
+        elif item.is_file():
+            shutil.copyfile(item, project / source)
+    if ev.source_digest(project) != ev.source_digest(parity.ROOT):
+        raise ValueError("temporary implementation copy differs from checkout")
+    adapter = project / path
+    probe = adapter.with_name(f"{module}.rs")
+    if not adapter.is_file() or probe.exists():
+        raise ValueError("missing source or duplicate comparison adapter")
+    shutil.copyfile(driver, probe)
+    with adapter.open("a") as stream:
+        stream.write(f'\n#[cfg(test)]\n#[path = "{module}.rs"]\nmod {module};\n')
+    cargo = subprocess.run(
+        ["cargo", "test", "--locked", "--offline", "--no-run", "--lib", "--message-format=json",
+         "--target-dir", work / "target"], cwd=project, text=True, stdout=subprocess.PIPE,
+        env=dict(os.environ, CARGO_PROFILE_TEST_DEBUG="0", CARGO_INCREMENTAL="0"))
+    artifacts = list(map(json.loads, cargo.stdout.splitlines()))
+    for record in artifacts:
+        if record["reason"] == "compiler-message":
+            print(record["message"]["rendered"], end="")
+    cargo.check_returncode()
+    candidate, = (Path(item["executable"]) for item in artifacts
+                  if item["reason"] == "compiler-artifact"
+                  and item["target"]["name"] == "hbc_rs" and item.get("executable"))
+    return candidate
+
+
+def run_private(work: Path, candidate: Path, test: str, case: str, data: bytes) -> bytes:
+    """Require one exact test run and a new output file from that run."""
+    if not case or Path(case).name != case or (work / case).exists():
+        raise ValueError("invalid or reused comparison case")
+    status = subprocess.check_output([candidate, "--exact", test, "--color=never"],
+                                     input=data, cwd=work, timeout=90,
+                                     env=dict(os.environ, HBC_COMPARE_CASE=case))
+    if status.splitlines().count(f"test {test} ... ok".encode()) != 1:
+        raise ValueError(f"missing observation test for {case}")
+    return (work / case).read_bytes()
+
+
 def snapshot(output: Path | None) -> dict | None:
     if output is None:
         return None
@@ -114,3 +169,26 @@ def write_receipt(output: Path | None, state: dict | None, build: str, rust_hash
     host._write(output / "result.json", result)
     registry["result_sha256"] = ev.digest((output / "result.json").read_bytes())
     host._write(output / "run.json", registry)
+
+
+def private_probe(name: str, output: Path | None, script: Path, folder: Path,
+                  checks: dict, build, observe) -> bool:
+    """Bind each private probe to its drivers, implementation and exact test case set."""
+    snapshot_state = snapshot(output)
+    drivers = (script, Path(__file__), folder / "reference.c", folder / "candidate.rs")
+    probe = {file.name: ev.digest(file.read_bytes()) for file in drivers}
+    with tempfile.TemporaryDirectory(prefix=f"{name}-") as temp:
+        work = Path(temp)
+        candidate = build(work)
+        reference_hash = ev.digest((work / "reference").read_bytes())
+        candidate_hash = ev.digest(candidate.read_bytes())
+        cases = [observe(work, candidate, key, reference_hash) for key in checks]
+        if (ev.digest((work / "reference").read_bytes()) != reference_hash
+                or ev.digest(candidate.read_bytes()) != candidate_hash):
+            raise ValueError("compiled probe changed during comparison")
+    if any(ev.digest(f.read_bytes()) != probe[f.name] for f in drivers):
+        raise ValueError("comparison inputs changed during execution")
+    for case in cases:
+        case.update(c_driver_sha256=probe["reference.c"], rust_driver_sha256=probe["candidate.rs"])
+    write_receipt(output, snapshot_state, name, candidate_hash, cases, checks, script)
+    return all(item["success"] for item in cases)

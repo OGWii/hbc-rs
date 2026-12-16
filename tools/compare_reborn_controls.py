@@ -3,16 +3,11 @@
 
 import argparse
 from itertools import product
-import json
-import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
-import tempfile
 
 import parity
-import parity_evidence as ev
 import reborn_compare as rc
 from reborn_compare import function
 
@@ -152,36 +147,8 @@ def build(work, reborn, libogc):
     c_sources(work, reborn, libogc)
     subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I.",
                     DRIVERS / "reference.c", "-lm", "-o", "reference"], cwd=work, check=True)
-    # A private test module sees the same per-frame helpers as HBC's unit
-    # tests. Do not add a test switch or a printer to the distributed program.
-    project = work / "hbc-rs"
-    (work / "libogc-rs").symlink_to(parity.SDK_SOURCE.resolve(), target_is_directory=True)
-    project.mkdir()
-    for source in ev.INPUTS:
-        item = parity.ROOT / source
-        if item.is_dir():
-            shutil.copytree(item, project / source)
-        elif item.is_file():
-            shutil.copyfile(item, project / source)
-    if ev.source_digest(project) != ev.source_digest(parity.ROOT):
-        raise ValueError("temporary implementation copy differs from checkout")
-    adapter = project / "src/platform/input.rs"
-    shutil.copyfile(DRIVERS / "candidate.rs", adapter.with_name("controls_compare.rs"))
-    with adapter.open("a") as stream:
-        stream.write('\n#[cfg(test)]\n#[path = "controls_compare.rs"]\nmod controls_compare;\n')
-    cargo = subprocess.run(
-        ["cargo", "test", "--locked", "--offline", "--no-run", "--lib", "--message-format=json",
-         "--target-dir", work / "target"], cwd=project, text=True, stdout=subprocess.PIPE,
-        env=dict(os.environ, CARGO_PROFILE_TEST_DEBUG="0", CARGO_INCREMENTAL="0"))
-    artifacts = list(map(json.loads, cargo.stdout.splitlines()))
-    for record in artifacts:
-        if record["reason"] == "compiler-message":
-            print(record["message"]["rendered"], end="")
-    cargo.check_returncode()
-    candidate, = (Path(item["executable"]) for item in artifacts
-                  if item["reason"] == "compiler-artifact"
-                  and item["target"]["name"] == "hbc_rs" and item.get("executable"))
-    return candidate
+    return rc.build_private_candidate(work, "src/platform/input.rs",
+                                      DRIVERS / "candidate.rs", "controls_compare")
 
 
 def validate(output, count, fields):
@@ -205,11 +172,7 @@ def observe(work, candidate, case, fields, reference_hash):
     expected = subprocess.check_output([work / "reference", case], input=data, cwd=work, timeout=90)
     validate(expected, len(rows), fields)
     test = "platform::input::controls_compare::observe"
-    status = subprocess.check_output([candidate, "--exact", test, "--color=never"],
-                                     input=data, cwd=work, timeout=90, env=dict(os.environ, HBC_COMPARE_CASE=case))
-    if status.splitlines().count(f"test {test} ... ok".encode()) != 1:
-        raise ValueError(f"missing observation test for {case}")
-    actual = (work / case).read_bytes()
+    actual = rc.run_private(work, candidate, test, case, data)
     validate(actual, len(rows), fields)
     matches = expected == actual
     if not matches:
@@ -222,28 +185,15 @@ def observe(work, candidate, case, fields, reference_hash):
 
 
 def run(reborn, libogc, output):
-    snapshot = rc.snapshot(output)
-    drivers = (Path(__file__), Path(rc.__file__), DRIVERS / "reference.c", DRIVERS / "candidate.rs")
-    probe = {file.name: ev.digest(file.read_bytes()) for file in drivers}
-    with tempfile.TemporaryDirectory(prefix="hbc-controls-") as folder:
-        work = Path(folder)
-        candidate = build(work, reborn, libogc)
-        reference_hash = ev.digest((work / "reference").read_bytes())
-        candidate_hash = ev.digest(candidate.read_bytes())
-        cases = [observe(work, candidate, key, fields, reference_hash)
-                 for key, (fields, *_) in CASES.items()]
-        if (ev.digest((work / "reference").read_bytes()) != reference_hash
-                or ev.digest(candidate.read_bytes()) != candidate_hash):
-            raise ValueError("compiled probe changed during comparison")
-    if any(ev.digest(f.read_bytes()) != probe[f.name] for f in drivers):
-        raise ValueError("comparison inputs changed during execution")
-    for case in cases:
-        case.update(libogc_revision=LIBOGC_REVISION,
-                    c_driver_sha256=probe["reference.c"], rust_driver_sha256=probe["candidate.rs"])
+    def collect(work, candidate, key, reference_hash):
+        result = observe(work, candidate, key, CASES[key][0], reference_hash)
+        result["libogc_revision"] = LIBOGC_REVISION
+        return result
+
     checks = {case: {key: ["c_rust_compare"] for key in ids}
               for case, (_, *ids) in CASES.items()}
-    rc.write_receipt(output, snapshot, "reborn-controls", candidate_hash, cases, checks, Path(__file__))
-    return all(item["success"] for item in cases)
+    return rc.private_probe("reborn-controls", output, Path(__file__), DRIVERS, checks,
+                            lambda work: build(work, reborn, libogc), collect)
 
 
 if __name__ == "__main__":
