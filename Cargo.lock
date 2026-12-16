@@ -116,6 +116,7 @@ dependencies = [
  "ogc-video",
  "ogc-wd",
  "ogc-wiilaunch",
+ "ttf-parser",
  "wpad-sys",
  "zlib-rs",
 ]

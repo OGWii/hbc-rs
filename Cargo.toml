@@ -63,6 +63,7 @@ ogc-bt-sync = { path = "../libogc-rs/crates/services/ogc-bt-sync" }
 ogc-report-protocol = { path = "../libogc-rs/crates/core/ogc-report-protocol", optional = true }
 crc32fast = { version = "1.5.0", default-features = false }
 fontdue = { version = "0.9.4", default-features = false, features = ["hashbrown"] }
+ttf-parser = { version = "0.25.1", default-features = false, features = ["no-std-float"] }
 miniz_oxide = { version = "0.8.9", default-features = false, features = ["with-alloc"] }
 zlib-rs = { version = "0.6.9", default-features = false, features = ["rust-allocator"] }
 libm = { version = "0.2", default-features = false }

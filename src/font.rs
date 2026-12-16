@@ -28,10 +28,57 @@ pub enum FontError {
 
 struct CachedGlyph(GlyphBitmap);
 
+struct DesignMetrics {
+    ascent: i16,
+    descent: i16,
+    gap: i16,
+}
+
+impl DesignMetrics {
+    fn parse(bytes: &[u8]) -> Result<Self, FontError> {
+        let face = ttf_parser::Face::parse(bytes, 0).map_err(|_| FontError::InvalidFont)?;
+        let hhea = face.tables().hhea;
+        let horizontal = Self {
+            ascent: hhea.ascender,
+            descent: hhea.descender,
+            gap: hhea.line_gap,
+        };
+        let Some(os2) = face.tables().os2 else {
+            return Ok(horizontal);
+        };
+        // FreeType selects a complete triplet. It honors fsSelection bit 7
+        // even in legacy OS/2 tables, where ttf-parser ignores this flag.
+        let prefer_typo = os2.use_typographic_metrics()
+            || (os2.version < 4
+                && face
+                    .raw_face()
+                    .table(ttf_parser::Tag::from_bytes(b"OS/2"))
+                    .and_then(|table| table.get(63))
+                    .is_some_and(|flags| flags & 0x80 != 0));
+        if !prefer_typo && (horizontal.ascent != 0 || horizontal.descent != 0) {
+            return Ok(horizontal);
+        }
+        let typo = Self {
+            ascent: os2.typographic_ascender(),
+            descent: os2.typographic_descender(),
+            gap: os2.typographic_line_gap(),
+        };
+        if prefer_typo || typo.ascent != 0 || typo.descent != 0 {
+            return Ok(typo);
+        }
+        Ok(Self {
+            ascent: os2.windows_ascender(),
+            descent: os2.windows_descender(),
+            gap: 0,
+        })
+    }
+}
+
 /// A parsed font face. Rasterized glyphs stay cached for its lifetime.
 pub struct ThemeFontFace {
     pub file: String,
     font: Font,
+    metrics: DesignMetrics,
     cache: Vec<CachedGlyph>,
 }
 
@@ -127,11 +174,13 @@ pub(crate) fn line_characters(value: &str) -> impl Iterator<Item = (usize, char)
 
 impl ThemeFontFace {
     pub fn parse(file: String, bytes: Vec<u8>) -> Result<Self, FontError> {
+        let metrics = DesignMetrics::parse(&bytes)?;
         let font =
             Font::from_bytes(bytes, FontSettings::default()).map_err(|_| FontError::InvalidFont)?;
         Ok(Self {
             file,
             font,
+            metrics,
             cache: Vec::new(),
         })
     }
@@ -164,23 +213,29 @@ impl ThemeFontFace {
         self.cache.len()
     }
 
+    fn pixel_scale(&self, pixel_size: u16) -> impl Fn(i64) -> i64 {
+        // FreeType uses a 16.16 scale to convert design units to 26.6 pixels.
+        // Keep the signed rounding step before fitting each value to the grid.
+        let units = self.font.units_per_em() as i64;
+        let scale = ((i64::from(pixel_size) << 22) + units / 2) / units;
+        move |value: i64| {
+            let product = value * scale;
+            (product + 0x8000 - i64::from(product < 0)) >> 16
+        }
+    }
+
     /// Return pixel ascent, descent, and the adjustment that gives Reborn's
     /// baseline spacing. The adjustment can be negative: FreeType rounds
     /// the face height independently of the outward-rounded baseline bounds.
     pub fn horizontal_line_metrics(&self, pixel_size: u16) -> Option<(f32, f32, f32)> {
-        let em = self.font.units_per_em();
-        let metrics = self.font.horizontal_line_metrics(em)?;
-        // FreeType uses a 16.16 scale to convert design units to 26.6 pixels.
-        // Keep the signed rounding step before fitting each value to the grid.
-        let units = em as i64;
-        let scale = ((i64::from(pixel_size) << 22) + units / 2) / units;
-        let scaled = |value: f32| {
-            let product = value as i64 * scale;
-            (product + 0x8000 - i64::from(product < 0)) >> 16
-        };
-        let ascent = (scaled(metrics.ascent) + 63) >> 6;
-        let descent = scaled(metrics.descent) >> 6;
-        let spacing = (scaled(metrics.new_line_size) + 32) >> 6;
+        let a = i64::from(self.metrics.ascent);
+        let d = i64::from(self.metrics.descent);
+        // FreeType normalizes negative face heights before scaling.
+        let height = (a - d + i64::from(self.metrics.gap)).abs();
+        let scaled = self.pixel_scale(pixel_size);
+        let ascent = (scaled(a) + 63) >> 6;
+        let descent = scaled(d) >> 6;
+        let spacing = (scaled(height) + 32) >> 6;
         Some((
             ascent as f32,
             descent as f32,
@@ -189,8 +244,13 @@ impl ThemeFontFace {
     }
 
     pub fn horizontal_kern(&self, left: char, right: char, pixel_size: u16) -> Option<f32> {
-        self.font
-            .horizontal_kern(left, right, f32::from(pixel_size))
+        // Reborn requests FT_KERNING_UNFITTED: a signed 26.6 adjustment,
+        // not unrounded pixels. Read the design units at scale 1 first.
+        let value = self
+            .font
+            .horizontal_kern(left, right, self.font.units_per_em())?;
+        let scaled = self.pixel_scale(pixel_size);
+        Some(scaled(value as i64) as f32 / 64.0)
     }
 
     /// Reborn uses the rasterized capital M to align captions to a common baseline.
@@ -287,6 +347,34 @@ fn make_bitmap(
     })
 }
 
+// Change an existing word in a private copy of a known test face. The host
+// and PowerPC fixtures must exercise the same table without shipping a font.
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) fn set_table_word(
+    bytes: &mut [u8],
+    tag: &[u8; 4],
+    offset: usize,
+    value: u16,
+) -> Result<(), FontError> {
+    let record = ttf_parser::RawFace::parse(bytes, 0)
+        .map_err(|_| FontError::InvalidFont)?
+        .table_records
+        .into_iter()
+        .find(|r| r.tag == ttf_parser::Tag::from_bytes(tag))
+        .ok_or(FontError::InvalidFont)?;
+    let start = record.offset as usize;
+    let end = start
+        .checked_add(record.length as usize)
+        .ok_or(FontError::InvalidFont)?;
+    let word = bytes
+        .get_mut(start..end)
+        .and_then(|table| table.get_mut(offset..))
+        .and_then(|tail| tail.get_mut(..2))
+        .ok_or(FontError::InvalidFont)?;
+    word.copy_from_slice(&value.to_be_bytes());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,6 +391,24 @@ mod tests {
         ] {
             assert_eq!(face.measure_width(text, size), width, "{text} at {size}");
         }
+    }
+
+    #[test]
+    fn reborn_kern_quantizes_the_adjustment_before_advancing() {
+        let mut bytes = include_bytes!("../tests/fixtures/droid-kern-test.ttf").to_vec();
+        let face = ThemeFontFace::parse("negative.ttf".into(), bytes.clone()).unwrap();
+        assert_eq!(face.horizontal_kern('A', 'V', 7), Some(-0.6875));
+        assert_eq!(face.horizontal_kern('A', 'V', 18), Some(-1.765625));
+        assert_eq!(face.horizontal_kern('V', 'A', 18), None);
+
+        // This one-pair fixture stores the A/V adjustment in the last word.
+        // 201 * 56 / 2048 is just below 5.5 px. Its 26.6 value is 5.5 px.
+        set_table_word(&mut bytes, b"kern", 22, 201).unwrap();
+        let face = ThemeFontFace::parse("positive.ttf".into(), bytes).unwrap();
+        assert_eq!(face.horizontal_kern('A', 'V', 56), Some(5.5));
+        assert_eq!(face.measure_width("AV", 56), 72.0);
+        assert_eq!(face.measure_width("A\rV", 56), 72.0);
+        assert_eq!(face.measure_width("AVAV", 56), 144.0);
     }
 
     #[test]
@@ -378,6 +484,29 @@ mod tests {
             let (a, d, gap) = face.horizontal_line_metrics(size).unwrap();
             assert_eq!((a, d, a - d + gap), (ascent, descent, spacing), "{size}");
         }
+    }
+
+    #[test]
+    fn reborn_metrics_select_whole_tables_and_reject_zero_em() {
+        fn adjusted(tag: &[u8; 4], offset: usize, value: u16) -> Result<ThemeFontFace, FontError> {
+            let mut bytes = DROID_REGULAR.to_vec();
+            set_table_word(&mut bytes, tag, offset, value)?;
+            ThemeFontFace::parse("adjusted.ttf".into(), bytes)
+        }
+
+        // An isolated zero is a valid bound. Only a zero pair allows fallback.
+        for (tag, offset, value, expected) in [
+            (b"hhea", 4, 0, (0.0, -5.0, 5.0)),
+            (b"hhea", 6, 0, (19.0, 0.0, 19.0)),
+            (b"hhea", 8, (-2600_i16) as u16, (19.0, -5.0, 2.0)),
+            // Reborn honors the typo flag even on the bundled version 3 OS/2.
+            (b"OS/2", 62, 0x00c0, (16.0, -5.0, 21.0)),
+        ] {
+            let face = adjusted(tag, offset, value).unwrap();
+            let (a, d, gap) = face.horizontal_line_metrics(20).unwrap();
+            assert_eq!((a, d, a - d + gap), expected);
+        }
+        assert_eq!(adjusted(b"head", 18, 0).err(), Some(FontError::InvalidFont));
     }
 
     #[test]
