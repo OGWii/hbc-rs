@@ -1,0 +1,172 @@
+//! Fixture observations shared by host tests and emulated PowerPC.
+use super::{
+    Frame, FrameCommand, StatusIndicator, ThemeArt, browser_frame_with_viewport, map_rect, rect,
+};
+use crate::{
+    app::{AppController, PointerTarget},
+    catalog::{AppEntry, AppKind},
+};
+use alloc::format;
+
+pub(crate) fn viewport() -> bool {
+    let controller = AppController::new();
+    let apps: alloc::vec::Vec<_> = (0..12)
+        .map(|index| AppEntry {
+            directory: format!("entry-{index:02}"),
+            size: 1,
+            kind: AppKind::Dol,
+            has_icon: false,
+            metadata: None,
+        })
+        .collect();
+    Frame::default().logical_width() == 640
+        && [(640, 552), (852, 764)].into_iter().all(|(width, right)| {
+            let frame = browser_frame_with_viewport(&controller, &apps, None, width);
+            let bounds = rect(right, 192, 64, 64);
+            frame.logical_width() == width
+                && frame.fills[0].bounds == rect(0, 0, i32::from(width), 480)
+                && frame.commands.iter().any(|command| matches!(command,
+                    FrameCommand::PageArrow { previous: false, bounds: draw, .. } if *draw == bounds))
+                && frame.hit_test(bounds.x, bounds.y) == Some(PointerTarget::Page { forward: true })
+                && frame.hit_test(bounds.right(), bounds.bottom())
+                    == Some(PointerTarget::Page { forward: true })
+        })
+}
+
+/// These are independent C projection samples; do not derive the expected
+/// bounds by calling the production rectangle operations.
+pub(crate) fn projection() -> bool {
+    let standard = map_rect(rect(-10, 20, 40, 30), 640, 480, 852, 480);
+    let wide = map_rect(rect(0, 475, 213, 20), 852, 480, 640, 480);
+    let e640 = map_rect(rect(0, 400, 30, 40), 640, 480, 640, 528);
+    standard == Some(rect(0, 20, 39.9375, 30))
+        && wide == Some(rect(0, 475, 160, 5))
+        && e640 == Some(rect(0, 440, 30, 44))
+        && map_rect(rect(640, 2, 4, 6), 640, 480, 640, 480).is_none()
+        && map_rect(rect(0, 0, 4, 6), 0, 480, 640, 480).is_none()
+        && map_rect(rect(0, 0, 4, 6), 640, 480, 640, 0).is_none()
+        && map_rect(rect(f32::NAN, 0, 4, 6), 640, 480, 640, 480).is_none()
+}
+
+pub(crate) fn cursor() -> bool {
+    for (x, y, drag, picture, shade) in [
+        (
+            0.0,
+            0.0,
+            false,
+            rect(-48, -48, 96, 96),
+            rect(-46, -44, 96, 96),
+        ),
+        (
+            100.0,
+            120.0,
+            true,
+            rect(52, 72, 96, 96),
+            rect(54, 76, 96, 96),
+        ),
+        (
+            851.0,
+            479.0,
+            false,
+            rect(803, 431, 96, 96),
+            rect(805, 435, 96, 96),
+        ),
+    ] {
+        let mut frame = Frame::default();
+        frame.pointer_cursor(x, y, drag);
+        let [
+            FrameCommand::ThemeArt {
+                art:
+                    ThemeArt::Cursor {
+                        dragging: shade_drag,
+                        shade: true,
+                    },
+                bounds: shade_quad,
+                ..
+            },
+            FrameCommand::ThemeArt {
+                art:
+                    ThemeArt::Cursor {
+                        dragging: pic_drag,
+                        shade: false,
+                    },
+                bounds: pic_quad,
+                ..
+            },
+        ] = frame.commands.as_slice()
+        else {
+            return false;
+        };
+        if (*shade_drag, *pic_drag, *shade_quad, *pic_quad) != (drag, drag, shade, picture) {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn status() -> bool {
+    for (width, gx, nx) in [(640, 544, 576), (852, 756, 788)] {
+        for lan in [false, true] {
+            for gecko in [false, true] {
+                let mut frame =
+                    browser_frame_with_viewport(&AppController::new(), &[], None, width);
+                let start = frame.commands.len();
+                frame.status_indicators(lan, gecko);
+                if frame.commands[start..]
+                    != [
+                        FrameCommand::StatusIndicator {
+                            indicator: StatusIndicator::Gecko { active: gecko },
+                            bounds: rect(gx, 412, 32, 32),
+                        },
+                        FrameCommand::StatusIndicator {
+                            indicator: StatusIndicator::Network { active: lan },
+                            bounds: rect(nx, 412, 32, 32),
+                        },
+                    ]
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+pub(crate) fn throbber() -> bool {
+    [(640, 288), (852, 394)].into_iter().all(|(width, x)| {
+        let mut frame = browser_frame_with_viewport(&AppController::new(), &[], None, width);
+        let before = frame.commands.len();
+        frame.storage_loading();
+        matches!(&frame.commands[before..],
+            [FrameCommand::ThemeArt { art: ThemeArt::Throbber, bounds, focused: false, .. }]
+            if *bounds == rect(x, 208, 64, 64))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn viewport_selects_matching_width_and_page_edges() {
+        assert!(super::viewport());
+    }
+
+    #[test]
+    fn projection_preserves_visible_framebuffer_geometry() {
+        assert!(super::projection());
+    }
+
+    #[test]
+    fn cursor_draws_shadow_before_picture_at_the_hotspot() {
+        assert!(super::cursor());
+    }
+
+    #[test]
+    fn status_outputs_both_indicator_states_at_both_widths() {
+        assert!(super::status());
+    }
+
+    #[test]
+    fn storage_loading_centers_one_throbber() {
+        assert!(super::throbber());
+    }
+}

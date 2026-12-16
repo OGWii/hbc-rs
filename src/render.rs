@@ -18,6 +18,8 @@ use crate::{
 };
 
 pub(crate) mod transfer_arc;
+#[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
+pub(crate) mod frame_geometry_checks;
 
 pub const LOGICAL_WIDTH: u16 = 640;
 pub const WIDE_LOGICAL_WIDTH: u16 = 852;
