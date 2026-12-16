@@ -967,6 +967,16 @@ mod tests {
     }
 
     #[test]
+    fn built_in_cues_fall_back_once_and_keep_looping_faces() {
+        let face = |cue, ms| expression(Animation::for_cue(cue, ms), 1);
+        assert_eq!(face(Cue::Wave, 2399), SMILE);
+        assert_eq!(face(Cue::Wave, 2400), 1);
+        assert_eq!(face(Cue::Nap, 4400), BLINK);
+        assert_eq!(face(Cue::Talk, 117), TALKING);
+        assert_eq!(face(Cue::Asset(0), 117), 1);
+    }
+
+    #[test]
     fn face_cues_wrap_without_replaying_finished_one_shots() {
         let face = |name: &[u8], ms| expression(animation(name, ms, 60, true), 1);
         assert_eq!(face(b"bodyCatnap_00", 0), BLINK);

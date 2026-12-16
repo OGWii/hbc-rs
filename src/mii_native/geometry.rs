@@ -187,7 +187,8 @@ pub(super) fn body(raw: &RawMii, skin: Rgb, shirt: Rgb) -> Result<(Vec<Part>, f3
     } else {
         (20., 7., 4.3)
     };
-    let pants = if raw[24] & 0x80 == 0 {
+    // Reborn gives a new Mii ordinary trousers until it has a creation ID.
+    let pants = if raw[24] & 0x80 == 0 && raw[24..32] != [0; 8] {
         [192, 152, 56]
     } else {
         [92, 92, 102]

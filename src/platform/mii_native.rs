@@ -28,8 +28,7 @@ impl Uploaded {
             let a = (u16::from(p[3]) * 7 + 127) / 255;
             if a == 7 {
                 for channel in &mut p[..3] {
-                    let v = (u16::from(*channel) * 31 + 127) / 255;
-                    *channel = ((v << 3) | (v >> 2)) as u8;
+                    *channel = native::opaque_channel(*channel);
                 }
                 p[3] = 255;
             } else {
