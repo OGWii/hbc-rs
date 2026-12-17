@@ -1,0 +1,51 @@
+{
+  "artifact_sha256": "c8887a7898dcd215881927550b4a52732e7c523a9413e6f71edd71610339f16e",
+  "build_id": "cargo-test:portable_archive:c8887a7898dcd215",
+  "cases": [
+    {
+      "case": "archive_extract_checks_exact_bytes_bound_and_missing_name",
+      "libtest": "test archive_extract_checks_exact_bytes_bound_and_missing_name ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "archive_paths_check_ordinary_names_and_encoding_boundaries",
+      "libtest": "test archive_paths_check_ordinary_names_and_encoding_boundaries ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "parse_archive_checks_order_size_and_empty_input",
+      "libtest": "test parse_archive_checks_order_size_and_empty_input ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "parse_limited_checks_exact_count_and_both_lower_caps",
+      "libtest": "test parse_limited_checks_exact_count_and_both_lower_caps ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "received_zip_routes_deflated_app_and_theme_without_accessing_media",
+      "libtest": "test received_zip_routes_deflated_app_and_theme_without_accessing_media ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-17T02:29:35.545179+00:00",
+  "platform": "host",
+  "run_id": "b5230c88-415d-4da1-9811-7a3cd9981120",
+  "sdk_digest": "843fb79c73ea919cbf2d88b817d7439644f5c75a5d5096ed53e876588c14ea0c",
+  "sdk_revision": "9ea9e447062e7440da4ed578819bdef78b85e3e7",
+  "source_digest": "24509a063d0679dc2b9a1332b008c162a36cf779ee2af64bbf2f0c41a5d7bee7",
+  "source_revision": "80cdb7c664d3370bfb3d5c47e567a6d2dc3ea9e7",
+  "success": true
+}

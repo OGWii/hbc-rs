@@ -9,7 +9,7 @@ Scope: channel/channelapp/{source,stub,banner}, top-level app headers and sdk/. 
 
 - Inspected **78 C files**, **85 headers** (13 with definitions) and **4 assembly files**.
 - Found **1590 C definitions** and **47 header definitions**. Without direct ledger anchors: **1432 C** and **42 header**.
-- **487 ledger rows**, including Rust-only APIs and extensions; **468** implemented or partial, **13** out of scope. These are not counts of distinct C behaviors.
+- **489 ledger rows**, including Rust-only APIs and extensions; **468** implemented or partial, **15** out of scope. These are not counts of distinct C behaviors.
 - **6 open or blocked contracts**: `HBC-DATA-MBOARD-01`, `HBC-DEVNET-HBCB-01`, `HBC-DEVNET-HBCD-01`, `HBC-DEVNET-HBCM-01`, `HBC-DEVNET-HBCR-01`, `HBC-EXCLUDE-01`. A single function can own both implemented and missing contracts.
 - **0 unreviewed definitions**; **0 unreviewed condition tokens**: None.
 

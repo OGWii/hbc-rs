@@ -1,0 +1,58 @@
+{
+  "artifact_sha256": "5b095ee604a2ba9e52158e1a0b3918c6f4ff1c116140c2aff8aac93bb113a876",
+  "build_id": "cargo-test:catalog_lifecycle:5b095ee604a2ba9e",
+  "cases": [
+    {
+      "case": "a_reordered_exact_folder_wins_over_a_case_only_alias",
+      "libtest": "test a_reordered_exact_folder_wins_over_a_case_only_alias ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "late_probe_cancels_only_the_queued_launch_on_missing_media",
+      "libtest": "test late_probe_cancels_only_the_queued_launch_on_missing_media ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "late_probe_revokes_armed_confirmation_on_missing_media",
+      "libtest": "test late_probe_revokes_armed_confirmation_on_missing_media ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "reborn_lowercase_saved_folder_restores_the_real_entry_without_a_write",
+      "libtest": "test reborn_lowercase_saved_folder_restores_the_real_entry_without_a_write ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "refresh_preserves_folder_case_but_not_a_previous_decision",
+      "libtest": "test refresh_preserves_folder_case_but_not_a_previous_decision ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "restored_folder_uses_ascii_folding_only_in_the_visible_order",
+      "libtest": "test restored_folder_uses_ascii_folding_only_in_the_visible_order ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-17T02:29:32.437442+00:00",
+  "platform": "host",
+  "run_id": "593d2792-5b70-4253-926f-a663e5a65c12",
+  "sdk_digest": "843fb79c73ea919cbf2d88b817d7439644f5c75a5d5096ed53e876588c14ea0c",
+  "sdk_revision": "9ea9e447062e7440da4ed578819bdef78b85e3e7",
+  "source_digest": "24509a063d0679dc2b9a1332b008c162a36cf779ee2af64bbf2f0c41a5d7bee7",
+  "source_revision": "80cdb7c664d3370bfb3d5c47e567a6d2dc3ea9e7",
+  "success": true
+}
