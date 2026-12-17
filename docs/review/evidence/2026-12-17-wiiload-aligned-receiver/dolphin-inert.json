@@ -1,0 +1,20 @@
+{
+  "scope": "private Dolphin, locally owned listener, inert data; no app launch or physical Wii",
+  "dol": "7e90fc50cff827d5383abb4ba77b504191c4d79bc1170b8720de5c2d0ebe3bb9",
+  "sdk": "cc419acf24e8b41c0693d42ddcddd9cca1ad6ea5",
+  "hbc": "129889ead7873ac6dcd2a5ab8589dcf2e5437897",
+  "emulator_pid_listener_verified": true,
+  "connection": "verified Mac-assigned IPv4",
+  "phase": "passed_bounded_inert_transfer",
+  "compressed_bytes": 4107,
+  "expanded_bytes": 4096,
+  "argument_bytes": 24,
+  "upload": {
+    "seq": 1,
+    "result": "error",
+    "error": "not_wii_app",
+    "text": "This is not a valid Wii application"
+  },
+  "guest_received_exact_lengths": true,
+  "emulator_status": 0
+}

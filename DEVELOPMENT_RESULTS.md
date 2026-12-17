@@ -1154,3 +1154,10 @@ Further work includes committed theme cleanup reconciliation, other
 settings save callers, cross-volume selection protection, and text pen
 geometry. These are not credited to this checkout. Physical Wii testing
 requires separate authorization.
+
+## 2026-12-17 Wiiload compressed receive alignment
+
+The receiver uses one aligned window for compressed TCP data and trailing
+arguments. The [verified receiver run](docs/review/evidence/2026-12-17-wiiload-aligned-receiver/README.md)
+records the host regression, PowerPC build and Dolphin receive. Physical Wii
+compression and application launch were not tested.
