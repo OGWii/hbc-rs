@@ -27,9 +27,12 @@ cargo test
 ```
 
 The path dependencies in `Cargo.toml` use the shared `../libogc-rs` checkout.
-Maintain libogc changes in that repository, and record the exact revision and
-local changes for each test build. Older HBC results apply to their recorded
-builds. The host tests do not exercise Wii hardware.
+Use the latest `main` of that repository for normal builds. In a clean SDK
+checkout on `main`, run `git -C ../libogc-rs pull --ff-only origin main`
+before building HBC. Commit or preserve local SDK changes before updating.
+Record the exact revision and local changes for each test build. Older HBC
+results apply to their recorded builds. The host tests do not exercise Wii
+hardware.
 
 ## Controllers
 

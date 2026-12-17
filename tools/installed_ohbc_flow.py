@@ -22,7 +22,7 @@ PARENT_LOAD = '<hbc_rs::platform::startup::WiiStartup>::begin_selected_executabl
 XFB = 'ogc_video::LAST_NEXT_FRAMEBUFFER'
 POINTER_OWNER = 'hbc_rs::platform::input::POINTER_OWNER'
 EXIT = 'ogc_system_sys::sys_exit_to_loader'
-# The pinned SDK loads the standard return address, writes CTR, then branches.
+# The qualified ELF loads the standard return address, writes CTR, then branches.
 RETURN_BRANCH = bytes.fromhex('3d808000 618c1800 7d8903a6 4e800420')
 BAD_DOL = bytes(256)
 BAD_APP = 'Malformed DOL'

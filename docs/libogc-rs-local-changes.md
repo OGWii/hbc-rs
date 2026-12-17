@@ -9,7 +9,9 @@ and uncommitted changes so its evidence can be matched to the source.
 
 ## HBC application handoff exception restoration
 
-The local libogc-rs baseline must include commit `dfe5b3e` or equivalent.
+Commit `dfe5b3e` recorded the original restoration fix. This is a historical
+reference, not an SDK revision requirement. Use the latest SDK `main` for
+normal builds.
 `ogc-sys` snapshots the original decrementer vector before LWP installs its
 Rust deadline handler, and `ogc-irq::restore_runtime_exception_vectors()`
 restores both the external IRQ vector and that decrementer vector before HBC
