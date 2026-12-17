@@ -1,0 +1,93 @@
+{
+  "artifact_sha256": "b1f053f413a547e1618406ce9f89fc45b5914ddb7b7f641650205f90cef63ef0",
+  "build_id": "cargo-test:runtime_api_receipts:b1f053f413a547e1",
+  "cases": [
+    {
+      "case": "home_save_revert_in_one_session_restores_the_original_setting",
+      "libtest": "test home_save_revert_in_one_session_restores_the_original_setting ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime_defaults_preserve_its_supplied_catalog_and_clean_state",
+      "libtest": "test runtime_defaults_preserve_its_supplied_catalog_and_clean_state ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime_exposes_the_new_theme_and_status_without_changing_the_selected_app",
+      "libtest": "test runtime_exposes_the_new_theme_and_status_without_changing_the_selected_app ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime_measured_bounds_do_not_carry_a_previous_consent_choice",
+      "libtest": "test runtime_measured_bounds_do_not_carry_a_previous_consent_choice ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime_measured_memo_reverses_from_both_bounds_in_each_dialog",
+      "libtest": "test runtime_measured_memo_reverses_from_both_bounds_in_each_dialog ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime_never_restores_a_completed_operation_or_closes_the_wrong_one",
+      "libtest": "test runtime_never_restores_a_completed_operation_or_closes_the_wrong_one ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime_notice_forwards_message_kind_and_preserves_exact_parent",
+      "libtest": "test runtime_notice_forwards_message_kind_and_preserves_exact_parent ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime_theme_replacement_adds_and_removes_about_credits",
+      "libtest": "test runtime_theme_replacement_adds_and_removes_about_credits ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime_typed_notice_idle_extension_ends_on_exact_frame",
+      "libtest": "test runtime_typed_notice_idle_extension_ends_on_exact_frame ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "runtime_zip_text_is_replaced_and_manual_consent_starts_at_no",
+      "libtest": "test runtime_zip_text_is_replaced_and_manual_consent_starts_at_no ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s"
+    },
+    {
+      "case": "unreadable_settings_survive_home_and_exit_until_a_valid_reload",
+      "libtest": "test unreadable_settings_survive_home_and_exit_until_a_valid_reload ... ok",
+      "result": 0,
+      "success": true,
+      "summary": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s"
+    }
+  ],
+  "cleanup_verified": true,
+  "complete": true,
+  "executed_at": "2026-12-17T17:43:52.022349+00:00",
+  "platform": "host",
+  "run_id": "5dd721e2-ddf0-437b-be61-468c709ed584",
+  "sdk_digest": "037167ca2d8196bd8c75bd3950e449e5691455df2f10fb0301588b93b7fed706",
+  "sdk_revision": "cc419acf24e8b41c0693d42ddcddd9cca1ad6ea5",
+  "source_digest": "fadf69eff7f50b36a5eb39672f0a1ff289d546755fafbb47552af50fd4b9535b",
+  "source_revision": "11d1c72b3cdd97e28092bef9638d671b23aebebf",
+  "success": true
+}
