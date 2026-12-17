@@ -25,11 +25,11 @@ This is not an automatically qualified hardware recovery build. No physical uplo
 
 ## Rebuild
 
-Build the host tools from the SDK:
+From the HBC checkout root, build the host tools in the same sibling SDK
+checkout used by the packaging commands below:
 
 ```sh
-cd /Volumes/SSD/WiiDev/WeeToolz/libogc-rs
-cargo build -p gc-wad -p xtask
+(cd ../libogc-rs && cargo build -p gc-wad -p xtask)
 ```
 
 Build HBC from its repository root:

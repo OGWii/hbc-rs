@@ -87,11 +87,13 @@ setup fails, the screen shows the failing stage (`REPORT NET INIT FAIL`,
 `REPORT SOCKET FAIL`, `REPORT CONNECT FAIL`, or `REPORT WRITE FAIL`) before it
 resets.
 
-Use `--output /Volumes/SSD/WiiDev/tmp/wii-runs` for temporary runs.
-Wiiload-rs writes `result.json` in the run directory under that output path.
+Follow “Use Terminal for Wii network commands” in the workspace `DEVELOPER.md`.
+The shared launcher selects the output root `/Volumes/SSD/WiiDev/tmp/wii-runs`.
+Wiiload-RS writes `result.json` in the run's subdirectory if the output directory
+was created and the result write succeeded.
 It saves `report.wir`, `probe.log`, framebuffer captures, and progress data
 only when the Wii connects and sends those bytes. A timeout with zero accepted
-connections therefore still has a `result.json`, but no report or probe files.
+connections leaves no report or probe files. Inspect `result.json` if the host saved it.
 
 ### Keep-CPU-scanout framebuffer comparison
 
@@ -140,7 +142,8 @@ and [the hook implementation](https://github.com/dolphin-emu/dolphin/blob/master
    visible UI change, such as opening app details. An animated background
    can change between screenshots without any input.
 
-The [reference run](review/evidence/2026-12-04-startup-framebuffer-probe/dolphin-recovery-ppc-entry/test/result.json)
+The reference run in the WiiDev workspace record
+`WeeToolz/hbc-rs/docs/review/evidence/2026-12-04-startup-framebuffer-probe/dolphin-recovery-ppc-entry/test/result.json`
 confirmed the title launch, browser, and listener. The Down press did not
 produce a visible UI change. Use a separate physical Wii run to verify
 hardware recovery.
