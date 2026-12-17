@@ -103,6 +103,10 @@ CASES = (
     'input-mapping',
     'render-hit-test',
     'mii-native-model-api',
+    'mii-picker-api',
+    'mii-playground-api',
+    'mii-avatar-api',
+    'mii-missing-resource-api',
     'disc-stop',
 )
 SD_CASES = frozenset((
@@ -164,6 +168,18 @@ CONSOLE_MARKERS = {
         'PASS runtime modal install completion restores the browser after notice',
     ),
     **GRAPHICS_MARKERS,
+    'mii-picker-api': (
+        'PASS synthetic Mii picker covers empty, 1, 20, 100, hidden, corrupt, and missing IDs',
+    ),
+    'mii-playground-api': (
+        'PASS synthetic Mii playground covers tabs, poses, faces, grab physics, and 16:9',
+    ),
+    'mii-avatar-api': (
+        'PASS synthetic browser avatar schedule covers look, blink, hover, poof, and rollover',
+    ),
+    'mii-missing-resource-api': (
+        'PASS synthetic missing-resource fallback and safe SD installer reject bad media',
+    ),
     'mii-native-model-api': (
         'PASS synthetic Mii materials geometry and wrapping match C',
         'PASS synthetic Mii expression masks match C at 64 and 128 pixels',

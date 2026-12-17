@@ -21,3 +21,16 @@ class MiiNativeAcceptanceTests(unittest.TestCase):
                 console = b"\n".join(b"[OSREPORT]: " + marker for marker in messages)
                 acceptance.check_console_result(console, report)
                 self.assertIs(report["success"], expected)
+
+    def test_mii_scenarios_require_their_own_guest_witness(self):
+        cases = ("mii-picker-api", "mii-playground-api", "mii-avatar-api",
+                 "mii-missing-resource-api")
+        for case in cases:
+            self.assertIn(case, acceptance.CASES)
+            self.assertNotIn(case, acceptance.SD_CASES)
+            for witness_case in cases:
+                with self.subTest(case=case, witness_case=witness_case):
+                    marker, = acceptance.CONSOLE_MARKERS[witness_case]
+                    report = {"case": case, "result": 0, "success": True}
+                    acceptance.check_console_result(b"[OSREPORT]: " + marker.encode(), report)
+                    self.assertIs(report["success"], case == witness_case)

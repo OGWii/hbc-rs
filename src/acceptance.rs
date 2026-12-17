@@ -12,6 +12,7 @@ mod fixtures;
 mod remote_input_fixture;
 mod loader_poll;
 mod local_keys;
+mod mii_scenarios;
 mod speaker_cpu;
 mod speaker_worker;
 mod retained_diagnostics;
@@ -344,6 +345,18 @@ pub unsafe fn run(argc: i32, argv: *mut *mut u8) -> i32 {
     }
     if case == b"mii-native-model-api" {
         return mii_native_model_api();
+    }
+    if case == b"mii-picker-api" {
+        return mii_scenarios::picker();
+    }
+    if case == b"mii-playground-api" {
+        return mii_scenarios::playground();
+    }
+    if case == b"mii-avatar-api" {
+        return mii_scenarios::avatar();
+    }
+    if case == b"mii-missing-resource-api" {
+        return mii_scenarios::missing_resource();
     }
     if case == b"disc-stop" {
         return disc_stop();
