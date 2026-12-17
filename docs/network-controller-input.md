@@ -12,33 +12,33 @@ controllers. A physical button with no HBC binding has no menu action.
 
 ## Use the sender
 
-Before hardware use, follow the workspace DEVELOPER.md procedure.
-In Terminal, set WII_IP to the verified Wii address. Run each example
-separately from `WeeToolz/hbc-rs`.
+Follow [the Terminal connection procedure](terminal-control.md#run-through-terminal-on-this-mac).
+Run these examples from the HBC checkout root with `WII_IP` set to the
+verified Wii address.
 
 ```sh
 # Open HOME with a Wii Remote HOME button.
-python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" --kind wiimote home
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" --kind wiimote home
 
 # Press a logical HBC direction or confirm button.
-python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" down
-python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" a
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" down
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" a
 
 # Hold a combination for one second, then release it automatically.
-python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" --kind gamecube --hold-ms 1000 l+r
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" --kind gamecube --hold-ms 1000 l+r
 
 # Move the pointer to logical screen coordinates and click.
-python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" --pointer 320 240 a
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" --pointer 320 240 a
 
 # Send normalized sticks and analog triggers.
-python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" --kind generic \
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" --kind generic \
   --left-stick 0 20000 --right-stick 0 -16000 --triggers 0 200
 
 # Release all network input immediately. Local controls remain active.
-python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" --release
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" --release
 
 # Request the normal HBC screenshot operation.
-python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP first}" --screenshot
+python3 tools/hbc-input.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" --screenshot
 ```
 
 The default hold is 120 ms. A hold can be 1 through 2000 ms. Refresh the

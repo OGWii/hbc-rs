@@ -7,39 +7,36 @@ build cannot gain these commands through a network request.
 
 ## Run through Terminal on this Mac
 
-Open `tools/hbc-terminal.command` in the signed-in Terminal app. It prints the
-commands, then asks for one command and its arguments. For example, enter
-`restart`, `eject`, or `input --kind wiimote home`.
-
-From an agent, open the file through Terminal:
-
-```sh
-/usr/bin/open -a /System/Applications/Utilities/Terminal.app \
-  /Volumes/SSD/WiiDev/WeeToolz/hbc-rs/tools/hbc-terminal.command
-```
-
-`tools/hbc-restart.command` sends one direct restart request without a DOL.
-`tools/send-terminal-control.command` is the separate, one-time upload of the
-updated HBC build. It uses reference Wiiload and then waits for the new command
-service. Do not use the old `run-reset-to-menu.command` to test this service;
-that file uploads a diagnostic application.
-
-Before hardware use, follow the workspace DEVELOPER.md procedure.
-In Terminal, set WII_IP to the verified Wii address. Run each example
-separately from `WeeToolz/hbc-rs`.
+From the HBC checkout you intend to use, follow the
+“Mac and Wii connection” in the workspace `DEVELOPER.md`
+and “Use Terminal for Wii network commands” in the workspace `DEVELOPER.md`.
+In the signed-in Terminal session, set and export `WII_IP` to the verified
+address of that Wii. Do not use the legacy tool defaults. From the HBC
+checkout root, confirm the command service without submitting an action:
 
 ```sh
-python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP first}" status
-python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP first}" restart
-python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP first}" reset
-python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP first}" power-off
-python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP first}" eject
-python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP first}" sync
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" status
 ```
 
-Use `--wii` to override `HBC_WII`, `WII_IP`, and the legacy default. `--wii`, `--port`, and `--timeout` go before the
-command. `status` reads the last retained request and its result. `wait` waits
-for this Rust command service; it does not submit hardware work.
+`--wii`, `--port`, and `--timeout` go before the command. `status` reads the
+last retained request and result. `wait` waits for this Rust command service
+without submitting hardware work. To use another command, substitute it for
+`status` only after authorization; some commands change the console state.
+
+For interactive use, open `tools/hbc-terminal.command` in signed-in Terminal.
+At its prompt, enter the explicit `--wii` option, the verified address, and
+then the command. From the checkout root:
+
+```sh
+/usr/bin/open -a /System/Applications/Utilities/Terminal.app "$PWD/tools/hbc-terminal.command"
+```
+
+`tools/hbc-restart.command` sends a restart without uploading a DOL.
+`tools/send-terminal-control.command` sends the separate command-enabled
+build via reference Wiiload and waits for the service. Run these scripts only
+with the verified address passed as `HBC_WII` in the same signed-in Terminal.
+The separate `run-reset-to-menu.command` uploads a diagnostic application;
+it is not a test of this service.
 
 ## Commands and Wii front buttons
 
@@ -86,18 +83,18 @@ Nunchuk, Guitar Hero, generic USB/Bluetooth, left/right/paired Joy-Con,
 Switch Pro, and Xbox.
 
 ```sh
-python3 tools/hbc-control.py input --kind wiimote a
-python3 tools/hbc-control.py input --kind wiimote home
-python3 tools/hbc-control.py input --kind wiimote --pointer 320 240 a
-python3 tools/hbc-control.py input --kind gamecube --left-stick 0 20000
-python3 tools/hbc-control.py input --kind gamecube --right-stick 16000 0
-python3 tools/hbc-control.py input --kind gamecube --triggers 0 255
-python3 tools/hbc-control.py input --kind classic zl+zr
-python3 tools/hbc-control.py input --kind nunchuk c+z
-python3 tools/hbc-control.py input --kind guitar green+strum-down
-python3 tools/hbc-control.py input --kind xbox lb+rb
-python3 tools/hbc-control.py input --hold-ms 1000 down
-python3 tools/hbc-control.py input --release
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" input --kind wiimote a
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" input --kind wiimote home
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" input --kind wiimote --pointer 320 240 a
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" input --kind gamecube --left-stick 0 20000
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" input --kind gamecube --right-stick 16000 0
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" input --kind gamecube --triggers 0 255
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" input --kind classic zl+zr
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" input --kind nunchuk c+z
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" input --kind guitar green+strum-down
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" input --kind xbox lb+rb
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" input --hold-ms 1000 down
+python3 tools/hbc-control.py --wii "${WII_IP:?Set WII_IP to the verified Wii address}" input --release
 ```
 
 GameCube and Classic analog triggers use the same L/R page bindings at the
