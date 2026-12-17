@@ -2199,18 +2199,36 @@ fn receive_upload(
     shared
         .receive_total
         .store(body_len as u32, Ordering::Release);
+    let mut args = Vec::new();
     let data = if header.is_compressed() {
-        use crate::wiiload::StreamDecodeError;
+        use crate::wiiload::{CompressedUploadReader, StreamDecodeError, UploadReadError};
 
+        let mut reader = CompressedUploadReader::new(body_len, |window: &mut [u8]| {
+            read_some(shared, client, window, started_at)
+        });
+        let mut read_body = |chunk: &mut [u8]| {
+            // Prefetched bytes still share the connection's stop and deadline policy.
+            if !chunk.is_empty() {
+                if shared.is_stopped() {
+                    return Err(ReceiveError::Stopped);
+                }
+                check_read_deadline(started_at)?;
+            }
+            reader.read_exact(chunk).map_err(|err| match err {
+                UploadReadError::Source(err) => err,
+                UploadReadError::InvalidLength => ReceiveError::Invalid,
+            })?;
+            check_read_deadline(started_at)
+        };
         let mut compressed_read = 0usize;
         let output_len = header.data_len_uncompressed as usize;
         let capacity = output_len.checked_add(1).ok_or(ReceiveError::Memory)?;
         let mut data = reserve_upload_source(capacity)?;
-        match crate::wiiload::decode_zlib_stream_into(
+        let data = match crate::wiiload::decode_zlib_stream_into(
             data.as_mut_slice(),
             header.data_len as usize,
             |chunk| {
-                read_exact(shared, client, chunk, false, started_at)?;
+                read_body(chunk)?;
                 compressed_read += chunk.len();
                 shared
                     .receive_completed
@@ -2227,19 +2245,18 @@ fn receive_upload(
             Err(StreamDecodeError::Source(error)) => return Err(error),
             Err(StreamDecodeError::Allocation) => return Err(ReceiveError::Memory),
             Err(StreamDecodeError::Invalid) => return Err(ReceiveError::Uncompress),
-        }
+        };
+        reserve_upload_args(&mut args, header.args_len as usize)?;
+        read_body(&mut args)?;
+        data.ok_or(ReceiveError::Uncompress)?
     } else {
         let data_len = header.data_len as usize;
         let mut data = reserve_upload_source(data_len)?;
         read_exact(shared, client, data.as_mut_slice(), true, started_at)?;
-        Some(data)
+        reserve_upload_args(&mut args, header.args_len as usize)?;
+        read_exact(shared, client, &mut args, false, started_at)?;
+        data
     };
-    let mut args = Vec::new();
-    args.try_reserve_exact(header.args_len as usize)
-        .map_err(|_| ReceiveError::Memory)?;
-    args.resize(header.args_len as usize, 0);
-    read_exact(shared, client, &mut args, false, started_at)?;
-    let data = data.ok_or(ReceiveError::Uncompress)?;
     shared
         .receive_completed
         .store(body_len as u32, Ordering::Release);
@@ -2249,6 +2266,13 @@ fn receive_upload(
         args.len()
     ));
     Ok(IncomingPayload { data, args })
+}
+
+fn reserve_upload_args(args: &mut Vec<u8>, len: usize) -> Result<(), ReceiveError> {
+    args.try_reserve_exact(len)
+        .map_err(|_| ReceiveError::Memory)?;
+    args.resize(len, 0);
+    Ok(())
 }
 
 fn reserve_upload_source(length: usize) -> Result<crate::loader::LaunchSource, ReceiveError> {
@@ -3054,42 +3078,18 @@ fn read_exact(
     started_at: u64,
 ) -> Result<(), ReceiveError> {
     let mut offset = 0;
-    let mut idle_polls = 0;
     while offset < buffer.len() {
-        if shared.is_stopped() {
-            return Err(ReceiveError::Stopped);
-        }
-        if client_deadline_expired(
-            started_at,
-            ogc_core::powerpc::read_timebase(),
-            WIILOAD_CLIENT_TIMEOUT_TICKS,
-        ) {
-            return Err(ReceiveError::Invalid);
-        }
-        let read = network::read_slice(client, &mut buffer[offset..]);
-        if read > 0 {
-            let read = read as usize;
-            if read > buffer.len() - offset {
-                return Err(ReceiveError::Invalid);
-            }
-            offset += read;
-            if track_progress {
-                shared
-                    .receive_completed
-                    .store(offset as u32, Ordering::Release);
-            }
-            idle_polls = 0;
-        } else if !socket_would_block(read) {
-            // Zero means the peer closed its write side before the body ended.
-            return Err(ReceiveError::Invalid);
-        } else {
-            idle_polls += 1;
-            if idle_polls >= READ_IDLE_POLLS {
-                return Err(ReceiveError::Invalid);
-            }
-            sleep_poll();
+        offset += read_some(shared, client, &mut buffer[offset..], started_at)?;
+        if track_progress {
+            shared
+                .receive_completed
+                .store(offset as u32, Ordering::Release);
         }
     }
+    check_read_deadline(started_at)
+}
+
+fn check_read_deadline(started_at: u64) -> Result<(), ReceiveError> {
     if client_deadline_expired(
         started_at,
         ogc_core::powerpc::read_timebase(),
@@ -3098,6 +3098,35 @@ fn read_exact(
         return Err(ReceiveError::Invalid);
     }
     Ok(())
+}
+
+fn read_some(
+    shared: &Shared,
+    client: i32,
+    buffer: &mut [u8],
+    started_at: u64,
+) -> Result<usize, ReceiveError> {
+    for idle_polls in 0..READ_IDLE_POLLS {
+        if shared.is_stopped() {
+            return Err(ReceiveError::Stopped);
+        }
+        check_read_deadline(started_at)?;
+        let read = network::read_slice(client, buffer);
+        if read > 0 {
+            let len = read as usize;
+            return if len <= buffer.len() {
+                Ok(len)
+            } else {
+                Err(ReceiveError::Invalid)
+            };
+        }
+        if !socket_would_block(read) || idle_polls + 1 == READ_IDLE_POLLS {
+            // Zero means the peer closed its write side before the body ended.
+            return Err(ReceiveError::Invalid);
+        }
+        sleep_poll();
+    }
+    Err(ReceiveError::Invalid)
 }
 
 fn has_pending_payload(shared: &Shared) -> bool {

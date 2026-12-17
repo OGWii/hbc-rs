@@ -5,6 +5,67 @@ use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 const WIILOAD_STREAM_CHUNK: usize = 1024;
 
+#[cfg(any(target_arch = "powerpc", test))]
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum UploadReadError<E> {
+    Source(E),
+    InvalidLength,
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+#[repr(align(32))]
+struct AlignedUploadWindow([u8; WIILOAD_STREAM_CHUNK]);
+
+/// Read one bounded compressed upload and its arguments through a fixed-size
+/// IOS receive window. Socket calls never use a decoder slice or an offset
+/// subslice of the receive window.
+#[cfg(any(target_arch = "powerpc", test))]
+pub(crate) struct CompressedUploadReader<F> {
+    recv: F,
+    window: AlignedUploadWindow,
+    begin: usize,
+    end: usize,
+    remaining: usize,
+}
+
+#[cfg(any(target_arch = "powerpc", test))]
+impl<F> CompressedUploadReader<F> {
+    pub(crate) fn new(body_len: usize, recv: F) -> Self {
+        Self {
+            recv,
+            window: AlignedUploadWindow([0; WIILOAD_STREAM_CHUNK]),
+            begin: 0,
+            end: 0,
+            remaining: body_len,
+        }
+    }
+
+    pub(crate) fn read_exact<E>(&mut self, mut out: &mut [u8]) -> Result<(), UploadReadError<E>>
+    where
+        F: FnMut(&mut [u8]) -> Result<usize, E>,
+    {
+        if out.len() > self.remaining {
+            return Err(UploadReadError::InvalidLength);
+        }
+        while !out.is_empty() {
+            if self.begin == self.end {
+                let received = (self.recv)(&mut self.window.0).map_err(UploadReadError::Source)?;
+                if received == 0 || received > self.window.0.len() || received > self.remaining {
+                    return Err(UploadReadError::InvalidLength);
+                }
+                self.begin = 0;
+                self.end = received;
+            }
+            let len = out.len().min(self.end - self.begin);
+            out[..len].copy_from_slice(&self.window.0[self.begin..self.begin + len]);
+            self.begin += len;
+            self.remaining -= len;
+            out = &mut out[len..];
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum StreamDecodeError<E> {
     Source(E),
@@ -1209,6 +1270,95 @@ pub(crate) fn check_in_memory_body_fixture() -> bool {
         body.data == b"offline archive body" && body.args == b"a\0b"
     );
     exact && header.decode_body(&supplied[..supplied.len() - 1]) == Err(WiiloadError::IncompleteBody)
+}
+
+#[cfg(test)]
+mod compressed_receive_tests {
+    use super::*;
+    use miniz_oxide::deflate::compress_to_vec_zlib;
+
+    #[test]
+    fn reader_fails_closed_on_eof_and_keeps_argument_boundary() {
+        let mut calls = 0;
+        let mut reader = CompressedUploadReader::new(3, |window: &mut [u8]| {
+            calls += 1;
+            if calls == 1 {
+                window[..2].copy_from_slice(b"ab");
+                Ok::<_, ()>(2)
+            } else {
+                Ok(0)
+            }
+        });
+        let mut first = [0xcc; 1];
+        reader.read_exact(&mut first).unwrap();
+        assert_eq!(&first, b"a");
+        let mut last = [0xcc; 2];
+        assert_eq!(reader.read_exact(&mut last), Err(UploadReadError::InvalidLength));
+        assert_eq!(last, [b'b', 0xcc]);
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn reader_rejects_bytes_outside_the_declared_frame_before_copying() {
+        for count in [2, WIILOAD_STREAM_CHUNK + 1] {
+            let mut reader = CompressedUploadReader::new(1, |_window: &mut [u8]| Ok::<_, ()>(count));
+            let mut dest = [0xaa; 1];
+            assert_eq!(reader.read_exact(&mut dest), Err(UploadReadError::InvalidLength));
+            assert_eq!(dest, [0xaa]);
+        }
+    }
+
+    #[test]
+    fn compressed_receive_preserves_fragmented_odd_zlib_and_trailing_arguments() {
+        let plain: Vec<u8> = (0u32..8000)
+            .map(|i| (i.wrapping_mul(0x9e3779b9).rotate_left(13) >> 16) as u8)
+            .collect();
+        let compressed = compress_to_vec_zlib(&plain, 0);
+        assert!(compressed.len() > 3 * WIILOAD_STREAM_CHUNK);
+        assert_ne!(compressed.len() % 32, 0);
+        let args = b"probe.dol\0first\0second\0\0";
+        let header = WiiloadHeader {
+            version: WIILOAD_MIN_VERSION,
+            args_len: args.len() as u16,
+            data_len: compressed.len() as u32,
+            data_len_uncompressed: plain.len() as u32,
+        };
+        let mut wire = compressed;
+        wire.extend_from_slice(args);
+        let mut position = 0;
+        let mut crossing_boundary = false;
+        let mut recv_calls = 0;
+        let mut reader =
+            CompressedUploadReader::new(header.body_len().unwrap(), |window: &mut [u8]| {
+                if window.as_ptr().addr() % 32 != 0 || !window.len().is_multiple_of(32) {
+                    return Err("receive buffer violates the modeled IOS alignment");
+                }
+                let fragment = [17, 127, 31, 407][recv_calls % 4];
+                recv_calls += 1;
+                let n = (wire.len() - position).min(window.len()).min(fragment);
+                crossing_boundary |=
+                    position < header.data_len as usize && position + n > header.data_len as usize;
+                window[..n].copy_from_slice(&wire[position..position + n]);
+                position += n;
+                Ok(n)
+            });
+        let mut decoded = alloc::vec![0; plain.len() + 1];
+        decode_zlib_stream_into(&mut decoded, header.data_len as usize, |chunk| {
+            reader.read_exact(chunk)
+        })
+        .unwrap();
+        let mut restored_args = alloc::vec![0; args.len()];
+        reader.read_exact(&mut restored_args).unwrap();
+        reader.read_exact(&mut []).unwrap();
+        assert_eq!(
+            reader.read_exact(&mut [0]),
+            Err(UploadReadError::InvalidLength)
+        );
+        assert_eq!(&decoded[..plain.len()], &plain);
+        assert_eq!(restored_args, args);
+        assert_eq!(position, wire.len());
+        assert!(recv_calls > 3 && crossing_boundary);
+    }
 }
 
 #[cfg(test)]
