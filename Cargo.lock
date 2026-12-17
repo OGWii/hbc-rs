@@ -106,6 +106,7 @@ dependencies = [
  "ogc-ipc",
  "ogc-irq",
  "ogc-lwp",
+ "ogc-mii",
  "ogc-network",
  "ogc-report-protocol",
  "ogc-system",
@@ -511,6 +512,24 @@ version = "0.1.0"
 dependencies = [
  "ogc-lwp-driver",
  "ogc-sys",
+]
+
+[[package]]
+name = "ogc-mii"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "ogc-cache",
+ "ogc-core",
+ "ogc-filesystem",
+ "ogc-gu",
+ "ogc-gx",
+ "ogc-gx-sys",
+ "ogc-lwp",
+ "ogc-network",
+ "ogc-system",
+ "ogc-video",
+ "wpad-sys",
 ]
 
 [[package]]

@@ -59,6 +59,7 @@ debugger-usb-gecko = ["dep:libdb-sys"]
 debugger-network = ["dep:libdb-sys", "libdb-sys/wii-network"]
 
 [dependencies]
+ogc-mii = { path = "../libogc-rs/crates/services/ogc-mii" }
 ogc-bt-sync = { path = "../libogc-rs/crates/services/ogc-bt-sync" }
 ogc-report-protocol = { path = "../libogc-rs/crates/core/ogc-report-protocol", optional = true }
 crc32fast = { version = "1.5.0", default-features = false }

@@ -12,34 +12,22 @@ pub(crate) mod motion;
 #[cfg(any(test, all(target_arch = "powerpc", feature = "emulator-acceptance")))]
 pub(crate) mod qualification;
 
-pub(crate) const MAX_ARCHIVE: usize = 16 * 1024 * 1024;
-const ARCHIVES: usize = 18;
+pub(crate) use ogc_mii::{MII_RES_MAX_SIZE as MAX_ARCHIVE, RawMii};
+#[cfg(test)]
+use ogc_mii::MII_RES_ARCHIVES as ARCHIVES;
 const MAX_VERTICES: usize = 8190;
 const MASK: u16 = 128;
 pub(crate) const MASK_PART: usize = 8;
 pub(crate) const NOSELINE_PART: usize = 9;
 pub(crate) const GLASS_PART: usize = 10;
 
-const BEARD: usize = 0;
-const EYE: usize = 1;
-const BROW: usize = 2;
-const FACE: usize = 3;
-const FACETEX: usize = 4;
-const FOREHEAD: usize = 5;
-const GLASS: usize = 6;
-const GLASSTEX: usize = 7;
-const HAIR: usize = 8;
-const FACEMASK: usize = 9;
-const MOLE: usize = 10;
-const MOUTH: usize = 11;
-const MUSTACHE: usize = 12;
-const NOSE: usize = 13;
-const NOSELINE: usize = 14;
-const NOSELINETEX: usize = 15;
-const CAP: usize = 16;
-const CAPTEX: usize = 17;
-
-pub(crate) type RawMii = [u8; 74];
+use ogc_mii::{
+    A_BEARD as BEARD, A_CAP as CAP, A_CAPTEX as CAPTEX, A_EYE as EYE, A_EYEBROW as BROW,
+    A_FACELINE as FACE, A_FACETEX as FACETEX, A_FOREHEAD as FOREHEAD, A_GLASS as GLASS,
+    A_GLASSTEX as GLASSTEX, A_HAIR as HAIR, A_MASK as FACEMASK, A_MOLE as MOLE,
+    A_MOUTH as MOUTH, A_MUSTACHE as MUSTACHE, A_NLINE as NOSELINE, A_NLINETEX as NOSELINETEX,
+    A_NOSE as NOSE, MiiResource,
+};
 type Rgb = [u8; 3];
 type Point = [f32; 3];
 
@@ -77,8 +65,7 @@ fn array<T>(count: usize) -> Result<Vec<T>, Error> {
 }
 
 pub(crate) struct Resource {
-    bytes: Vec<u8>,
-    table: [(usize, usize, usize); ARCHIVES],
+    archive: MiiResource,
     pub(crate) motions: motion::Banks,
     #[cfg(target_arch = "powerpc")]
     pub(crate) bodies: [Option<authored_body::Model>; 2],
@@ -88,72 +75,23 @@ pub(crate) struct Resource {
 
 impl Resource {
     pub(crate) fn bytes(&self) -> &[u8] {
-        &self.bytes
+        self.archive.data()
     }
 
     pub(crate) fn has_face_assets(&self) -> bool {
-        [
-            (EYE, 50),
-            (BROW, 24),
-            (FACE, 8),
-            (FACETEX, 12),
-            (HAIR, 72),
-            (FACEMASK, 8),
-            (MOUTH, 25),
-            (NOSE, 12),
-        ]
-        .into_iter()
-        .all(|(arc, count)| self.table[arc].2 >= count)
+        self.archive.has_face_assets()
     }
 
     pub(crate) fn attach(bytes: Vec<u8>) -> Result<Self, Error> {
-        if bytes.len() > MAX_ARCHIVE
-            || bytes.len() < 76
-            || word(&bytes, 0)? != 18
-            || word(&bytes, 2)? < 0x39d
+        // Preserve HBC's separate format and archive bounds error categories.
+        if !(4 + 4 * ogc_mii::MII_RES_ARCHIVES..=MAX_ARCHIVE).contains(&bytes.len())
+            || usize::from(word(&bytes, 0)?) != ogc_mii::MII_RES_ARCHIVES
+            || word(&bytes, 2)? < ogc_mii::MII_RES_MIN_VERSION
         {
             return Err(Error::Format);
         }
-        let mut table = [(0, 0, 0); ARCHIVES];
-        for (i, entry) in table.iter_mut().enumerate() {
-            let at = long(&bytes, 4 + i * 4)? as usize;
-            if at < 76 || at > bytes.len().saturating_sub(4) {
-                return Err(Error::Bounds);
-            }
-            let n = usize::from(word(&bytes, at)?);
-            let base = at + 4 + (n + 1) * 4;
-            if base > bytes.len() {
-                return Err(Error::Bounds);
-            }
-            let mut previous = 0;
-            for j in 0..=n {
-                let next = long(&bytes, at + 4 + j * 4)? as usize;
-                if next < previous || next > bytes.len() - base {
-                    return Err(Error::Bounds);
-                }
-                previous = next;
-            }
-            *entry = (at + 4, base, n);
-        }
-        // Archives may be listed in logical, not physical order. Don't let
-        // a malformed entry read through the next archive's index.
-        for (offset, base, count) in table {
-            let end = base + long(&bytes, offset + count * 4)? as usize;
-            if table
-                .iter()
-                .filter(|&&(other, _, _)| other == offset)
-                .count()
-                != 1
-                || table
-                    .iter()
-                    .any(|&(other, _, _)| other > offset && end > other - 4)
-            {
-                return Err(Error::Bounds);
-            }
-        }
         Ok(Self {
-            bytes,
-            table,
+            archive: MiiResource::attach_owned(bytes).map_err(|_| Error::Bounds)?,
             motions: motion::Banks::default(),
             #[cfg(target_arch = "powerpc")]
             bodies: [None, None],
@@ -163,13 +101,7 @@ impl Resource {
     }
 
     fn file(&self, arc: usize, id: usize) -> Result<&[u8], Error> {
-        let (at, base, len) = self.table[arc];
-        if id >= len {
-            return Err(Error::Bounds);
-        }
-        let first = base + long(&self.bytes, at + id * 4)? as usize;
-        let end = base + long(&self.bytes, at + (id + 1) * 4)? as usize;
-        self.bytes.get(first..end).ok_or(Error::Bounds)
+        self.archive.file(arc, id).map_err(|_| Error::Bounds)
     }
 
     fn texture(&self, arc: usize, id: usize) -> Result<Option<Texture>, Error> {
