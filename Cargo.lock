@@ -548,6 +548,7 @@ dependencies = [
  "ogc-ipc",
  "ogc-lwp-driver",
  "ogc-sys",
+ "ogc-sysbase",
 ]
 
 [[package]]
