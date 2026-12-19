@@ -1,7 +1,7 @@
 # HBC Rust port
 
 An in-progress Rust port of the Wii Homebrew Channel application. It uses the
-Rust Wii services in [WeeToolz](https://github.com/WeeToolz/libogc-rs).
+Rust Wii services in [WRS](https://github.com/OGWii/wrs).
 The project is based on the published [Homebrew Channel source](https://github.com/fail0verflow/hbc)
 and [HBC Reborn](https://github.com/Monsterray/hbc-reborn).
 
@@ -15,11 +15,11 @@ The original HBC installer is not included.
 ## Setup
 
 Install Rust, Cargo, Python 3, and a nightly Rust toolchain with `rust-src`.
-Clone WeeToolz beside this repository using the directory name `libogc-rs`:
+Clone WRS beside this repository using the directory name `libogc-rs`:
 
 ```sh
-git clone https://github.com/WeeToolz/libogc-rs.git libogc-rs
-git clone https://github.com/WeeToolz/hbc-rs.git hbc-rs
+git clone https://github.com/OGWii/wrs.git libogc-rs
+git clone https://github.com/OGWii/hbc-rs.git hbc-rs
 cd hbc-rs
 rustup toolchain install nightly
 rustup component add rust-src --toolchain nightly
@@ -107,7 +107,7 @@ for evidence and remaining Wii tests.
 The Rust version shown in HOME and its info panes comes from the package
 version in `Cargo.toml`, not the C HBC version.
 
-From `hbc-rs`, build the ELF with the target and linker script from WeeToolz:
+From `hbc-rs`, build the ELF with the target and linker script from WRS:
 
 ```sh
 RUSTC="$(rustup which --toolchain nightly rustc)" \
@@ -154,7 +154,7 @@ read-only on exFAT. The readback was verified in Dolphin; current-build
 verification on a physical Wii is still pending. FAT32 and USB retain
 their existing routing.
 
-The SDK's [separate opt-in exFAT write path](https://github.com/WeeToolz/libogc-rs/blob/main/docs/exfat.md#guarded-exfat-sd-write-probe)
+The SDK's [separate opt-in exFAT write path](https://github.com/OGWii/wrs/blob/main/docs/exfat.md#guarded-exfat-sd-write-probe)
 passed testing in Dolphin on a disposable SD image. That does not enable
 Wiiload writes on exFAT or verify the SDK write path on a physical Wii SD card. A launched app
 needs its own exFAT support; FAT-only apps still need FAT32.
